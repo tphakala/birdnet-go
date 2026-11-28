@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/cpuspec"
+	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/inference"
 )
 
@@ -55,7 +57,7 @@ func TestShouldTryOpenVINO_Tagged_HardwareGateDecides(t *testing.T) {
 	// opt-in would make `shouldTryOpenVINO` diverge from `expected` on a capable
 	// host). The fixed-expectation gate coverage lives in the sibling _OptOut,
 	// _WrongModel, and TestOpenVINOPlan_* tests.
-	expected := cpuspec.HasNativeF16() || openVINOGPUAvailable("")
+	expected := cpuspec.HasNativeF16() || len(openVINOGPUs("")) > 0
 	assert.Equal(t, expected, bn.shouldTryOpenVINO(),
 		"with tag, supported model, and opt-in, eligibility must equal ARM f16 CPU capability or OV GPU availability")
 }
@@ -79,9 +81,8 @@ func TestOpenVINOPlan_ExplicitCPU(t *testing.T) {
 }
 
 // TestOpenVINOPlan_Bat_ForcesF32 verifies the bat embedding model's plan carries f32
-// precision on whatever device the gate selects (explicit CPU here), unlike BirdNET
-// v2.4 which is f32 only on the GPU (or for INT8 or unrecognized weights on an
-// explicit openvino backend). The explicit-CPU path never enumerates devices, so no libopenvino_c
+// precision on whatever device the gate selects (explicit CPU here), unlike Perch
+// v2 which is f32 only on the GPU. The explicit-CPU path never enumerates devices, so no libopenvino_c
 // is required. On a host where CPU is not allowed (ARM A72) the
 // plan is declined, which the else branch covers. This pins the bat-specific
 // "f32 everywhere" deviation at the plan level, where compilation actually reads it.
@@ -111,4 +112,52 @@ func TestOpenVINOPlan_ONNXOptOut(t *testing.T) {
 	_, ok, reason := openVINOPlanFor(conf.BackendPrefONNX, conf.OVDeviceAuto, RegistryIDPerchV2, "", perchLogitsOutputIndex)
 	assert.False(t, ok, "Backend=onnx must opt out of OpenVINO for Perch too")
 	assert.Equal(t, ovReasonBackendONNX, reason)
+}
+
+// TestBirdNETV24BasePlan_ORTAnswerDecidesArm64Auto pins that the ONNX Runtime
+// answer a caller passes reaches the arm64 auto decision: with ONNX Runtime
+// available the plan declines, and without it an A76 keeps the OpenVINO CPU.
+// It needs an arm64 host with native f16, so it skips elsewhere.
+func TestBirdNETV24BasePlan_ORTAnswerDecidesArm64Auto(t *testing.T) {
+	t.Parallel()
+	if runtime.GOARCH != goarchARM64 || !cpuspec.HasNativeF16() {
+		t.Skip("needs an arm64 host with native f16")
+	}
+	const ortPath = "/custom/libonnxruntime.so"
+	cfg := &conf.BirdNETConfig{Backend: conf.BackendPrefAuto, OpenVINODevice: conf.OVDeviceAuto, ONNXRuntimePath: ortPath}
+	answer := func(available bool) func(string) bool {
+		return func(path string) bool {
+			assert.Equal(t, ortPath, path, "the configured ONNX Runtime path must reach the probe")
+			return available
+		}
+	}
+
+	_, ok, reason := birdnetV24BasePlan(cfg, answer(true))
+	assert.False(t, ok, "auto declines the OpenVINO CPU while ONNX Runtime is available")
+	assert.Equal(t, ovReasonORTPreferredARM64, reason)
+
+	plan, ok, reason := birdnetV24BasePlan(cfg, answer(false))
+	assert.True(t, ok, "auto keeps the OpenVINO CPU when ONNX Runtime is missing, got reason %q", reason)
+	assert.Equal(t, inference.OVDeviceCPU, plan.device)
+}
+
+// TestTryPerchOpenVINO_StockModelFollowsSelection pins what the stock perch_v2.onnx
+// (the variant with the DFT layer) gets with OpenVINO built in: an explicit selection refuses it
+// with not_perch_no_dft instead of building ONNX Runtime, auto declines to ORT (a nil
+// classifier and no error). The file check loads no library, so this runs anywhere.
+func TestTryPerchOpenVINO_StockModelFollowsSelection(t *testing.T) {
+	t.Parallel()
+	stock := &PerchConfig{ModelPath: "/models/perch_v2.onnx", Backend: conf.BackendPrefOpenVINO, OpenVINODevice: conf.OVDeviceAuto}
+	c, device, precision, err := tryPerchOpenVINO(stock, []string{"a", "b"})
+	refusal, ok := errors.AsType[*OpenVINORefusalError](err)
+	require.True(t, ok, "an explicit selection must refuse the stock model, got %v", err)
+	assert.Equal(t, ovReasonNotPerchNoDFT, refusal.Reason)
+	assert.Nil(t, c)
+	assert.Empty(t, device)
+	assert.Empty(t, precision)
+
+	stock.Backend = conf.BackendPrefAuto
+	c, _, _, err = tryPerchOpenVINO(stock, []string{"a", "b"})
+	require.NoError(t, err, "auto keeps the ONNX Runtime fallback for the stock model")
+	assert.Nil(t, c)
 }

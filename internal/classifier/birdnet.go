@@ -86,7 +86,7 @@ type BirdNET struct {
 	// an interpreter mid-call (issue #3336). The range filter used to live here too;
 	// since the model de-privilege epic, Phase 2b it is owned by the orchestrator's rangeFilterService.
 	classifier     inference.Classifier // species classification backend
-	Settings       *conf.Settings       // Deprecated: use settingsAtomic instead. Kept for struct-literal compatibility in tests.
+	Settings       *conf.Settings       // Settings this instance was built from; loadLabels writes its label set here (read under mu). Live tunables: currentSettings().
 	settingsAtomic atomic.Pointer[conf.Settings]
 	ModelInfo      ModelInfo // Information about the current model
 	modelVersion   string    // Human-readable model version string (per-instance to avoid shared global state)
@@ -132,8 +132,9 @@ type BirdNET struct {
 	confidenceBuffer []float32           // Pre-allocated buffer for confidence values to reduce allocations
 }
 
-// currentSettings returns the latest settings snapshot so UI changes to
-// sensitivity, location, and labels take effect without restarting the service.
+// currentSettings returns the latest settings snapshot so UI changes to live
+// tunables such as sensitivity and debug logging take effect without restarting
+// the service. It reads the published snapshot and falls back to the instance's own settings.
 func (bn *BirdNET) currentSettings() *conf.Settings {
 	if s := bn.settingsAtomic.Load(); s != nil {
 		return conf.CurrentOrFallback(s)
@@ -375,22 +376,30 @@ func (bn *BirdNET) usesONNXBackend() bool {
 }
 
 // initializeModel loads and initializes the primary BirdNET model.
-// Dispatches to OpenVINO (A76 image, gated), ONNX, or TFLite (see
-// usesONNXBackend / openVINOPlan). OpenVINO failures fall back to ONNX, and a
-// declined OpenVINO attempt is logged with the reason (see logOpenVINODeclined),
-// so the chosen backend is never silent in the journal.
+// Dispatches to OpenVINO (gated per host and settings, see openVINOPlanFor), ONNX, or TFLite (see
+// usesONNXBackend / openVINOPlan). A TFLite model never consults OpenVINO, so it loads
+// on TFLite whatever the selection. For an ONNX model, when OpenVINO is declined or
+// fails the selection decides (see openVINONotUsed): auto builds the ONNX Runtime
+// model, an explicit selection returns an *OpenVINORefusalError and loads nothing. The
+// reason is logged unless an auto selection declines on a build without OpenVINO.
 func (bn *BirdNET) initializeModel() error {
 	if !bn.usesONNXBackend() {
 		return bn.initializeTFLiteModel()
 	}
-	if _, ok, reason := bn.openVINOPlan(); ok {
-		err := bn.initializeOpenVINOModel()
-		if err == nil {
-			return nil
+	backend, devicePref := bn.Settings.BirdNET.Backend, bn.Settings.BirdNET.OpenVINODevice
+	plan, ok, reason := bn.openVINOPlan()
+	if !ok {
+		if err := openVINONotUsed(bn.ModelInfo.ID, backend, devicePref, devicePref, reason, nil); err != nil {
+			return err
 		}
-		GetLogger().Warn("OpenVINO backend unavailable, falling back to ONNX Runtime", logger.Error(err))
-	} else {
-		logOpenVINODeclined(bn.ModelInfo.ID, bn.Settings.BirdNET.Backend, reason)
+		return bn.initializeONNXModel()
+	}
+	step, err := bn.initializeOpenVINOModel(plan)
+	if err == nil {
+		return nil
+	}
+	if rerr := openVINOStepFailed(bn.ModelInfo.ID, backend, devicePref, plan.device, step, err); rerr != nil {
+		return rerr
 	}
 	return bn.initializeONNXModel()
 }
@@ -766,6 +775,46 @@ const DefaultRangeFilterV1ModelName = "BirdNET_GLOBAL_6K_V2.4_MData_Model_FP16.t
 // This filename is used when RangeFilter.Model is set to "latest" or unspecified in noembed builds.
 const DefaultRangeFilterV2ModelName = "BirdNET_GLOBAL_6K_V2.4_MData_Model_V2_FP16.tflite"
 
+// stockMDataRangeFilterNames lists the file names of the stock MData range filter
+// models. A range filter path naming one of them, in any directory, is a stock model
+// that an installed geomodel replaces.
+var stockMDataRangeFilterNames = [...]string{
+	DefaultRangeFilterV2ONNXModelName,
+	DefaultRangeFilterV1ModelName,
+	DefaultRangeFilterV2ModelName,
+}
+
+// isStockMDataRangeFilterPath reports whether modelPath names a stock MData range
+// filter model file. Environment variables are expanded first, as getMetaModelData
+// and buildMappedGeoModel do when they load a path; then only the base name counts,
+// compared case-insensitively because Windows file names are case-insensitive. An
+// empty path is not a stock path.
+func isStockMDataRangeFilterPath(modelPath string) bool {
+	modelPath = os.ExpandEnv(modelPath)
+	if modelPath == "" {
+		return false
+	}
+	base := filepath.Base(modelPath)
+	for _, name := range stockMDataRangeFilterNames {
+		if strings.EqualFold(base, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// rangeFilterYieldsToGeomodel reports whether a range filter config gives way to the
+// shared geomodel when its files are installed: the config does not already select
+// the geomodel, and it names no model path or a stock MData model. This covers the
+// "", "latest" and "legacy" model values; an installed geomodel replaces a legacy
+// pin as well. buildMetaModel Rule 1 and geomodelIssueFor share this test.
+func rangeFilterYieldsToGeomodel(rf *conf.RangeFilterSettings) bool {
+	if rf.Model == conf.RangeFilterModelV3 {
+		return false
+	}
+	return rf.ModelPath == "" || isStockMDataRangeFilterPath(rf.ModelPath)
+}
+
 // DefaultModelDirectory is the default directory name where model files are expected to be found.
 // This is a relative path that will be resolved against various base paths during model discovery.
 // In Docker containers with WORKDIR /data, this resolves to /data/model/.
@@ -1103,7 +1152,7 @@ func (bn *BirdNET) setRuntimeInfo(device, backend, precision string) {
 // which inference holds for the full native call (issue #3336). device is "CPU"
 // for TFLite/ONNX or the OpenVINO device for the OV path; backend is
 // BackendTFLite/BackendONNX/BackendOpenVINO; precision is "INT8"/"FP16"/"FP32"
-// (an FP32 ONNX model runs at FP16 on OpenVINO CPU). Returns deviceUnknown with
+// (BirdNET v2.4 runs at FP32 on every OpenVINO device). Returns deviceUnknown with
 // empty backend/precision before the first triplet is published. Implements
 // ModelInstance.
 func (bn *BirdNET) RuntimeInfo() (device, backend, precision string) {
@@ -1168,6 +1217,24 @@ type ClassifierCoverage struct {
 	CoveredByBackend bool `json:"coveredByBackend"`
 }
 
+// GeomodelIssue diagnoses why a loaded model that needs the BirdNET Geomodel (Perch, BirdNET v3.0
+// or BirdNET+ v3.0) is not served by the geomodel range filter backend.
+type GeomodelIssue string
+
+const (
+	// GeomodelIssueNone means no loaded model needs the geomodel, or the geomodel backend
+	// is active.
+	GeomodelIssueNone GeomodelIssue = "none"
+	// GeomodelIssueNotInstalled means the stock geomodel files are missing.
+	GeomodelIssueNotInstalled GeomodelIssue = "not_installed"
+	// GeomodelIssueNotSelected means the geomodel files are installed but the range
+	// filter configuration selects another model.
+	GeomodelIssueNotSelected GeomodelIssue = "not_selected"
+	// GeomodelIssueLoadFailed means the configuration selects the geomodel but no
+	// geomodel backend is serving.
+	GeomodelIssueLoadFailed GeomodelIssue = "load_failed"
+)
+
 // RangeFilterStatusResponse holds the complete range filter status including
 // per-classifier geomodel coverage. Used by the API to expose geomodel state
 // without coupling callers to internal types.
@@ -1192,9 +1259,15 @@ type RangeFilterStatusResponse struct {
 	// mdata_v1, or none), so a mixed classifier set is honest about what is filtering.
 	Backend string `json:"backend"`
 	// ParticipantsLoaded reports whether any loaded acoustic model participates in range
-	// filtering (v2.4, v3.0, Perch). False at N=0 (nothing to filter). Distinct from
+	// filtering (v2.4, v3.0, BirdNET+ v3.0, Perch). False at N=0 (nothing to filter). Distinct from
 	// Active (whether a range-filter BACKEND is loaded).
 	ParticipantsLoaded bool `json:"participantsLoaded"`
+	// GeomodelIssue explains why a loaded Perch, BirdNET v3.0 or BirdNET+ v3.0 model is not served by the
+	// BirdNET Geomodel (never empty; "none" when there is no such problem).
+	GeomodelIssue GeomodelIssue `json:"geomodelIssue"`
+	// ReloadFailed reports that the last range filter reload failed. When Active is true
+	// the previously loaded backend is still in use.
+	ReloadFailed bool `json:"reloadFailed"`
 }
 
 // shouldAutoSelectV3Geomodel reports whether the v3 geomodel should be
@@ -1230,16 +1303,25 @@ func geomodelFilesPresent(modelsDir string) bool {
 	return true
 }
 
-// shouldAutoSelectV3GeomodelForConfig reports whether initializeMetaModel should
-// auto-select the stock v3 geomodel for this range-filter config. It requires the
-// model to be auto-select ("" or the "latest" default), no explicit range-filter
-// modelpath (an explicit user path is never overridden), a known models dir, and a
-// compatible classifier with the stock geomodel files present on disk. The
-// modelpath guard mirrors shouldSelectDefaultONNXRangeFilter so both auto-select
-// gates honor an explicit path consistently.
-func shouldAutoSelectV3GeomodelForConfig(model, modelPath, classifierID, modelsDir string) bool {
-	return isAutoSelectRangeFilterModel(model) && modelPath == "" && modelsDir != "" &&
-		shouldAutoSelectV3Geomodel(classifierID, modelsDir)
+// geomodelIssueFor diagnoses why the geomodel backend is not serving a participant set
+// that needs it. The rules apply in order: nothing needs the geomodel or the geomodel
+// backend serves it (none); the config selects a geomodel (load_failed); the stock files
+// are installed (not_selected); otherwise not_installed. The auto-select test is
+// rangeFilterYieldsToGeomodel, shared with buildMetaModel Rule 1.
+func geomodelIssueFor(rf *conf.RangeFilterSettings, wantsGeomodel, geomodelServing, stockFilesPresent bool) GeomodelIssue {
+	if !wantsGeomodel || geomodelServing {
+		return GeomodelIssueNone
+	}
+	selectsGeomodel := resolveRangeFilterBackend(rf) == rangeFilterBackendMappedGeomodel ||
+		(rangeFilterYieldsToGeomodel(rf) && stockFilesPresent)
+	switch {
+	case selectsGeomodel:
+		return GeomodelIssueLoadFailed
+	case stockFilesPresent:
+		return GeomodelIssueNotSelected
+	default:
+		return GeomodelIssueNotInstalled
+	}
 }
 
 // applyAutoSelectedGeomodelPaths configures the range filter settings to

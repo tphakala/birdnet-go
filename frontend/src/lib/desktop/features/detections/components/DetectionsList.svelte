@@ -23,6 +23,8 @@
   - data: DetectionsListData | null - Paginated detection data
   - loading?: boolean - Loading state indicator
   - error?: string | null - Error message display
+  - sortBy: DetectionSortBy - Active sort order, drives the column sort indicator
+  - numResults: number - Active results per page, drives the page-size select
   - onPageChange?: (page: number) => void - Pagination handler
   - onDetailsClick?: (id: number) => void - Detail view handler
   - onRefresh?: () => void - Data refresh handler
@@ -56,7 +58,7 @@
     Trash2,
     XCircle,
   } from '@lucide/svelte';
-  import { onMount, untrack } from 'svelte';
+  import { onMount } from 'svelte';
   import { useSelectionMode } from '../composables/useSelectionMode.svelte';
   import { useDetectionActions } from '../composables/useDetectionActions.svelte';
   import {
@@ -76,6 +78,8 @@
     data: DetectionsListData | null;
     loading?: boolean;
     error?: string | null;
+    sortBy: DetectionSortBy;
+    numResults: number;
     onPageChange?: (_page: number) => void;
     onDetailsClick?: (_id: number) => void;
     onRefresh?: () => void;
@@ -88,6 +92,8 @@
     data,
     loading = false,
     error = null,
+    sortBy,
+    numResults,
     onPageChange,
     onDetailsClick,
     onRefresh,
@@ -150,13 +156,10 @@
     const numResults = parseInt(value as string);
     if (isNaN(numResults) || ![10, 25, 50, 100].includes(numResults)) return;
     selection.clear();
-    selectedNumResults = String(numResults);
     onNumResultsChange?.(numResults);
   }
 
-  // State for number of results - captures initial value without creating dependency
-  // Uses untrack() to explicitly capture initial value only (local state is independent after init)
-  let selectedNumResults = $state(untrack(() => String(data?.numResults ?? 25)));
+  const selectedNumResults = $derived(String(numResults));
 
   // --- View mode state (persisted in localStorage) ---
   const VIEW_STORAGE_KEY = 'detectionsViewMode';
@@ -184,7 +187,7 @@
     }
   }
 
-  // --- Sort state (driven by backend via URL params) ---
+  // --- Sort state (controlled by the sortBy prop) ---
 
   /** Map backend sortBy value to frontend field + direction */
   function parseSortBy(sortBy?: string): { field: SortField; direction: SortDirection } {
@@ -220,14 +223,7 @@
     }
   }
 
-  // Initialize from URL sortBy parameter
-  const initialSort = parseSortBy(
-    typeof window !== 'undefined'
-      ? (new URLSearchParams(window.location.search).get('sortBy') ?? undefined)
-      : undefined
-  );
-  let sortField = $state<SortField>(initialSort.field);
-  let sortDirection = $state<SortDirection>(initialSort.direction);
+  const sort = $derived(parseSortBy(sortBy));
 
   const SORT_FIELDS: Set<string> = new Set<string>(['dateTime', 'species', 'confidence', 'status']);
 
@@ -238,13 +234,13 @@
   function handleSort(field: string) {
     if (!isSortField(field)) return;
     selection.clear();
-    if (sortField === field) {
-      sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+    let direction: SortDirection;
+    if (sort.field === field) {
+      direction = sort.direction === 'asc' ? 'desc' : 'asc';
     } else {
-      sortField = field;
-      sortDirection = field === 'dateTime' ? 'desc' : 'asc';
+      direction = field === 'dateTime' ? 'desc' : 'asc';
     }
-    onSortChange?.(toBackendSortBy(sortField, sortDirection));
+    onSortChange?.(toBackendSortBy(field, direction));
   }
 
   // Selection mode
@@ -507,7 +503,7 @@
           disabled={!hasSelection}
           onclick={handleBulkMarkCorrect}
         >
-          <CircleCheck class="size-4 {hasSelection ? 'text-[var(--color-success)]' : ''}" />
+          <CircleCheck class="size-4 {hasSelection ? 'text-[var(--text-success)]' : ''}" />
           {t('dashboard.recentDetections.actions.markCorrect')}
         </Button>
         <Button
@@ -516,7 +512,7 @@
           disabled={!hasSelection}
           onclick={handleBulkMarkFalsePositive}
         >
-          <CircleX class="size-4 {hasSelection ? 'text-[var(--color-error)]' : ''}" />
+          <CircleX class="size-4 {hasSelection ? 'text-[var(--text-error)]' : ''}" />
           {t('dashboard.recentDetections.actions.markFalsePositive')}
         </Button>
         <Button variant="default" size="sm" disabled={!hasSelection} onclick={handleBulkLock}>
@@ -529,7 +525,7 @@
         </Button>
         <div class="w-px h-6 bg-[var(--color-base-300)] mx-1" role="separator"></div>
         <Button variant="default" size="sm" disabled={!hasSelection} onclick={handleBulkDelete}>
-          <Trash2 class="size-4 {hasSelection ? 'text-[var(--color-error)]' : ''}" />
+          <Trash2 class="size-4 {hasSelection ? 'text-[var(--text-error)]' : ''}" />
           {t('dashboard.recentDetections.actions.deleteDetection')}
         </Button>
       {/snippet}
@@ -569,7 +565,7 @@
       <div class="px-4 py-8">
         <div
           role="alert"
-          class="flex items-center gap-3 p-4 rounded-lg bg-[var(--color-error)]/10 text-[var(--color-error)] border border-[var(--color-error)]/20"
+          class="flex items-center gap-3 p-4 rounded-lg bg-[var(--color-error)]/10 text-[var(--text-error)] border border-[var(--color-error)]/20"
         >
           <XCircle class="size-6 shrink-0" />
           <span>{error}</span>
@@ -585,7 +581,7 @@
       <!-- Desktop/tablet: table or card view -->
       <div class="hidden md:block">
         {#if viewMode === 'table'}
-          <table class="w-full">
+          <table class="detections-table w-full">
             <caption class="sr-only">{t('detections.table.caption')}</caption>
             <thead>
               <tr class="detection-header-list">
@@ -603,8 +599,8 @@
                 <SortableHeader
                   label={t('detections.headers.dateTime')}
                   field="dateTime"
-                  activeField={sortField}
-                  direction={sortDirection}
+                  activeField={sort.field}
+                  direction={sort.direction}
                   onSort={handleSort}
                 />
                 <th scope="col" class="hidden md:table-cell">{t('detections.headers.weather')}</th>
@@ -612,28 +608,28 @@
                 <SortableHeader
                   label={t('detections.headers.species')}
                   field="species"
-                  activeField={sortField}
-                  direction={sortDirection}
+                  activeField={sort.field}
+                  direction={sort.direction}
                   onSort={handleSort}
                 />
                 <SortableHeader
                   label={t('detections.headers.confidence')}
                   field="confidence"
-                  activeField={sortField}
-                  direction={sortDirection}
+                  activeField={sort.field}
+                  direction={sort.direction}
                   onSort={handleSort}
                 />
                 <SortableHeader
                   label={t('detections.headers.status')}
                   field="status"
-                  activeField={sortField}
-                  direction={sortDirection}
+                  activeField={sort.field}
+                  direction={sort.direction}
                   onSort={handleSort}
                 />
                 {#if showRecordingColumn}
-                  <th scope="col" class="hidden md:table-cell"
-                    >{t('detections.headers.recording')}</th
-                  >
+                  <th scope="col" class="hidden md:table-cell">
+                    {t('detections.headers.recording')}
+                  </th>
                 {/if}
                 <th scope="col">{t('detections.headers.actions')}</th>
               </tr>

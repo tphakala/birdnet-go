@@ -372,11 +372,15 @@ func declaresModelFile(files []CatalogFile, localName string) bool {
 // entry.Files. Callers that stop at the first match (isGalleryManagedPath) are
 // unaffected by no longer searching the default variant twice, because the default
 // remains one of the returned variant sets.
+//
+// Live variants' file sets come before Legacy ones, in catalog order within each
+// group, so a caller that stops at the first set found on disk (the orchestrator's
+// path resolution) prefers a live build over a leftover Legacy one.
 func entryFileSets(entry *CatalogEntry) [][]CatalogFile {
 	if len(entry.Variants) > 0 {
 		sets := make([][]CatalogFile, 0, len(entry.Variants))
-		for j := range entry.Variants {
-			sets = append(sets, entry.Variants[j].Files)
+		for v := range liveFirstVariants(entry.Variants) {
+			sets = append(sets, v.Files)
 		}
 		return sets
 	}
@@ -597,11 +601,18 @@ func (o *Orchestrator) resolvePrimaryModelPath(configured string) pathResolution
 // tries OPENVINO FIRST for the v2.4 identity and only falls through to ONNX
 // Runtime when OpenVINO declines, so an openvino-tagged build on an A76/Pi5 or an
 // Intel iGPU runs these variants with no ORT installed at all (except an INT8 or
-// unrecognized-precision build on the auto backend, which OpenVINO declines; see
-// applyOpenVINOQuantizationPolicy). Gating on ORT alone would refuse a variant
-// that would have loaded, silently dropping such a host to
-// the embedded model and telling the user no installed model was available, which
-// is false.
+// unrecognized-precision build under an auto selection, which OpenVINO declines; see
+// applyOpenVINOQuantizationPolicy). On arm64 the auto backend with the default
+// device plans the A76 CPU only when ONNX Runtime is unavailable, which is exactly
+// this case; the plan
+// takes its ONNX Runtime answer from the same function as the ONNX Runtime leg
+// below, so the two cannot disagree. Gating on ORT alone would refuse a variant
+// that would have loaded, silently dropping such a host to the embedded model and
+// telling the user no installed model was available, which is false.
+//
+// Under an explicit OpenVINO selection (see openVINOSelectionExplicit) initializeModel
+// never falls through to ONNX Runtime, so the ONNX Runtime leg below does not
+// apply: the variant is usable only when OpenVINO plans it and its library loads.
 //
 // CheckORTAvailability is used rather than checkORTOrFail because the latter logs
 // and raises a user notification, which would be wrong for a path we are choosing
@@ -629,21 +640,25 @@ func (o *Orchestrator) primaryVariantUsable(modelPath string) bool {
 	// OpenVINO library straight to the ONNX path it has no runtime for, which is
 	// the hard startup failure this gate exists to prevent, reached from the other
 	// side. So the plan must be usable AND the library must actually load.
-	if _, ok, _ := birdnetV24OpenVINOPlan(&settings.BirdNET, detectQuantization(modelPath)); ok &&
+	available := o.ortAvailable
+	if available == nil {
+		available = defaultORTAvailable
+	}
+	if _, ok, _ := birdnetV24OpenVINOPlan(&settings.BirdNET, detectQuantization(modelPath), available); ok &&
 		o.openVINOLoads(settings.BirdNET.OpenVINOPath) {
 		return true
 	}
 
-	available := o.ortAvailable
-	if available == nil {
-		available = func(path string) bool { return inference.CheckORTAvailability(path).Available }
-	}
-	if available(settings.BirdNET.ONNXRuntimePath) {
+	// An explicit selection never falls back to ONNX Runtime (see openVINONotUsed),
+	// so initializeModel would refuse this variant too.
+	explicit := openVINOSelectionExplicit(settings.BirdNET.Backend, settings.BirdNET.OpenVINODevice)
+	if !explicit && available(settings.BirdNET.ONNXRuntimePath) {
 		return true
 	}
 
-	GetLogger().Warn("installed primary variant cannot load on this host (no OpenVINO plan and no ONNX Runtime); using the built-in model instead",
-		logger.String("model_path", modelPath))
+	GetLogger().Warn("installed BirdNET v2.4 variant cannot load on this host (OpenVINO cannot run it and ONNX Runtime is not an option); using the built-in model instead",
+		logger.String("model_path", modelPath),
+		logger.Bool("explicit_openvino_selection", explicit))
 	return false
 }
 

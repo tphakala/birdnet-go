@@ -20,6 +20,7 @@ import (
 	"github.com/tphakala/birdnet-go/internal/classifier/inferencestats"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/hwprofile"
+	"github.com/tphakala/birdnet-go/internal/inference"
 	"github.com/tphakala/birdnet-go/internal/observability"
 )
 
@@ -893,14 +894,14 @@ func TestBuildModelHealth(t *testing.T) {
 	}{
 		{
 			name: "idle before the first window",
-			in:   classifier.ModelInferenceHealth{},
+			in:   classifier.ModelInferenceHealth{FailureThreshold: classifier.InferenceFailureNoticeThreshold},
 			want: ModelHealthInfo{State: modelHealthIdle, FailureThreshold: classifier.InferenceFailureNoticeThreshold},
 		},
 		{
 			name: "ok with a short failure run",
 			in: classifier.ModelInferenceHealth{
 				ConsecutiveFailures: 2, InferenceCount: 50, LastInferenceAt: at, LastSuccessAt: at.Add(-time.Minute),
-				ErrorClass: classifier.InferenceErrorClassOther,
+				FailureThreshold: classifier.InferenceFailureNoticeThreshold, ErrorClass: classifier.InferenceErrorClassOther,
 			},
 			want: ModelHealthInfo{
 				State: modelHealthOK, ConsecutiveFailures: 2, FailureThreshold: classifier.InferenceFailureNoticeThreshold,
@@ -912,11 +913,22 @@ func TestBuildModelHealth(t *testing.T) {
 			name: "failing, never succeeded",
 			in: classifier.ModelInferenceHealth{
 				ConsecutiveFailures: 20, InferenceCount: 20, LastInferenceAt: at, Failing: true,
-				ErrorClass: classifier.InferenceErrorClassNonFinite,
+				FailureThreshold: classifier.InferenceFailureNoticeThreshold, ErrorClass: classifier.InferenceErrorClassNonFinite,
 			},
 			want: ModelHealthInfo{
 				State: modelHealthFailing, ConsecutiveFailures: 20, FailureThreshold: classifier.InferenceFailureNoticeThreshold,
 				InferenceCount: 20, LastInferenceAtUnix: at.Unix(), ErrorClass: classifier.InferenceErrorClassNonFinite,
+			},
+		},
+		{
+			name: "failing from the first GPU fault window",
+			in: classifier.ModelInferenceHealth{
+				ConsecutiveFailures: 1, InferenceCount: 1, LastInferenceAt: at, Failing: true,
+				FailureThreshold: 1, ErrorClass: classifier.InferenceErrorClassGPUFault,
+			},
+			want: ModelHealthInfo{
+				State: modelHealthFailing, ConsecutiveFailures: 1, FailureThreshold: 1,
+				InferenceCount: 1, LastInferenceAtUnix: at.Unix(), ErrorClass: classifier.InferenceErrorClassGPUFault,
 			},
 		},
 	}
@@ -954,4 +966,36 @@ func TestModelHealthInfo_JSONFieldNames(t *testing.T) {
 	raw, err = json.Marshal(InferenceModelStatus{ID: "m", Health: &ModelHealthInfo{State: modelHealthIdle}})
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"health":{"state":"idle"`)
+}
+
+// TestOpenVINOGPUStatuses pins the wire shape of backends.openvino.gpus: the id
+// is the enumerated OpenVINO name, the name and type are the probe's best-effort
+// values, and a host without GPUs omits the field.
+func TestOpenVINOGPUStatuses(t *testing.T) {
+	t.Parallel()
+
+	assert.Nil(t, openVINOGPUStatuses(nil))
+
+	got := openVINOGPUStatuses([]inference.OpenVINODevice{
+		{Name: "GPU.0", Type: "integrated", FullName: "Intel(R) UHD Graphics 730 (iGPU)"},
+		{Name: "GPU.1"},
+	})
+	assert.Equal(t, []OpenVINOGPUStatus{
+		{ID: "GPU.0", Name: "Intel(R) UHD Graphics 730 (iGPU)", Type: "integrated"},
+		{ID: "GPU.1"},
+	}, got)
+
+	raw, err := json.Marshal(OpenVINOBackendStatus{Supported: true, GPUs: got})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"supported":true,"active":false,"gpus":[`+
+		`{"id":"GPU.0","name":"Intel(R) UHD Graphics 730 (iGPU)","type":"integrated"},`+
+		`{"id":"GPU.1"}]}`, string(raw))
+
+	raw, err = json.Marshal(OpenVINOBackendStatus{Supported: true})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"supported":true,"active":false}`, string(raw), "no gpus key without GPUs")
+
+	raw, err = json.Marshal(OpenVINOBackendStatus{Supported: true, GPUFailed: true})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"supported":true,"active":false,"gpuFailed":true}`, string(raw), "gpuFailed is the wire name the frontend reads")
 }

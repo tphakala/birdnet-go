@@ -34,7 +34,6 @@
     "internalServerError": "Intern serverfejl",
     "actions": {
       "download": "Download",
-      "review": "Gennemgå",
       "play": "Afspil",
       "view": "Vis"
     },
@@ -141,20 +140,26 @@
       "visitEbirdLink": "Åbn eBird.org i en ny fane",
       "learnEbirdTaxonomyLink": "Åbn eBird Taxonomy i en ny fane",
       "resizeHandle": "Træk for at ændre størrelse",
-      "imageCredit": "Billedkreditering: {name}"
+      "imageCredit": "Billedkreditering: {name}",
+      "opensInNewTab": "åbner i en ny fane"
     },
     "labels": {
       "confidence": "Sikkerhed",
       "github": "GitHub"
     },
     "values": {
-      "yes": "Ja",
       "no": "Nej",
       "unknown": "Ukendt"
     },
     "modal": {
       "confirmAction": "Bekræft handling",
       "confirmMessage": "Er du sikker på, at du vil udføre denne handling?"
+    },
+    "unsavedChanges": {
+      "title": "Forlade denne side?",
+      "message": "Du har ugemte ændringer. Hvis du forlader siden, går de tabt.",
+      "leave": "Forlad siden",
+      "stay": "Bliv"
     },
     "review": {
       "modalTitle": "Gennemgå detektion: {species}",
@@ -181,12 +186,6 @@
         "hideComment": "Skjul kommentar",
         "commentPlaceholder": "Tilføj en kommentar om denne detektion...",
         "commentCount": "({chars} tegn)",
-        "chars": "tegn",
-        "commentsLabel": "Kommentarer",
-        "currentStatusTitle": "Aktuel status",
-        "detectionStatusTitle": "Detektionsstatus",
-        "lockLabel": "Låsestatus",
-        "reviewLabel": "Gennemgangsstatus",
         "saveReview": "Gem gennemgang"
       },
       "errors": {
@@ -207,7 +206,6 @@
     "hoursShort": "t"
   },
   "pageTitle": {
-    "settings": "Indstillinger - BirdNET-Go",
     "pageNotFound": "404 - Side ikke fundet",
     "serverError": "500 - Intern serverfejl",
     "componentError": "Komponentindlæsningsfejl",
@@ -227,7 +225,8 @@
     "dashboard": "Instrumentpanel",
     "liveAudio": "Direktelyd",
     "settingsMenu": "Indstillingsmenu",
-    "theme": "Tema",
+    "switchToDarkTheme": "Skift til mørkt tema",
+    "switchToLightTheme": "Skift til lyst tema",
     "github": "GitHub",
     "detections": "Detektioner",
     "search": "Søg",
@@ -427,7 +426,7 @@
         "recalculatingThresholds": "Genberegner dynamiske tærskler for ny basisværdi",
         "reconfiguringDynamicThresholds": "Genkonfigurerer dynamiske tærskler...",
         "webserverRestartRequired": "Webserverindstillinger ændret. Genstart påkrævet.",
-        "oauthRestartRequired": "Godkendelsesudbyderindstillinger ændret. Genstart påkrævet.",
+        "reconfiguringOauthProviders": "Opdaterer godkendelsesudbydere...",
         "databaseRestartRequired": "Databaseindstillinger ændret. Genstart påkrævet.",
         "loggingRestartRequired": "Logningsindstillinger ændret. Genstart påkrævet.",
         "reconfiguringSoundLevel": "Opdaterer lydniveauovervågning...",
@@ -500,9 +499,23 @@
         "loadFailedTitle": "Akustisk model kunne ikke indlæses",
         "loadFailedMessage": "En aktiveret akustisk model kunne ikke indlæses, så lyd optages, men analyseres ikke. Tjek modellen på siden System > AI-modeller."
       },
+      "geomodel": {
+        "notInstalledTitle": "Geomodel er ikke installeret",
+        "notInstalledMessage": "BirdNET Geomodel v3.0 er nødvendig for at filtrere registreringer efter placering for: {models}. Installer BirdNET Geomodel v3.0 fra modelgalleriet i Indstillinger > Analyse > Modeller.",
+        "loadFailedTitle": "Geomodel kunne ikke indlæses",
+        "loadFailedMessage": "BirdNET Geomodel v3.0 kunne ikke indlæses, så filtrering efter placering er slået fra for: {models}. Tjek programmets log, og installer eller geninstaller BirdNET Geomodel v3.0 fra modelgalleriet i Indstillinger > Analyse > Modeller."
+      },
       "modelOptimize": {
         "title": "{count, plural, one {# model har en bedre version til dette system} other {# modeller har bedre versioner til dette system}}",
         "message": "En version, der passer bedre til systemets hardware eller placering, er tilgængelig for: {models}. Åbn Indstillinger > Analyse > Modeller, og vælg Optimer for at skifte."
+      },
+      "modelSuperseded": {
+        "title": "{count, plural, one {En installeret model har en nyere udgave} other {# installerede modeller har nyere udgaver}}",
+        "message": "En installeret model er en forhåndsversion, og den endelige udgave er nu tilgængelig: {models}. Åbn Indstillinger > Analyse > Modeller, installer den endelige udgave, og fjern forhåndsversionen."
+      },
+      "modelUpdate": {
+        "title": "{count, plural, one {En installeret model har en nyere version} other {# installerede modeller har nyere versioner}}",
+        "message": "En nyere version erstatter den installerede for: {models}. Den installerede version fungerer, indtil du skifter. Åbn Indstillinger > Analyse > Modeller, og vælg Opdater."
       },
       "alert": {
         "firedTitle": "{rule_name}",
@@ -540,6 +553,21 @@
         "notPersistentMessage": "Disse stier ligger på lagerplads, der slettes, når containeren genoprettes, for eksempel ved en opdatering af image: {paths}. Tilknyt et volumen eller en værtsmappe til dem i din containerkonfiguration.",
         "anonymousVolumeTitle": "Data er gemt i et anonymt containervolumen",
         "anonymousVolumeMessage": "Disse stier ligger i anonyme volumener, som container-runtimen oprettede, fordi intet volumen var tilknyttet: {paths}. En container, der startes forfra, for eksempel med docker run efter en opdatering af image, får nye tomme volumener, så dataene ser ud til at være tabt. Tilknyt et navngivet volumen eller en værtsmappe til dem."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "OpenVINO-GPU'en fejlede",
+        "stoppedMessage": "OpenVINO-GPU'en holdt op med at virke, så BirdNET-Go er holdt op med at bruge den indtil næste genstart. Modeller, der er sat til at køre på GPU'en, registrerer intet indtil da. Genstart BirdNET-Go for at bruge GPU'en igen, eller sæt OpenVINO-enheden til CPU under Indstillinger > Analyse > Inferens.",
+        "movedTitle": "OpenVINO-GPU'en fejlede, modeller flyttet til CPU'en",
+        "movedMessage": "OpenVINO-GPU'en holdt op med at virke, så BirdNET-Go er holdt op med at bruge den indtil næste genstart og har flyttet de modeller, der kørte på den, til CPU'en. Registreringen fortsætter. Genstart BirdNET-Go for at bruge GPU'en igen.",
+        "movedPartialMessage": "OpenVINO-GPU'en holdt op med at virke, så BirdNET-Go er holdt op med at bruge den indtil næste genstart. Disse modeller kunne ikke flyttes til CPU'en og registrerer intet indtil da: {models}. Andre modeller, der kørte på GPU'en, kører nu på CPU'en. Genstart BirdNET-Go for at bruge GPU'en igen."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# model er ikke indlæst} other {# modeller er ikke indlæst}}",
+        "notBuiltMessage": "Disse modeller er sat til at køre på OpenVINO, men denne version af BirdNET-Go har ikke understøttelse af OpenVINO, så de er ikke indlæst: {models}. Sæt inferens-backend og OpenVINO-enheden til Automatisk under Indstillinger > Analyse > Inferens.",
+        "deviceMissingMessage": "Disse modeller er sat til at køre på OpenVINO-enheden {device}, som ikke kan bruges på dette system, så de er ikke indlæst: {models}. Vælg en anden OpenVINO-enhed, eller sæt backend og OpenVINO-enheden til Automatisk, under Indstillinger > Analyse > Inferens.",
+        "noDeviceMessage": "Inferens-backend er sat til OpenVINO, men dette system har ingen OpenVINO-enhed, der kan køre disse modeller, så de er ikke indlæst: {models}. Sæt backend til Automatisk eller ONNX Runtime under Indstillinger > Analyse > Inferens.",
+        "modelUnsupportedMessage": "Disse modeller er sat til at køre på OpenVINO, men deres modelfiler kan ikke køre på OpenVINO, så de er ikke indlæst: {models}. Installer deres OpenVINO-variant fra modelgalleriet under Indstillinger > Analyse > Modeller, eller sæt backend og OpenVINO-enheden til Automatisk under Indstillinger > Analyse > Inferens.",
+        "loadFailedMessage": "OpenVINO kunne ikke indlæse disse modeller på {device}, så de er ikke indlæst: {models}. Programloggen angiver OpenVINO-fejlen. Vælg en anden OpenVINO-enhed, eller sæt backend og OpenVINO-enheden til Automatisk, under Indstillinger > Analyse > Inferens."
       }
     },
     "loading": "Indlæser notifikationer..."
@@ -889,23 +917,190 @@
       "allDetections": "Alle registreringer for {date}"
     },
     "detail": {
-      "species": "Art",
-      "observation": "Observation",
+      "species": {
+        "dialogTitle": "Skift art",
+        "current": "Aktuelt identificeret som",
+        "fromPredictions": "Modellens andre forudsigelser",
+        "search": "Søg arter",
+        "loadingList": "Indlæser artslisten...",
+        "listFailed": "Artslisten kunne ikke indlæses. Luk denne dialog, og prøv igen.",
+        "noMatches": "Ingen arter matcher.",
+        "effect": "Registreringen markeres som korrekt, og modellens eget valg gemmes fortsat.",
+        "pickFirst": "Vælg en art først.",
+        "confirm": "Skift til {species}",
+        "confirmEmpty": "Skift art",
+        "changed": "Art ændret til {species}",
+        "changeFailed": "Arten kunne ikke ændres. Prøv igen.",
+        "conflict": "Arten kan ikke ændres nu: registreringen er bevaret (låst), eller det gamle databaseformat er i brug.",
+        "unknownSpecies": "{species} er ikke længere på artslisten, så den kan ikke vælges. Luk dialogen og prøv igen.",
+        "predictionsTitle": "Andre forudsigelser",
+        "noPredictions": "Modellen gemte ingen andre forudsigelser for denne optagelse.",
+        "allSpecies": "Alle arter",
+        "searchRangePlaceholder": "En art forventet på denne placering",
+        "searchAllPlaceholder": "Enhver art, modellerne kender",
+        "searchHintRange": "Søger i de {count} arter, som områdefilteret forventer her. Slå Alle arter til for at søge i alt.",
+        "searchHintAll": "Søger i alle {count} arter, modellerne kender.",
+        "noMatchesInRange": "Intet match blandt de arter, der forventes her. Slå Alle arter til for at søge i alt.",
+        "modelPick": "modellens valg"
+      },
       "aria": {
-        "downloadAudioClip": "Download lydklip for {name} detektion",
-        "audioRecordingFor": "Lydoptagelse og spektrogram for {name}",
         "scientificName": "Videnskabeligt navn",
         "classificationBadges": "Mærker for artsklassifikation",
         "confidence": "Registreringssikkerhed {confidence}%",
-        "metadata": "Registreringsmetadata",
-        "weatherConditions": "Vejrforhold på registreringstidspunktet",
-        "comments": "Kommentarer til registreringen",
-        "commentText": "Kommentartekst",
-        "commentTimestamp": "Tidsstempel for kommentar",
-        "mainRegion": "Registreringsdetaljer",
-        "tabsHeading": "Faner med registreringsoplysninger",
-        "tabList": "Faner for registreringsdetaljer",
         "speciesHeadingSuffix": "registreringsdetaljer"
+      },
+      "nav": {
+        "label": "Registreringsnavigation",
+        "back": "Registreringer",
+        "allGroup": "Alle registreringer",
+        "older": "Ældre registrering",
+        "noOlder": "Dette er den ældste registrering",
+        "newer": "Nyere registrering",
+        "noNewer": "Dette er den nyeste registrering",
+        "speciesGroup": "Registreringer af {species}",
+        "olderSpecies": "Ældre registrering af {species}",
+        "noOlderSpecies": "Ingen ældre registrering af {species}",
+        "newerSpecies": "Nyere registrering af {species}",
+        "noNewerSpecies": "Ingen nyere registrering af {species}",
+        "stepLoading": "{label}: søger efter tilstødende registreringer",
+        "stepFailed": "{label}: kunne ikke søge efter tilstødende registreringer"
+      },
+      "identity": {
+        "date": "Dato",
+        "time": "Tid",
+        "beforeSunrise": "{hours} t {minutes} min før solopgang",
+        "afterSunrise": "{hours} t {minutes} min efter solopgang",
+        "beforeSunset": "{hours} t {minutes} min før solnedgang",
+        "afterSunset": "{hours} t {minutes} min efter solnedgang",
+        "setByReviewer": "Art valgt ved gennemgang",
+        "timeOfDay": "Tid på dagen",
+        "minutesBeforeSunrise": "{minutes} min før solopgang",
+        "minutesAfterSunrise": "{minutes} min efter solopgang",
+        "minutesBeforeSunset": "{minutes} min før solnedgang",
+        "minutesAfterSunset": "{minutes} min efter solnedgang",
+        "predictionsUnknown": "Andre forudsigelser",
+        "predictionsNone": "Ingen andre forudsigelser",
+        "predictionsCount": "{count, plural, one {# anden forudsigelse} other {# andre forudsigelser}}"
+      },
+      "conditions": {
+        "title": "Tid og forhold",
+        "skyLabel": "Dagens tidslinje: registreret kl. {time}, solopgang {sunrise}, solnedgang {sunset}",
+        "activityLabel": "Registreringer af {species} efter time på dagen",
+        "sunrise": "Solopgang",
+        "sunset": "Solnedgang",
+        "activityLegend": "{species}-aktivitet pr. time, i alt",
+        "feelsLike": "Føles som",
+        "moonLit": "{percent}% belyst",
+        "windFrom": "Vind fra {direction}",
+        "cloudCover": "Skydække",
+        "precipitation": "Nedbør",
+        "precipitationTypes": {
+          "rain": "regn",
+          "snow": "sne",
+          "sleet": "slud"
+        },
+        "observedAt": "Vejrobservation fra kl. {time}",
+        "notObserved": "Ingen vejrobservation for dette tidspunkt"
+      },
+      "compass": {
+        "n": "N",
+        "nne": "NNØ",
+        "ne": "NØ",
+        "ene": "ØNØ",
+        "e": "Ø",
+        "ese": "ØSØ",
+        "se": "SØ",
+        "sse": "SSØ",
+        "s": "S",
+        "ssw": "SSV",
+        "sw": "SV",
+        "wsw": "VSV",
+        "w": "V",
+        "wnw": "VNV",
+        "nw": "NV",
+        "nnw": "NNV"
+      },
+      "review": {
+        "title": "Gennemgang",
+        "autosave": "Gemmes, så snart du vælger",
+        "question": "Er dette {species}?",
+        "correct": "Korrekt",
+        "falsePositive": "Falsk positiv",
+        "saving": "Gemmer...",
+        "savedCorrect": "Markeret som korrekt",
+        "savedFalsePositive": "Markeret som falsk positiv",
+        "loginRequired": "Log ind for at gennemgå denne registrering.",
+        "lockedHelp": "Bevarede registreringer kan ikke ændres. Slå Behold denne optagelse fra først.",
+        "keep": "Behold denne optagelse",
+        "keepHelp": "Bevarede registreringer slettes aldrig ved oprydning.",
+        "reloadFailed": "Gemt, men registreringen kunne ikke genindlæses. Genindlæs siden for at se ændringen.",
+        "ignoredSpecies": "{species} ignoreres nu",
+        "wrongSpecies": "Forkert art...",
+        "legacyHelp": "Ændring af arten kræver det aktuelle databaseformat.",
+        "databaseChecking": "Kontrollerer, om arten kan ændres.",
+        "databaseUnknown": "Arten kan ikke ændres, før databaseformatet er kendt.",
+        "ignoreShort": "Ignorér art",
+        "ignoredShort": "Art ignoreret"
+      },
+      "models": {
+        "title": "Modeller",
+        "summary": "{hit} af {total} registrerede den",
+        "empty": "Ingen registrering pr. model for denne detektion. Modeldeltagelse gemmes kun for nyere detektioner.",
+        "hits": "{count, plural, one {# træffer} other {# træffere}}",
+        "mean": "gennemsnit {value}",
+        "noHit": "Kørte på denne lyd, ingen træffer"
+      },
+      "stats": {
+        "title": "Art på denne station",
+        "rangeScore": "Områdefilterscore",
+        "rangeScoreNote": "Sandsynlighed på denne placering den {date}",
+        "rangeScoreNoteToday": "Sandsynlighed på denne placering i dag",
+        "total": "Registreringer i alt",
+        "windowTotal": "Registreringer, seneste {days} dage",
+        "firstHeard": "Først hørt",
+        "lastHeard": "Sidst hørt",
+        "avgConfidence": "Gennemsnitlig sikkerhed",
+        "maxConfidence": "Højeste sikkerhed",
+        "dailyTitle": "Registreringer pr. dag, {days} dage op til denne registrering",
+        "dailyLabel": "{count} registreringer i de {days} dage op til denne registrering",
+        "allThisDay": "Alle registreringer af {species} denne dag",
+        "reviewsTitle": "Gennemgået af mennesker",
+        "reviewsCount": "{count, plural, one {# gennemgang} other {# gennemgange}}",
+        "reviewsCorrect": "{count} korrekte",
+        "reviewsFalse": "{count, plural, one {# falsk positiv} other {# falsk positive}}",
+        "oftenRejected": "Ofte afvist her: {percent}% af gennemgangene var falsk positive",
+        "reviewsNone": "Ingen registrering af denne art er blevet gennemgået endnu."
+      },
+      "clip": {
+        "window": "Optagelsesvindue",
+        "length": "Længde",
+        "seconds": "{count} s",
+        "format": "Format",
+        "denoised": "Støj reduceret ved lagring",
+        "denoisedYes": "Ja",
+        "denoisedNo": "Nej",
+        "file": "Fil",
+        "audioRemoved": "Lyden blev fjernet af opbevaringspolitikken; spektrogrambilledet blev bevaret.",
+        "noClip": "Der blev ikke gemt nogen optagelse for denne registrering."
+      },
+      "log": {
+        "title": "Aktivitetslog",
+        "subtitle": "Hvad der er sket med denne registrering",
+        "detected": "Registreret {species} med {confidence}% sikkerhed",
+        "captureWindow": "Optagelsesvindue {begin}-{end}",
+        "clipSaved": "Optagelse gemt",
+        "clipSavedDenoised": "Optagelse gemt, støj reduceret",
+        "firstReviewed": "Først gennemgået",
+        "reviewed": "Markeret som {status}",
+        "locked": "Bevaret (låst)",
+        "noteAdded": "Note tilføjet",
+        "noteEdited": "Redigeret {time}",
+        "timeUnknown": "Tidspunkt ikke registreret",
+        "addNote": "Tilføj en note",
+        "saveNote": "Tilføj note",
+        "lockedHelp": "Noter kan ikke tilføjes, mens registreringen er bevaret (låst).",
+        "noteEmpty": "Skriv en note, før du tilføjer den.",
+        "speciesChanged": "Art ændret fra {from} til {to}"
       }
     },
     "headers": {
@@ -1041,12 +1236,6 @@
       "title": "Optagelse og spektrogram",
       "clipHint": "Klik og træk på spektrogrammet for at vælge et interval til klipeksport"
     },
-    "tabs": {
-      "overview": "Oversigt",
-      "taxonomy": "Taksonomi",
-      "history": "Historik",
-      "notes": "Noter"
-    },
     "environmental": {
       "title": "Miljøforhold"
     },
@@ -1057,18 +1246,9 @@
       "status": "Status",
       "locked": "Låst"
     },
-    "history": {
-      "title": "Registreringshistorik",
-      "comingSoon": "Historiksporing kommer snart..."
-    },
-    "notes": {
-      "title": "Noter og kommentarer",
-      "noComments": "Ingen kommentarer eller noter for denne registrering."
-    },
     "aria": {
       "loading": "Indlæser registreringsdetaljer...",
       "loaded": "Registreringsdetaljer indlæst for {species}",
-      "error": "Fejl ved indlæsning af registrering: {error}",
       "loadingResults": "Indlæser {count} resultater...",
       "thumbnailLoading": "Indlæser {species} miniaturebillede...",
       "thumbnailLoaded": "Miniaturebillede af {species} indlæst",
@@ -1086,9 +1266,7 @@
   },
   "species": {
     "rarity": {
-      "title": "Artens sjældenhed",
       "score": "Score",
-      "basedOnLocation": "Baseret på lokation: {latitude}, {longitude}",
       "statuses": {
         "very_common": "Meget almindelig",
         "common": "Almindelig",
@@ -1100,7 +1278,6 @@
     },
     "taxonomy": {
       "hierarchy": "Taksonomisk klassifikation",
-      "subspecies": "Underart",
       "noData": "Ingen taksonomiske data tilgængelige.",
       "labels": {
         "kingdom": "Rige",
@@ -1126,11 +1303,9 @@
       }
     },
     "tracking": {
-      "title": "Artssporing",
       "newSpecies": "Ny art",
       "newThisYear": "Første i år",
-      "newThisSeason": "Første denne sæson",
-      "daysSinceFirst": "Dage siden første observation"
+      "newThisSeason": "Første denne sæson"
     }
   },
   "spectrogram": {
@@ -1183,13 +1358,6 @@
     },
     "systemInfo": {
       "title": "Systeminformation",
-      "os": "Operativsystem",
-      "hostname": "Værtsnavn",
-      "uptime": "Oppetid",
-      "cpus": "CPU'er",
-      "model": "Systemmodel",
-      "timezone": "Tidszone",
-      "temperature": "CPU-temperatur",
       "temperatureValue": "{temp}°C",
       "temperatureUnavailable": "Temperaturdata ikke tilgængelig",
       "cpuCores": "CPU-kerner",
@@ -1228,16 +1396,7 @@
         "uptime": "Oppetid",
         "process": "Proces"
       },
-      "showAll": "Vis alle processer",
-      "showBirdnetOnly": "Vis kun BirdNET",
-      "table": {
-        "process": "Proces",
-        "status": "Status",
-        "cpu": "CPU",
-        "memory": "Hukommelse",
-        "uptime": "Oppetid",
-        "showAllProcesses": "Vis alle processer"
-      }
+      "showAll": "Vis alle processer"
     },
     "errors": {
       "systemInfo": "Kunne ikke indlæse systeminformation: {error}",
@@ -1907,7 +2066,9 @@
       "lastSuccessNever": "Ingen siden modellen blev indlæst",
       "modelFailingHelp": "{reason} Prøv en anden version af denne model under Indstillinger > Analyse > Modeller, eller tjek den backend og præcision, der vises ovenfor.",
       "modelFailingReasonNonFinite": "Alle de seneste analyser fejlede, fordi modellen returnerede ugyldige scorer (NaN eller uendelige), så den registrerer intet.",
-      "modelFailingReasonError": "Alle de seneste analyser fejlede, fordi inferensen returnerede en fejl, så modellen registrerer intet."
+      "modelFailingReasonError": "Alle de seneste analyser fejlede, fordi inferensen returnerede en fejl, så modellen registrerer intet.",
+      "modelFailingGPUFault": "Alle de seneste analyser fejlede, fordi OpenVINO-GPU'en fejlede. Inferens på GPU'en er stoppet, indtil BirdNET-Go genstarter. Løs det ved at sætte OpenVINO-enheden til CPU i inferensindstillingerne, eller genstart BirdNET-Go for at prøve GPU'en igen.",
+      "deviceFailed": "{device} (fejlet)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -1961,7 +2122,8 @@
     "detach": "Åbn i nyt vindue",
     "detached": "Terminal er løsrevet",
     "detachedDescription": "Terminalen kører i et separat vindue. Luk det vindue for at vende tilbage hertil.",
-    "reattach": "Tilknyt igen"
+    "reattach": "Tilknyt igen",
+    "keyboardExitHint": "Tryk på Esc og derefter Tab for at forlade terminalen"
   },
   "analytics": {
     "hub": {
@@ -2351,11 +2513,19 @@
       "validationBlocked": "Nogle felter kræver opmærksomhed, før du kan gemme.",
       "noChangesToSave": "Ingen ændringer at gemme."
     },
+    "autoSave": {
+      "saved": "Gemt",
+      "failed": "Ikke gemt. Den forrige værdi er gendannet.",
+      "changedElsewhere": "Denne indstilling er ændret et andet sted. Den aktuelle værdi vises; foretag din ændring igen.",
+      "tabNote": "Ændringer på denne fane gemmes, mens du foretager dem.",
+      "failuresSummary": "{count, plural, one {# ændring blev ikke gemt} other {# ændringer blev ikke gemt}}",
+      "dismiss": "Luk",
+      "otherTabsUnsaved": "Andre faner har ikke-gemte ændringer. Åbn en for at gemme eller nulstille dem:"
+    },
     "errors": {
       "loadFailed": "Kunne ikke indlæse indstillinger",
       "saveFailed": "Kunne ikke gemme indstillinger",
       "changedElsewhere": "Indstillingerne blev ændret et andet sted. Gennemgå dem, og gem igen.",
-      "databaseStatsFailed": "Kunne ikke indlæse databasestatistik",
       "csvDownloadFailed": "Kunne ikke downloade CSV"
     },
     "card": {
@@ -2406,12 +2576,12 @@
           "title": "Dynamisk tærskel",
           "description": "Justér automatisk detektionsfølsomhed baseret på tidligere observationer",
           "enable": {
-            "label": "Aktivér dynamisk tærskel (BirdNET-Go-specifik funktion)",
-            "helpText": "Aktiverer funktionen for dynamisk konfidenstærskel til mere adaptiv fuglesangsdetektion."
+            "label": "Aktivér dynamisk tærskel",
+            "helpText": "Sænker konfidenstærsklen for en art, efter at den er blevet detekteret med høj konfidens."
           },
           "trigger": {
             "label": "Udløsningstærskel",
-            "helpText": "Konfidensniveauet hvor den dynamiske tærskel aktiveres. Hvis et fuglekald detekteres med konfidens over denne værdi, sænkes tærsklen for positive match af den pågældende art for efterfølgende kald."
+            "helpText": "Konfidensniveauet hvor den dynamiske tærskel aktiveres. Hvis en art detekteres med konfidens over denne værdi, sænkes tærsklen for positive match af den pågældende art for efterfølgende detektioner."
           },
           "minimum": {
             "label": "Minimum dynamisk tærskel",
@@ -2460,7 +2630,7 @@
           "overloadedNoticeTitle": "Denne enhed kan ikke følge med analysen",
           "overloadedNotice": "At køre {models, plural, one {# model} other {# modeller}} på {sources, plural, one {# lydkilde} other {# lydkilder}} overstiger denne enheds målte kapacitet selv uden overlap. Analysen kan komme bagud, og detektioner kan gå tabt. Aktivér færre modeller eller lydkilder, eller vælg en hurtigere modelvariant.",
           "unknownLatency": "Behandlingstiden kunne ikke måles for {models}, så den tælles ikke med, når overlappet begrænses. Analysen kan stadig komme bagud.",
-          "cpuNote": "En højere styrke analyserer overlappende lyd oftere, hvilket koster CPU-tid for hver aktiveret model og lydkilde. BirdNET-Go begrænser automatisk overlappet til, hvad denne enhed kan behandle."
+          "cpuNote": "En højere styrke analyserer overlappende lyd oftere, hvilket koster CPU-tid for hver aktiveret klassifikator, dette filter gælder for, og for hver lydkilde. BirdNET-Go begrænser automatisk overlappet til, hvad denne enhed kan behandle."
         },
         "rangeFilter": {
           "title": "Områdefilter",
@@ -2562,26 +2732,15 @@
               "helpText": "MySQL-databasenavn"
             }
           },
-          "stats": {
-            "title": "Databasestatistik",
-            "description": "Kørselsinformation om din database",
-            "loading": "Indlæser databasestatistik...",
-            "retry": "Prøv igen",
-            "refresh": "Opdater",
-            "noData": "Ingen databasestatistik tilgængelig.",
-            "type": "Type",
-            "status": "Status",
-            "size": "Størrelse",
-            "totalDetections": "Detektioner i alt",
-            "location": "Placering",
-            "connected": "Forbundet",
-            "disconnected": "Afbrudt"
-          },
           "errors": {
             "backupStartFailed": "Kunne ikke starte backup",
             "backupStatusFailed": "Kunne ikke hente backupstatus",
             "backupFailed": "Backup mislykkedes",
             "backupDownloadFailed": "Kunne ikke downloade backup"
+          },
+          "statsMoved": {
+            "text": "Databasestatistikken er flyttet til sektionen System.",
+            "link": "Åbn System > Database"
           }
         },
         "interface": {
@@ -3571,7 +3730,7 @@
         "sampleRateExclusive": "Frekvenser over 48 kHz bruger eksklusiv enhedsadgang på Linux, hvilket forhindrer andre programmer i at dele lydkortet",
         "modelLabel": "Detektionsmodeller",
         "modelHelp": "Vælg hvilke AI-modeller der skal køres på denne lydkilde",
-        "deleteConfirm": "Fjern denne lydkortkilde?",
+        "deleteConfirm": "Fjern lydkortkilden \"{name}\"?",
         "emptyState": {
           "title": "Ingen lydkortkilder konfigureret",
           "description": "Tilføj en lydkortkilde for at begynde at optage lyd til fugledetektering.",
@@ -3598,11 +3757,12 @@
           "minSampleRate": "Kræver mindst {rate}kHz optagelsesfrekvens",
           "recommendedSampleRate": "{rate}kHz anbefalet for bedste resultater",
           "atLeastOneModel": "Mindst én model skal vælges"
-        }
+        },
+        "captureTitle": "Optagelse",
+        "levelTitle": "Indgangsniveau"
       },
       "audioCapture": {
         "title": "Lydkortkonfiguration",
-        "description": "Vælg lydindgangsenheden til fuglelydsregistrering. Ændringer kræver genstart af applikationen.",
         "soundCardSource": "Lydkortkilde",
         "audioSourceLabel": "Lydkilde (kræver genstart af applikationen for at træde i kraft)",
         "audioSourceHelp": "Vælg lydindgangsenheden til fuglelydsregistrering. Ændringer kræver genstart af applikationen for at træde i kraft.",
@@ -3617,7 +3777,8 @@
         "deviceSelected": "Lydkort valgt og klar til optagelse",
         "availableDevices": "Tilgængelige lydenheder",
         "active": "Aktiv",
-        "streamsConfigured": "{count} strøm(me) konfigureret"
+        "streamsConfigured": "{count} strøm(me) konfigureret",
+        "description": "Lydkort, som BirdNET-Go lytter til. En ændring af enhed eller samplingsfrekvens genstarter optagelsen på den kilde, når du gemmer."
       },
       "quietHours": {
         "title": "Stille timer",
@@ -3636,12 +3797,13 @@
         "fixedHint": "Optagelse pauses mellem start- og sluttidspunkter dagligt. Perioder henover natten (f.eks. 22:00 til 06:00) understøttes.",
         "solarHint": "Tidspunkter beregnes ud fra solopgang/solnedgang ved din konfigurerede placering. Brug negative forskydninger for før begivenheden, positive for efter.",
         "badge": "Stille",
-        "enabledBadge": "Stille timer aktiveret for denne strøm"
+        "enabledBadge": "Stille timer aktiveret for denne strøm",
+        "enableLabel": "Sæt optagelsen på pause i stille timer"
       },
       "rtspStreams": {
         "title": "Konfiguration af lydstrøm",
-        "description": "Konfigurer netværkslydstrømme til fjernoptagelse af lyd. Understøtter RTSP, HTTP, HLS, RTMP og UDP-protokoller.",
-        "noStreamsConfigured": "Ingen strømme konfigureret"
+        "noStreamsConfigured": "Ingen strømme konfigureret",
+        "description": "Konfigurer netværkslydstrømme til fjernoptagelse af lyd. Understøtter RTSP, HTTP, HLS, RTMP og UDP-protokoller. Ændring af forbindelsen genopretter forbindelsen til strømmen, når du gemmer."
       },
       "streams": {
         "streamLabel": "Strøm",
@@ -3669,7 +3831,7 @@
         "refresh": "Opdater",
         "addStream": "Tilføj strøm",
         "testRequired": "Kør en vellykket streamtest før du gemmer",
-        "deleteConfirm": "Fjern denne strøm?",
+        "deleteConfirm": "Fjern strømmen \"{name}\"?",
         "restartCount": "Genstartet {count} gang(e)",
         "healthLoadError": "Kunne ikke indlæse strømmens sundhedsstatus",
         "status": {
@@ -3693,6 +3855,7 @@
         "errors": {
           "nameRequired": "Strømnavn er påkrævet",
           "duplicateName": "En strøm med dette navn findes allerede",
+          "nameTooLong": "Streamnavnet er for langt (højst {max} bytes)",
           "urlRequired": "Strøm-URL er påkrævet",
           "invalidUrl": "Ugyldigt strøm-URL-format",
           "duplicate": "Denne strøm-URL findes allerede"
@@ -3709,12 +3872,12 @@
           "eventAt": "Hændelse kl. {time}"
         },
         "diagnostics": {
-          "toggleDiagnostics": "Skift diagnostik",
           "processState": "Procestilstand",
           "lastData": "Seneste data",
           "restartCount": "Antal genstarter",
           "connection": "Forbindelse",
-          "stateErrorHistory": "Tilstands- og fejlhistorik"
+          "stateErrorHistory": "Tilstands- og fejlhistorik",
+          "title": "Diagnostik"
         },
         "connectionStatus": {
           "stable": "Stabil",
@@ -3728,9 +3891,10 @@
           "result": "Testresultat",
           "error": "Test mislykkedes",
           "batCompatible": "Kompatibel med flagermus",
-          "batIncompatible": "Ikke kompatibel med flagermus"
+          "batIncompatible": "Ikke kompatibel med flagermus",
+          "minRateWarning": "De valgte modeller kræver en optagelsesfrekvens på mindst {rate} kHz. Denne stream ligger under."
         },
-        "batWarning": "Flagermusmodeller kræver streams med en tabsfri codec (PCM) og en samplerate på mindst 96 kHz. Brug knappen Test stream ovenfor for at verificere kompatibilitet.",
+        "batWarning": "Flagermusmodeller kræver streams med en tabsfri codec (PCM) og en samplerate på mindst 96 kHz. BSG-BAT kræver mindst 192 kHz. Brug knappen Test stream ovenfor for at verificere kompatibilitet.",
         "codecWarning": {
           "lossy": "Tabsgivende codecs (AAC, Opus, MP3) ødelægger ultralydsfrekvenser over ~20 kHz, hvilket gør streamen uegnet til detektering af flagermus."
         },
@@ -3760,8 +3924,14 @@
         },
         "stereoWarning": {
           "message": "Stereostream detekteret. Downmixing af flere kanaler kan reducere detektionsnøjagtigheden på grund af faseforskelle mellem kanaler. Vælg en specifik kanal (venstre/højre) eller brug kanaldetektoren for bedste resultater.",
-          "short": "Stereo downmix aktiv. Detektionsnøjagtighed kan være reduceret. Rediger for at vælge en specifik kanal.",
-          "tooltip": "Stereo downmix aktiv. Detektionsnøjagtighed kan være reduceret. Rediger for at vælge en specifik kanal."
+          "short": "Stereo downmix aktiv. Detektionsnøjagtighed kan være reduceret. Vælg en specifik kanal under Forbindelse."
+        },
+        "connectionTitle": "Forbindelse",
+        "statsLine": "I alt: {total} · Hastighed: {rate} · Seneste: {last}",
+        "ago": {
+          "seconds": "{count} s siden",
+          "minutes": "{count} min. siden",
+          "hours": "{count} t. siden"
         }
       },
       "audioFilters": {
@@ -3907,6 +4077,22 @@
         "noteTitle": "EBU R128-standard",
         "noteDescription": "Lydnormalisering følger EBU R128-udsendelsesstandarden, hvilket sikrer ensartede afspilningsniveauer på tværs af forskellige enheder og forhindrer klipning."
       },
+      "exportDenoise": {
+        "title": "Støjreduktion af gemte klip",
+        "description": "Reducerer baggrundsstøj i klip, når de gemmes.",
+        "enable": "Fjern støj fra klip ved lagring",
+        "enableHelp": "Den optagede lyd får fjernet støj i hukommelsen, før klipfilen skrives. Detektion kører altid på den originale lyd.",
+        "requiresRecording": "Aktiver klipoptagelse under fanen Optagelse for at bruge støjreduktion af klip.",
+        "strengthLabel": "Støjreduktionsstyrke",
+        "strengthHelp": "Let bevarer mest af den originale lyd, og kraftig fjerner mest støj. Let-mellem passer til de fleste optagelser.",
+        "strengthDisabledHelp": "Slå støjreduktion af klip til ovenfor for at vælge en styrke.",
+        "warningTitle": "Gemte klip kan ikke gendannes",
+        "warningPermanent": "Den originale lyd gemmes ikke. Klip får permanent fjernet støj, når de gemmes, også flagermusoptagelser.",
+        "warningBats": "Støjreduktion kan gøre svage flagermuskald svagere; kraftige kald påvirkes ikke.",
+        "warningImported": "Importerede optagelser er ikke påvirket.",
+        "lossyNote": "Støjreduktion virker bedst på FLAC- eller WAV-klip. Under {minBitrate} kbps begrænser kodekartefakter, hvor rent resultatet bliver.",
+        "warningPlayback": "Standardstøjreduktionen ved afspilning anvendes ikke, mens dette er slået til. Hvis du senere slår det fra og slår standarden ved afspilning til, får disse klip fjernet støj en gang til, når de afspilles."
+      },
       "audioClipRetention": {
         "title": "Opbevaring af lydklip",
         "description": "Konfigurer automatisk oprydning af gemte lydklip",
@@ -3964,9 +4150,30 @@
         "noneAvailable": "Ingen detektionsmodeller er aktiveret på denne server.",
         "loadFailedWarning": "En detektionsmodel kunne ikke indlæses, så denne kilde analyseres ikke, før den kommer sig.",
         "loadFailedLink": "Vis status for AI-modeller",
+        "state": {
+          "pending": "Indlæser",
+          "failed": "Kunne ikke indlæses",
+          "missing": "Ikke installeret"
+        },
+        "notLoadedHelp": "Denne model er ikke indlæst og kan derfor ikke vælges.",
         "defaultBadge": "{models} (standard)",
         "defaultPendingBadge": "Standardmodeller",
-        "noneBadge": "Ingen model indlæst"
+        "noneBadge": "Ingen model indlæst",
+        "missingHelp": "Denne model er ikke længere installeret. Denne kilde ignorerer den.",
+        "removeMissing": "Fjern",
+        "removeMissingAria": "Fjern {model} fra {source}",
+        "lastSelectedHelp": "Mindst én klassifikator forbliver valgt.",
+        "followsDefaults": "Denne kilde bruger standardmodellerne.",
+        "listFailed": "Modellisten kunne ikke indlæses.",
+        "warningBadge": "Kontrollér klassifikatorer"
+      },
+      "validation": {
+        "soundCards": "Ret lydkortene under fanen {tab}, før du gemmer: {names}",
+        "unnamedSource": "kilde {position} (uden navn)",
+        "needsAttention": "Kræver opmærksomhed",
+        "streams": "Ret strømmene under fanen {tab}, før du gemmer: {names}",
+        "streamsUntested": "Test den nye strøm-URL under fanen {tab}, før du gemmer: {names}",
+        "unnamedStream": "strøm {position} (uden navn)"
       }
     },
     "security": {
@@ -4037,7 +4244,7 @@
         "clientSecretLabel": "Klienthemmelighed",
         "clientSecretHelpText": "OAuth 2.0 klienthemmelighed fra din udbyders udviklerkonsol",
         "userIdLabel": "Tilladte brugere",
-        "userIdHelpText": "Kommaseparerede e-mails eller bruger-id'er, der må logge ind med denne udbyder. Hvis feltet er tomt, kan ingen logge ind.",
+        "userIdHelpText": "Kommaseparerede e-mails eller bruger-id'er, der må logge ind med denne udbyder. Et bruger-id anbefales, da en e-mailadresse kan ændres. Hvis feltet er tomt, kan ingen logge ind.",
         "allowedUsersEmptyWarning": "Denne udbyder har ingen tilladte brugere, så alle loginforsøg afvises. Tilføj mindst én e-mail eller et bruger-id for at give adgang.",
         "allowedUsersMissingBadge": "Ingen tilladte brugere angivet - login vil mislykkes",
         "google": {
@@ -4106,13 +4313,16 @@
           "clientSecretHelpText": "Klienthemmelighed fra din OIDC-identitetsudbyder",
           "userIdLabel": "Tilladt bruger (e-mail eller sub claim)",
           "issuerUrlLabel": "Udsteder-URL",
-          "issuerUrlHelpText": "Udsteder-URL for din OpenID Connect-identitetsudbyder (f.eks. https://auth.example.com)",
+          "issuerUrlHelpText": "Basis-URL for din OpenID Connect-udbyder. BirdNET-Go tilføjer selv /.well-known/openid-configuration, så udelad den del. Eksempler: https://auth.example.com/application/o/birdnet-go/ (Authentik), https://auth.example.com/realms/myrealm (Keycloak).",
           "issuerUrlPlaceholder": "https://auth.example.com",
           "issuerUrlRequired": "Udsteder-URL er påkrævet for OIDC-udbydere",
           "issuerUrlInvalid": "Udsteder-URL skal være en gyldig HTTP- eller HTTPS-URL",
           "scopesLabel": "Omfang",
           "scopesHelpText": "Kommasepareret liste over OIDC-omfang (standard: openid, profile, email)",
-          "scopesPlaceholder": "openid, profile, email"
+          "scopesPlaceholder": "openid, profile, email",
+          "postLogoutRedirectLabel": "Vend tilbage til BirdNET-Go efter log ud hos identitetsudbyderen",
+          "postLogoutRedirectHelpText": "Efter log ud sendes browseren tilbage til {url}. Registrer først denne URL som post-logout redirect URI hos din identitetsudbyder, ellers kan udbyderen vise en fejl.",
+          "postLogoutRedirectNoBaseUrl": "Angiv først Base URL eller Host. Returadressen opbygges ud fra dem."
         }
       },
       "bypassAuthentication": {
@@ -4335,7 +4545,24 @@
           "mappedZero": {
             "title": "Områdefilteret matchede ingen arter",
             "description": "Områdefilteret med geomodel matchede ingen af den aktive models arter, så alle detektioner ville blive filtreret fra. Kontrollér, at områdefilterets labelfil passer til den aktive model."
-          }
+          },
+          "geomodelNotInstalled": {
+            "title": "BirdNET Geomodel er ikke installeret",
+            "description": "Disse modeller har brug for BirdNET Geomodel for at filtrere registreringer efter placering: {models}. Installer BirdNET Geomodel v3.0 fra fanen Modeller i Analyse-indstillingerne."
+          },
+          "geomodelNotSelected": {
+            "title": "BirdNET Geomodel er ikke i brug",
+            "description": "BirdNET Geomodel er installeret, men områdefilteret er indstillet til at bruge en anden model, så disse modeller filtreres ikke efter placering: {models}. Fjern birdnet.rangefilter.model og birdnet.rangefilter.modelpath fra konfigurationsfilen eller miljøet for at bruge den."
+          },
+          "geomodelLoadFailed": {
+            "title": "BirdNET Geomodel kunne ikke indlæses",
+            "description": "BirdNET Geomodel kunne ikke indlæses, så disse modeller filtreres ikke efter placering: {models}. Tjek programmets log, og installer eller geninstaller BirdNET Geomodel v3.0 fra fanen Modeller i Analyse-indstillingerne."
+          },
+          "reloadFailed": {
+            "title": "Genindlæsning af områdefilteret mislykkedes",
+            "description": "Den seneste genindlæsning af områdefilteret mislykkedes, så det tidligere indlæste områdefilter bruges stadig. Tjek programmets log, og genstart BirdNET-Go for at prøve igen."
+          },
+          "openModels": "Åbn Modeller"
         },
         "columns": {
           "commonName": "Almindeligt navn",
@@ -4885,9 +5112,21 @@
       "audioPlayback": {
         "title": "Lydafspilning",
         "description": "Standardindstillinger for afspilning af fugleoptagelser.",
-        "defaultGain": "Standard lydstyrkeforstærkning",
-        "defaultGainHelpText": "Indledende forstærkning ved afspilning af optagelser. Fuglelyde er ofte stille, så en forstærkning på 6-12 dB anbefales.",
-        "defaultGainUnit": "dB"
+        "defaultGain": "Standardforstærkning",
+        "defaultGainHelpText": "Forstærkningen, som hvert klip starter med. Fuglelyde er ofte svage, så 6 til 12 dB er et godt udgangspunkt; en negativ værdi gør klip svagere.",
+        "defaultGainUnit": "dB",
+        "denoiseLabel": "Fjern støj fra klip ved afspilning",
+        "denoiseHelpText": "Afspiller og henter en kopi af hvert klip uden støj. Gemte klip forbliver uændrede. Downloads bliver WAV-filer og er større. Et klips lydindstillinger kan vælge en anden styrke eller slå støjreduktion fra.",
+        "denoiseStrengthLabel": "Støjreduktionsstyrke",
+        "denoiseStrengthHelpText": "Let bevarer mest af den originale lyd, og kraftig fjerner mest støj. Let-mellem passer til de fleste optagelser.",
+        "denoiseStrengthDisabledHelp": "Slå støjreduktion ved afspilning til ovenfor for at vælge en styrke.",
+        "denoiseExportPrecedence": "Anvendes ikke, mens „Støjreduktion af gemte klip“ er slået til (Lydindstillinger, fanen Behandling). Disse klip er allerede uden støj.",
+        "denoiseRedenoiseNote": "Klip, der blev gemt mens „Støjreduktion af gemte klip“ var slået til, får fjernet støj igen ved afspilning. Vælg Fra i et klips lydindstillinger for at høre det, som det blev gemt.",
+        "denoiseLossyNote": "Støjreduktion virker bedst på FLAC- eller WAV-klip. Under {minBitrate} kbps begrænser kodekartefakter, hvor rent resultatet bliver.",
+        "highPassLabel": "Standard højpasfilter",
+        "highPassHelpText": "Fjerner lyd under denne frekvens, mens et klip afspilles, for eksempel vind og trafikbrum. Det anvendes i browseren, så gemte, downloadede og eksporterede klip ikke filtreres.",
+        "highPassUnit": "Hz",
+        "highPassOff": "Fra"
       }
     },
     "restartRequired": "Nogle ændringer kræver genstart af serveren for at træde i kraft. Genstart venligst BirdNET-Go."
@@ -4902,6 +5141,8 @@
     "passwordPlaceholder": "Indtast din adgangskode",
     "enterPassword": "Indtast din adgangskode",
     "continue": "Fortsæt",
+    "rememberBrowser": "Husk denne browser",
+    "rememberBrowserHelp": "Forbliv logget ind i denne browser. Lad feltet stå uafkrydset på en delt computer.",
     "or": "eller",
     "loginWithGoogle": "Log ind med Google",
     "loginWithGithub": "Log ind med GitHub",
@@ -4930,7 +5171,8 @@
       "noData": "Ingen data tilgængelig",
       "loading": "Indlæser data...",
       "error": "Kunne ikke indlæse data",
-      "sortBy": "Sortér efter {column}",
+      "sortedAscending": "Sorteret efter {column}, stigende",
+      "sortedDescending": "Sorteret efter {column}, faldende",
       "rowsPerPage": "Rækker per side",
       "pageInfo": "Viser {from} til {to} af {total} resultater"
     },
@@ -5079,9 +5321,11 @@
       "filterControl": "Filterkontrol",
       "highPassFilter": "Højpasfilter-kontrol: {freq} Hz",
       "seekProgress": "Søg i lydforløb: {current} / {total} sekunder",
+      "seek": "Afspilningsposition",
+      "seekValueText": "{current} af {total}",
       "playbackSpeed": "Afspilningshastighed",
       "speed": "Hastighed",
-      "loop": "Skift gentag",
+      "loop": "Gentag",
       "player": "Lydafspiller",
       "autoplayBlocked": "Klik for at afspille (autoplay blokeret)",
       "hlsLoadFailed": "Lydafspilleren kunne ikke indlæses, genindlæs siden og prøv igen",
@@ -5195,6 +5439,18 @@
         "generationFailedStatus": "Generering mislykkedes med status {status}",
         "spectrogramFailed": "Kunne ikke generere spektrogram"
       },
+      "defaults": {
+        "open": "Standarder for afspilning",
+        "title": "Standarder for afspilning",
+        "description": "Alle klip starter med disse værdier. De gemmes på denne station og gælder for alle, der bruger den.",
+        "useCurrent": "Brug aktuelle værdier",
+        "useCurrentHelp": "Kopierer den forstærkning, støjreduktion og det højpasfilter, som denne afspiller er indstillet til, ind i felterne nedenfor. Intet gemmes, før du vælger Gem ændringer.",
+        "useCurrentHelpNoDenoise": "Kopierer den forstærkning og det højpasfilter, som denne afspiller er indstillet til, ind i felterne nedenfor. Intet gemmes, før du vælger Gem ændringer.",
+        "copied": "Aktuelle værdier kopieret. Vælg Gem ændringer for at beholde dem.",
+        "saved": "Standarder for afspilning gemt",
+        "saveFailed": "Standarderne for afspilning blev ikke gemt. Intet blev ændret.",
+        "unavailable": "Indstillingerne kunne ikke indlæses, så standarderne kan ikke ændres her."
+      },
       "clipExtraction": {
         "selectRange": "Klik og træk for at vælge et interval",
         "playSelection": "Afspil valgt interval",
@@ -5219,6 +5475,7 @@
         "denoise": "Støjreduktion",
         "denoiseOff": "Fra",
         "denoiseLight": "Let",
+        "denoiseLightMedium": "Let-mellem",
         "denoiseMedium": "Mellem",
         "denoiseHeavy": "Kraftig",
         "normalize": "Normalisér lyd",
@@ -5439,6 +5696,7 @@
       "reloadPage": "Genindlæs siden"
     },
     "skip": "Spring over",
+    "notNow": "Ikke nu",
     "back": "Tilbage",
     "next": "Næste",
     "done": "Færdig",
@@ -5557,25 +5815,61 @@
         "citizenPoint3": "Brug AI-detekteringer som udgangspunkt for dine egne observationer",
         "outro": "Denne tilgang sikrer datakvalitet til videnskabelig forskning, samtidig med at den maksimerer din læring og glæde ved fugle.",
         "acknowledge": "Jeg forstår"
+      },
+      "enableOnSources": {
+        "title": "Slå til på lydkilder",
+        "intro": "{name} er installeret. Vælg de lydkilder, der skal analyseres med den.",
+        "saveHint": "Dit valg gemmes, når du vælger Færdig. Ikke nu lukker dette uden at gemme.",
+        "allSources": "Alle lydkilder",
+        "soundCardsHeading": "Lydkort",
+        "streamsHeading": "Lydstreams",
+        "alreadyOn": "Analyserer allerede med {name}.",
+        "followsDefaultsRuns": "Bruger standardmodellerne, som omfatter {name}.",
+        "followsDefaultsAdd": "Bruger standardmodellerne. Når du slår dette til, beholdes de, og {name} tilføjes.",
+        "followsDefaultsUnknown": "Følger standardmodellerne, som ikke kunne læses. Slå {name} til for denne kilde i lydindstillingerne.",
+        "batStreamWarning": "Flagermusmodeller kræver en stream med et tabsfrit codec (PCM) og en samplingsfrekvens på mindst 96 kHz; BSG-BAT kræver mindst 192 kHz. En almindelig kamerastream er ikke ultralyd, så test streamen i lydindstillingerne, før du stoler på den.",
+        "allRunning": "Alle lydkilder analyserer allerede med {name}. Der er intet at ændre.",
+        "notListed": "{name} er ikke på listen over aktiverede modeller, så den kan ikke slås til for en lydkilde her.",
+        "notLoadedPending": "{name} indlæses stadig, så den kan ikke slås til for en lydkilde endnu. Når den er indlæst, kan du slå den til i indstillingerne for lydkilder.",
+        "notLoadedFailed": "{name} kunne ikke indlæses, så den kan ikke slås til for en lydkilde.",
+        "noSources": "Der er endnu ikke konfigureret nogen lydkilde. Tilføj et lydkort eller en stream i lydindstillingerne, og slå {name} til der.",
+        "openAudioSettings": "Åbn lydindstillinger",
+        "enabledToast": "{name} slået til for {count, plural, one {# lydkilde} other {# lydkilder}}"
+      }
+    },
+    "modelNextSteps": {
+      "title": "Næste trin for {name}",
+      "errors": {
+        "saveFailed": "Kunne ikke gemme. Tjek forbindelsen og prøv igen, eller vælg Ikke nu og slå modellen til for dine kilder senere under Indstillinger > Lyd.",
+        "saveRejected": "Ændringen blev ikke accepteret. Prøv igen, eller vælg Ikke nu og slå modellen til for dine kilder senere under Indstillinger > Lyd."
       }
     }
   },
   "analysis": {
     "title": "Analyse",
     "tabs": {
-      "settings": "Indstillinger",
-      "models": "Modeller"
+      "models": "Modeller",
+      "detection": "Detektion",
+      "bats": "Flagermus",
+      "inference": "Inferens",
+      "filters": "Filtre"
     },
     "detection": {
       "title": "Detektionsindstillinger",
       "description": "Konfigurer tærskler for konfidens og sprog til artsklassificering.",
-      "confidenceThreshold": {
-        "label": "Konfidenstærskel",
-        "helpText": "Minimum konfidensværdi (0,0 - 1,0) der kræves for at en detektion registreres."
-      },
       "batThreshold": {
-        "label": "Flagermus-detekteringsgrænse",
-        "helpText": "Minimum konfidensscore for flagermusartsdetektioner. Gælder kun for flagermusklassificeringsmodeller."
+        "label": "Flagermus-detekteringsgrænse (BattyBirdNET)"
+      },
+      "bsgBatThreshold": {
+        "label": "Flagermus-detekteringsgrænse (BSG-BAT)",
+        "sampleRateWarning": "Optagelser ved 192 kHz fungerer, men arter, der kalder over 96 kHz, kan ikke identificeres, og scorerne er mindre pålidelige. En optagelsesfrekvens på 384 kHz anbefales."
+      },
+      "bsgBatStep": {
+        "label": "Analysetrin for BSG-BAT (frames)",
+        "helpText": "Antal frames på 2 ms mellem BSG-BAT-analysevinduerne, fra 100 (0,2 s) til 512 (1,024 s, ingen overlapning). Standardværdien på 250 (0,5 s) er referencetrinnet. 375 (0,75 s) finder omkring 85 % af hændelserne med to tredjedele af CPU-forbruget; 512 finder cirka 70 til 75 % med omkring halvdelen af CPU-forbruget, til enheder der ikke kan følge med.",
+        "readout": "Trin: {seconds} s mellem analysevinduerne.",
+        "readoutWithFilter": "Trin: {seconds} s mellem analysevinduerne. Flagermusfilter, niveau {level}: {count} bekræftelser kræves.",
+        "restartNote": "Når et nyt trin gemmes, genstartes lydoptagelsen."
       },
       "batFilter": {
         "label": "Flagermus-audio-højpasfilter",
@@ -5589,6 +5883,10 @@
         "label": "Validering efter detektion",
         "helpText": "Når aktiveret, valideres flagermusdetektioner ved at analysere ultralydsmønstre i kildeoptagelsen. Detektioner uden typiske flagermus-ekkolokationskarakteristika markeres som usandsynlige."
       },
+      "batDiscardUnlikely": {
+        "label": "Kassér usandsynlige detektioner",
+        "helpText": "Når aktiveret, kasseres flagermusdetektioner, som validering efter detektion markerer som usandsynlige: de gemmes ikke, får ingen lydklip eller notifikation og kan ikke gendannes. Når deaktiveret (standard), gemmes de og markeres som usandsynlige. Detektioner, der allerede er gemt, ændres ikke."
+      },
       "batFalsePositiveFilter": {
         "label": "Flagermus falsk-positiv filter",
         "helpText": "Kræver flere bekræftelser af en flagermusdetektion inden for et glidende vindue, før den accepteres. Højere niveauer kræver flere bekræftelser, hvilket reducerer falske positiver. Flagermusmodellen bruger et fast 50% overlap, så ingen overlapjustering er nødvendig.",
@@ -5598,29 +5896,15 @@
           "strict": "Maksimal filtrering for højeste nøjagtighed."
         },
         "detectionCount": "{count} bekræftelser krævet. {description}",
+        "detectionCountByModel": "{batty} bekræftelser kræves for BattyBirdNET, {bsgBat} for BSG-BAT. {description}",
         "warningOff": "Uden filtrering er der stor sandsynlighed for falske positiver. Aktivering af filtrering forbedrer nøjagtigheden markant."
       },
       "locale": {
         "label": "Artssprog",
         "helpText": "Sprog brugt til arternes almindelige navne i brugerfladen."
-      },
-      "secondaryThresholdOverride": {
-        "label": "Override confidence threshold",
-        "helpText": "When enabled, this model uses its own confidence threshold below. When disabled, it follows the main BirdNET confidence threshold."
-      },
-      "secondaryThreshold": {
-        "helpText": "Minimum confidence score (0.01 - 0.99) required for a detection from this model to be recorded.",
-        "followsBirdnet": "Enable the override above to set a custom value. This model currently follows the main BirdNET confidence threshold."
-      },
-      "perchThreshold": {
-        "label": "Perch v2 Confidence Threshold"
-      },
-      "birdnetv3Threshold": {
-        "label": "BirdNET v3.0 Confidence Threshold"
       }
     },
     "rangeFilter": {
-      "birdOnlyNote": "Områdefilter gælder kun for fugleklassifikatorer. Flagermusmodeller bruger deres egne artslister.",
       "status": {
         "title": "Områdefilter oversigt",
         "geomodelInfo": "BirdNET Geomodel {version} - {species} kendte arter",
@@ -5635,13 +5919,13 @@
         "noFilter": "Intet områdefilter aktivt",
         "passUnmapped": {
           "label": "Tillad arter uden områdedata",
-          "helpText": "Tillad detektioner af arter, som geomodellen ikke har geografiske data for. Når deaktiveret, filtreres disse arter altid fra."
+          "helpText": "Tillad detektioner af arter, som geomodellen ikke har geografiske data for. Når deaktiveret, filtreres disse arter altid fra. Dette påvirker kun de klassifikatorer, områdefilteret gælder for."
         }
       }
     },
     "advanced": {
       "title": "Avanceret",
-      "description": "Behandling og brugerdefineret modelkonfiguration."
+      "description": "Brugerdefinerede model- og labelfiler."
     },
     "downloadSource": {
       "title": "Downloadkilde",
@@ -5655,7 +5939,7 @@
     },
     "gallery": {
       "title": "Modelgalleri",
-      "description": "Administrer klassifikatormodeller til fugle- og flagermusdetektion.",
+      "description": "Administrer klassifikatormodellerne.",
       "region": {
         "title": "Modelregion",
         "modeAuto": "Automatisk",
@@ -5707,11 +5991,14 @@
         "filterPlaceholder": "Filtrer regioner",
         "filterAria": "Filtrer regionstilpassede versioner",
         "filterNoMatch": "Ingen regioner matcher \"{query}\"",
-        "latency": "~{ms} ms",
         "precisionInfo": "About precision and variants",
         "precisionHelp": "Precision (FP32, FP16, INT8) trades accuracy for size and speed: FP32 is most accurate, INT8 is smallest and fastest. Recommended is the best match for your detected hardware; Default is the model's standard build."
       },
       "actionInProgress": "Vent på, at den aktuelle installation, geninstallation eller fjernelse af modellen fuldføres",
+      "installSuccess": "{name} er installeret",
+      "cancelling": "Annullerer...",
+      "cancelled": "Download af {name} er annulleret.",
+      "installedEnableOnSources": "{name} er installeret. Slå den til for dine kilder under Indstillinger > Lyd for at bruge den.",
       "removeSuccess": "Removed {name}",
       "reasons": {
         "backendRecommended": "Kører på {backend}, den anbefalede backend til din hardware",
@@ -5731,7 +6018,8 @@
       },
       "tabs": {
         "installed": "Installerede",
-        "available": "Tilgængelige"
+        "available": "Tilgængelige",
+        "navigationAria": "Faner i modelgalleriet"
       },
       "loading": "Indlæser modeller...",
       "retry": "Prøv igen",
@@ -5757,7 +6045,8 @@
         "verifying": "Verificerer...",
         "loading": "Indlæser...",
         "complete": "Installeret succesfuldt",
-        "failed": "Fejlet"
+        "failed": "Fejlet",
+        "cancelled": "Annulleret"
       },
       "license": {
         "title": "Licensaftale",
@@ -5771,7 +6060,9 @@
         "commercialUseAllowed": "Kommerciel brug tilladt",
         "nonCommercialOnly": "Kun ikke-kommerciel brug",
         "nonCommercialWarning": "Denne model er licenseret kun til ikke-kommerciel brug. Ved at installere accepterer du at overholde licensbetingelserne.",
-        "acceptAndInstall": "Accepter og installer"
+        "acceptAndInstall": "Accepter og installer",
+        "continue": "Fortsæt",
+        "agreementNext": "Denne model har vilkår, du skal acceptere. De vises i næste trin."
       },
       "removeDialog": {
         "title": "Fjern {name}?",
@@ -5783,12 +6074,15 @@
         "removeFailed": "Kunne ikke fjerne model",
         "removeHasDependents": "{name} bruges af {models}. Fjern disse modeller først.",
         "operationInProgress": "En installation, geninstallation eller fjernelse af en model er allerede i gang ({name}). Prøv igen, når den er færdig.",
+        "cancelUnavailable": "Download af {name} kan ikke længere annulleres.",
         "actionFailed": "Der opstod et problem med {name}",
         "downloadSourceHint": "Hvis huggingface.co er blokeret eller langsomt på dit netværk, kan du indstille en spejlserver i sektionen Downloadkilde nedenfor.",
         "goToDownloadSource": "Gå til Downloadkilde",
         "dismiss": "Afvis",
         "details": "Details",
-        "removeRetryHint": "To try again, use the Remove button on the model's card."
+        "removeRetryHint": "To try again, use the Remove button on the model's card.",
+        "agreementRequired": "{name} kræver din accept af vilkårene, før den kan installeres.",
+        "documentUnavailable": "Dokumentets tekst kunne ikke indlæses og verificeres. Kontrollér, at BirdNET-Go kan nå modellernes downloadkilde, og prøv igen."
       },
       "regionLabel": "Region",
       "speciesLabel": "Arter",
@@ -5796,11 +6090,33 @@
       "reinstalling": "Geninstallerer...",
       "reinstallComplete": "Filer verificeret succesfuldt",
       "geomodelBadge": "Inkluderer BirdNET v3.0 geomodel",
+      "newBadge": "Ny",
       "preview": {
         "badge": "Forhåndsvisning",
         "buildLabel": "{version} · {build}",
-        "cardNotice": "Forhåndsvisning til udviklere, ikke den endelige udgivelse. Dette er en tidlig version til test; resultaterne kan ændre sig inden den stabile version.",
         "dialogNotice": "Du er ved at installere en forhåndsvisning til udviklere ({build}). Den er fin til at afprøve, men anbefales endnu ikke som din eneste klassifikator."
+      },
+      "experimental": {
+        "badge": "Eksperimentel",
+        "cardNotice": "Eksperimentel i BirdNET-Go. Modellen er udgivet, men dens ydeevne i BirdNET-Go er endnu ikke bevist, så resultaterne kan være mindre pålidelige.",
+        "dialogNotice": "Du installerer en model, der er eksperimentel i BirdNET-Go. Dens ydeevne er endnu ikke bevist, så kontrollér dens detektioner, før du stoler på den."
+      },
+      "superseded": {
+        "cardNotice": "Afløst af {name}. Brug den nyere model i stedet.",
+        "dialogNotice": "Denne model er afløst af {name}. Overvej at installere {name} i stedet."
+      },
+      "update": {
+        "cardNotice": "En nyere version ({to}) erstatter den installerede version {from}.",
+        "cardNoticeBuild": "Build {to} af version {version} erstatter det installerede build {from}.",
+        "action": "Opdater",
+        "applying": "Opdaterer..."
+      },
+      "buildNotes": {
+        "heading": "Nyt i build {build} af version {version}",
+        "released": "Udgivet {date}",
+        "buildLabel": "Buildnummer",
+        "buildValue": "{build}, udgivet {date}",
+        "disclosure": "Nyt i dette build"
       },
       "entryIncompatible": "Denne model er ikke tilgængelig på dette system.",
       "regionGlobal": "Global",
@@ -5829,26 +6145,125 @@
         "applyFailed": "Kunne ikke anvende",
         "upToDate": "Alle dine modeller er allerede optimeret til denne hardware.",
         "licenseNote": "Udskiftning forbliver inden for den samme model, så licensen ændres ikke."
+      },
+      "documents": {
+        "heading": "Dokumenter",
+        "kinds": {
+          "license": "Licens",
+          "acceptable_use": "Politik for acceptabel brug"
+        },
+        "genericKind": "Modelvilkår",
+        "source": "Fra {repo}",
+        "textRegion": "Tekst: {document}",
+        "loading": "Indlæser dokumentets tekst",
+        "view": "Vis: {document}",
+        "hide": "Skjul: {document}"
+      },
+      "agreement": {
+        "title": "Læs og accepter",
+        "intro": "Før {name} kan installeres, skal du læse og acceptere vilkårene nedenfor.",
+        "agree": "Jeg har læst og accepterer: {document}",
+        "agreeAndContinue": "Accepter og fortsæt",
+        "tickEach": "Sæt flueben i feltet under hvert dokument for at fortsætte.",
+        "waitForText": "Du kan acceptere, når alle dokumenter er indlæst.",
+        "unavailableBlocked": "Et dokument kunne ikke indlæses, så du kan ikke acceptere det endnu. Brug Prøv igen for at indlæse det igen."
       }
-    },
-    "bird": {
-      "title": "Fugleregistrering",
-      "description": "Konfigurer konfidenstærskel, artssprog og filtrering af falske positiver for fugleklassifikatorer."
     },
     "bat": {
       "title": "Flagermusregistrering",
-      "description": "Konfigurer tærskel, planlægning og filtrering af falske positiver for flagermusklassifikatorer."
-    },
-    "dynamicThreshold": {
-      "birdOnlyNote": "Dynamisk tærskel gælder kun for fugleklassifikatorer."
+      "description": "Planlægning, validering og filtrering af falske positiver for flagermusklassifikatorer."
     },
     "perch": {
-      "title": "Perch v2 Detection",
-      "description": "Set a dedicated confidence threshold for Google Perch v2 detections, independent of the BirdNET threshold."
+      "title": "Perch v2 Detection"
     },
     "birdnetv3": {
-      "title": "BirdNET v3.0 Detection",
-      "description": "Set a dedicated confidence threshold for BirdNET v3.0 detections, independent of the main BirdNET threshold."
+      "title": "BirdNET v3.0 Detection"
+    },
+    "birdnetplus": {
+      "title": "BirdNET+ v3.0-detektion"
+    },
+    "thresholds": {
+      "title": "Detektionstærskler",
+      "description": "Mindste konfidens, en detektion skal have for at blive registreret, for hver aktiveret klassifikator.",
+      "category": {
+        "bat": "Flagermus"
+      },
+      "state": {
+        "pending": "Indlæser",
+        "failed": "Kunne ikke indlæses"
+      },
+      "empty": "Ingen klassifikatorer er aktiveret.",
+      "shared": {
+        "label": "Delt tærskel",
+        "usedBy": "Bruges af alle klassifikatorer uden en brugerdefineret tærskel: {models}.",
+        "unused": "Bruges af alle klassifikatorer uden en brugerdefineret tærskel. Ingen aktiveret klassifikator bruger den i øjeblikket."
+      },
+      "customSwitch": "Brugerdefineret tærskel",
+      "usesShared": "Bruger den delte tærskel"
+    },
+    "speciesNames": {
+      "title": "Artsnavne",
+      "description": "Hvordan detekterede arter navngives i brugerfladen."
+    },
+    "inference": {
+      "runtime": {
+        "title": "Inferens-runtime",
+        "description": "Hvilken runtime og enhed der kører klassifikatorerne, og hvor mange CPU-tråde de bruger."
+      },
+      "backend": {
+        "label": "Backend",
+        "helpText": "Automatisk vælger den hurtigste runtime, som denne enhed understøtter for hver model.",
+        "options": {
+          "auto": "Automatisk (anbefalet)",
+          "onnx": "ONNX Runtime",
+          "openvino": "OpenVINO"
+        }
+      },
+      "device": {
+        "label": "OpenVINO-enhed",
+        "helpText": "Bruges til modeller, der kører på OpenVINO. Med en anden enhed end Automatisk indlæses en model, der ikke kan køre dér, ikke.",
+        "helpTextMultipleGpus": "Bruges til modeller, der kører på OpenVINO. Denne enhed har mere end én GPU, så vælg den, modellerne skal køre på. Med en anden enhed end Automatisk indlæses en model, der ikke kan køre dér, ikke.",
+        "notDetectedHint": "Den valgte GPU blev ikke fundet. Modeller, der er sat til OpenVINO, indlæses ikke, før en anden enhed vælges.",
+        "options": {
+          "auto": "Automatisk",
+          "cpu": "CPU",
+          "gpu": "GPU",
+          "gpuDefault": "OpenVINO-standard: {name}",
+          "gpuNamed": "{name} ({type})",
+          "notDetected": "{id} (ikke fundet)",
+          "failed": "{label} (fejlet)"
+        },
+        "gpuTypes": {
+          "integrated": "integreret",
+          "discrete": "dedikeret"
+        }
+      },
+      "reloadNote": "Ændring af backend eller enhed genindlæser modellerne, så detektionen sættes på pause i et par sekunder.",
+      "backendsLoading": "Kontrollerer, hvilke runtimes denne enhed understøtter.",
+      "backendsUnavailable": "Kunne ikke aflæse, hvilke runtimes denne enhed understøtter. Backend og enhed kan ændres, når den er indlæst.",
+      "gpuFailed": "OpenVINO-GPU'en fejlede i denne kørsel, så BirdNET-Go er holdt op med at bruge den indtil næste genstart. Sæt OpenVINO-enheden til CPU herunder, eller genstart BirdNET-Go for at prøve GPU'en igen.",
+      "gpuFailedMoved": "OpenVINO-GPU'en fejlede under denne kørsel, så BirdNET-Go er holdt op med at bruge den indtil næste genstart. De modeller, der kørte på den, flyttes til CPU'en, og en meddelelse nævner enhver model, der ikke kunne flyttes. Genstart BirdNET-Go for at bruge GPU'en igen.",
+      "running": {
+        "title": "Kører nu",
+        "description": "Den runtime og præcision, som hver aktiveret klassifikator kører med.",
+        "unknown": "Ikke rapporteret"
+      }
+    },
+    "scope": {
+      "dynamicThreshold": "Gælder for alle klassifikatorer, inklusive flagermusklassifikatorer. En art med sin egen brugerdefinerede tærskel justeres ikke.",
+      "speciesNames": "Gælder for alle klassifikatorer. En art uden navn på det valgte sprog beholder navnet fra sin klassifikator.",
+      "falsePositiveFilter": "Gælder for alle klassifikatorer undtagen flagermusklassifikatorer, som har deres eget falsk positiv-filter.",
+      "falsePositiveFilterBatTab": "Gælder for alle klassifikatorer undtagen flagermusklassifikatorer, som har deres eget falsk positiv-filter under fanen Flagermus.",
+      "rangeFilter": {
+        "appliesTo": "Gælder for {models}.",
+        "notApplied": "Ikke områdefiltreret: {models}.",
+        "generic": "Gælder for de klassifikatorer, områdemodellen understøtter. Flagermusklassifikatorer områdefiltreres aldrig.",
+        "needsLocation": "Virker kun, når stationsplaceringen er angivet."
+      },
+      "bat": "Gælder kun for flagermusklassifikatorer."
+    },
+    "dynamicThreshold": {
+      "minAboveTrigger": "Minimum må ikke være højere end udløsningstærsklen."
     }
   },
   "restart": {
@@ -5864,7 +6279,6 @@
     "restartFailed": "Kunne ikke starte genstart",
     "reasons": {
       "webserver": "Webserver / netværksindstillinger",
-      "oauth": "Indstillinger for godkendelsesudbyder",
       "database": "Databaseindstillinger",
       "logging": "Logningsindstillinger",
       "tlsCertificate": "TLS certifikat"
@@ -5950,6 +6364,7 @@
     },
     "metricFooter": {
       "allPassing": "Alt OK",
+      "healthyOfTotal": "{healthy} af {total}",
       "needsAttention": "Kræver opmærksomhed",
       "failing": "Fejler",
       "allClear": "Alt klart",
@@ -6020,6 +6435,52 @@
       "patternNone": "Ingen",
       "patternTransient": "Forbigående",
       "patternSustained": "Vedvarende"
+    }
+  },
+  "shortcuts": {
+    "menuItem": "Tastaturgenveje",
+    "modal": {
+      "title": "Tastaturgenveje",
+      "enable": "Slå tastaturgenveje til",
+      "enableHelp": "Slå dette fra, hvis genveje med én tast er i vejen for en skærmlæser, stemmestyring eller et hjælpetastatur.",
+      "offNote": "Tastaturgenveje er slået fra. Tasterne nedenfor gør ingenting, før du slår dem til.",
+      "or": "eller"
+    },
+    "scopes": {
+      "global": "Alle sider"
+    },
+    "groups": {
+      "navigation": "Navigering",
+      "review": "Gennemgang",
+      "audio": "Lyd",
+      "general": "Generelt"
+    },
+    "keys": {
+      "shift": "Skift",
+      "space": "Mellemrum",
+      "arrowLeft": "Venstrepil",
+      "arrowRight": "Højrepil",
+      "comma": "Komma",
+      "period": "Punktum",
+      "questionMark": "Spørgsmålstegn",
+      "combination": "{first} plus {second}"
+    },
+    "withKey": "{label} ({keys})",
+    "detectionDetail": {
+      "olderSpecies": "Ældre registrering af samme art",
+      "newerSpecies": "Nyere registrering af samme art",
+      "correct": "Markér som korrekt",
+      "falsePositive": "Markér som falsk positiv",
+      "wrongSpecies": "Skift art",
+      "keep": "Behold eller frigiv denne optagelse",
+      "playPause": "Afspil eller sæt på pause",
+      "seekBack": "Ét sekund tilbage",
+      "seekForward": "Ét sekund frem",
+      "focusReview": "Gå til gennemgangsknapperne",
+      "backToList": "Tilbage til registreringer"
+    },
+    "global": {
+      "help": "Vis eller skjul tastaturgenveje"
     }
   }
 }

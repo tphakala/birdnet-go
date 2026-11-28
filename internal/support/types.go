@@ -421,6 +421,9 @@ type OpenVINOInfo struct {
 	CompiledIn  bool `json:"compiled_in"`
 	Initialized bool `json:"initialized"`
 	Active      bool `json:"active"`
+	// GPUFailed is true once the OpenVINO GPU fault latch has tripped in this
+	// process; under an explicit selection models on the GPU fail until restart, under auto they are moved to the CPU unless the rebuild fails.
+	GPUFailed bool `json:"gpu_failed"`
 	// LibraryFile, LibraryDir and LibrarySource describe the library that is
 	// really loaded, as for ONNXRuntimeInfo.
 	LibraryFile   string            `json:"library_file,omitempty"`
@@ -428,9 +431,10 @@ type OpenVINOInfo struct {
 	LibrarySource string            `json:"library_source,omitempty"`
 	Probe         OpenVINOProbeInfo `json:"probe"`
 
-	// LibraryPath is the raw value the provider fills; empty when no library
-	// is loaded.
-	LibraryPath string `json:"-"`
+	// LibraryPath and LibraryConfigured are the raw values the provider fills;
+	// the path is empty when no library is loaded.
+	LibraryPath       string `json:"-"`
+	LibraryConfigured bool   `json:"-"`
 }
 
 // OpenVINOProbeInfo is the cached OpenVINO device probe result.

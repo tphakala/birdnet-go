@@ -202,6 +202,73 @@ func TestGetAppConfig_AudioExportEnabled(t *testing.T) {
 	}
 }
 
+// TestGetAppConfig_PlaybackDenoise verifies the response carries the effective
+// playback denoise preset: the configured strength when the setting is on, and
+// an empty string (always present, never omitted) when it is off or export-stage
+// denoise is on.
+func TestGetAppConfig_PlaybackDenoise(t *testing.T) {
+	tests := []struct {
+		name           string
+		enabled        bool
+		strength       string
+		exportDenoised bool
+		want           string
+	}{
+		{name: "off", enabled: false, strength: conf.DenoisePresetLightMedium, want: ""},
+		{name: "on", enabled: true, strength: conf.DenoisePresetHeavy, want: conf.DenoisePresetHeavy},
+		{name: "export denoise takes precedence", enabled: true, strength: conf.DenoisePresetHeavy, exportDenoised: true, want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := echo.New()
+			settings := &conf.Settings{Version: "1.0.0-test"}
+			settings.Realtime.Dashboard.PlaybackDenoise = conf.DenoiseSettings{Enabled: tt.enabled, Strength: tt.strength}
+			settings.Realtime.Audio.Export.Denoise.Enabled = tt.exportDenoised
+			controller := newAppHandler(t, e, settings)
+
+			rec := requestAppConfig(t, e, controller)
+
+			var raw map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+			require.Contains(t, raw, "playbackDenoise", "the key must be present even when empty")
+			assert.Equal(t, tt.want, raw["playbackDenoise"])
+		})
+	}
+}
+
+// TestGetAppConfig_PlaybackDefaults verifies the response carries the default
+// playback gain and high-pass cutoff from the dashboard settings, including a
+// negative gain and the zero values that mean "nothing configured".
+func TestGetAppConfig_PlaybackDefaults(t *testing.T) {
+	tests := []struct {
+		name       string
+		gainDb     float64
+		highPassHz int
+	}{
+		{name: "zero values", gainDb: 0, highPassHz: 0},
+		{name: "positive gain with filter", gainDb: 6.5, highPassHz: 300},
+		{name: "negative gain", gainDb: -6.5, highPassHz: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := echo.New()
+			settings := &conf.Settings{Version: "1.0.0-test"}
+			settings.Realtime.Dashboard.DefaultAudioGain = tt.gainDb
+			settings.Realtime.Dashboard.Playback.HighPassHz = tt.highPassHz
+			controller := newAppHandler(t, e, settings)
+
+			rec := requestAppConfig(t, e, controller)
+
+			var response AppConfigResponse
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+			assert.InDelta(t, tt.gainDb, response.PlaybackDefaults.GainDb, 1e-9)
+			assert.Equal(t, tt.highPassHz, response.PlaybackDefaults.HighPassHz)
+		})
+	}
+}
+
 // TestGetAppConfig_ProjectLinks verifies the response always carries the
 // project identity/links (independent of telemetry), defaulting to the upstream
 // values with correctly derived issue URLs when nothing is overridden.
@@ -414,13 +481,14 @@ func TestGetAppConfig_ResponseShape(t *testing.T) {
 
 	assert.ElementsMatch(t, []string{
 		"csrfToken", "security", "version", "speciesDictVersion", "basePath",
-		"liveSpectrogram", "audioExportEnabled", "freshInstall", "newVersion", "projectLinks",
+		"liveSpectrogram", "audioExportEnabled", "playbackDenoise", "playbackDefaults", "freshInstall", "newVersion", "projectLinks",
 	}, keys(raw))
 
 	securityObj := object(raw, "security")
 	assert.ElementsMatch(t, []string{"enabled", "accessAllowed", "authConfig", "publicAccess", "privateMode"}, keys(securityObj))
 	assert.ElementsMatch(t, []string{"basicEnabled", "enabledProviders"}, keys(object(securityObj, "authConfig")))
 	assert.ElementsMatch(t, []string{"liveAudio"}, keys(object(securityObj, "publicAccess")))
+	assert.ElementsMatch(t, []string{"gainDb", "highPassHz"}, keys(object(raw, "playbackDefaults")))
 	assert.ElementsMatch(t, []string{
 		"name", "repoUrl", "issuesUrl", "newIssueUrl", "supportUrl", "discussionsUrl", "releasesUrl", "communityUrl",
 	}, keys(object(raw, "projectLinks")))
