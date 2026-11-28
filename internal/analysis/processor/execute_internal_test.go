@@ -904,15 +904,14 @@ func TestExecuteCommandAction_ScriptFailure(t *testing.T) {
 }
 
 func TestExecuteCommandAction_Timeout(t *testing.T) {
-	// The shell is killed on the 1s context deadline, but its child sleep
-	// process keeps the inherited output pipe open; WaitDelay bounds how long
-	// CombinedOutput waits before closing the pipe and returning.
+	// The 1s deadline kills the shell while its sleep child keeps the output
+	// pipe open. WaitDelay bounds the time until CombinedOutput returns.
 	if runtime.GOOS == osWindows {
 		t.Skip("Test is Unix-specific")
 	}
 	t.Parallel()
 
-	scriptPath := createTestScript(t, "sleep_script.sh", "#!/bin/sh\nsleep 30\n")
+	scriptPath := createTestScript(t, "sleep_script.sh", "#!/bin/sh\nsleep 30 &\nwait\n")
 
 	action := &ExecuteCommandAction{
 		Command: scriptPath,
@@ -935,9 +934,7 @@ func TestExecuteCommandAction_Timeout(t *testing.T) {
 	duration := time.Since(startTime)
 
 	require.Error(t, err)
-	// Verify we didn't wait for the full 30 seconds - should timeout much sooner
-	// Allow some margin for process cleanup
-	assert.Less(t, duration.Seconds(), 10.0, "Command should have timed out within ~1 second, not run for 30s")
+	assert.Less(t, duration.Seconds(), 10.0, "Command should return before the sleep child exits")
 }
 
 func TestExecuteCommandAction_WithParameters(t *testing.T) {
