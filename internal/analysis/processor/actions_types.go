@@ -40,11 +40,6 @@ const (
 	// ExecuteCommandTimeout is the timeout for external command execution
 	ExecuteCommandTimeout = 5 * time.Minute
 
-	// ExecuteCommandWaitDelay bounds how long Wait gives inherited output pipes
-	// to close after context cancellation kills the command. Wait then closes
-	// any pipes still open and returns.
-	ExecuteCommandWaitDelay = 5 * time.Second
-
 	// databaseSaveRetryWindow is how long a detection whose database save failed
 	// before anything was stored keeps being retried. The retry count is derived
 	// from it with the shared 1 s to 30 s backoff schedule; with queue jitter

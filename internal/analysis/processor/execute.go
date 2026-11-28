@@ -26,6 +26,11 @@ import (
 // species configuration entries to identify ExecuteCommand actions.
 const executeCommandActionType = "ExecuteCommand"
 
+// ExecuteCommandWaitDelay bounds how long Wait gives inherited output pipes
+// to close after the command exits or its context is canceled.
+// It is a variable so tests can shorten the delay.
+var ExecuteCommandWaitDelay = 5 * time.Second
+
 // invalidCommandPathRecheckTTL is how long an entry in
 // Processor.invalidCommandPaths is trusted before
 // markCommandPathInvalidIfBroken re-stats the underlying file. Operators
@@ -104,8 +109,8 @@ func (a ExecuteCommandAction) ExecuteContext(ctx context.Context, data any) erro
 	defer cancel()
 
 	cmd := exec.CommandContext(cmdCtx, cmdPath, args...) //nolint:gosec // G204: cmdPath validated by validateCommandPath(), args by buildSafeArguments()
-	// Bound Wait after a kill so CombinedOutput returns and frees the jobqueue
-	// execution slot even if a grandchild process keeps stdout/stderr pipes open.
+	// Bound Wait so inherited stdout/stderr pipes cannot hold the job queue
+	// execution slot after the command exits.
 	cmd.WaitDelay = ExecuteCommandWaitDelay
 
 	// Set a clean environment
@@ -115,6 +120,11 @@ func (a ExecuteCommandAction) ExecuteContext(ctx context.Context, data any) erro
 	// Timing information helps identify performance issues and hanging scripts
 	startTime := time.Now()
 	output, err := cmd.CombinedOutput()
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		log.Warn("Closed command output pipes held open by a child process",
+			logger.String("command", filepath.Base(cmdPath)))
+		err = nil
+	}
 	executionDuration := time.Since(startTime)
 
 	if err != nil {

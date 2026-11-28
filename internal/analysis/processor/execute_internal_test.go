@@ -903,6 +903,22 @@ func TestExecuteCommandAction_ScriptFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "exit")
 }
 
+func TestExecuteCommandAction_SuccessWithOpenOutputPipes(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("Test is Unix-specific")
+	}
+
+	const waitDelay = 10 * time.Millisecond
+	originalWaitDelay := ExecuteCommandWaitDelay
+	ExecuteCommandWaitDelay = waitDelay
+	t.Cleanup(func() { ExecuteCommandWaitDelay = originalWaitDelay })
+
+	scriptPath := createTestScript(t, "background_sleep.sh", "#!/bin/sh\nsleep 2 &\nexit 0\n")
+	action := ExecuteCommandAction{Command: scriptPath}
+
+	assert.NoError(t, action.ExecuteContext(t.Context(), createTestDetections("Test Bird")))
+}
+
 func TestExecuteCommandAction_Timeout(t *testing.T) {
 	// The 1s deadline kills the shell while its sleep child keeps the output
 	// pipe open. WaitDelay bounds the time until CombinedOutput returns.
