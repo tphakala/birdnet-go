@@ -904,17 +904,9 @@ func TestExecuteCommandAction_ScriptFailure(t *testing.T) {
 }
 
 func TestExecuteCommandAction_Timeout(t *testing.T) {
-	// KNOWN ISSUE: The ExecuteContext method creates its own child context with
-	// ExecuteCommandTimeout (5 minutes), but context.WithTimeout should inherit
-	// the parent context's earlier deadline. However, in practice the parent
-	// context deadline is not being properly respected by exec.CommandContext.
-	// This test documents the current behavior.
-	//
-	// TODO: Investigate why the parent context timeout is not killing the process.
-	// The implementation at execute.go:87 should work, but something is preventing
-	// proper context propagation.
-	t.Skip("Skipping: Context timeout propagation is not working as expected - see TODO above")
-
+	// The shell is killed on the 1s context deadline, but its child sleep
+	// process keeps the inherited output pipe open; WaitDelay bounds how long
+	// CombinedOutput waits before closing the pipe and returning.
 	if runtime.GOOS == osWindows {
 		t.Skip("Test is Unix-specific")
 	}

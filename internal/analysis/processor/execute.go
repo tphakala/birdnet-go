@@ -104,6 +104,9 @@ func (a ExecuteCommandAction) ExecuteContext(ctx context.Context, data any) erro
 	defer cancel()
 
 	cmd := exec.CommandContext(cmdCtx, cmdPath, args...) //nolint:gosec // G204: cmdPath validated by validateCommandPath(), args by buildSafeArguments()
+	// Bound Wait after a kill so CombinedOutput returns and frees the jobqueue
+	// execution slot even if a grandchild process keeps stdout/stderr pipes open.
+	cmd.WaitDelay = ExecuteCommandWaitDelay
 
 	// Set a clean environment
 	cmd.Env = getCleanEnvironment()
