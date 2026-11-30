@@ -376,7 +376,9 @@ func TestDatabaseService_Stop_InterruptsDrainBeforeClosing(t *testing.T) {
 				synctest.Wait()
 				assert.Empty(t, tr.Events())
 				assert.Empty(t, env.logs.String())
-				assert.Zero(t, env.reopened(t, site.table).rows, "nothing new starts after the interrupt")
+				got := env.reopened(t, site.table)
+				assert.Zero(t, got.rows, "the rows of the read are left alone")
+				assert.Nil(t, got.state.RelatedReconciledAt, "the pass was not complete")
 			})
 		})
 	}
@@ -467,6 +469,7 @@ func TestDatabaseService_Stop_InFlightWriteCommits(t *testing.T) {
 			check: func(t *testing.T, got reopenedV2) {
 				t.Helper()
 				assert.Equal(t, int64(1), got.correctReviews)
+				assert.Nil(t, got.state.RelatedReconciledAt, "the pass was not complete")
 			},
 		},
 	}
@@ -567,6 +570,7 @@ func TestDatabaseService_Stop_EndsStateReadBackoff(t *testing.T) {
 				migrator := env.svc.v2Manager.DB().Migrator()
 				require.NoError(t, migrator.RenameTable("migration_states", "migration_states_hidden"))
 				cancelRun := env.start(t)
+				require.True(t, env.worker.IsRunning(), "the worker must be in its backoff")
 
 				started := time.Now()
 				tt.stop(t, env, cancelRun)

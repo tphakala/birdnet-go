@@ -296,6 +296,16 @@ func (env *stopTestEnv) assertProgress(t *testing.T, watermark uint, migrated, d
 	assert.Equal(t, dirty, count, "dirty ids")
 }
 
+// convertibleRow returns a legacy row that converts to a v2 detection.
+func convertibleRow(id uint) *detection.Result {
+	return &detection.Result{
+		ID:        id,
+		Timestamp: time.Unix(int64(id), 0),
+		Species:   detection.Species{ScientificName: "Parus major"},
+		Model:     detection.DefaultModelInfo(),
+	}
+}
+
 // newSlowLookupEnv returns an environment whose legacy store holds rows 1 to
 // lastRow. While slow holds a duration, the v2 model lookup of a row takes that
 // long, or until its context ends.
@@ -324,12 +334,7 @@ func newSlowLookupEnv(t *testing.T, lastRow uint) (env *stopTestEnv, slow *atomi
 		RunAndReturn(func(_ context.Context, f *datastore.DetectionFilters) ([]*detection.Result, int64, error) {
 			rows := make([]*detection.Result, 0, lastRow)
 			for id := f.MinID + 1; id <= lastRow; id++ {
-				rows = append(rows, &detection.Result{
-					ID:        id,
-					Timestamp: time.Unix(int64(id), 0),
-					Species:   detection.Species{ScientificName: "Parus major"},
-					Model:     detection.DefaultModelInfo(),
-				})
+				rows = append(rows, convertibleRow(id))
 			}
 			return rows, int64(len(rows)), nil
 		}).Maybe()
@@ -398,10 +403,11 @@ func TestStopMigrationWorker_SpentContextKeepsGrace(t *testing.T) {
 	const (
 		watermark = 5
 		spent     = migrationWorkerShutdownWait / 2
+		rowTime   = spent + migrationWorkerShutdownGrace/2
 	)
 	synctest.Test(t, func(t *testing.T) {
-		env, slow := newSlowLookupEnv(t, watermark+1)
-		slow.Store(int64(spent + migrationWorkerShutdownGrace/2))
+		env, slow := newSlowLookupEnv(t, watermark+2)
+		slow.Store(int64(rowTime))
 		env.toCompleted(t, watermark)
 		env.startWorker(t)
 		synctest.Wait() // worker parked in tail sync
@@ -409,13 +415,16 @@ func TestStopMigrationWorker_SpentContextKeepsGrace(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(t.Context(), spent)
 		defer cancel()
+		started := time.Now()
 		require.NoError(t, StopMigrationWorker(ctx), "the drain must get the grace although ctx has ended")
+		assert.Equal(t, rowTime, time.Since(started))
 		assert.False(t, env.worker.IsRunning())
+		env.assertProgress(t, watermark+1, watermark+1, 1) // interrupted when ctx ended, in the first of its two rows
 	})
 }
 
-// A worker that is not in its final drain gets no extra wait, also when an earlier
-// run of it has drained.
+// A worker that is not in its final drain gets no extra wait and is not interrupted,
+// also when an earlier run of it has drained.
 func TestStopMigrationWorker_NoGraceOutsideTheDrain(t *testing.T) {
 	const watermark = 5
 	synctest.Test(t, func(t *testing.T) {
@@ -423,11 +432,12 @@ func TestStopMigrationWorker_NoGraceOutsideTheDrain(t *testing.T) {
 		var block atomic.Bool
 		release := make(chan struct{})
 		env.legacy.EXPECT().Search(mock.Anything, mock.Anything).
-			RunAndReturn(func(context.Context, *datastore.DetectionFilters) ([]*detection.Result, int64, error) {
-				if block.Load() {
-					<-release
+			RunAndReturn(func(_ context.Context, f *datastore.DetectionFilters) ([]*detection.Result, int64, error) {
+				if !block.Load() || f.MinID > watermark {
+					return nil, 0, nil
 				}
-				return nil, 0, nil
+				<-release
+				return []*detection.Result{convertibleRow(watermark + 1)}, 1, nil
 			})
 		env.toCompleted(t, watermark)
 		env.startWorker(t)
@@ -448,6 +458,35 @@ func TestStopMigrationWorker_NoGraceOutsideTheDrain(t *testing.T) {
 
 		require.ErrorIs(t, err, migration.ErrWorkerStopTimeout)
 		assert.Equal(t, migrationWorkerShutdownWait, waited)
+		env.assertProgress(t, watermark+1, watermark, 1) // the cut periodic batch marks its row dirty
+	})
+}
+
+// A failed batch waits before the next attempt, and a stop ends that wait.
+func TestStopMigrationWorker_EndsBatchErrorBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		env := newStopTestEnv(t, nil)
+		var attempts atomic.Int64
+		env.legacy.EXPECT().Search(mock.Anything, mock.Anything).
+			RunAndReturn(func(context.Context, *datastore.DetectionFilters) ([]*detection.Result, int64, error) {
+				attempts.Add(1)
+				return nil, 0, io.ErrUnexpectedEOF
+			})
+		require.NoError(t, env.sm.StartMigration(1))
+		require.NoError(t, env.sm.TransitionToDualWrite())
+		env.startWorker(t)
+		synctest.Wait()
+		assert.Equal(t, int64(1), attempts.Load())
+		time.Sleep(migration.DefaultErrorBackoff)
+		synctest.Wait()
+		assert.Equal(t, int64(2), attempts.Load())
+		assert.True(t, env.worker.IsRunning())
+
+		setMigrationWorkerCancel(t, env.cancelWorker)
+		started := time.Now()
+		require.NoError(t, StopMigrationWorker(t.Context()))
+		assert.Zero(t, time.Since(started))
+		assert.Equal(t, int64(2), attempts.Load())
 	})
 }
 
