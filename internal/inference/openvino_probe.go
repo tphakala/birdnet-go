@@ -182,8 +182,8 @@ func newOVProbeCommand(ctx context.Context, exe, libraryPath string) *exec.Cmd {
 
 // OpenVINOProbeDevices reports the OpenVINO device names visible on this host
 // (e.g. "CPU", "GPU"), determined by running the enumeration in a short-lived
-// child process so a driver-stack crash cannot abort the caller. Callers treat
-// any error as "no OpenVINO devices" and fall back to ONNX Runtime.
+// child process so a driver-stack crash cannot abort the caller. An error
+// means the device check gave no answer, not that the host has no devices.
 //
 // Caching: a successful result, and any failure the child itself produced within
 // the probe timeout (signaled, non-zero exit, no completion marker), is cached

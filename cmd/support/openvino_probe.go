@@ -22,7 +22,7 @@ func OpenVINOProbeCommand(settings *conf.Settings) *cobra.Command {
 		Short:  "Internal: enumerate OpenVINO devices in an isolated process",
 		Hidden: true,
 		// Errors exit non-zero; the parent treats that (and any signal) as
-		// "no OpenVINO devices". Usage help on failure would only pollute the
+		// a failed device check. Usage help on failure would only pollute the
 		// parsed stdout stream.
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {

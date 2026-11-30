@@ -468,6 +468,7 @@ export type TranslationKey =
   | 'notifications.content.openvinoRefused.noDeviceMessage' // params: models
   | 'notifications.content.openvinoRefused.modelUnsupportedMessage' // params: models
   | 'notifications.content.openvinoRefused.loadFailedMessage' // params: device, models
+  | 'notifications.content.openvinoRefused.deviceCheckFailedMessage' // params: models
   | 'notifications.loading'
   | 'search.title'
   | 'search.results'
@@ -4896,6 +4897,7 @@ export type TranslationParams = {
     device: string | number;
     models: string | number;
   };
+  'notifications.content.openvinoRefused.deviceCheckFailedMessage': { models: string | number };
   'search.resultsCountOther': { count: string | number };
   'search.review.reviewDetection': { species: string | number };
   'search.detailsPanel.expandDetails': { species: string | number };

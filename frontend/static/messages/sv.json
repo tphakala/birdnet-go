@@ -567,7 +567,8 @@
         "deviceMissingMessage": "Dessa modeller är inställda på att köras på OpenVINO-enheten {device}, som inte kan användas på det här systemet, så de är inte laddade: {models}. Välj en annan OpenVINO-enhet, eller ställ in backend och OpenVINO-enheten på Automatiskt, under Inställningar > Analys > Inferens.",
         "noDeviceMessage": "Inferens-backend är inställd på OpenVINO, men det här systemet har ingen OpenVINO-enhet som kan köra dessa modeller, så de är inte laddade: {models}. Ställ in backend på Automatiskt eller ONNX Runtime under Inställningar > Analys > Inferens.",
         "modelUnsupportedMessage": "Dessa modeller är inställda på att köras på OpenVINO, men deras modellfiler kan inte köras på OpenVINO, så de är inte laddade: {models}. Installera deras OpenVINO-variant från modellgalleriet under Inställningar > Analys > Modeller, eller ställ in backend och OpenVINO-enheten på Automatiskt under Inställningar > Analys > Inferens.",
-        "loadFailedMessage": "OpenVINO kunde inte ladda dessa modeller på {device}, så de är inte laddade: {models}. Programloggen anger OpenVINO-felet. Välj en annan OpenVINO-enhet, eller ställ in backend och OpenVINO-enheten på Automatiskt, under Inställningar > Analys > Inferens."
+        "loadFailedMessage": "OpenVINO kunde inte ladda dessa modeller på {device}, så de är inte laddade: {models}. Programloggen anger OpenVINO-felet. Välj en annan OpenVINO-enhet, eller ställ in backend och OpenVINO-enheten på Automatiskt, under Inställningar > Analys > Inferens.",
+        "deviceCheckFailedMessage": "Dessa modeller är inställda på att köras på OpenVINO, men kontrollen av OpenVINO-enheter misslyckades eller hann inte bli klar i tid, så de är inte laddade: {models}. Programloggen anger felet. Starta om BirdNET-Go för att kontrollera igen, eller ställ in backend och OpenVINO-enheten på Automatiskt under Inställningar > Analys > Inferens."
       }
     },
     "loading": "Laddar aviseringar..."
