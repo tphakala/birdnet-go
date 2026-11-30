@@ -62,10 +62,17 @@ const validationCatchUpMinThreshold = 100
 // validationPreDelay is the delay before each validation attempt.
 const validationPreDelay = 3 * time.Second
 
-// catchUpMaxBatches is the safety limit for catch-up iterations per validation attempt.
-// Prevents infinite loop if records are created faster than migration can process.
-// With batch size of 100, this allows scanning up to 1M records (10000 * 100).
-const catchUpMaxBatches = 10000
+// catchUpScanBatchSize is the smallest number of legacy rows one read of the catch-up
+// scan fetches. Every legacy search also counts all rows after its cursor, so the smaller
+// the reads, the more a full scan costs. The IDs of a read go into one IN list, so it must
+// stay below SQLite's limit of 32766 bound parameters, and it must be a multiple of the
+// migration batch sizes because cancellation is checked every batchSize rows.
+const catchUpScanBatchSize = 5000
+
+// catchUpMaxGrowthBatches is how many reads the catch-up scan may make past the size the
+// legacy table had when the scan started. The scan follows rows that arrive while it runs,
+// so without this limit it would not end if rows arrived faster than it reads them.
+const catchUpMaxGrowthBatches = 100
 
 // tailSyncInterval is the interval between tail sync checks after migration completes.
 // The worker stays alive in COMPLETED state to catch detections saved to the legacy
@@ -117,6 +124,7 @@ type Worker struct {
 	auxiliaryMigrator *AuxiliaryMigrator
 	logger            logger.Logger
 	batchSize         int
+	catchUpBatchSize  int // legacy rows per read of the catch-up scan
 	sleepBetween      time.Duration
 	timezone          *time.Location
 	useBatchMode      bool // Use efficient batch inserts (for MySQL)
@@ -253,6 +261,7 @@ func NewWorker(cfg *WorkerConfig) (*Worker, error) {
 		auxiliaryMigrator:  cfg.AuxiliaryMigrator,
 		logger:             cfg.Logger,
 		batchSize:          batchSize,
+		catchUpBatchSize:   max(batchSize, catchUpScanBatchSize),
 		sleepBetween:       sleepBetween,
 		timezone:           tz,
 		useBatchMode:       cfg.UseBatchMode,
@@ -856,9 +865,10 @@ func reconcileDeletedGhost(ctx context.Context, v2Repo repository.DetectionRepos
 
 // runCatchUp finds and migrates records that exist in legacy but not in V2.
 // Unlike processBatch which continues from LastMigratedID, this function
-// scans the entire legacy database to find actually missing records.
-// Returns the number of records caught up.
-// Has a safety limit (catchUpMaxBatches) to prevent infinite loops.
+// scans the entire legacy database to find actually missing records, including rows
+// that arrive during the scan. The number of reads is limited to what the table size at
+// the start of the scan needs plus catchUpMaxGrowthBatches.
+// A cancelled context ends the scan. Returns the number of records caught up.
 func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 	var totalCaught int64
 
@@ -874,7 +884,9 @@ func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 	var lastID uint
 	reachedEnd := false
 
-	for batch := range catchUpMaxBatches {
+	maxBatches := int64(catchUpMaxGrowthBatches) // the first read adds the size of the table
+
+	for batch := int64(0); batch < maxBatches; batch++ {
 		// Check for cancellation
 		select {
 		case <-ctx.Done():
@@ -885,11 +897,14 @@ func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 		// Fetch a batch of legacy records starting from lastID
 		filters := datastore.NewDetectionFilters().
 			WithMinID(lastID).
-			WithLimit(w.batchSize)
+			WithLimit(w.catchUpBatchSize)
 
-		results, _, err := w.legacy.Search(ctx, filters)
+		results, total, err := w.legacy.Search(ctx, filters)
 		if err != nil {
 			return totalCaught, fmt.Errorf("failed to fetch legacy records for catch-up: %w", err)
+		}
+		if batch == 0 {
+			maxBatches += total/int64(w.catchUpBatchSize) + 1
 		}
 
 		if len(results) == 0 {
@@ -920,7 +935,13 @@ func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 
 		// Find missing IDs and migrate them
 		var migratedInBatch int64
-		for _, id := range ids {
+		for i, id := range ids {
+			// Rows reached after a cancellation fail and are marked dirty. Checking every
+			// batchSize rows limits that to the rest of one block, however large the read is.
+			if i > 0 && i%w.batchSize == 0 && ctx.Err() != nil {
+				return totalCaught, ctx.Err()
+			}
+
 			if existingSet[id] {
 				continue // Already exists in V2
 			}
@@ -944,11 +965,11 @@ func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 			w.logger.Info("catch-up batch found missing records",
 				logger.Int64("migrated", migratedInBatch),
 				logger.Int("batch_size", len(results)),
-				logger.Int("batch_number", batch+1))
+				logger.Int64("batch_number", batch+1))
 		}
 
 		// If we processed fewer than batch size, we're done
-		if len(results) < w.batchSize {
+		if len(results) < w.catchUpBatchSize {
 			reachedEnd = true
 			break
 		}
@@ -956,8 +977,8 @@ func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 
 	if !reachedEnd {
 		w.logger.Warn("catch-up exhausted batch budget without completing full scan",
-			logger.Int("max_batches", catchUpMaxBatches),
-			logger.Int("batch_size", w.batchSize),
+			logger.Int64("max_batches", maxBatches),
+			logger.Int("batch_size", w.catchUpBatchSize),
 			logger.Int64("records_caught", totalCaught),
 		)
 	}
