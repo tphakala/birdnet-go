@@ -218,8 +218,7 @@ func OpenVINOHasDevice(name string) bool {
 // round again, with its own child or one another caller started, so with several
 // callers it can wait through several runs. The wait can also recur: after a
 // timeout the next call past the cooldown probes again, after any other unrecorded
-// failure the next call does. A failed probe degrades to "no device", as in device
-// planning.
+// failure the next call does. After a failed probe OpenVINOHasDevice answers "no device".
 func EnsureOpenVINOProbe() {
 	if !ov.Supported {
 		return
