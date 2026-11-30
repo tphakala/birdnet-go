@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -263,20 +264,206 @@ func TestStopMigrationWorker_DrainsBeforeReturning(t *testing.T) {
 		})
 	})
 
-	t.Run("bounded by the shutdown wait", func(t *testing.T) {
+	t.Run("bounded by the shutdown wait and the grace", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			env, release := completedEnvWithBlockedDrain(t)
-			returned := make(chan error, 1)
-			go func() { returned <- StopMigrationWorker(t.Context()) }()
-			synctest.Wait()
-			time.Sleep(migrationWorkerShutdownWait)
-
-			require.ErrorIs(t, <-returned, migration.ErrWorkerStopTimeout)
+			started := time.Now()
+			err := StopMigrationWorker(t.Context())
+			waited := time.Since(started)
 
 			close(release)
 			synctest.Wait()
+
+			require.ErrorIs(t, err, migration.ErrWorkerStopTimeout)
+			assert.Equal(t, migrationWorkerShutdownWait+migrationWorkerShutdownGrace, waited)
 			assert.False(t, env.worker.IsRunning())
+			env.assertProgress(t, 5, 5, 0)
 		})
+	})
+}
+
+// assertProgress checks the watermark, the migrated count and the dirty id count,
+// and that no error was recorded.
+func (env *stopTestEnv) assertProgress(t *testing.T, watermark uint, migrated, dirty int64) {
+	t.Helper()
+	state, err := env.sm.GetState()
+	require.NoError(t, err)
+	assert.Equal(t, watermark, state.LastMigratedID, "watermark")
+	assert.Equal(t, migrated, state.MigratedRecords, "migrated records")
+	assert.Empty(t, state.ErrorMessage)
+	count, err := env.sm.GetDirtyIDCount()
+	require.NoError(t, err)
+	assert.Equal(t, dirty, count, "dirty ids")
+}
+
+// newSlowLookupEnv returns an environment whose legacy store holds rows 1 to
+// lastRow. While slow holds a duration, the v2 model lookup of a row takes that
+// long, or until its context ends.
+func newSlowLookupEnv(t *testing.T, lastRow uint) (env *stopTestEnv, slow *atomic.Int64) {
+	t.Helper()
+	slow = &atomic.Int64{}
+	models := repomocks.NewMockModelRepository(t)
+	models.EXPECT().GetOrCreate(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, _, _, _ string, _ entities.ModelType, _ *string) (*entities.AIModel, error) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(slow.Load())):
+				return &entities.AIModel{ID: 1}, nil
+			}
+		}).Maybe()
+	env = newStopTestEnv(t, models)
+	// Runs after startWorker's cancel and before the database closes, so a failed
+	// assertion reports instead of leaving the worker blocked in the bubble.
+	t.Cleanup(func() {
+		slow.Store(0)
+		time.Sleep(2 * migrationWorkerStopTimeout)
+		synctest.Wait()
+	})
+	env.legacy.EXPECT().Search(mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, f *datastore.DetectionFilters) ([]*detection.Result, int64, error) {
+			rows := make([]*detection.Result, 0, lastRow)
+			for id := f.MinID + 1; id <= lastRow; id++ {
+				rows = append(rows, &detection.Result{
+					ID:        id,
+					Timestamp: time.Unix(int64(id), 0),
+					Species:   detection.Species{ScientificName: "Parus major"},
+					Model:     detection.DefaultModelInfo(),
+				})
+			}
+			return rows, int64(len(rows)), nil
+		}).Maybe()
+	return env, slow
+}
+
+// A drain interrupted between two rows records the rows it finished, and the next
+// run continues after them.
+func TestStopMigrationWorker_InterruptedDrainResumesOnNextRun(t *testing.T) {
+	const (
+		watermark = 5
+		lastRow   = 8
+		// The wait ends while the drain is in the second of its three rows.
+		rowTime = migrationWorkerShutdownWait * 3 / 5
+	)
+	synctest.Test(t, func(t *testing.T) {
+		env, slow := newSlowLookupEnv(t, lastRow)
+		slow.Store(int64(rowTime))
+		env.toCompleted(t, watermark)
+		env.startWorker(t)
+		synctest.Wait() // worker parked in tail sync
+		setMigrationWorkerCancel(t, env.cancelWorker)
+
+		started := time.Now()
+		err := StopMigrationWorker(t.Context())
+		waited := time.Since(started)
+		time.Sleep(migrationWorkerStopTimeout)
+		synctest.Wait()
+		env.assertProgress(t, watermark+2, watermark+2, 0)
+		require.NoError(t, err)
+		assert.Equal(t, 2*rowTime, waited)
+
+		slow.Store(0)
+		env.startWorker(t)
+		synctest.Wait()
+		setMigrationWorkerCancel(t, env.cancelWorker)
+		require.NoError(t, StopMigrationWorker(t.Context()))
+		env.assertProgress(t, lastRow, lastRow, 0)
+	})
+}
+
+// A periodic batch cut by a shutdown keeps marking its rows dirty: the dirty ids
+// make the next boot run the migration again, which also catches up related rows.
+func TestStopMigrationWorker_PeriodicBatchCutByShutdownMarksDirty(t *testing.T) {
+	const (
+		watermark = 5
+		lastRow   = 8
+	)
+	synctest.Test(t, func(t *testing.T) {
+		env, slow := newSlowLookupEnv(t, lastRow)
+		slow.Store(int64(migrationWorkerStopTimeout))
+		env.toCompleted(t, watermark)
+		env.startWorker(t)
+		time.Sleep(tailSyncWait) // the periodic batch is inside its first row
+		synctest.Wait()
+		setMigrationWorkerCancel(t, env.cancelWorker)
+
+		require.NoError(t, StopMigrationWorker(t.Context()))
+
+		env.assertProgress(t, lastRow, watermark, lastRow-watermark)
+	})
+}
+
+func TestStopMigrationWorker_SpentContextKeepsGrace(t *testing.T) {
+	const (
+		watermark = 5
+		spent     = migrationWorkerShutdownWait / 2
+	)
+	synctest.Test(t, func(t *testing.T) {
+		env, slow := newSlowLookupEnv(t, watermark+1)
+		slow.Store(int64(spent + migrationWorkerShutdownGrace/2))
+		env.toCompleted(t, watermark)
+		env.startWorker(t)
+		synctest.Wait() // worker parked in tail sync
+		setMigrationWorkerCancel(t, env.cancelWorker)
+
+		ctx, cancel := context.WithTimeout(t.Context(), spent)
+		defer cancel()
+		require.NoError(t, StopMigrationWorker(ctx), "the drain must get the grace although ctx has ended")
+		assert.False(t, env.worker.IsRunning())
+	})
+}
+
+// A worker that is not in its final drain gets no extra wait, also when an earlier
+// run of it has drained.
+func TestStopMigrationWorker_NoGraceOutsideTheDrain(t *testing.T) {
+	const watermark = 5
+	synctest.Test(t, func(t *testing.T) {
+		env := newStopTestEnv(t, nil)
+		var block atomic.Bool
+		release := make(chan struct{})
+		env.legacy.EXPECT().Search(mock.Anything, mock.Anything).
+			RunAndReturn(func(context.Context, *datastore.DetectionFilters) ([]*detection.Result, int64, error) {
+				if block.Load() {
+					<-release
+				}
+				return nil, 0, nil
+			})
+		env.toCompleted(t, watermark)
+		env.startWorker(t)
+		synctest.Wait()
+		setMigrationWorkerCancel(t, env.cancelWorker)
+		require.NoError(t, StopMigrationWorker(t.Context()))
+
+		block.Store(true)
+		env.startWorker(t)
+		time.Sleep(tailSyncWait) // the periodic batch blocks in Search
+		synctest.Wait()
+		setMigrationWorkerCancel(t, env.cancelWorker)
+		started := time.Now()
+		err := StopMigrationWorker(t.Context())
+		waited := time.Since(started)
+		close(release)
+		synctest.Wait()
+
+		require.ErrorIs(t, err, migration.ErrWorkerStopTimeout)
+		assert.Equal(t, migrationWorkerShutdownWait, waited)
+	})
+}
+
+func TestStopMigrationWorker_MidMigrationStopDoesNotBackOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		env, slow := newSlowLookupEnv(t, 1)
+		slow.Store(int64(migrationWorkerStopTimeout))
+		require.NoError(t, env.sm.StartMigration(1))
+		require.NoError(t, env.sm.TransitionToDualWrite())
+		env.startWorker(t)
+		synctest.Wait() // worker inside the only row of its batch
+		setMigrationWorkerCancel(t, env.cancelWorker)
+
+		started := time.Now()
+		require.NoError(t, StopMigrationWorker(t.Context()))
+		assert.Zero(t, time.Since(started))
+		env.assertProgress(t, 0, 0, 1)
 	})
 }
 
