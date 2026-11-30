@@ -37,16 +37,34 @@ const (
 	// ovProbeHeldSuffix on a helper mode starts a descendant that inherits the
 	// helper's stdin, stdout and stderr, then plays the mode before the suffix.
 	ovProbeHeldSuffix = "-held"
-	// ovProbeHoldMode is the mode of that descendant.
-	ovProbeHoldMode = "hold"
 	// ovProbeHolderLife bounds how long a helper waits to be released.
-	ovProbeHolderLife = 10 * time.Second
+	ovProbeHolderLife = time.Minute
 	// ovProbeHelperFailed is the exit code of a helper that could not set itself up.
 	// No mode exits with it, so the test fails instead of passing without its setup.
 	ovProbeHelperFailed = 4
+	// ovProbeShortTimeout is the probe timeout of the tests that let it expire. A
+	// timeout near zero would make the start of the child fail instead.
+	ovProbeShortTimeout = 500 * time.Millisecond
 	// ovProbeStderrFlood is how much the "stderr-flood" helper writes between its
 	// first and its last stderr line.
 	ovProbeStderrFlood = 16 << 20
+)
+
+// The helper modes, the values of ovProbeHelperEnv.
+const (
+	ovProbeModeOK           = "ok"
+	ovProbeModeMultiGPU     = "multi-gpu"
+	ovProbeModeMultiGPUInfo = "multi-gpu-info"
+	ovProbeModeCrash        = "crash"
+	ovProbeModeCrashAfterOK = "crash-after-ok"
+	ovProbeModeOKOnRelease  = "ok-on-release"
+	ovProbeModeLongLine     = "long-line"
+	ovProbeModeStderrFlood  = "stderr-flood"
+	ovProbeModeNoMarker     = "no-marker"
+	ovProbeModeOKThenHang   = "ok-then-hang"
+	ovProbeModeHang         = "hang"
+	// ovProbeModeHold is the mode of the descendant a "-held" helper starts.
+	ovProbeModeHold = "hold"
 )
 
 // TestOVProbeHelperProcess is not a real test: it is the body of the fake
@@ -62,16 +80,16 @@ func TestOVProbeHelperProcess(t *testing.T) {
 		mode = base
 	}
 	switch mode {
-	case ovProbeHoldMode:
+	case ovProbeModeHold:
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
-	case "ok":
+	case ovProbeModeOK:
 		fmt.Println("INFO some interleaved log line")
 		fmt.Println("OVPROBE_DEVICE=CPU")
 		fmt.Println("OVPROBE_DEVICE=GPU")
 		fmt.Println("OVPROBE_OK")
 		os.Exit(0)
-	case "multi-gpu":
+	case ovProbeModeMultiGPU:
 		// A host with an iGPU and a discrete card: OpenVINO lists only the
 		// indexed GPU names and no bare "GPU".
 		fmt.Println("OVPROBE_DEVICE=CPU")
@@ -79,7 +97,7 @@ func TestOVProbeHelperProcess(t *testing.T) {
 		fmt.Println("OVPROBE_DEVICE=GPU.1")
 		fmt.Println("OVPROBE_OK")
 		os.Exit(0)
-	case "multi-gpu-info":
+	case ovProbeModeMultiGPUInfo:
 		// The same host as "multi-gpu", from a child that also reports the
 		// DEVICE_TYPE and FULL_DEVICE_NAME of every device.
 		fmt.Println("OVPROBE_DEVICE=CPU")
@@ -90,48 +108,48 @@ func TestOVProbeHelperProcess(t *testing.T) {
 		fmt.Println("OVPROBE_DEVICE_INFO=GPU.1|discrete|Test Arc A750 (dGPU)")
 		fmt.Println("OVPROBE_OK")
 		os.Exit(0)
-	case "crash":
+	case ovProbeModeCrash:
 		// Stands in for the driver-stack abort: marker lines already written,
 		// then the child dies without the completion marker.
 		fmt.Println("OVPROBE_DEVICE=CPU")
 		fmt.Fprintln(os.Stderr, "free(): invalid next size (fast)")
 		os.Exit(2)
-	case "crash-after-ok":
+	case ovProbeModeCrashAfterOK:
 		// The answer is complete, but the driver stack faults while shutting down.
 		fmt.Println("OVPROBE_DEVICE=CPU")
 		fmt.Println("OVPROBE_OK")
 		fmt.Fprintln(os.Stderr, "free(): invalid next size (fast)")
 		os.Exit(2)
-	case "ok-on-release":
+	case ovProbeModeOKOnRelease:
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		fmt.Println("OVPROBE_DEVICE=CPU")
 		fmt.Println("OVPROBE_OK")
 		os.Exit(0)
-	case "long-line":
+	case ovProbeModeLongLine:
 		// Far more than the scanner and a pipe hold, so the child only finishes
 		// when the parent reads past the line.
 		fmt.Println(strings.Repeat("x", 4*ovProbeMaxLineBytes))
 		fmt.Println("OVPROBE_OK")
 		os.Exit(0)
-	case "stderr-flood":
+	case ovProbeModeStderrFlood:
 		fmt.Fprintln(os.Stderr, "first stderr line")
 		fmt.Fprintln(os.Stderr, strings.Repeat("x", ovProbeStderrFlood))
 		fmt.Fprintln(os.Stderr, "last stderr line")
 		os.Exit(2)
-	case "no-marker":
+	case ovProbeModeNoMarker:
 		// Exits cleanly but never prints the completion marker (e.g. killed
 		// stdout, or an unexpected code path).
 		fmt.Println("something unrelated")
 		os.Exit(0)
-	case "ok-then-hang":
+	case ovProbeModeOKThenHang:
 		// The answer is complete, but the driver stack hangs while shutting down.
 		fmt.Println("OVPROBE_DEVICE=CPU")
 		fmt.Println("OVPROBE_OK")
 		signalOVProbeReady()
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
-	case "hang":
-		time.Sleep(10 * time.Second)
+	case ovProbeModeHang:
+		time.Sleep(2 * ovProbeHolderLife) // a child that is never killed outlasts every bound
 		os.Exit(0)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown helper mode %q\n", mode)
@@ -143,7 +161,7 @@ func TestOVProbeHelperProcess(t *testing.T) {
 // keeps the child's pipes open and announces it through ovProbeReadyEnv.
 func startOVProbePipeHolder() {
 	holder := exec.Command(os.Args[0], os.Args[1:]...)
-	holder.Env = append(os.Environ(), ovProbeHelperEnv+"="+ovProbeHoldMode)
+	holder.Env = append(os.Environ(), ovProbeHelperEnv+"="+ovProbeModeHold)
 	holder.Stdin, holder.Stdout, holder.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := holder.Start(); err != nil {
 		os.Exit(ovProbeHelperFailed)
@@ -395,7 +413,7 @@ func TestParseOVProbeOutputSurfacesReadErrors(t *testing.T) {
 }
 
 func TestRunOVProbeSuccess(t *testing.T) {
-	fakeOVProbeChild(t, "ok")
+	fakeOVProbeChild(t, ovProbeModeOK)
 	devices, _, cacheable, err := runOVProbe("libopenvino_c.so")
 	require.NoError(t, err)
 	assert.False(t, cacheable)
@@ -403,7 +421,7 @@ func TestRunOVProbeSuccess(t *testing.T) {
 }
 
 func TestRunOVProbeChildCrashIsCacheable(t *testing.T) {
-	for _, mode := range []string{"crash", "crash-after-ok"} {
+	for _, mode := range []string{ovProbeModeCrash, ovProbeModeCrashAfterOK} {
 		t.Run(mode, func(t *testing.T) {
 			fakeOVProbeChild(t, mode)
 			_, _, cacheable, err := runOVProbe("libopenvino_c.so")
@@ -416,7 +434,7 @@ func TestRunOVProbeChildCrashIsCacheable(t *testing.T) {
 }
 
 func TestRunOVProbeMissingCompletionMarkerIsCacheable(t *testing.T) {
-	fakeOVProbeChild(t, "no-marker")
+	fakeOVProbeChild(t, ovProbeModeNoMarker)
 	_, _, cacheable, err := runOVProbe("libopenvino_c.so")
 	require.Error(t, err)
 	assert.True(t, cacheable)
@@ -425,12 +443,12 @@ func TestRunOVProbeMissingCompletionMarkerIsCacheable(t *testing.T) {
 
 func TestRunOVProbeTimeoutIsTransient(t *testing.T) {
 	for mode, fake := range map[string]func(*testing.T, string){
-		"hang":         func(t *testing.T, mode string) { t.Helper(); fakeOVProbeChild(t, mode) },
-		"ok-then-hang": killableOVProbeChild,
+		ovProbeModeHang:       func(t *testing.T, mode string) { t.Helper(); fakeOVProbeChild(t, mode) },
+		ovProbeModeOKThenHang: killableOVProbeChild,
 	} {
 		t.Run(mode, func(t *testing.T) {
 			fake(t, mode)
-			shortenOVProbeTimeout(t, 500*time.Millisecond)
+			shortenOVProbeTimeout(t, ovProbeShortTimeout)
 			_, _, cacheable, err := runOVProbe("libopenvino_c.so")
 			require.Error(t, err)
 			require.ErrorIs(t, err, errOVProbeTimedOut, "the sentinel is what starts the cooldown")
@@ -453,13 +471,13 @@ func TestRunOVProbeDescendantHoldsPipes(t *testing.T) {
 		wantTimeout bool
 	}{
 		{
-			mode:        "ok",
+			mode:        ovProbeModeOK,
 			timeout:     time.Minute,
 			wantDevices: []string{"CPU", "GPU"},
 			wantInfo:    []OpenVINODevice{{Name: "CPU"}, {Name: "GPU"}},
 		},
-		{mode: "no-marker", timeout: time.Minute},
-		{mode: "hang", timeout: 500 * time.Millisecond, wantTimeout: true},
+		{mode: ovProbeModeNoMarker, timeout: time.Minute},
+		{mode: ovProbeModeHang, timeout: ovProbeShortTimeout, wantTimeout: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.mode, func(t *testing.T) {
@@ -499,11 +517,11 @@ func TestRunOVProbeDescendantHoldsPipes(t *testing.T) {
 // it was reaped. Cancel lets the child finish and reports success, as a kill of a
 // finished, unreaped child does.
 func TestRunOVProbeAcceptsCompleteAnswerAfterDeadline(t *testing.T) {
-	releasableOVProbeChild(t, "ok-on-release", func(_ *exec.Cmd, release func()) error {
+	releasableOVProbeChild(t, ovProbeModeOKOnRelease, func(_ *exec.Cmd, release func()) error {
 		release()
 		return nil
 	})
-	shortenOVProbeTimeout(t, 500*time.Millisecond)
+	shortenOVProbeTimeout(t, ovProbeShortTimeout)
 	setOVProbeWaitDelay(t, ovProbeHolderLife)
 	devices, _, cacheable, err := runOVProbe("libopenvino_c.so")
 	require.NoError(t, err)
@@ -515,7 +533,7 @@ func TestRunOVProbeAcceptsCompleteAnswerAfterDeadline(t *testing.T) {
 // a line the scanner rejects, so the child can finish, and that the run is then a
 // read error and not a verdict about the child.
 func TestRunOVProbeOverlongLineIsReadError(t *testing.T) {
-	fakeOVProbeChild(t, "long-line")
+	fakeOVProbeChild(t, ovProbeModeLongLine)
 	_, _, cacheable, err := runOVProbe("libopenvino_c.so")
 	require.ErrorContains(t, err, bufio.ErrTooLong.Error())
 	require.NotErrorIs(t, err, errOVProbeTimedOut)
@@ -526,7 +544,7 @@ func TestRunOVProbeOverlongLineIsReadError(t *testing.T) {
 // the parent. The command keeps its stderr collector reachable, so the live heap
 // after the run includes whatever the collector still holds.
 func TestRunOVProbeStderrFloodIsBounded(t *testing.T) {
-	fakeOVProbeChild(t, "stderr-flood")
+	fakeOVProbeChild(t, ovProbeModeStderrFlood)
 	newCommand := ovProbeNewCommand
 	var cmd *exec.Cmd
 	ovProbeNewCommand = func(ctx context.Context, exe, libraryPath string) *exec.Cmd {
@@ -547,7 +565,12 @@ func TestRunOVProbeStderrFloodIsBounded(t *testing.T) {
 
 func TestOVProbeStderrKeepsHeadAndTail(t *testing.T) {
 	t.Parallel()
-	for _, size := range []int{ovProbeStderrKeep + 100, 5*ovProbeStderrKeep + 17} {
+	const (
+		between    = ovProbeStderrKeep + ovProbeStderrKeep/2 // all of it fits in both ends
+		above      = 5*ovProbeStderrKeep + 1
+		smallChunk = 7 // splits the cap unevenly
+	)
+	for _, size := range []int{between, above} {
 		in := make([]byte, size)
 		for i := range in {
 			in[i] = byte('a' + i%23)
@@ -556,7 +579,7 @@ func TestOVProbeStderrKeepsHeadAndTail(t *testing.T) {
 		if size > 2*ovProbeStderrKeep {
 			want = string(in[:ovProbeStderrKeep]) + string(in[size-ovProbeStderrKeep:])
 		}
-		for _, chunk := range []int{7, size} {
+		for _, chunk := range []int{smallChunk, size} {
 			t.Run(fmt.Sprintf("%d bytes in chunks of %d", size, chunk), func(t *testing.T) {
 				t.Parallel()
 				var w ovProbeStderr
@@ -575,7 +598,7 @@ func TestOVProbeStderrKeepsHeadAndTail(t *testing.T) {
 // only GPU.0 and GPU.1, still reports a GPU: the capability gate must not look for
 // the literal "GPU".
 func TestOpenVINOHasDeviceMatchesGPUByClass(t *testing.T) {
-	fakeOVProbeChild(t, "multi-gpu")
+	fakeOVProbeChild(t, ovProbeModeMultiGPU)
 	if !ov.Supported {
 		t.Skip("probe needs the openvino build tag")
 	}
@@ -592,7 +615,7 @@ func TestOpenVINOHasDeviceMatchesGPUByClass(t *testing.T) {
 // answers nil and launches no child; after a probe it lists the GPU-class
 // devices with the name and type the child reported, and no CPU entry.
 func TestOpenVINOGPUs(t *testing.T) {
-	calls := fakeOVProbeChild(t, "multi-gpu-info")
+	calls := fakeOVProbeChild(t, ovProbeModeMultiGPUInfo)
 	if !ov.Supported {
 		t.Skip("probe needs the openvino build tag")
 	}
@@ -615,7 +638,7 @@ func TestOpenVINOGPUs(t *testing.T) {
 // replaced under a running service) still yields the GPUs, with the name and
 // type left empty.
 func TestOpenVINOGPUsFromOldChild(t *testing.T) {
-	fakeOVProbeChild(t, "multi-gpu")
+	fakeOVProbeChild(t, ovProbeModeMultiGPU)
 	if !ov.Supported {
 		t.Skip("probe needs the openvino build tag")
 	}
@@ -627,7 +650,7 @@ func TestOpenVINOGPUsFromOldChild(t *testing.T) {
 }
 
 func TestOpenVINOProbeDevicesCachesResult(t *testing.T) {
-	calls := fakeOVProbeChild(t, "ok")
+	calls := fakeOVProbeChild(t, ovProbeModeOK)
 
 	first, err1 := OpenVINOProbeDevices("libopenvino_c.so")
 	second, err2 := OpenVINOProbeDevices("libopenvino_c.so")
@@ -652,7 +675,7 @@ func TestOpenVINOProbeDevicesCachesResult(t *testing.T) {
 }
 
 func TestOpenVINOProbeDevicesCachesChildFailure(t *testing.T) {
-	calls := fakeOVProbeChild(t, "crash")
+	calls := fakeOVProbeChild(t, ovProbeModeCrash)
 
 	_, err1 := OpenVINOProbeDevices("libopenvino_c.so")
 	_, err2 := OpenVINOProbeDevices("libopenvino_c.so")
@@ -669,7 +692,7 @@ func TestOpenVINOProbeDevicesCachesChildFailure(t *testing.T) {
 }
 
 func TestOpenVINOProbeDevicesRemembersTimeoutWithoutCaching(t *testing.T) {
-	calls := fakeOVProbeChild(t, "hang")
+	calls := fakeOVProbeChild(t, ovProbeModeHang)
 	shortenOVProbeTimeout(t, 300*time.Millisecond)
 
 	_, err1 := OpenVINOProbeDevices("libopenvino_c.so")
@@ -833,7 +856,7 @@ func TestOVProbeTimeoutReleasesWaiters(t *testing.T) {
 }
 
 func TestOpenVINOProbeDevicesCachesPerLibraryPath(t *testing.T) {
-	calls := fakeOVProbeChild(t, "ok")
+	calls := fakeOVProbeChild(t, ovProbeModeOK)
 
 	_, errA := OpenVINOProbeDevices("libopenvino_c.so")
 	_, errB := OpenVINOProbeDevices("/opt/custom/libopenvino_c.so")
@@ -860,7 +883,7 @@ func TestOpenVINOHasDeviceDoesNotBlockOnInFlightProbe(t *testing.T) {
 	// child) would outlive the test; make that a reported leak, not a silent one.
 	testutil.VerifyNoLeaks(t)
 
-	calls := fakeOVProbeChild(t, "hang")
+	calls := fakeOVProbeChild(t, ovProbeModeHang)
 	shortenOVProbeTimeout(t, 2*time.Second)
 
 	done := make(chan struct{})
@@ -906,7 +929,7 @@ func markOVCoreLoadedForTest(t *testing.T, loaded bool, libraryPath string) {
 // path) answers false without launching a probe child: it must neither block on
 // a child nor fall back to the in-process driver walk (issue #4236).
 func TestOpenVINOHasDeviceNeverProbesOrEnumeratesBeforeProbe(t *testing.T) {
-	calls := fakeOVProbeChild(t, "ok")
+	calls := fakeOVProbeChild(t, ovProbeModeOK)
 	markOVCoreLoadedForTest(t, true, "libopenvino_c.so")
 
 	assert.False(t, OpenVINOHasDevice("GPU"))
@@ -973,7 +996,7 @@ func TestOnlyProbeChildEnumeratesInProcess(t *testing.T) {
 // library the core was loaded from, out of process and once, after which status
 // readers answer from the probe.
 func TestEnsureOpenVINOProbeRunsChildOnce(t *testing.T) {
-	calls := fakeOVProbeChild(t, "ok")
+	calls := fakeOVProbeChild(t, ovProbeModeOK)
 	markOVCoreLoadedForTest(t, true, "/opt/custom/libopenvino_c.so")
 
 	EnsureOpenVINOProbe()
@@ -994,7 +1017,7 @@ func TestEnsureOpenVINOProbeRunsChildOnce(t *testing.T) {
 // TestEnsureOpenVINOProbeNoopWithoutCore pins that a host with no OpenVINO core
 // loaded never launches a probe child.
 func TestEnsureOpenVINOProbeNoopWithoutCore(t *testing.T) {
-	calls := fakeOVProbeChild(t, "ok")
+	calls := fakeOVProbeChild(t, ovProbeModeOK)
 	markOVCoreLoadedForTest(t, false, "")
 
 	EnsureOpenVINOProbe()
