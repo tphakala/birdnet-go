@@ -172,16 +172,17 @@ func TestWorker_RunCatchUp_FollowsRowsAddedDuringScan(t *testing.T) {
 }
 
 func TestWorker_RunCatchUp_EndsWhenTableGrowsFasterThanScan(t *testing.T) {
-	const startRows, growth = 10, 2
+	const startRows, growth, readSize = 10, 5, 4 // more rows arrive than one read fetches
 	legacy := &catchUpLegacy{rows: startRows}
 	legacy.onSearch = func(int) { legacy.rows += growth }
 	// v2 holds every ID the scan can reach, so nothing needs migrating.
 	w := newCatchUpWorker(t, legacy, newCatchUpV2(catchUpMaxSearches))
+	w.batchSize, w.catchUpBatchSize = 2, readSize
 
 	_, err := w.runCatchUp(t.Context())
 
 	require.NoError(t, err)
-	assert.Equal(t, startRows+growth+1+catchUpMaxGrowthBatches, legacy.searches,
+	assert.Equal(t, (startRows+growth)/readSize+1+catchUpMaxGrowthBatches, legacy.searches,
 		"the size at the first read plus the growth allowance")
 }
 
