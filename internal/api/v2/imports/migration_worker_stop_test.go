@@ -363,7 +363,10 @@ func TestStopMigrationWorker_InterruptedDrainResumesOnNextRun(t *testing.T) {
 		waited := time.Since(started)
 		time.Sleep(migrationWorkerStopTimeout)
 		synctest.Wait()
-		env.assertProgress(t, watermark+2, watermark+2, 1) // the row it stopped at
+		env.assertProgress(t, watermark+2, watermark+2, 1)
+		dirty, dirtyErr := env.sm.GetDirtyIDs(0, 0)
+		require.NoError(t, dirtyErr)
+		assert.Equal(t, []uint{watermark + 2}, dirty, "the row the drain stopped at")
 		require.NoError(t, err)
 		assert.Equal(t, 2*rowTime, waited)
 
