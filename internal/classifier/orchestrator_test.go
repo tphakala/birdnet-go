@@ -1267,6 +1267,62 @@ func TestOrchestrator_PredictModelTimed_ReportsLockWaitSeparately(t *testing.T) 
 	assert.Less(t, got.timing.Predict, got.timing.LockWait)
 }
 
+// TestOrchestrator_PredictModelTimed_ClosedWhileWaitingIsNotReported verifies that
+// a call whose model is closed while it waits for the inference lock fails with
+// ErrModelClosed and reports nothing, while the next call reports ErrModelNotLoaded.
+func TestOrchestrator_PredictModelTimed_ClosedWhileWaitingIsNotReported(t *testing.T) {
+	tests := []struct {
+		name       string
+		closeModel func(t *testing.T, o *Orchestrator)
+	}{
+		{"unload", func(t *testing.T, o *Orchestrator) {
+			t.Helper()
+			require.NoError(t, o.UnloadModel("m1"))
+		}},
+		{"shutdown", func(t *testing.T, o *Orchestrator) {
+			t.Helper()
+			o.Delete()
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Not parallel: captureReports uses package state.
+			take := captureReports(t)
+			o := newTestOrchestrator(t, &mockModelInstance{id: "m1"})
+			o.inferenceMu.Lock()
+			release := sync.OnceFunc(o.inferenceMu.Unlock)
+			t.Cleanup(release) // lets the goroutine below finish if the probe fails
+
+			type outcome struct {
+				timing PredictTiming
+				err    error
+			}
+			done := make(chan outcome, 1)
+			gid := make(chan string, 1)
+			go func() {
+				gid <- currentGoroutineHeader()
+				_, timing, err := o.PredictModelTimed(t.Context(), "m1", [][]float32{{0.1}})
+				done <- outcome{timing, err}
+			}()
+
+			waitUntilBlockedInPredictModelTimed(t, <-gid)
+			tt.closeModel(t, o)
+			release()
+
+			got := <-done
+			require.ErrorIs(t, got.err, ErrModelClosed)
+			require.EqualError(t, got.err, "model m1 has been closed")
+			assert.Positive(t, got.timing.LockWait, "the wait is recorded even though the model was closed")
+			assert.Empty(t, take(), "a model closed while the call waited is not a failure to report")
+
+			// The close also removed the entry, so the next call is reported as before.
+			_, err := o.PredictModel(t.Context(), "m1", [][]float32{{0.1}})
+			require.ErrorIs(t, err, ErrModelNotLoaded)
+			assert.Len(t, take(), 1)
+		})
+	}
+}
+
 // currentGoroutineHeader returns the "goroutine N " prefix that starts the
 // calling goroutine's block in a runtime.Stack dump. Only the id is kept: with
 // GOTRACEBACK=system or crash the rest of the header line names the goroutine's

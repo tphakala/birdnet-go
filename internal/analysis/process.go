@@ -341,6 +341,9 @@ func ProcessData(ctx context.Context, bn classifierBackend, bufMgr *buffer.Manag
 	}
 
 	if err != nil {
+		if errors.Is(err, classifier.ErrModelClosed) {
+			return err // building it here would report it
+		}
 		return errors.New(err).
 			Component("analysis").
 			Category(errors.CategoryAudioAnalysis).

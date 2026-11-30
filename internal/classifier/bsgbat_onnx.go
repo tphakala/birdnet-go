@@ -108,6 +108,9 @@ func NewBSGBat(cfg *BSGBatModelConfig) (*BSGBat, error) {
 
 	model, err := inference.NewONNXTensorModel(cfg.ModelPath, inference.ONNXTensorModelOptions{Threads: cfg.Threads})
 	if err != nil {
+		if modelFileAbsent(cfg.ModelPath) {
+			return nil, err // the builder reports it
+		}
 		return nil, errors.New(err).
 			Category(errors.CategoryModelInit).
 			Context("model_path", cfg.ModelPath).

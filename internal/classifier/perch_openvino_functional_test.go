@@ -4,6 +4,7 @@ package classifier
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -73,21 +74,60 @@ func TestPerchOpenVINO_Functional(t *testing.T) {
 
 // requireNotRefused is the functional-test rule for an explicit OpenVINO selection,
 // which never falls back to ONNX Runtime. A refusal that only says this host cannot
-// run OpenVINO (no library in the build, no device, an unsupported CPU) is a skip when
-// no device was requested and a failure when one was, since OpenVINO was then expected
-// to run. Every other refusal (a failed init or load, a model OpenVINO cannot run) and
-// any other error fails: it is a defect of the model, the library or the OpenVINO path.
+// run OpenVINO (no library in the build, no device, an unsupported CPU), or whose
+// device check failed, is a skip when no device was requested and a failure when one
+// was, since OpenVINO was then expected to run. Every other refusal (a failed
+// init or load, a model OpenVINO cannot run) and any other error fails: it is a defect
+// of the model, the library or the OpenVINO path.
 func requireNotRefused(t *testing.T, err error, requestedDevice string) {
 	t.Helper()
 	if refusal, ok := errors.AsType[*OpenVINORefusalError](err); ok {
 		switch refusal.Reason {
-		case ovReasonNotBuilt, ovReasonGPUUnavailable, ovReasonGPUDeviceMissing, ovReasonCPUUnsupported, ovReasonNoDevice:
+		case ovReasonNotBuilt, ovReasonGPUUnavailable, ovReasonGPUDeviceMissing, ovReasonCPUUnsupported, ovReasonNoDevice, ovReasonDeviceCheckFailed:
 			if requestedDevice == "" {
-				t.Skipf("this host cannot run OpenVINO (%s); set a device to require it", refusal.Reason)
+				t.Skipf("OpenVINO cannot be used on this host now (%s); set a device to require it", refusal.Reason)
 			}
 		default:
 		}
 		t.Fatalf("OpenVINO refused the model (device %q requested): %v", requestedDevice, err)
 	}
 	require.NoError(t, err)
+}
+
+// TestBuildPerch_MissingFileIsNotOpenedByOpenVINO verifies that under an explicit
+// selection a missing Perch model file is refused without an OpenVINO open attempt
+// and that the one report names the missing file. Not parallel: captureReports uses
+// package state.
+func TestBuildPerch_MissingFileIsNotOpenedByOpenVINO(t *testing.T) {
+	library := os.Getenv("OV_TEST_LIB")
+	if err := inference.InitOpenVINO(library); err != nil {
+		t.Skipf("OpenVINO is not available: %v", err)
+	}
+	if !inference.CheckORTAvailability("").Available {
+		t.Skip("ONNX Runtime is not installed")
+	}
+	settings := &conf.Settings{}
+	settings.BirdNET.Backend = conf.BackendPrefOpenVINO
+	settings.BirdNET.OpenVINODevice = conf.OVDeviceCPU
+	settings.BirdNET.OpenVINOPath = library
+	settings.Perch.ModelPath = filepath.Join(t.TempDir(), "perch_v2_no_dft.onnx")
+	settings.Perch.LabelPath = writeLabelFile(t)
+	o := &Orchestrator{}
+	o.SetModelsDir(t.TempDir())
+
+	take := captureReports(t)
+	_, _, err := o.buildPerch(settings, 1)
+	reports := take()
+
+	refusal, ok := errors.AsType[*OpenVINORefusalError](err)
+	require.True(t, ok, "want a refusal, got %v", err)
+	if refusal.Reason == ovReasonCPUUnsupported {
+		t.Skip("this host cannot run Perch on the OpenVINO CPU device")
+	}
+	assert.Equal(t, ovReasonLoadFailed, refusal.Reason)
+	assert.Equal(t, inference.OVDeviceCPU, refusal.Device)
+	assert.Same(t, refusal, err, "the refusal is returned as is")
+	require.ErrorIs(t, err, errModelFileMissing)
+	requireBuilderReport(t, reports)
+	require.EqualError(t, reports[0], "Perch v2: model file does not exist")
 }

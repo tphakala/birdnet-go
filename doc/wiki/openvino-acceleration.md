@@ -263,6 +263,12 @@ The Intel GPU driver is not reaching OpenVINO.
 - **Docker:** confirm `--device /dev/dri/renderD128` (or `/dev/dri`) is passed, and that you are on an amd64 image (arm64 has no GPU plugin). Check the container log for the `Added ... to group ... for Intel iGPU access` line.
 - **Native:** confirm the Intel compute runtime is installed (`clinfo` should list an Intel platform once `intel-opencl-icd` is present) and that the BirdNET-Go user is in the `render` group.
 
+### A notice says the check for OpenVINO devices failed or did not finish in time
+
+BirdNET-Go looks for OpenVINO devices in a separate process, because a faulty GPU driver can crash or hang while it answers. When that process crashes, or does not answer within 60 seconds, a model set to run on an OpenVINO GPU (or with `birdnet.backend: openvino` on a host where the OpenVINO CPU device is not used) is not loaded, with the reason code `openvino.device_check_failed`. The log line `OpenVINO device probe failed` names the error.
+
+A restart always repeats the check. Without a restart, a check that crashed is not repeated, and one that timed out is repeated only when the models are loaded again (a changed backend, device or thread count does that) and at least 10 minutes have passed. Reloading with unchanged settings does not load a refused model again. If the check keeps failing, look at the GPU driver, or set `birdnet.backend` and `birdnet.openvinodevice` to `auto` to run the models on ONNX Runtime.
+
 ### `ov_core_compile_model failed ... [GPU] Context was not initialized`
 
 The OpenVINO GPU plugin is present but there is no working OpenCL/NEO driver behind it. Install the Intel GPU compute runtime (Docker amd64 images already include it; on native installs see [Step 2](#step-2-igpu-only-install-the-intel-gpu-compute-runtime)).
