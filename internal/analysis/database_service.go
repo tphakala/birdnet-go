@@ -764,14 +764,14 @@ func bootParamsFromStartup(settings *conf.Settings, st datastoreV2.StartupState)
 	return p
 }
 
-// Stop gracefully shuts down the database connections with WAL checkpoints.
-// It stops the migration state monitor and the migration worker (waiting for it,
-// bounded, so a final drain that finishes in time completes first), closes the v2
-// database, then closes the primary datastore. When the worker is still running
-// after its wait, the primary datastore stays open until the process exits, since
-// the worker may read it; the v2 database is closed all the same, which keeps the
-// worker from writing anything more. Calling Stop again closes the primary
-// datastore once the worker has exited.
+// Stop gracefully shuts down the database connections with WAL checkpoints. It stops
+// the migration state monitor and the migration worker (waiting for it, bounded, so a
+// final drain that finishes in time completes first), closes the v2 database, then
+// closes the primary datastore. When the worker is still running after its wait, the
+// primary datastore stays open until the process exits, since the worker may read it;
+// the v2 database is closed all the same, so nothing the worker starts after that
+// reaches it; a v2 transaction already open may still run its statements and commit.
+// Calling Stop again closes the primary datastore once the worker has exited.
 func (d *DatabaseService) Stop(ctx context.Context) error {
 	log := GetLogger()
 

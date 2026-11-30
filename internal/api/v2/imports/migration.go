@@ -41,11 +41,10 @@ const (
 	// checkpoints.
 	migrationWorkerShutdownWait = 2 * time.Second
 
-	// migrationWorkerShutdownGrace is how long shutdown waits for the worker to
-	// return after it interrupted the final drain. It has to cover the read or write
-	// the drain is in.
-	// With the wait above it leaves 0.5 s of the core shutdown tier for the
-	// checkpoints and closes.
+	// migrationWorkerShutdownGrace is how long shutdown waits for the worker to return
+	// after it interrupted the final drain. It has to cover the rest of the detection or
+	// related data batch the drain is in, and the worker's exit. It is added to the wait
+	// above and is not bounded by the caller's context.
 	migrationWorkerShutdownGrace = 500 * time.Millisecond
 
 	// msgMigrationWorkerStopping is shown when the worker did not stop in time.
