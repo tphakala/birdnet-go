@@ -176,7 +176,7 @@ func idSet(ids []uint) map[uint]struct{} {
 
 // classifyNotes splits noteIDs into those present in v2 and those that are
 // expected there but are not yet: a note above the detections watermark, or one
-// on the dirty list (its migration failed and is retried). A note that is in
+// on the dirty list (its migration is retried). A note that is in
 // neither set is an orphan and is skipped for good.
 func (m *RelatedDataMigrator) classifyNotes(ctx context.Context, noteIDs []uint, lastMigratedID uint) (existing, pending map[uint]struct{}, err error) {
 	existingIDs, err := m.detectionRepo.FilterExistingIDs(ctx, noteIDs)
