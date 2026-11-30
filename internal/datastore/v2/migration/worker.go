@@ -1280,7 +1280,7 @@ func (w *Worker) tailSyncBatch(ctx context.Context) (synced int64, done bool) {
 
 	// With every detection in v2 and none dirty, the next boot switches to v2 and
 	// hides the related rows that the interrupted drain no longer copies. A dirty id
-	// keeps that boot on the legacy schema, where the worker catches up with both.
+	// keeps that boot on the legacy schema, where the worker can catch up with both.
 	if lastID > 0 && w.isDrainInterrupted() {
 		if err := w.stateManager.AddDirtyID(lastID); err != nil {
 			w.logger.Error("tail sync: failed to mark the last detection of the interrupted drain",
