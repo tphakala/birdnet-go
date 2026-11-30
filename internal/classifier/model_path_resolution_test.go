@@ -207,11 +207,10 @@ func TestResolveFamilyPaths_PartiallyMissingSetIsReplacedAsAUnit(t *testing.T) {
 }
 
 // TestResolveFamilyPaths_NothingInstalledKeepsConfiguredSet asserts that when
-// the gallery has nothing to offer, the configured set is returned untouched so
-// the caller still reports its "not installed or configured" error. Returning
-// an empty set here would also destroy the caller's error context, and a set
-// that is only temporarily unreadable (an unmounted volume) must not be
-// silently blanked.
+// the gallery has nothing to offer, the configured set is returned untouched.
+// Returning an empty set here would turn a missing file into the builder's "not
+// installed or configured" error, and a set that is only temporarily unreadable
+// (an unmounted volume) must not be silently blanked.
 func TestResolveFamilyPaths_NothingInstalledKeepsConfiguredSet(t *testing.T) {
 	t.Parallel()
 

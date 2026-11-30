@@ -155,14 +155,15 @@ func (s modelFileSet) nonEmptyMembersPresence(needEmbeddings bool) presenceResul
 	return res
 }
 
-// errModelFileMissing is the cause of a model build whose model file is confirmed
-// absent (see modelFileAbsent). Plain sentinel: the builder reports it.
+// errModelFileMissing is the cause of the OpenVINO open that Perch skips for a model
+// file confirmed absent (see modelFileAbsent). Under an explicit OpenVINO selection it
+// is the refusal's cause and buildPerch reports it; under auto it is only logged.
 var errModelFileMissing = errors.NewStd("model file does not exist")
 
 // modelFileAbsent reports whether path is CONFIRMED absent on disk. Any other stat
 // error (a permissions failure, an I/O error) answers false, and so does an empty
-// path, as in nonEmptyMembersPresence. The constructors use it to leave an open failure
-// unreported when the file is missing, so their builder's report is the only one.
+// path, as in nonEmptyMembersPresence. The constructors use it to leave the
+// failed open of a missing file to their builder's report.
 func modelFileAbsent(path string) bool {
 	if path == "" {
 		return false
@@ -171,7 +172,7 @@ func modelFileAbsent(path string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-// resolveFamilyPaths decides which file set a secondary model family should be
+// resolveFamilyPaths decides which file set a model family should be
 // built from, choosing between the paths configured in settings and the variant
 // the model gallery has installed on disk.
 //
@@ -277,9 +278,8 @@ func (o *Orchestrator) resolveFamilyPaths(registryID string, configured modelFil
 
 	// Nothing installed to fall back to. Return the configured set unchanged, so a
 	// set that is merely unreadable right now (an unmounted volume) is not replaced
-	// by an empty one. The builder reports "not installed or configured" for an
-	// empty member only; for a model file that is missing it reports the failed
-	// model open, once.
+	// by an empty one. The builder's "not installed or configured" check covers an
+	// empty member only, so a missing file does not trigger it.
 	if !fallback.complete(needEmbeddings) {
 		return pathResolution{resolved: configured}
 	}
