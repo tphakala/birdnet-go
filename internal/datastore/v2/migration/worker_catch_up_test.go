@@ -293,6 +293,7 @@ func (s *limitSpy) Search(ctx context.Context, f *datastore.DetectionFilters) ([
 // SQLite on both sides, so a full read's ID list reaches the real queries.
 func TestNewWorker_CatchUpScansInLargeBatches(t *testing.T) {
 	const rows = catchUpScanBatchSize + 1
+	detectedAt := time.Date(2026, time.January, 1, 10, 0, 0, 0, time.UTC)
 
 	settings := &conf.Settings{}
 	settings.Output.SQLite.Enabled = true
@@ -303,12 +304,13 @@ func TestNewWorker_CatchUpScansInLargeBatches(t *testing.T) {
 	sqliteStore, ok := store.(*datastore.SQLiteStore)
 	require.True(t, ok)
 	require.NoError(t, sqliteStore.DB.Exec(`WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < ?)
-INSERT INTO notes (id, date, time, scientific_name) SELECT x, '2026-01-01', '10:00:00', ? FROM c`, rows, rateKeepSpecies).Error)
+INSERT INTO notes (id, date, time, scientific_name) SELECT x, ?, ?, ? FROM c`,
+		rows, detectedAt.Format(time.DateOnly), detectedAt.Format(time.TimeOnly), rateKeepSpecies).Error)
 
 	// Only the first and the last row are missing from v2 (it already holds rateKeepID).
 	base, v2DB := newRateKeepWorker(t)
 	require.NoError(t, v2DB.Exec(`WITH RECURSIVE c(x) AS (SELECT 2 UNION ALL SELECT x+1 FROM c WHERE x < ?)
-INSERT OR IGNORE INTO detections (id, model_id, label_id, detected_at, confidence) SELECT x, 1, 1, 1767261600, 0.9 FROM c`, rows-1).Error)
+INSERT OR IGNORE INTO detections (id, model_id, label_id, detected_at, confidence) SELECT x, 1, 1, ?, 0.9 FROM c`, rows-1, detectedAt.Unix()).Error)
 	sm, cleanup := setupWorkerTest(t)
 	t.Cleanup(cleanup)
 	spy := &limitSpy{DetectionRepository: datastore.NewDetectionRepository(store, time.UTC)}
