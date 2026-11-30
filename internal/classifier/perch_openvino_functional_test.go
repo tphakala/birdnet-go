@@ -125,8 +125,8 @@ func TestBuildPerch_MissingFileIsNotOpenedByOpenVINO(t *testing.T) {
 	}
 	assert.Equal(t, ovReasonLoadFailed, refusal.Reason)
 	assert.Equal(t, inference.OVDeviceCPU, refusal.Device)
-	require.EqualError(t, err, refusal.Error(), "the refusal text is unchanged")
+	assert.Same(t, refusal, err, "the refusal is returned as is")
 	require.ErrorIs(t, err, errModelFileMissing)
 	requireBuilderReport(t, reports)
-	require.ErrorIs(t, reports[0], errModelFileMissing)
+	require.EqualError(t, reports[0], "Perch v2: model file does not exist")
 }
