@@ -188,7 +188,9 @@ func TestOpenVINORefusalFallbacksMatchEnglishLocale(t *testing.T) {
 	for g := range refusalGroupCount {
 		n := newOpenVINORefusalNotification(g, st)
 		require.NotNilf(t, n, "group %d has no notice", g)
-		key := n.MessageKey[strings.LastIndex(n.MessageKey, ".")+1:]
+		key, ok := strings.CutPrefix(n.MessageKey, "notifications.content.openvinoRefused.")
+		require.Truef(t, ok, "group %d has message key %q", g, n.MessageKey)
+		require.Contains(t, en, key)
 		assert.Equal(t, en[key], n.Message, n.MessageKey)
 	}
 }
