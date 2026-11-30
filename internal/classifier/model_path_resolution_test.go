@@ -1465,10 +1465,20 @@ func TestBuild_MissingModelFileIsReportedOnce(t *testing.T) {
 	if !inference.CheckORTAvailability("").Available {
 		t.Skip("ONNX Runtime is not installed")
 	}
+	// A failed OpenVINO load or device probe is a report of its own, so the library
+	// must load and the probe is replaced.
+	library := os.Getenv("OV_TEST_LIB")
+	if openvinoBackendAvailable {
+		if err := inference.InitOpenVINO(library); err != nil {
+			t.Skipf("OpenVINO is not available: %v", err)
+		}
+	}
+	fakeOVCore(t, nil, []inference.OpenVINODevice{{Name: inference.OVDeviceGPU}}, nil)
 	buildFrom := func(t *testing.T, id, model, labels string) error {
 		t.Helper()
 		settings := &conf.Settings{}
 		settings.BirdNET.Backend, settings.BirdNET.OpenVINODevice = conf.BackendPrefAuto, conf.OVDeviceAuto
+		settings.BirdNET.OpenVINOPath = library
 		fields, ok := familyFields(settings, id)
 		require.True(t, ok)
 		*fields.Model, *fields.Labels = model, labels
