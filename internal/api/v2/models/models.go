@@ -1038,7 +1038,7 @@ func (c *Handler) rankCatalog(entries []classifier.CatalogEntry, ort inference.O
 // there is nothing to gate; callers must treat gated==false as "allow". An empty
 // variantID resolves to the entry's default variant, matching install semantics.
 // It does not wait for the OpenVINO device probe: this runs on the install
-// request, and a probe child that hangs can take up to its timeout, longer than
+// request, and a probe child that hangs takes its timeout or longer, more than
 // the server's write timeout. The startup optimize evaluation runs the probe a
 // few seconds after boot, unless a verdict or a recent timeout already answers,
 // and allowIncompatible overrides the gate.
