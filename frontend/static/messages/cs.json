@@ -567,7 +567,8 @@
         "deviceMissingMessage": "Tyto modely jsou nastaveny na běh na zařízení OpenVINO {device}, které na tomto systému nelze použít, proto nejsou načteny: {models}. Vyberte jiné zařízení OpenVINO, nebo nastavte backend a zařízení OpenVINO na Automaticky, v Nastavení > Analýza > Inference.",
         "noDeviceMessage": "Inferenční backend je nastaven na OpenVINO, ale tento systém nemá žádné zařízení OpenVINO, které by tyto modely mohlo spustit, proto nejsou načteny: {models}. Nastavte backend na Automaticky nebo ONNX Runtime v Nastavení > Analýza > Inference.",
         "modelUnsupportedMessage": "Tyto modely jsou nastaveny na běh v OpenVINO, ale jejich soubory modelů v OpenVINO běžet nemohou, proto nejsou načteny: {models}. Nainstalujte jejich variantu pro OpenVINO z galerie modelů v Nastavení > Analýza > Modely, nebo nastavte backend a zařízení OpenVINO na Automaticky v Nastavení > Analýza > Inference.",
-        "loadFailedMessage": "OpenVINO nemohlo načíst tyto modely na zařízení {device}, proto nejsou načteny: {models}. Chybu OpenVINO uvádí protokol aplikace. Vyberte jiné zařízení OpenVINO, nebo nastavte backend a zařízení OpenVINO na Automaticky, v Nastavení > Analýza > Inference."
+        "loadFailedMessage": "OpenVINO nemohlo načíst tyto modely na zařízení {device}, proto nejsou načteny: {models}. Chybu OpenVINO uvádí protokol aplikace. Vyberte jiné zařízení OpenVINO, nebo nastavte backend a zařízení OpenVINO na Automaticky, v Nastavení > Analýza > Inference.",
+        "deviceCheckFailedMessage": "Tyto modely jsou nastaveny na běh v OpenVINO, ale kontrola zařízení OpenVINO selhala nebo nebyla dokončena včas, proto nejsou načteny: {models}. Chybu uvádí protokol aplikace. Restartujte BirdNET-Go, aby se kontrola zopakovala, nebo nastavte backend a zařízení OpenVINO na Automaticky v Nastavení > Analýza > Inference."
       }
     },
     "loading": "Načítání oznámení…"

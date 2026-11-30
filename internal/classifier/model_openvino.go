@@ -1,6 +1,7 @@
 package classifier
 
 import (
+	"cmp"
 	"os"
 	"runtime"
 	"strings"
@@ -38,6 +39,7 @@ const (
 	ovReasonCPUUnsupported    OpenVINOReason = "openvino.cpu_unsupported"
 	ovReasonGPUFailed         OpenVINOReason = "openvino.gpu_failed"
 	ovReasonNoDevice          OpenVINOReason = "openvino.no_device"
+	ovReasonDeviceCheckFailed OpenVINOReason = "openvino.device_check_failed"
 	ovReasonORTPreferredARM64 OpenVINOReason = "openvino.ort_preferred_arm64"
 	ovReasonNotBirdNETv24     OpenVINOReason = "openvino.not_birdnet_v24"
 	ovReasonNotPerchNoDFT     OpenVINOReason = "openvino.not_perch_no_dft"
@@ -58,6 +60,7 @@ var ovReasonDescriptions = map[OpenVINOReason]string{
 	ovReasonCPUUnsupported:    "cpu device not supported on this host (needs an ARMv8.2+/A76 CPU with native f16)",
 	ovReasonGPUFailed:         "the OpenVINO GPU failed earlier in this run; restart BirdNET-Go to use it again",
 	ovReasonNoDevice:          "no supported OpenVINO device (needs an ARMv8.2+/A76 CPU with native f16, or an Intel OpenVINO GPU)",
+	ovReasonDeviceCheckFailed: "the check for OpenVINO devices failed or did not finish in time; restart BirdNET-Go to check again",
 	ovReasonORTPreferredARM64: "ONNX Runtime is preferred on arm64 CPUs; set birdnet.backend to openvino to use the OpenVINO CPU",
 	ovReasonNotBirdNETv24:     "model is not the stock BirdNET v2.4 classifier",
 	ovReasonNotPerchNoDFT:     "model is not the Perch no_dft variant",
@@ -144,11 +147,14 @@ func openVINOPlanWithHost(backendPref, devicePref, modelID string, outputIndex i
 // is a lazy closure because it loads the OpenVINO library and spawns a child
 // process, so it must run only on the branches that need it.
 type ovHostFacts struct {
-	goarch       string                            // runtime.GOARCH
-	nativeF16    bool                              // cpuspec.HasNativeF16()
-	ortAvailable bool                              // ONNX Runtime is available for this model's settings
-	gpus         func() []inference.OpenVINODevice // the OpenVINO GPU devices present, empty when none
-	gpuFailed    bool                              // the process-wide OpenVINO GPU fault latch is set (inference.OpenVINOGPUFault)
+	goarch       string // runtime.GOARCH
+	nativeF16    bool   // cpuspec.HasNativeF16()
+	ortAvailable bool   // ONNX Runtime is available for this model's settings
+	gpuFailed    bool   // the process-wide OpenVINO GPU fault latch is set (inference.OpenVINOGPUFault)
+
+	// gpus lists the OpenVINO GPU devices present. When their presence is unknown the
+	// list is empty and the reason to decline the GPU with is set (see openVINOGPUs).
+	gpus func() ([]inference.OpenVINODevice, OpenVINOReason)
 }
 
 // liveOVHostFacts returns the facts of the running host with the given ONNX
@@ -159,7 +165,7 @@ func liveOVHostFacts(libraryPath string, ortAvailable bool) *ovHostFacts {
 		goarch:       runtime.GOARCH,
 		nativeF16:    cpuspec.HasNativeF16(),
 		ortAvailable: ortAvailable,
-		gpus:         func() []inference.OpenVINODevice { return openVINOGPUs(libraryPath) },
+		gpus:         func() ([]inference.OpenVINODevice, OpenVINOReason) { return openVINOGPUs(libraryPath) },
 		gpuFailed:    gpuFailed,
 	}
 }
@@ -179,6 +185,10 @@ func liveOVHostFacts(libraryPath string, ortAvailable bool) *ovHostFacts {
 // probing, and "auto" skips the GPU and keeps the CPU, declining with
 // ovReasonGPUFailed when the CPU is not usable either. An explicit "cpu" is
 // unaffected.
+//
+// When the device check gave no answer (host.gpus returns a reason), a "gpu" or
+// "GPU.<n>" preference declines with that reason, and "auto" keeps the CPU,
+// declining with that reason when the CPU is not usable either.
 func planOpenVINODevice(backendPref, devicePref string, host *ovHostFacts) (device, deviceName string, ok bool, reason OpenVINOReason) {
 	if backendPref == conf.BackendPrefONNX {
 		return "", "", false, ovReasonBackendONNX
@@ -189,12 +199,19 @@ func planOpenVINODevice(backendPref, devicePref string, host *ovHostFacts) (devi
 	}
 
 	if conf.IsOVGPUDeviceName(devicePref) {
-		return planConcreteGPU(devicePref, host.gpus())
+		gpus, undetermined := host.gpus()
+		if undetermined != "" {
+			return "", "", false, undetermined
+		}
+		return planConcreteGPU(devicePref, gpus)
 	}
 
 	switch devicePref {
 	case conf.OVDeviceGPU:
-		gpus := host.gpus()
+		gpus, undetermined := host.gpus()
+		if undetermined != "" {
+			return "", "", false, undetermined
+		}
 		if len(gpus) == 0 {
 			return "", "", false, ovReasonGPUUnavailable
 		}
@@ -215,18 +232,18 @@ func planOpenVINODevice(backendPref, devicePref string, host *ovHostFacts) (devi
 			}
 			return "", "", false, ovReasonORTPreferredARM64
 		}
+		declined := ovReasonGPUFailed
 		if !host.gpuFailed {
-			if gpus := host.gpus(); len(gpus) > 0 {
+			gpus, undetermined := host.gpus()
+			if len(gpus) > 0 {
 				return inference.OVDeviceGPU, aliasGPUName(gpus), true, ""
 			}
+			declined = cmp.Or(undetermined, ovReasonNoDevice)
 		}
 		if host.cpuAllowed(devicePref) {
 			return inference.OVDeviceCPU, "", true, ""
 		}
-		if host.gpuFailed {
-			return "", "", false, ovReasonGPUFailed
-		}
-		return "", "", false, ovReasonNoDevice
+		return "", "", false, declined
 	}
 }
 
@@ -437,9 +454,11 @@ var (
 // plugin) present, under either the bare "GPU" name or indexed "GPU.<n>" names
 // (hosts with several GPUs list only the indexed ones), with the adapter name and
 // type the probe reported. The list is empty when there is no GPU or OpenVINO is
-// unusable. It loads the OpenVINO core first (InitOpenVINO is idempotent and fast
-// on repeat); a load failure means no usable OV at all.
-func openVINOGPUs(libraryPath string) []inference.OpenVINODevice {
+// unusable. undetermined is the reason to decline the GPU with when the device check
+// failed or timed out, so whether a GPU is present is unknown; the list is then empty
+// too. Otherwise undetermined is empty. It loads the OpenVINO core first (InitOpenVINO
+// is idempotent and fast on repeat); a load failure means no usable OV at all.
+func openVINOGPUs(libraryPath string) (gpus []inference.OpenVINODevice, undetermined OpenVINOReason) {
 	if err := ovInitCore(libraryPath); err != nil {
 		// A merely-absent OpenVINO library is the expected CPU-only case, not a
 		// fault: device planning declines the GPU and openVINONotUsed logs the
@@ -456,27 +475,26 @@ func openVINOGPUs(libraryPath string) []inference.OpenVINODevice {
 			GetLogger().Warn("OpenVINO library load failed during device planning; treating GPU as unavailable",
 				logger.Error(err))
 		}
-		return nil
+		return nil, ""
 	}
 	// Enumerate devices in a short-lived child process rather than in-process:
 	// ov_core_get_available_devices walks the vendor driver stack, and a fault
 	// there aborts the process before Go can recover (glibc heap-corruption
 	// SIGABRT during cgo, issue #4236 - a systemd crash-loop on the first GPU
-	// enablement). A crashing probe child degrades to the ordinary ORT
-	// fallback instead. The probe result is cached per process and a timeout is
-	// remembered for a while, so this costs one child run per library path, plus
-	// one per cooldown while the probe keeps timing out and one per call while the
-	// child exits cleanly in time but its output cannot be read. Probe the library
-	// the core was loaded from, not the configured path: with nothing configured,
-	// the loader may have discovered one, and the child must describe that same
-	// library.
+	// enablement). A crashing probe child only leaves the GPU undetermined. The probe
+	// result is cached per process and a timeout is remembered for a while, so this
+	// costs one child run per library path, plus one per cooldown while the probe
+	// keeps timing out and one per call while the child exits cleanly in time but its
+	// output cannot be read. Probe the library the core was loaded from, not the
+	// configured path: with nothing configured, the loader may have discovered one,
+	// and the child must describe that same library.
 	devices, err := ovProbeDeviceInfo(ovLoadedLibraryPath())
 	if err != nil {
 		GetLogger().Warn("OpenVINO device probe failed; treating GPU as unavailable",
 			logger.Error(err))
-		return nil
+		return nil, ovReasonDeviceCheckFailed
 	}
-	return inference.FilterOpenVINOGPUs(devices)
+	return inference.FilterOpenVINOGPUs(devices), ""
 }
 
 // isLibraryAbsent reports whether err indicates the OpenVINO shared library is
