@@ -42,9 +42,9 @@ const (
 	migrationWorkerShutdownWait = 2 * time.Second
 
 	// migrationWorkerShutdownGrace is how long shutdown waits for the worker to return
-	// after it interrupted the final drain. It has to cover the rest of the detection or
-	// related data batch the drain is in, and the worker's exit. It is added to the wait
-	// above and is not bounded by the caller's context.
+	// after it interrupted the final drain. It has to cover the rest of the read, the
+	// detection or the related data batch the drain is in, and the worker's exit. It is
+	// added to the wait above and is not bounded by the caller's context.
 	migrationWorkerShutdownGrace = 500 * time.Millisecond
 
 	// msgMigrationWorkerStopping is shown when the worker did not stop in time.
