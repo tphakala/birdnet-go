@@ -198,16 +198,16 @@ func newOVProbeCommand(ctx context.Context, exe, libraryPath string) *exec.Cmd {
 // Caching: a successful result (a complete answer and a clean exit, even if the
 // deadline passed meanwhile or a pipe stayed open), and any failure of the
 // child itself (signaled, non-zero exit, output read to the end without the
-// completion marker) that is complete before the deadline, its output pipes
-// included, is cached for the life of the process per library path, so a crashing
-// driver stack is not re-executed on every hot reload; only a changed libraryPath
-// re-probes.
+// completion marker) that the run ends with before the deadline, is cached for the
+// life of the process per library path, so a crashing driver stack is not
+// re-executed on every hot reload; only a changed libraryPath re-probes. A run ends
+// when the child has exited and its output pipes are closed, for which a process it
+// left behind gets ovProbeWaitDelay.
 // Failures that never reached a child verdict (executable lookup, start or read
-// errors, a run with no complete answer and clean exit within the probe timeout,
-// including a crash whose pipes were held past it) are transient and are NOT
-// cached, so the next call retries. A timeout is retried only after
-// ovProbeTimeoutCooldown: until then callers for that path get its error at
-// once, without a new child, while a different path is probed as usual.
+// errors, a run that ended after the probe timeout without a complete answer and a
+// clean exit) are transient and are NOT cached, so the next call retries. A timeout
+// is retried only after ovProbeTimeoutCooldown: until then callers for that path get
+// its error at once, without a new child, while a different path is probed as usual.
 // Concurrent callers for the same path share one child, but when it recorded
 // neither a verdict nor a timeout each waiting caller runs or joins another.
 func OpenVINOProbeDevices(libraryPath string) ([]string, error) {
