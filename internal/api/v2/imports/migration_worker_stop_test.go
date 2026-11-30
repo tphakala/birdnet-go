@@ -369,11 +369,15 @@ func TestStopMigrationWorker_InterruptedDrainResumesOnNextRun(t *testing.T) {
 
 		slow.Store(0)
 		env.startWorker(t)
-		time.Sleep(tailSyncWait)
 		synctest.Wait()
 		setMigrationWorkerCancel(t, env.cancelWorker)
 		require.NoError(t, StopMigrationWorker(t.Context()))
-		env.assertProgress(t, lastRow, lastRow, 0)
+		env.assertProgress(t, lastRow, lastRow, 1) // a complete drain marks nothing
+
+		env.startWorker(t)
+		time.Sleep(tailSyncWait)
+		synctest.Wait()
+		env.assertProgress(t, lastRow, lastRow, 0) // the periodic retry clears the mark
 	})
 }
 
