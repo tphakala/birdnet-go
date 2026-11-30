@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -43,6 +44,9 @@ const (
 	// ovProbeHelperFailed is the exit code of a helper that could not set itself up.
 	// No mode exits with it, so the test fails instead of passing without its setup.
 	ovProbeHelperFailed = 4
+	// ovProbeStderrFlood is how much the "stderr-flood" helper writes between its
+	// first and its last stderr line.
+	ovProbeStderrFlood = 16 << 20
 )
 
 // TestOVProbeHelperProcess is not a real test: it is the body of the fake
@@ -109,6 +113,11 @@ func TestOVProbeHelperProcess(t *testing.T) {
 		fmt.Println(strings.Repeat("x", 4*ovProbeMaxLineBytes))
 		fmt.Println("OVPROBE_OK")
 		os.Exit(0)
+	case "stderr-flood":
+		fmt.Fprintln(os.Stderr, "first stderr line")
+		fmt.Fprintln(os.Stderr, strings.Repeat("x", ovProbeStderrFlood))
+		fmt.Fprintln(os.Stderr, "last stderr line")
+		os.Exit(2)
 	case "no-marker":
 		// Exits cleanly but never prints the completion marker (e.g. killed
 		// stdout, or an unexpected code path).
@@ -511,6 +520,29 @@ func TestRunOVProbeOverlongLineIsReadError(t *testing.T) {
 	require.ErrorContains(t, err, bufio.ErrTooLong.Error())
 	require.NotErrorIs(t, err, errOVProbeTimedOut)
 	assert.False(t, cacheable)
+}
+
+// TestRunOVProbeStderrFloodIsBounded pins that a child flooding stderr cannot grow
+// the parent. The command keeps its stderr collector reachable, so the live heap
+// after the run includes whatever the collector still holds.
+func TestRunOVProbeStderrFloodIsBounded(t *testing.T) {
+	fakeOVProbeChild(t, "stderr-flood")
+	newCommand := ovProbeNewCommand
+	var cmd *exec.Cmd
+	ovProbeNewCommand = func(ctx context.Context, exe, libraryPath string) *exec.Cmd {
+		cmd = newCommand(ctx, exe, libraryPath)
+		return cmd
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	_, _, _, err := runOVProbe("libopenvino_c.so")
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(cmd)
+	require.ErrorContains(t, err, "first stderr line")
+	require.ErrorContains(t, err, "last stderr line")
+	assert.Less(t, after.HeapAlloc, before.HeapAlloc+ovProbeStderrFlood/4)
 }
 
 func TestOVProbeStderrKeepsHeadAndTail(t *testing.T) {
