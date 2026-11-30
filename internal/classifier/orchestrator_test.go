@@ -1293,25 +1293,30 @@ func TestOrchestrator_PredictModelTimed_ClosedWhileWaitingIsNotReported(t *testi
 			release := sync.OnceFunc(o.inferenceMu.Unlock)
 			t.Cleanup(release) // lets the goroutine below finish if the probe fails
 
-			done := make(chan error, 1)
+			type outcome struct {
+				timing PredictTiming
+				err    error
+			}
+			done := make(chan outcome, 1)
 			gid := make(chan string, 1)
 			go func() {
 				gid <- currentGoroutineHeader()
-				_, err := o.PredictModel(t.Context(), "m1", [][]float32{{0.1}})
-				done <- err
+				_, timing, err := o.PredictModelTimed(t.Context(), "m1", [][]float32{{0.1}})
+				done <- outcome{timing, err}
 			}()
 
 			waitUntilBlockedInPredictModelTimed(t, <-gid)
 			tt.closeModel(t, o)
 			release()
 
-			err := <-done
-			require.ErrorIs(t, err, ErrModelClosed)
-			require.EqualError(t, err, "model m1 has been closed")
+			got := <-done
+			require.ErrorIs(t, got.err, ErrModelClosed)
+			require.EqualError(t, got.err, "model m1 has been closed")
+			assert.Positive(t, got.timing.LockWait, "the wait is recorded even though the model was closed")
 			assert.Empty(t, take(), "a model closed while the call waited is not a failure to report")
 
 			// The close also removed the entry, so the next call is reported as before.
-			_, err = o.PredictModel(t.Context(), "m1", [][]float32{{0.1}})
+			_, err := o.PredictModel(t.Context(), "m1", [][]float32{{0.1}})
 			require.ErrorIs(t, err, ErrModelNotLoaded)
 			assert.Len(t, take(), 1)
 		})
