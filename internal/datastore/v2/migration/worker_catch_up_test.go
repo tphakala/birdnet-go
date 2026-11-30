@@ -197,6 +197,7 @@ func TestWorker_RunCatchUp_CancelLeavesRowsForNextScan(t *testing.T) {
 		missing   []uint
 		// hook installs cancel at the call during which the context is cancelled.
 		hook      func(legacy *catchUpLegacy, v2 *catchUpV2, cancel func())
+		wantSaved []uint
 		wantDirty []uint
 	}{
 		{
@@ -215,8 +216,17 @@ func TestWorker_RunCatchUp_CancelLeavesRowsForNextScan(t *testing.T) {
 			name:      "inside a read",
 			batchSize: 2,
 			missing:   []uint{1, 2, 3, 4, 5},
-			hook:      func(_ *catchUpLegacy, v2 *catchUpV2, cancel func()) { v2.onSave = cancel },
-			wantDirty: []uint{1, 2},
+			hook: func(_ *catchUpLegacy, v2 *catchUpV2, cancel func()) {
+				saves := 0
+				v2.onSave = func() {
+					saves++
+					if saves == 3 {
+						cancel()
+					}
+				}
+			},
+			wantSaved: []uint{1, 2},
+			wantDirty: []uint{3, 4},
 		},
 	}
 
@@ -234,7 +244,7 @@ func TestWorker_RunCatchUp_CancelLeavesRowsForNextScan(t *testing.T) {
 
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Equal(t, 1, legacy.searches, "no read starts after the cancellation")
-			assert.Empty(t, v2.saved)
+			assert.Equal(t, tt.wantSaved, v2.saved)
 			dirty, err := w.stateManager.GetDirtyIDsBatch(rows)
 			require.NoError(t, err)
 			assert.ElementsMatch(t, tt.wantDirty, dirty)
