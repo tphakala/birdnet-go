@@ -310,7 +310,13 @@ func TestProcessData_ReportsPredictErrorsExceptClosedModel(t *testing.T) {
 	assert.Equal(t, string(errors.CategoryAudioAnalysis), reports[0].GetCategory())
 
 	closed := fmt.Errorf("model m1 %w", classifier.ErrModelClosed)
-	_, err = runProcessData(t, "report-closed-src", timedBackend{err: closed})
+	const closedSource = "report-closed-src"
+	reg, err := runProcessData(t, closedSource, timedBackend{
+		timing: classifier.PredictTiming{LockWait: overrunTestSlow, Predict: overrunTestFast},
+		err:    closed,
+	})
 	require.ErrorIs(t, err, classifier.ErrModelClosed)
 	assert.Empty(t, take(), "a model closed while the window waited is not a failure to report")
+	assert.InDelta(t, overrunTestSlow.Seconds(), histogramSum(t, reg, "myaudio_audio_inference_lock_wait_seconds", closedSource), 1e-9)
+	assert.InDelta(t, overrunTestFast.Seconds(), histogramSum(t, reg, "myaudio_audio_inference_duration_seconds", closedSource), 1e-9)
 }
