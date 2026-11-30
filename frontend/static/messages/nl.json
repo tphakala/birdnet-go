@@ -81,7 +81,8 @@
       "mapZoomHelp": "Houd Ctrl (of Cmd op Mac) ingedrukt + scroll om te zoomen. Klik om locatie in te stellen.",
       "mapSetLocationHelp": "Klik op de kaart of sleep de markering om de locatie in te stellen",
       "imageNotAvailable": "Afbeelding niet beschikbaar",
-      "search": "Zoeken..."
+      "search": "Zoeken...",
+      "searchDetections": "Zoek detecties"
     },
     "status": {
       "success": "Succes",

@@ -81,7 +81,8 @@
       "mapZoomHelp": "Hold Ctrl (eller Cmd på Mac) + scroll for å zoome. Klikk for å sette posisjon.",
       "mapSetLocationHelp": "Klikk på kartet eller dra markøren for å sette posisjon",
       "imageNotAvailable": "Bilde ikke tilgjengelig",
-      "search": "Søk..."
+      "search": "Søk...",
+      "searchDetections": "Søk etter registreringer"
     },
     "status": {
       "success": "Vellykket",

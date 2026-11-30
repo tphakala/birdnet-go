@@ -81,7 +81,8 @@
       "mapZoomHelp": "Pro přiblížení podržte Ctrl (nebo Cmd na Macu) a posouvejte kolečkem. Kliknutím nastavíte polohu.",
       "mapSetLocationHelp": "Klikněte na mapu nebo přetáhněte značku pro nastavení polohy",
       "imageNotAvailable": "Obrázek není k dispozici",
-      "search": "Hledat…"
+      "search": "Hledat…",
+      "searchDetections": "Hledat detekce"
     },
     "status": {
       "success": "Úspěch",

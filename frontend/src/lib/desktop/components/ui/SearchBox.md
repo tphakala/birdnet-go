@@ -30,7 +30,7 @@ A Svelte 5 TypeScript component that provides a search input with debounced sear
 ## Props
 
 - `className` (string, optional): Additional CSS classes
-- `placeholder` (string, optional): Placeholder text (default: "Search detections")
+- `placeholder` (string, optional): Placeholder text (defaults to the localized "Search detections" from `common.ui.searchDetections`)
 - `value` (string, optional): Initial search value
 - `onSearch` (function, optional): Callback when search is performed
 - `onNavigate` (function, optional): Callback for navigation with search URL

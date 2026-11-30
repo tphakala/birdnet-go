@@ -1,6 +1,7 @@
 <script lang="ts">
   import { navigation } from '$lib/stores/navigation.svelte';
   import { untrack } from 'svelte';
+  import { t } from '$lib/i18n';
   import { cn } from '$lib/utils/cn';
   import {
     parseSearchQuery,
@@ -25,7 +26,7 @@
 
   let {
     className = '',
-    placeholder = 'Search detections',
+    placeholder,
     value = '',
     onSearch,
     onNavigate,
@@ -86,6 +87,10 @@
 
   // Check if search should be visible on current page
   const isVisible = $derived(showOnPages.includes(currentPage.toLowerCase()));
+
+  // Fall back to the localized "Search detections" placeholder when none is
+  // passed; tracks locale changes because t() reads reactive message state.
+  const resolvedPlaceholder = $derived(placeholder ?? t('common.ui.searchDetections'));
 
   // PERFORMANCE OPTIMIZATION: Cache size classes and input classes with $derived
   // Prevents repeated string concatenation and conditional logic in template
@@ -428,8 +433,8 @@
           onkeydown={handleKeyDown}
           onfocus={handleFocus}
           onblur={handleBlur}
-          aria-label={placeholder}
-          {placeholder}
+          aria-label={resolvedPlaceholder}
+          placeholder={resolvedPlaceholder}
           autocomplete="off"
           class={inputClasses}
         />

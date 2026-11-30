@@ -81,7 +81,8 @@
       "mapZoomHelp": "Tartsa lenyomva a Ctrl (Mac-en Cmd) billentyűt + görgetés a nagyításhoz. Kattintson a helyszín beállításához.",
       "mapSetLocationHelp": "Kattintson a térképre vagy húzza a jelölőt a helyszín beállításához",
       "imageNotAvailable": "Kép nem elérhető",
-      "search": "Keresés..."
+      "search": "Keresés...",
+      "searchDetections": "Észlelések keresése"
     },
     "status": {
       "success": "Sikeres",

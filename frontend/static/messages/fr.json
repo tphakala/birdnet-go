@@ -81,7 +81,8 @@
       "mapZoomHelp": "Maintenez Ctrl (ou Cmd sur Mac) + faites défiler pour zoomer. Cliquez pour définir l'emplacement.",
       "mapSetLocationHelp": "Cliquez sur la carte ou faites glisser le marqueur pour définir l'emplacement",
       "imageNotAvailable": "Image non disponible",
-      "search": "Rechercher..."
+      "search": "Rechercher...",
+      "searchDetections": "Rechercher des détections"
     },
     "status": {
       "success": "Succès",

@@ -81,7 +81,8 @@
       "mapZoomHelp": "Strg (oder Cmd auf Mac) + Scrollen zum Zoomen gedrückt halten. Klicken um Standort zu setzen.",
       "mapSetLocationHelp": "Klicken Sie auf die Karte oder ziehen Sie die Markierung um den Standort zu setzen",
       "imageNotAvailable": "Bild nicht verfügbar",
-      "search": "Suchen..."
+      "search": "Suchen...",
+      "searchDetections": "Erkennungen suchen"
     },
     "status": {
       "success": "Erfolg",

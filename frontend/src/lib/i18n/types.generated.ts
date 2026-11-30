@@ -87,6 +87,7 @@ export type TranslationKey =
   | 'common.ui.mapSetLocationHelp'
   | 'common.ui.imageNotAvailable'
   | 'common.ui.search'
+  | 'common.ui.searchDetections'
   | 'common.status.success'
   | 'common.status.error'
   | 'common.status.warning'

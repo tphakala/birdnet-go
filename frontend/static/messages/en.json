@@ -81,7 +81,8 @@
       "mapZoomHelp": "Hold Ctrl (or Cmd on Mac) + scroll to zoom. Click to set location.",
       "mapSetLocationHelp": "Click on the map or drag the marker to set location",
       "imageNotAvailable": "Image not available",
-      "search": "Search..."
+      "search": "Search...",
+      "searchDetections": "Search detections"
     },
     "status": {
       "success": "Success",

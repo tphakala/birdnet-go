@@ -81,7 +81,8 @@
       "mapZoomHelp": "Tieni premuto Ctrl (o Cmd su Mac) + scorri per ingrandire. Clicca per impostare la posizione.",
       "mapSetLocationHelp": "Clicca sulla mappa o trascina il marcatore per impostare la posizione",
       "imageNotAvailable": "Immagine non disponibile",
-      "search": "Cerca..."
+      "search": "Cerca...",
+      "searchDetections": "Cerca rilevamenti"
     },
     "status": {
       "success": "Successo",

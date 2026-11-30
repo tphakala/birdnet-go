@@ -81,7 +81,8 @@
       "mapZoomHelp": "Håll Ctrl (eller Cmd på Mac) + scrolla för att zooma. Klicka för att ange plats.",
       "mapSetLocationHelp": "Klicka på kartan eller dra markören för att ange plats",
       "imageNotAvailable": "Bilden är inte tillgänglig",
-      "search": "Sök..."
+      "search": "Sök...",
+      "searchDetections": "Sök efter detektioner"
     },
     "status": {
       "success": "Lyckades",

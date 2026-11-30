@@ -81,7 +81,8 @@
       "mapZoomHelp": "Pidä Ctrl (tai Cmd Macissa) + vieritä lähentääksesi. Napsauta asettaaksesi sijainnin.",
       "mapSetLocationHelp": "Napsauta karttaa tai vedä merkkiä asettaaksesi sijainnin",
       "imageNotAvailable": "Kuva ei saatavilla",
-      "search": "Hae..."
+      "search": "Hae...",
+      "searchDetections": "Hae havaintoja"
     },
     "status": {
       "success": "Onnistui",

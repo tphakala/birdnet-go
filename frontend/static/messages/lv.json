@@ -81,7 +81,8 @@
       "mapZoomHelp": "Turiet Ctrl (vai Cmd Mac datorā) + ritiniet, lai tuvinātu. Noklikšķiniet, lai iestatītu atrašanās vietu.",
       "mapSetLocationHelp": "Noklikšķiniet uz kartes vai velciet marķieri, lai iestatītu atrašanās vietu",
       "imageNotAvailable": "Attēls nav pieejams",
-      "search": "Meklēt..."
+      "search": "Meklēt...",
+      "searchDetections": "Meklēt atpazīšanas"
     },
     "status": {
       "success": "Veiksmīgi",

@@ -81,7 +81,8 @@
       "mapZoomHelp": "Hold Ctrl (eller Cmd på Mac) + scroll for at zoome. Klik for at angive placering.",
       "mapSetLocationHelp": "Klik på kortet eller træk markøren for at angive placering",
       "imageNotAvailable": "Billede ikke tilgængeligt",
-      "search": "Søg..."
+      "search": "Søg...",
+      "searchDetections": "Søg efter registreringer"
     },
     "status": {
       "success": "Succes",
