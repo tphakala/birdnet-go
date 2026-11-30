@@ -84,7 +84,7 @@ func requireNotRefused(t *testing.T, err error, requestedDevice string) {
 		switch refusal.Reason {
 		case ovReasonNotBuilt, ovReasonGPUUnavailable, ovReasonGPUDeviceMissing, ovReasonCPUUnsupported, ovReasonNoDevice, ovReasonDeviceCheckFailed:
 			if requestedDevice == "" {
-				t.Skipf("this host cannot run OpenVINO (%s); set a device to require it", refusal.Reason)
+				t.Skipf("OpenVINO cannot be used on this host now (%s); set a device to require it", refusal.Reason)
 			}
 		default:
 		}
