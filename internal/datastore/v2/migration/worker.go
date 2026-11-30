@@ -70,8 +70,9 @@ const validationPreDelay = 3 * time.Second
 const catchUpScanBatchSize = 5000
 
 // catchUpMaxGrowthBatches is how many reads the catch-up scan may make past the size the
-// legacy table had when the scan started. The scan follows rows that arrive while it runs,
-// so without this limit it would not end if rows arrived faster than it reads them.
+// legacy table had when the scan started. The scan goes on into rows added above
+// its cursor before its last read, so without this limit it would not end if rows arrived
+// faster than it reads them.
 const catchUpMaxGrowthBatches = 100
 
 // tailSyncInterval is the interval between tail sync checks after migration completes.
@@ -865,9 +866,9 @@ func reconcileDeletedGhost(ctx context.Context, v2Repo repository.DetectionRepos
 
 // runCatchUp finds and migrates records that exist in legacy but not in V2.
 // Unlike processBatch which continues from LastMigratedID, this function
-// scans the entire legacy database to find actually missing records, including rows
-// that arrive during the scan. The number of reads is limited to what the table size at
-// the start of the scan needs plus catchUpMaxGrowthBatches.
+// scans the entire legacy database to find actually missing records, and goes on into
+// rows added above its cursor before its last read. The number of reads is limited to
+// what the table size at the start of the scan needs plus catchUpMaxGrowthBatches.
 // A cancelled context ends the scan. Returns the number of records caught up.
 func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 	var totalCaught int64
