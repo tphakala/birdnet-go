@@ -212,8 +212,10 @@ func OpenVINOHasDevice(name string) bool {
 // cached or a probe of it timed out recently, so later OpenVINOHasDevice calls
 // answer from the probe. It is a no-op when this build has no OpenVINO backend or
 // the core is not loaded (then no device is available anyway). It blocks until the
-// probe child finishes (bounded by the probe timeout), so call it off request
-// paths or where a one-time wait is acceptable. A failed probe degrades to "no device", as in device planning.
+// probe child finishes, at most the probe timeout plus a short wait for the
+// child's output pipes unless the child cannot be killed, so call it off request
+// paths. The wait can recur: after a timeout the next call past the cooldown
+// probes again. A failed probe degrades to "no device", as in device planning.
 func EnsureOpenVINOProbe() {
 	if !ov.Supported {
 		return

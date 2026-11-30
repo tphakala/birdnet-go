@@ -1,11 +1,13 @@
 package inference
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +30,19 @@ import (
 // helper; its value selects the helper's behavior.
 const ovProbeHelperEnv = "GO_OVPROBE_HELPER_MODE"
 
+const (
+	// ovProbeReadyEnv names the file a "-held" helper creates once the descendant
+	// that holds its pipes has started.
+	ovProbeReadyEnv = "GO_OVPROBE_HELPER_READY"
+	// ovProbeHeldSuffix on a helper mode starts a descendant that inherits the
+	// helper's stdin, stdout and stderr, then plays the mode before the suffix.
+	ovProbeHeldSuffix = "-held"
+	// ovProbeHoldMode is the mode of that descendant.
+	ovProbeHoldMode = "hold"
+	// ovProbeHolderLife bounds how long a helper waits to be released.
+	ovProbeHolderLife = 10 * time.Second
+)
+
 // TestOVProbeHelperProcess is not a real test: it is the body of the fake
 // probe child. The probe tests re-invoke the test binary with
 // ovProbeHelperEnv set, and this "test" then plays the requested child role.
@@ -36,7 +51,14 @@ func TestOVProbeHelperProcess(t *testing.T) {
 	if mode == "" {
 		t.Skip("not a helper invocation")
 	}
+	if base, held := strings.CutSuffix(mode, ovProbeHeldSuffix); held {
+		startOVProbePipeHolder()
+		mode = base
+	}
 	switch mode {
+	case ovProbeHoldMode:
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
 	case "ok":
 		fmt.Println("INFO some interleaved log line")
 		fmt.Println("OVPROBE_DEVICE=CPU")
@@ -68,6 +90,23 @@ func TestOVProbeHelperProcess(t *testing.T) {
 		fmt.Println("OVPROBE_DEVICE=CPU")
 		fmt.Fprintln(os.Stderr, "free(): invalid next size (fast)")
 		os.Exit(2)
+	case "crash-after-ok":
+		// The answer is complete, but the driver stack faults while shutting down.
+		fmt.Println("OVPROBE_DEVICE=CPU")
+		fmt.Println("OVPROBE_OK")
+		fmt.Fprintln(os.Stderr, "free(): invalid next size (fast)")
+		os.Exit(2)
+	case "ok-on-release":
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		fmt.Println("OVPROBE_DEVICE=CPU")
+		fmt.Println("OVPROBE_OK")
+		os.Exit(0)
+	case "long-line":
+		// Far more than the scanner and a pipe hold, so the child only finishes
+		// when the parent reads past the line.
+		fmt.Println(strings.Repeat("x", 4*ovProbeMaxLineBytes))
+		fmt.Println("OVPROBE_OK")
+		os.Exit(0)
 	case "no-marker":
 		// Exits cleanly but never prints the completion marker (e.g. killed
 		// stdout, or an unexpected code path).
@@ -79,6 +118,21 @@ func TestOVProbeHelperProcess(t *testing.T) {
 	default:
 		fmt.Fprintf(os.Stderr, "unknown helper mode %q\n", mode)
 		os.Exit(3)
+	}
+}
+
+// startOVProbePipeHolder runs in the fake child. It starts the descendant that
+// keeps the child's pipes open and announces it through ovProbeReadyEnv.
+func startOVProbePipeHolder() {
+	const failed = 4 // not an exit code of any mode, so the test fails without a holder
+	holder := exec.Command(os.Args[0], os.Args[1:]...)
+	holder.Env = append(os.Environ(), ovProbeHelperEnv+"="+ovProbeHoldMode)
+	holder.Stdin, holder.Stdout, holder.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := holder.Start(); err != nil {
+		os.Exit(failed)
+	}
+	if err := os.WriteFile(os.Getenv(ovProbeReadyEnv), nil, 0o600); err != nil {
+		os.Exit(failed)
 	}
 }
 
@@ -94,7 +148,8 @@ func fakeOVProbeChild(t *testing.T, mode string) *ovProbeCallCounter {
 	ovProbeNewCommand = func(ctx context.Context, exe, _ string) *exec.Cmd {
 		calls.inc()
 		cmd := exec.CommandContext(ctx, exe, "-test.run=TestOVProbeHelperProcess", "-test.v=false")
-		cmd.Env = append(os.Environ(), ovProbeHelperEnv+"="+mode)
+		// Under -race a process exiting 0 otherwise sleeps for a second first.
+		cmd.Env = append(os.Environ(), ovProbeHelperEnv+"="+mode, "GORACE=atexit_sleep_ms=0")
 		return cmd
 	}
 	t.Cleanup(func() {
@@ -104,6 +159,31 @@ func fakeOVProbeChild(t *testing.T, mode string) *ovProbeCallCounter {
 	})
 	resetOVProbeForTest()
 	return calls
+}
+
+// releasableOVProbeChild is fakeOVProbeChild with a stdin that stays open until
+// release is called, the test ends or ovProbeHolderLife passes. A child or a
+// descendant reading stdin to EOF ends then, so none outlives the test. cancel
+// replaces the kill when the probe deadline passes.
+func releasableOVProbeChild(t *testing.T, mode string, cancel func(cmd *exec.Cmd, release func()) error) {
+	t.Helper()
+	fakeOVProbeChild(t, mode)
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	release := func() { _ = w.Close() }
+	timer := time.AfterFunc(ovProbeHolderLife, release)
+	t.Cleanup(func() {
+		timer.Stop()
+		release()
+		_ = r.Close()
+	})
+	newCommand := ovProbeNewCommand
+	ovProbeNewCommand = func(ctx context.Context, exe, libraryPath string) *exec.Cmd {
+		cmd := newCommand(ctx, exe, libraryPath)
+		cmd.Stdin = r
+		cmd.Cancel = func() error { return cancel(cmd, release) }
+		return cmd
+	}
 }
 
 // ovProbeCallCounter counts fake child launches across goroutines.
@@ -140,6 +220,14 @@ func shortenOVProbeTimeout(t *testing.T, d time.Duration) {
 	orig := ovProbeTimeout
 	ovProbeTimeout = d
 	t.Cleanup(func() { ovProbeTimeout = orig })
+}
+
+// setOVProbeWaitDelay sets the pipe wait delay for the test's lifetime.
+func setOVProbeWaitDelay(t *testing.T, d time.Duration) {
+	t.Helper()
+	orig := ovProbeWaitDelay
+	ovProbeWaitDelay = d
+	t.Cleanup(func() { ovProbeWaitDelay = orig })
 }
 
 // TestNewOVProbeCommandArgs pins the probe child invocation. The openvino-tagged
@@ -275,12 +363,16 @@ func TestRunOVProbeSuccess(t *testing.T) {
 }
 
 func TestRunOVProbeChildCrashIsCacheable(t *testing.T) {
-	fakeOVProbeChild(t, "crash")
-	_, _, cacheable, err := runOVProbe("libopenvino_c.so")
-	require.Error(t, err)
-	assert.True(t, cacheable, "a child verdict must be remembered")
-	assert.Contains(t, err.Error(), "child failed")
-	assert.Contains(t, err.Error(), "invalid next size")
+	for _, mode := range []string{"crash", "crash-after-ok"} {
+		t.Run(mode, func(t *testing.T) {
+			fakeOVProbeChild(t, mode)
+			_, _, cacheable, err := runOVProbe("libopenvino_c.so")
+			require.Error(t, err)
+			assert.True(t, cacheable, "a child verdict must be remembered")
+			assert.Contains(t, err.Error(), "child failed")
+			assert.Contains(t, err.Error(), "invalid next size")
+		})
+	}
 }
 
 func TestRunOVProbeMissingCompletionMarkerIsCacheable(t *testing.T) {
@@ -299,6 +391,124 @@ func TestRunOVProbeTimeoutIsTransient(t *testing.T) {
 	require.ErrorIs(t, err, errOVProbeTimedOut, "the sentinel is what starts the cooldown")
 	assert.False(t, cacheable, "a timeout is not a child verdict and must not be cached")
 	assert.Contains(t, err.Error(), "timed out")
+}
+
+// TestRunOVProbeDescendantHoldsPipes pins that a process the child left behind,
+// which keeps stdout and stderr open, delays the result by the wait delay only,
+// and that it does not turn the result into something else.
+func TestRunOVProbeDescendantHoldsPipes(t *testing.T) {
+	const waitDelay = 500 * time.Millisecond
+	tests := []struct {
+		mode        string
+		timeout     time.Duration
+		wantDevices []string
+		wantInfo    []OpenVINODevice
+		wantTimeout bool
+	}{
+		{
+			mode:        "ok",
+			timeout:     time.Minute,
+			wantDevices: []string{"CPU", "GPU"},
+			wantInfo:    []OpenVINODevice{{Name: "CPU"}, {Name: "GPU"}},
+		},
+		{mode: "no-marker", timeout: time.Minute},
+		{mode: "hang", timeout: 500 * time.Millisecond, wantTimeout: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.mode, func(t *testing.T) {
+			testutil.VerifyNoLeaks(t)
+			ready := filepath.Join(t.TempDir(), "ready")
+			t.Setenv(ovProbeReadyEnv, ready)
+			releasableOVProbeChild(t, tt.mode+ovProbeHeldSuffix, func(cmd *exec.Cmd, _ func()) error {
+				// Kill only once the holder exists, however slow the host is.
+				for giveUp := time.Now().Add(ovProbeHolderLife); time.Now().Before(giveUp); time.Sleep(time.Millisecond) {
+					if _, err := os.Stat(ready); err == nil {
+						break
+					}
+				}
+				return cmd.Process.Kill()
+			})
+			shortenOVProbeTimeout(t, tt.timeout)
+			setOVProbeWaitDelay(t, waitDelay)
+			minElapsed := waitDelay
+			if tt.wantTimeout {
+				minElapsed += tt.timeout
+			}
+
+			start := time.Now()
+			devices, info, cacheable, err := runOVProbe("libopenvino_c.so")
+			elapsed := time.Since(start)
+
+			assert.GreaterOrEqual(t, elapsed, minElapsed, "the pipes must have been held")
+			assert.Less(t, elapsed, ovProbeHolderLife, "the call must not wait for the holder")
+			assert.False(t, cacheable)
+			assert.Equal(t, tt.wantDevices, devices)
+			assert.Equal(t, tt.wantInfo, info)
+			switch {
+			case tt.wantDevices != nil:
+				require.NoError(t, err)
+			case tt.wantTimeout:
+				require.ErrorIs(t, err, errOVProbeTimedOut)
+			default:
+				require.ErrorContains(t, err, "reading child output")
+				require.NotErrorIs(t, err, errOVProbeTimedOut)
+			}
+		})
+	}
+}
+
+// TestRunOVProbeAcceptsCompleteAnswerAfterDeadline pins that a child which
+// finished with a complete answer is believed although the deadline passed before
+// it was reaped. Cancel lets the child finish and reports success, as a kill of a
+// finished, unreaped child does.
+func TestRunOVProbeAcceptsCompleteAnswerAfterDeadline(t *testing.T) {
+	releasableOVProbeChild(t, "ok-on-release", func(_ *exec.Cmd, release func()) error {
+		release()
+		return nil
+	})
+	shortenOVProbeTimeout(t, 500*time.Millisecond)
+	setOVProbeWaitDelay(t, ovProbeHolderLife)
+	devices, _, cacheable, err := runOVProbe("libopenvino_c.so")
+	require.NoError(t, err)
+	assert.False(t, cacheable)
+	assert.Equal(t, []string{"CPU"}, devices)
+}
+
+// TestRunOVProbeOverlongLineIsReadError pins that the rest of stdout is read after
+// a line the scanner rejects, so the child can finish, and that the run is then a
+// read error and not a verdict about the child.
+func TestRunOVProbeOverlongLineIsReadError(t *testing.T) {
+	fakeOVProbeChild(t, "long-line")
+	_, _, cacheable, err := runOVProbe("libopenvino_c.so")
+	require.ErrorContains(t, err, bufio.ErrTooLong.Error())
+	require.NotErrorIs(t, err, errOVProbeTimedOut)
+	assert.False(t, cacheable)
+}
+
+func TestOVProbeStderrKeepsHeadAndTail(t *testing.T) {
+	t.Parallel()
+	for _, size := range []int{ovProbeStderrKeep + 100, 5*ovProbeStderrKeep + 17} {
+		in := make([]byte, size)
+		for i := range in {
+			in[i] = byte('a' + i%23)
+		}
+		want := string(in)
+		if size > 2*ovProbeStderrKeep {
+			want = string(in[:ovProbeStderrKeep]) + string(in[size-ovProbeStderrKeep:])
+		}
+		for _, chunk := range []int{7, size} {
+			t.Run(fmt.Sprintf("%d bytes in chunks of %d", size, chunk), func(t *testing.T) {
+				t.Parallel()
+				var w ovProbeStderr
+				for part := range slices.Chunk(in, chunk) {
+					n, err := w.Write(part)
+					require.NoError(t, err)
+					require.Equal(t, len(part), n, "a short write closes the pipe on the child")
+				}
+				assert.Equal(t, want, w.String())
+			})
+		}
+	}
 }
 
 // TestOpenVINOHasDeviceMatchesGPUByClass pins that a multi-GPU host, which lists

@@ -323,7 +323,7 @@ func (c *Handler) fireOptimizeNoticeSync() {
 // three notices (the latched notices themselves are left in place). Controller.Shutdown
 // calls it before Core.Cancel and Core.Wait: after it returns no new evaluation starts, and one already running is joined
 // by Core.Wait. That running evaluation can hold shutdown for as long as an
-// OpenVINO device probe child takes, bounded by the probe timeout.
+// OpenVINO device probe takes (see inference.EnsureOpenVINOProbe for the bound).
 func (c *Handler) StopOptimizeNoticeSync() {
 	if c == nil {
 		return
