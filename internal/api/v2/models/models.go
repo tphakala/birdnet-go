@@ -1040,7 +1040,8 @@ func (c *Handler) rankCatalog(entries []classifier.CatalogEntry, ort inference.O
 // It does not wait for the OpenVINO device probe: this runs on the install
 // request, and a probe child that hangs can take up to its timeout, longer than
 // the server's write timeout. The startup optimize evaluation runs the probe a
-// few seconds after boot, and allowIncompatible overrides the gate.
+// few seconds after boot, unless a verdict or a recent timeout already answers,
+// and allowIncompatible overrides the gate.
 func (c *Handler) requestedVariantCompatibility(entry *classifier.CatalogEntry, variantID string, ort inference.ORTStatus) (compatible, gated bool, blockers []recommend.Reason, hostArch string) {
 	if entry == nil || len(entry.Variants) == 0 {
 		return true, false, nil, ""
@@ -1074,9 +1075,9 @@ func (c *Handler) checkORT(configuredPath string) inference.ORTStatus {
 // next trigger, sees the real device list. Without it, a host that loaded the
 // OpenVINO core without probing (the explicit-CPU plan path) reports no OpenVINO
 // device, because inference.OpenVINOHasDevice never enumerates in-process (issue
-// #4236). It blocks while a probe child runs (a cached verdict returns at once;
-// a timed-out probe is retried on the next call), so it is only called off the
-// request path. It is a no-op under the hardwareProfile test seam.
+// #4236). It blocks while a probe child runs (a cached verdict, or a
+// recent timeout, returns at once; after the cooldown the next call probes
+// again), so it is only called off the request path. It is a no-op under the hardwareProfile test seam.
 func (c *Handler) ensureHostProbed() {
 	if c.hardwareProfile != nil {
 		return

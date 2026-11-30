@@ -463,10 +463,13 @@ func openVINOGPUs(libraryPath string) []inference.OpenVINODevice {
 	// there aborts the process before Go can recover (glibc heap-corruption
 	// SIGABRT during cgo, issue #4236 - a systemd crash-loop on the first GPU
 	// enablement). A crashing probe child degrades to the ordinary ORT
-	// fallback instead. The probe result is cached per process, so this costs
-	// one child run per library path. Probe the library the core was loaded from,
-	// not the configured path: with nothing configured, the loader may have
-	// discovered one, and the child must describe that same library.
+	// fallback instead. The probe result is cached per process and a timeout is
+	// remembered for a while, so this costs one child run per library path, plus
+	// one per cooldown while the probe keeps timing out and one per call while the
+	// child exits cleanly in time but its output cannot be read. Probe the library
+	// the core was loaded from, not the configured path: with nothing configured,
+	// the loader may have discovered one, and the child must describe that same
+	// library.
 	devices, err := ovProbeDeviceInfo(ovLoadedLibraryPath())
 	if err != nil {
 		GetLogger().Warn("OpenVINO device probe failed; treating GPU as unavailable",

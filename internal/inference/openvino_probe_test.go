@@ -13,11 +13,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tphakala/birdnet-go/internal/errors"
 	ov "github.com/tphakala/birdnet-go/internal/inference/openvino"
 	"github.com/tphakala/birdnet-go/internal/testutil"
 )
@@ -122,12 +124,13 @@ func (c *ovProbeCallCounter) count() int {
 	return c.n
 }
 
-// resetOVProbeForTest clears the per-process probe cache between tests.
+// resetOVProbeForTest clears the per-process probe state between tests.
 func resetOVProbeForTest() {
 	ovProbe.mu.Lock()
 	defer ovProbe.mu.Unlock()
 	ovProbe.results = map[string]ovProbeResult{}
 	ovProbe.inFlight = map[string]chan struct{}{}
+	ovProbe.timedOut = map[string]ovProbeTimedOut{}
 	ovProbe.lastPath = ""
 }
 
@@ -293,6 +296,7 @@ func TestRunOVProbeTimeoutIsTransient(t *testing.T) {
 	shortenOVProbeTimeout(t, 500*time.Millisecond)
 	_, _, cacheable, err := runOVProbe("libopenvino_c.so")
 	require.Error(t, err)
+	require.ErrorIs(t, err, errOVProbeTimedOut, "the sentinel is what starts the cooldown")
 	assert.False(t, cacheable, "a timeout is not a child verdict and must not be cached")
 	assert.Contains(t, err.Error(), "timed out")
 }
@@ -394,7 +398,7 @@ func TestOpenVINOProbeDevicesCachesChildFailure(t *testing.T) {
 	assert.False(t, OpenVINOHasDevice("GPU"))
 }
 
-func TestOpenVINOProbeDevicesDoesNotCacheTimeout(t *testing.T) {
+func TestOpenVINOProbeDevicesRemembersTimeoutWithoutCaching(t *testing.T) {
 	calls := fakeOVProbeChild(t, "hang")
 	shortenOVProbeTimeout(t, 300*time.Millisecond)
 
@@ -407,11 +411,155 @@ func TestOpenVINOProbeDevicesDoesNotCacheTimeout(t *testing.T) {
 		assert.Equal(t, 0, calls.count())
 		return
 	}
-	assert.Equal(t, 2, calls.count(), "a transient timeout must be retried on the next call")
+	assert.Equal(t, 1, calls.count(), "the next call in the cooldown must not launch a child")
+	assert.Same(t, err1, err2)
 	// Nothing cached, so readers see the pre-probe state rather than a verdict.
 	_, status, _ := cachedOVProbeDevices()
 	assert.Equal(t, ovProbeNotRun, status)
 	assert.Equal(t, OVProbeStatusNotRun, OpenVINORuntimeSnapshot().ProbeStatus)
+}
+
+// ovProbeOutcome is what a scripted probe run reports.
+type ovProbeOutcome int
+
+const (
+	ovOutcomeOK ovProbeOutcome = iota
+	ovOutcomeTimeout
+	ovOutcomeStartError
+	ovOutcomeChildFailure
+)
+
+// scriptOVProbeRun replaces the probe run with a fake that reports *outcome,
+// and returns a launch counter. A timeout sleeps for ovProbeTimeout, so call it
+// inside a synctest bubble; a real child cannot run there, because a pipe read
+// keeps the fake clock from advancing. Every error is newly built.
+func scriptOVProbeRun(t *testing.T, outcome *ovProbeOutcome) *ovProbeCallCounter {
+	t.Helper()
+	calls := &ovProbeCallCounter{}
+	orig := ovProbeRun
+	ovProbeRun = func(string) (devices []string, info []OpenVINODevice, cacheable bool, err error) {
+		calls.inc()
+		switch *outcome {
+		case ovOutcomeTimeout:
+			time.Sleep(ovProbeTimeout)
+			return nil, nil, false, errors.Newf("probe: %w", errOVProbeTimedOut).Build()
+		case ovOutcomeStartError:
+			return nil, nil, false, errors.Newf("probe: start failed").Build()
+		case ovOutcomeChildFailure:
+			return nil, nil, true, errors.Newf("probe: child failed").Build()
+		default:
+			return []string{"CPU", "GPU"}, []OpenVINODevice{{Name: "CPU"}, {Name: "GPU"}}, false, nil
+		}
+	}
+	t.Cleanup(func() {
+		ovProbeRun = orig
+		resetOVProbeForTest()
+	})
+	resetOVProbeForTest()
+	return calls
+}
+
+// TestOVProbeTimeoutCooldown pins which calls launch a child after a timeout,
+// which error the others get, and that cache readers never see a timeout as a
+// verdict.
+func TestOVProbeTimeoutCooldown(t *testing.T) {
+	const pathA, pathB = "/a/libopenvino_c.so", "/b/libopenvino_c.so"
+	type step struct {
+		wait    time.Duration
+		path    string
+		outcome ovProbeOutcome // what a child launched by this step would report
+		from    int            // the step whose child answers this call; its own index means it launches one
+		status  ovProbeCacheStatus
+	}
+	tests := []struct {
+		name  string
+		steps []step
+	}{
+		{"window", []step{
+			{0, pathA, ovOutcomeTimeout, 0, ovProbeNotRun},
+			{0, pathA, ovOutcomeOK, 0, ovProbeNotRun},
+			{ovProbeTimeoutCooldown - 1, pathA, ovOutcomeOK, 0, ovProbeNotRun},
+			{1, pathA, ovOutcomeTimeout, 3, ovProbeNotRun},
+			{ovProbeTimeoutCooldown - 1, pathA, ovOutcomeOK, 3, ovProbeNotRun},
+			{1, pathA, ovOutcomeOK, 5, ovProbeCached},
+			{0, pathA, ovOutcomeTimeout, 5, ovProbeCached},
+		}},
+		{"paths", []step{
+			{0, pathA, ovOutcomeTimeout, 0, ovProbeNotRun},
+			{0, pathB, ovOutcomeTimeout, 1, ovProbeNotRun},
+			{0, pathA, ovOutcomeOK, 0, ovProbeNotRun},
+			{0, pathB, ovOutcomeOK, 1, ovProbeNotRun},
+		}},
+		{"other failures of the retry", []step{
+			{0, pathA, ovOutcomeTimeout, 0, ovProbeNotRun},
+			{ovProbeTimeoutCooldown, pathA, ovOutcomeStartError, 1, ovProbeNotRun},
+			{0, pathA, ovOutcomeChildFailure, 2, ovProbeCached},
+			{ovProbeTimeoutCooldown, pathA, ovOutcomeOK, 2, ovProbeCached},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var outcome ovProbeOutcome
+				calls := scriptOVProbeRun(t, &outcome)
+				errs := make([]error, 0, len(tt.steps))
+				for i, s := range tt.steps {
+					time.Sleep(s.wait)
+					outcome = s.outcome
+					before, begin := calls.count(), time.Now()
+					_, err := sharedOVProbe(s.path)
+					launches := s.from == i
+					assert.Equalf(t, launches, calls.count() > before, "step %d launch", i)
+					if !launches {
+						assert.Zerof(t, time.Since(begin), "step %d waited", i)
+					}
+					if tt.steps[s.from].outcome == ovOutcomeOK {
+						require.NoErrorf(t, err, "step %d", i)
+					} else {
+						require.Errorf(t, err, "step %d", i)
+						// The very error of the child that answers, and of no other.
+						for j, earlier := range errs {
+							if tt.steps[j].from == s.from {
+								assert.Samef(t, earlier, err, "step %d, error of step %d", i, j)
+							} else {
+								assert.NotSamef(t, earlier, err, "step %d, error of step %d", i, j)
+							}
+						}
+					}
+					errs = append(errs, err)
+					_, status, _ := cachedOVProbeDevices()
+					assert.Equalf(t, s.status, status, "step %d cache status", i)
+				}
+			})
+		})
+	}
+}
+
+// TestOVProbeTimeoutReleasesWaiters pins that callers waiting on a probe that
+// times out all get its error, in the first window and after a retry, rather
+// than each starting the next child.
+func TestOVProbeTimeoutReleasesWaiters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		outcome := ovOutcomeTimeout
+		calls := scriptOVProbeRun(t, &outcome)
+		for round := 1; round <= 2; round++ {
+			const callers = 4
+			errs := make([]error, callers)
+			begin := time.Now()
+			var wg sync.WaitGroup
+			for i := range callers {
+				wg.Go(func() { _, errs[i] = sharedOVProbe("/a/libopenvino_c.so") })
+			}
+			wg.Wait()
+			assert.Equal(t, ovProbeTimeout, time.Since(begin), "round %d", round)
+			assert.Equal(t, round, calls.count())
+			require.ErrorIs(t, errs[0], errOVProbeTimedOut)
+			for _, err := range errs {
+				assert.Same(t, errs[0], err)
+			}
+			time.Sleep(ovProbeTimeoutCooldown)
+		}
+	})
 }
 
 func TestOpenVINOProbeDevicesCachesPerLibraryPath(t *testing.T) {

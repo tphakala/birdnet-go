@@ -209,11 +209,11 @@ func OpenVINOHasDevice(name string) bool {
 
 // EnsureOpenVINOProbe runs the out-of-process device probe for the library the
 // loaded OpenVINO core came from, unless a probe verdict for it is already
-// cached, so later OpenVINOHasDevice calls answer from the probe. It is a no-op
-// when this build has no OpenVINO backend or the core is not loaded (then no
-// device is available anyway). It blocks until the probe child finishes (bounded
-// by the probe timeout), so call it off request paths or where a one-time wait
-// is acceptable. A failed probe degrades to "no device", as in device planning.
+// cached or a probe of it timed out recently, so later OpenVINOHasDevice calls
+// answer from the probe. It is a no-op when this build has no OpenVINO backend or
+// the core is not loaded (then no device is available anyway). It blocks until the
+// probe child finishes (bounded by the probe timeout), so call it off request
+// paths or where a one-time wait is acceptable. A failed probe degrades to "no device", as in device planning.
 func EnsureOpenVINOProbe() {
 	if !ov.Supported {
 		return
@@ -232,7 +232,7 @@ func EnsureOpenVINOProbe() {
 // ovProbeFailureWarned records the library paths whose probe failure has been
 // logged at WARN (value: struct{}), so a failing probe is diagnosable from the
 // log without a WARN line per call (a cached probe failure is returned to every
-// caller, and a timed-out probe is retried by later callers).
+// caller, and a timeout to every caller in its cooldown).
 //
 //nolint:gochecknoglobals // process-wide once-per-path log guard
 var ovProbeFailureWarned sync.Map
