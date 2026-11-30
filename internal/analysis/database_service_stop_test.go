@@ -608,6 +608,24 @@ func TestDatabaseService_Stop_WorkerOutlivesWait(t *testing.T) {
 			},
 		},
 		{
+			name: "inside a detection",
+			setup: func(t *testing.T, env *serviceStopEnv) {
+				t.Helper()
+				env.seedNotes(t, 1)
+				env.toCompleted(t)
+				env.slowLookups(t, "detections", slowRead)
+			},
+			check: func(t *testing.T, tr *sentry.MockTransport, env *serviceStopEnv) {
+				t.Helper()
+				assert.Empty(t, tr.Events())
+				assert.NotContains(t, env.logs.String(), "related data tail sync failed", "the related phase must not be entered")
+				got := env.reopened(t, "detections")
+				assert.Zero(t, got.rows)
+				assert.Zero(t, got.dirty)
+				assert.Zero(t, got.state.LastMigratedID)
+			},
+		},
+		{
 			name: "inside the auxiliary copy",
 			setup: func(_ *testing.T, env *serviceStopEnv) {
 				env.legacy.delays[imageCacheRead] = slowRead

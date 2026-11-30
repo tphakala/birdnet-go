@@ -1057,6 +1057,10 @@ func (w *Worker) finalDrain(reason string) {
 	defer w.setDraining(false)
 
 	w.drainLegacyRecords(context.Background())
+	if w.isDrainInterrupted() {
+		w.logger.Info("tail sync: final drain interrupted before the related data", logger.String("reason", reason))
+		return
+	}
 	w.drainRelatedData(context.Background())
 }
 
