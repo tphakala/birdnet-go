@@ -74,17 +74,18 @@ func TestPerchOpenVINO_Functional(t *testing.T) {
 
 // requireNotRefused is the functional-test rule for an explicit OpenVINO selection,
 // which never falls back to ONNX Runtime. A refusal that only says this host cannot
-// run OpenVINO (no library in the build, no device, an unsupported CPU) is a skip when
-// no device was requested and a failure when one was, since OpenVINO was then expected
-// to run. Every other refusal (a failed init or load, a model OpenVINO cannot run) and
-// any other error fails: it is a defect of the model, the library or the OpenVINO path.
+// run OpenVINO (no library in the build, no device, an unsupported CPU), or whose
+// device check failed, is a skip when no device was requested and a failure when one
+// was, since OpenVINO was then expected to run. Every other refusal (a failed
+// init or load, a model OpenVINO cannot run) and any other error fails: it is a defect
+// of the model, the library or the OpenVINO path.
 func requireNotRefused(t *testing.T, err error, requestedDevice string) {
 	t.Helper()
 	if refusal, ok := errors.AsType[*OpenVINORefusalError](err); ok {
 		switch refusal.Reason {
-		case ovReasonNotBuilt, ovReasonGPUUnavailable, ovReasonGPUDeviceMissing, ovReasonCPUUnsupported, ovReasonNoDevice:
+		case ovReasonNotBuilt, ovReasonGPUUnavailable, ovReasonGPUDeviceMissing, ovReasonCPUUnsupported, ovReasonNoDevice, ovReasonDeviceCheckFailed:
 			if requestedDevice == "" {
-				t.Skipf("this host cannot run OpenVINO (%s); set a device to require it", refusal.Reason)
+				t.Skipf("OpenVINO cannot be used on this host now (%s); set a device to require it", refusal.Reason)
 			}
 		default:
 		}

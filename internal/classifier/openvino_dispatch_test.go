@@ -151,7 +151,7 @@ func TestOpenVINOReasonDescription(t *testing.T) {
 	t.Parallel()
 	all := []OpenVINOReason{
 		ovReasonNotBuilt, ovReasonBackendONNX, ovReasonGPUUnavailable, ovReasonGPUDeviceMissing,
-		ovReasonCPUUnsupported, ovReasonGPUFailed, ovReasonNoDevice, ovReasonORTPreferredARM64,
+		ovReasonCPUUnsupported, ovReasonGPUFailed, ovReasonNoDevice, ovReasonDeviceCheckFailed, ovReasonORTPreferredARM64,
 		ovReasonNotBirdNETv24, ovReasonNotPerchNoDFT, ovReasonUnverifiedWeights, ovReasonInitFailed, ovReasonLoadFailed,
 	}
 	assert.Len(t, ovReasonDescriptions, len(all))

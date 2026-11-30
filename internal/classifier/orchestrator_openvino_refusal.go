@@ -22,6 +22,7 @@ const (
 	refusalGroupNoDevice
 	refusalGroupModelUnsupported
 	refusalGroupLoadFailed
+	refusalGroupDeviceCheckFailed
 	refusalGroupCount
 )
 
@@ -45,6 +46,7 @@ const (
 	refusalNoDeviceMessage      = "The inference backend is set to OpenVINO, but this system has no OpenVINO device that can run these models, so they are not loaded: {models}. Set the backend to Auto or ONNX Runtime in Settings > Analysis > Inference."
 	refusalModelUnsupportedMsg  = "These models are set to run on OpenVINO, but their model files cannot run on OpenVINO, so they are not loaded: {models}. Install their OpenVINO variant from the model gallery in Settings > Analysis > Models, or set the backend and the OpenVINO device to Auto in Settings > Analysis > Inference."
 	refusalLoadFailedMessage    = "OpenVINO could not load these models on {device}, so they are not loaded: {models}. The application log names the OpenVINO error. Choose another OpenVINO device, or set the backend and the OpenVINO device to Auto, in Settings > Analysis > Inference."
+	refusalDeviceCheckFailedMsg = "These models are set to run on OpenVINO, but the check for OpenVINO devices failed or did not finish in time, so they are not loaded: {models}. The application log names the error. Restart BirdNET-Go to check again, or set the backend and the OpenVINO device to Auto in Settings > Analysis > Inference."
 	refusalPlaceholderModels    = "{models}"
 	refusalPlaceholderDevice    = "{device}"
 )
@@ -63,6 +65,8 @@ func refusalGroupFor(reason OpenVINOReason) (openVINORefusalGroup, bool) {
 		return refusalGroupModelUnsupported, true
 	case ovReasonInitFailed, ovReasonLoadFailed:
 		return refusalGroupLoadFailed, true
+	case ovReasonDeviceCheckFailed:
+		return refusalGroupDeviceCheckFailed, true
 	default:
 		return 0, false
 	}
@@ -161,6 +165,8 @@ func newOpenVINORefusalNotification(g openVINORefusalGroup, st *refusalGroupStat
 		message, messageKey = refusalModelUnsupportedMsg, notification.MsgOpenVINORefusedModelUnsupportedMessage
 	case refusalGroupLoadFailed:
 		message, messageKey = refusalLoadFailedMessage, notification.MsgOpenVINORefusedLoadFailedMessage
+	case refusalGroupDeviceCheckFailed:
+		message, messageKey = refusalDeviceCheckFailedMsg, notification.MsgOpenVINORefusedDeviceCheckFailedMessage
 	case refusalGroupCount:
 		return nil
 	}

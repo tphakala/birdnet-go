@@ -6,9 +6,8 @@ package inference
 // that stack aborts the process before Go can recover: glibc heap-corruption
 // detection raises SIGABRT during cgo execution, which took down the whole
 // analyzer in a systemd crash-loop (issue #4236). Running the first
-// enumeration in a short-lived child process turns that worst case into an
-// ordinary "OpenVINO unavailable" fallback to ONNX Runtime, matching the
-// backend's stated philosophy that any OpenVINO failure degrades to ORT.
+// enumeration in a short-lived child process turns that worst case into a
+// failed device check the caller can handle.
 //
 // The child is this same executable invoked as `support openvino-probe`,
 // which loads the core, enumerates devices, and reports them on stdout using
@@ -182,8 +181,8 @@ func newOVProbeCommand(ctx context.Context, exe, libraryPath string) *exec.Cmd {
 
 // OpenVINOProbeDevices reports the OpenVINO device names visible on this host
 // (e.g. "CPU", "GPU"), determined by running the enumeration in a short-lived
-// child process so a driver-stack crash cannot abort the caller. Callers treat
-// any error as "no OpenVINO devices" and fall back to ONNX Runtime.
+// child process so a driver-stack crash cannot abort the caller. An error
+// means the device check gave no answer, not that the host has no devices.
 //
 // Caching: a successful result, and any failure the child itself produced within
 // the probe timeout (signaled, non-zero exit, no completion marker), is cached
