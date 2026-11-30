@@ -155,6 +155,9 @@ func NewBirdNETV3(cfg *BirdNETV3Config) (*BirdNETV3, error) {
 			Threads: cfg.Threads,
 		})
 		if cerr != nil {
+			if modelFileAbsent(cfg.ModelPath) {
+				return nil, cerr // the builder reports it
+			}
 			return nil, errors.New(cerr).
 				Category(errors.CategoryModelInit).
 				Context("model_path", cfg.ModelPath).

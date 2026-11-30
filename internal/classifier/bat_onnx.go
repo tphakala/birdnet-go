@@ -82,6 +82,9 @@ func NewBat(cfg *BatModelConfig) (*Bat, error) {
 		Threads:    cfg.Threads,
 	})
 	if err != nil {
+		if modelFileAbsent(cfg.ClassifierModelPath) {
+			return nil, err // the builder reports it
+		}
 		return nil, errors.New(err).
 			Category(errors.CategoryModelInit).
 			Context("classifier_model", cfg.ClassifierModelPath).
@@ -111,6 +114,9 @@ func NewBat(cfg *BatModelConfig) (*Bat, error) {
 		})
 		if cerr != nil {
 			batCC.Close()
+			if modelFileAbsent(cfg.EmbeddingModelPath) {
+				return nil, cerr // the builder reports it
+			}
 			return nil, errors.New(cerr).
 				Category(errors.CategoryModelInit).
 				Context("embedding_model", cfg.EmbeddingModelPath).
