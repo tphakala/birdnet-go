@@ -155,7 +155,24 @@ func (s modelFileSet) nonEmptyMembersPresence(needEmbeddings bool) presenceResul
 	return res
 }
 
-// resolveFamilyPaths decides which file set a secondary model family should be
+// errModelFileMissing is the cause of the OpenVINO open that Perch skips for a model
+// file confirmed absent (see modelFileAbsent). Under an explicit OpenVINO selection it
+// is the refusal's cause and buildPerch reports it; under auto it is only logged.
+var errModelFileMissing = errors.NewStd("model file does not exist")
+
+// modelFileAbsent reports whether path is CONFIRMED absent on disk. Any other stat
+// error (a permissions failure, an I/O error) answers false, and so does an empty
+// path, as in nonEmptyMembersPresence. The constructors use it to leave the
+// failed open of a missing file to their builder's report.
+func modelFileAbsent(path string) bool {
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// resolveFamilyPaths decides which file set a model family should be
 // built from, choosing between the paths configured in settings and the variant
 // the model gallery has installed on disk.
 //
@@ -259,10 +276,10 @@ func (o *Orchestrator) resolveFamilyPaths(registryID string, configured modelFil
 	m, l, e := o.resolveInstalledPaths(registryID)
 	fallback := modelFileSet{model: m, labels: l, embeddings: e}
 
-	// Nothing installed to fall back to. Return the configured set unchanged so
-	// the caller reports its existing "not installed or configured" error, and so
-	// a set that is merely unreadable right now (an unmounted volume) is not
-	// replaced by an empty one.
+	// Nothing installed to fall back to. Return the configured set unchanged, so a
+	// set that is merely unreadable right now (an unmounted volume) is not replaced
+	// by an empty one. The builder's "not installed or configured" check covers an
+	// empty member only, so a missing file does not trigger it.
 	if !fallback.complete(needEmbeddings) {
 		return pathResolution{resolved: configured}
 	}

@@ -567,7 +567,8 @@
         "deviceMissingMessage": "Šie modeļi ir iestatīti darbam uz OpenVINO ierīces {device}, kuru šajā sistēmā nevar izmantot, tāpēc tie nav ielādēti: {models}. Izvēlieties citu OpenVINO ierīci vai iestatiet aizmuguri un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi.",
         "noDeviceMessage": "Secināšanas aizmugure ir iestatīta uz OpenVINO, bet šajā sistēmā nav OpenVINO ierīces, kas varētu darbināt šos modeļus, tāpēc tie nav ielādēti: {models}. Iestatiet aizmuguri uz Automātiski vai ONNX Runtime sadaļā Iestatījumi > Analīze > Secinājumi.",
         "modelUnsupportedMessage": "Šie modeļi ir iestatīti darbam ar OpenVINO, bet to modeļu faili nevar darboties ar OpenVINO, tāpēc tie nav ielādēti: {models}. Instalējiet to OpenVINO variantu no modeļu galerijas sadaļā Iestatījumi > Analīze > Modeļi vai iestatiet aizmuguri un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi.",
-        "loadFailedMessage": "OpenVINO nevarēja ielādēt šos modeļus ierīcē {device}, tāpēc tie nav ielādēti: {models}. Lietotnes žurnālā ir norādīta OpenVINO kļūda. Izvēlieties citu OpenVINO ierīci vai iestatiet aizmuguri un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi."
+        "loadFailedMessage": "OpenVINO nevarēja ielādēt šos modeļus ierīcē {device}, tāpēc tie nav ielādēti: {models}. Lietotnes žurnālā ir norādīta OpenVINO kļūda. Izvēlieties citu OpenVINO ierīci vai iestatiet aizmuguri un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "deviceCheckFailedMessage": "Šie modeļi ir iestatīti darbam ar OpenVINO, bet OpenVINO ierīču pārbaude neizdevās vai netika pabeigta laikā, tāpēc tie nav ielādēti: {models}. Lietotnes žurnālā ir norādīta kļūda. Restartējiet BirdNET-Go, lai atkārtotu pārbaudi, vai iestatiet aizmugursistēmu un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi."
       }
     },
     "loading": "Ielādē paziņojumus..."

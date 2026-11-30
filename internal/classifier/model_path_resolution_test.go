@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/inference"
+	"github.com/tphakala/birdnet-go/internal/inference/bsgbat"
 	"github.com/tphakala/birdnet-go/internal/notification"
 )
 
@@ -204,11 +206,10 @@ func TestResolveFamilyPaths_PartiallyMissingSetIsReplacedAsAUnit(t *testing.T) {
 }
 
 // TestResolveFamilyPaths_NothingInstalledKeepsConfiguredSet asserts that when
-// the gallery has nothing to offer, the configured set is returned untouched so
-// the caller still reports its "not installed or configured" error. Returning
-// an empty set here would also destroy the caller's error context, and a set
-// that is only temporarily unreadable (an unmounted volume) must not be
-// silently blanked.
+// the gallery has nothing to offer, the configured set is returned untouched.
+// Returning an empty set here would turn a missing file into the builder's "not
+// installed or configured" error, and a set that is only temporarily unreadable
+// (an unmounted volume) must not be silently blanked.
 func TestResolveFamilyPaths_NothingInstalledKeepsConfiguredSet(t *testing.T) {
 	t.Parallel()
 
@@ -1424,5 +1425,105 @@ func TestResolveFamilyPaths_SafeUnderOrchestratorLock(t *testing.T) {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("resolveFamilyPaths deadlocked while o.mu was held; it must not acquire o.mu")
+	}
+}
+
+// TestModelFileAbsent verifies that only a confirmed absence counts.
+func TestModelFileAbsent(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "model.onnx")
+	require.NoError(t, os.WriteFile(existing, []byte("m"), 0o600))
+
+	assert.True(t, modelFileAbsent(filepath.Join(dir, "missing.onnx")))
+	assert.False(t, modelFileAbsent(existing))
+	assert.False(t, modelFileAbsent(""), "an unset path is not a confirmed absence")
+	if runtime.GOOS != "windows" { // Windows answers path-not-found, which is an absence
+		assert.False(t, modelFileAbsent(filepath.Join(existing, "below.onnx")), "a path below a regular file is not a confirmed absence")
+	}
+}
+
+// missingModelFileMessage is the text ONNX Runtime reports for a model file that
+// does not exist.
+const missingModelFileMessage = "File doesn't exist"
+
+// TestBuild_MissingModelFileIsReportedOnce verifies that a model file that does not
+// exist is reported once, by the builder, and that a file that exists but cannot be
+// loaded keeps the constructor's own report. Not parallel: captureReports uses
+// package state.
+func TestBuild_MissingModelFileIsReportedOnce(t *testing.T) {
+	if !inference.CheckORTAvailability("").Available {
+		t.Skip("ONNX Runtime is not installed")
+	}
+	// A failed OpenVINO load or device probe is a report of its own, so the library
+	// must load and the probe is replaced.
+	library := os.Getenv("OV_TEST_LIB")
+	if openvinoBackendAvailable {
+		if err := inference.InitOpenVINO(library); err != nil {
+			t.Skipf("OpenVINO is not available: %v", err)
+		}
+	}
+	fakeOVCore(t, nil, []inference.OpenVINODevice{{Name: inference.OVDeviceGPU}}, nil)
+	speciesLabels := writeLabelFile(t)
+	bsgBatLabels := filepath.Join(t.TempDir(), "labels.txt")
+	require.NoError(t, os.WriteFile(bsgBatLabels, []byte("Nyctalus noctula\n"+bsgbat.BackgroundLabel+"\n"), 0o600))
+	// The bat classifier head: a tracked model with fixed input and output sizes, and
+	// the label file that matches its output.
+	headModel := filepath.Join("data", "BirdNET_MData_V2.onnx")
+	headLabels := filepath.Join("data", "labels", "V2.4", "BirdNET_GLOBAL_6K_V2.4_Labels_en_us.txt")
+
+	// Each row points one model path of a family at the file under test. pathKey is
+	// the context key under which the constructor reports that path.
+	families := []struct {
+		name, id, labels, pathKey string
+		setModel                  func(s *conf.Settings, path string)
+	}{
+		{"Perch v2", RegistryIDPerchV2, speciesLabels, "model_path", func(s *conf.Settings, path string) { s.Perch.ModelPath = path }},
+		{"BirdNET v3.0", RegistryIDBirdNETV3, speciesLabels, "model_path", func(s *conf.Settings, path string) { s.BirdNETV3.ModelPath = path }},
+		{"BirdNET+ v3.0", RegistryIDBirdNETPlusV3, speciesLabels, "model_path", func(s *conf.Settings, path string) { s.BirdNETPlus.ModelPath = path }},
+		{"bat classifier", RegistryIDBat, headLabels, "classifier_model", func(s *conf.Settings, path string) {
+			s.Bat.ClassifierModel, s.Bat.EmbeddingModel = path, headModel
+		}},
+		{"bat embedding", RegistryIDBat, headLabels, "embedding_model", func(s *conf.Settings, path string) {
+			s.Bat.ClassifierModel, s.Bat.EmbeddingModel = headModel, path
+		}},
+		{"BSG-BAT", RegistryIDBSGBat, bsgBatLabels, "model_path", func(s *conf.Settings, path string) { s.BSGBat.ModelPath = path }},
+	}
+	for _, fam := range families {
+		t.Run(fam.name, func(t *testing.T) {
+			take := captureReports(t)
+			model := filepath.Join(t.TempDir(), "model_no_dft.onnx")
+			build := func() error {
+				settings := &conf.Settings{}
+				settings.BirdNET.Backend, settings.BirdNET.OpenVINODevice = conf.BackendPrefAuto, conf.OVDeviceAuto
+				settings.BirdNET.OpenVINOPath = library
+				fields, ok := familyFields(settings, fam.id)
+				require.True(t, ok)
+				*fields.Labels = fam.labels
+				fam.setModel(settings, model)
+				o := &Orchestrator{}
+				o.SetModelsDir(t.TempDir())
+				_, err := openvinoCapableSecondaryBuilders[fam.id](o, settings, 1)
+				return err
+			}
+
+			require.ErrorContains(t, build(), missingModelFileMessage)
+			requireBuilderReport(t, take())
+
+			require.NoError(t, os.WriteFile(model, []byte("not a model"), 0o600))
+			require.Error(t, build())
+			fromConstructor := 0
+			for _, report := range take() {
+				if report.GetContext()[fam.pathKey] == model {
+					fromConstructor++
+				}
+			}
+			assert.Equal(t, 1, fromConstructor, "a file that exists is reported as before")
+
+			require.NoError(t, os.Remove(model))
+			require.ErrorContains(t, build(), missingModelFileMessage)
+			requireBuilderReport(t, take())
+		})
 	}
 }

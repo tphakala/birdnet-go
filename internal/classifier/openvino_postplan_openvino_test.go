@@ -3,6 +3,7 @@
 package classifier
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -15,14 +16,18 @@ import (
 )
 
 // TestOpenVINOFamilies_PostPlanFailureRefusesWhenExplicit drives Perch, v3.0 and the bat
-// extractor past an accepted plan to a failing step (a model file that does not exist, so
-// the compile, output detection or library init fails): an explicit selection refuses with
-// init_failed or load_failed and builds no ONNX Runtime instance, the result the
+// extractor past an accepted plan to a failing step (a model file that is not a model for
+// Perch, or does not exist for the rest, so the compile, output detection or library
+// init fails): an explicit selection refuses with init_failed or load_failed and builds
+// no ONNX Runtime instance, the result the
 // BirdNET v2.4 test pins for its own path. A host whose plan declines (no OpenVINO device
 // or CPU support) skips: the failing step is not reached there.
 func TestOpenVINOFamilies_PostPlanFailureRefusesWhenExplicit(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "missing_no_dft.onnx")
+	// Perch does not open a missing file, so it gets one that exists and cannot compile.
+	garbage := filepath.Join(t.TempDir(), "garbage_no_dft.onnx")
+	require.NoError(t, os.WriteFile(garbage, []byte("not a model"), 0o600))
 	labels := []string{"a", "b"}
 	families := []struct {
 		name    string
@@ -30,7 +35,7 @@ func TestOpenVINOFamilies_PostPlanFailureRefusesWhenExplicit(t *testing.T) {
 		try     func() error
 	}{
 		{"Perch v2", RegistryIDPerchV2, func() error {
-			_, _, _, err := tryPerchOpenVINO(&PerchConfig{ModelPath: missing, Backend: conf.BackendPrefOpenVINO, OpenVINODevice: conf.OVDeviceCPU}, labels)
+			_, _, _, err := tryPerchOpenVINO(&PerchConfig{ModelPath: garbage, Backend: conf.BackendPrefOpenVINO, OpenVINODevice: conf.OVDeviceCPU}, labels)
 			return err
 		}},
 		{"BirdNET v3.0 preview", RegistryIDBirdNETV3, func() error {

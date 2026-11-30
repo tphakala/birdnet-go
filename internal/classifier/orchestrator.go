@@ -842,11 +842,8 @@ func (o *Orchestrator) PredictModelTimed(ctx context.Context, modelID string, sa
 	defer entry.mu.Unlock()
 	timing.LockWait = time.Since(waitStart)
 	if entry.instance == nil {
-		return nil, timing, errors.Newf("model %s has been closed", modelID).
-			Component("classifier.orchestrator").
-			Category(errors.CategoryValidation).
-			Context("model_id", modelID).
-			Build()
+		// Not built, so not reported: see ErrModelClosed.
+		return nil, timing, fmt.Errorf("model %s %w", modelID, ErrModelClosed)
 	}
 
 	start := time.Now()
@@ -2644,6 +2641,12 @@ func (o *Orchestrator) AcousticModelsState() AcousticModelsState {
 // callers match it with errors.Is. Plain sentinel: no telemetry registered at
 // package init.
 var ErrModelNotLoaded = errors.NewStd("model not loaded")
+
+// ErrModelClosed is returned (wrapped, with the model ID) by PredictModel when the
+// model was unloaded, or the orchestrator deleted, while the call waited for its
+// locks. Plain sentinel, never built: nothing failed, so it is not reported. Its
+// text completes "model <id> ...".
+var ErrModelClosed = errors.NewStd("has been closed")
 
 // Reasons a model can be absent from o.models when PredictModel is called.
 // modelNotLoadedReason returns the most specific, most actionable one so a

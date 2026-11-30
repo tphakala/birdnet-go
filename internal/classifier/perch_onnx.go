@@ -135,6 +135,9 @@ func NewPerch(cfg *PerchConfig) (*Perch, error) {
 			Threads: cfg.Threads,
 		})
 		if cerr != nil {
+			if modelFileAbsent(cfg.ModelPath) {
+				return nil, cerr // the builder reports it
+			}
 			return nil, errors.New(cerr).
 				Category(errors.CategoryModelInit).
 				Context("model_path", cfg.ModelPath).
@@ -244,6 +247,13 @@ func tryPerchOpenVINO(cfg *PerchConfig, labels []string) (classifier inference.C
 	// here to cover it. A load failure means no usable OpenVINO.
 	if err := inference.InitOpenVINO(cfg.OpenVINOPath); err != nil {
 		return nil, "", "", openVINOStepFailed(RegistryIDPerchV2, cfg.Backend, cfg.OpenVINODevice, plan.device, ovReasonInitFailed, err)
+	}
+
+	// Opening a missing file would report an OpenVINO read error beside the builder's
+	// report of the same cause. The step fails as it would have, with a cause that is
+	// not reported here.
+	if modelFileAbsent(cfg.ModelPath) {
+		return nil, "", "", openVINOStepFailed(RegistryIDPerchV2, cfg.Backend, cfg.OpenVINODevice, plan.device, ovReasonLoadFailed, errModelFileMissing)
 	}
 
 	start := time.Now()

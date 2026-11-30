@@ -55,6 +55,17 @@ func (o *Orchestrator) buildPerch(settings *conf.Settings, threads int) (*Perch,
 
 	perch, err := NewPerch(&cfg)
 	if err != nil {
+		// Only an explicit OpenVINO selection gets here with this cause. The refusal's
+		// text leaves the cause out, so report the cause and return the refusal as is.
+		if errors.Is(err, errModelFileMissing) {
+			_ = errors.Newf("Perch v2: %w", errModelFileMissing).
+				Component("classifier.orchestrator").
+				Category(errors.CategoryModelInit).
+				Context("operation", "build_perch").
+				Context("model", RegistryIDPerchV2).
+				Build()
+			return nil, pathResolution{}, err
+		}
 		return nil, pathResolution{}, errors.New(err).
 			Component("classifier.orchestrator").
 			Category(errors.CategoryModelInit).
