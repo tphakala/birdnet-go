@@ -227,7 +227,8 @@ func releasableOVProbeChild(t *testing.T, mode string, cancel func(cmd *exec.Cmd
 }
 
 // killableOVProbeChild is releasableOVProbeChild with the real kill, held back
-// until the child has signaled that it is ready, however slow the host is.
+// until the child has signaled that it is ready. A child that does not within
+// ovProbeHolderLife fails the test.
 func killableOVProbeChild(t *testing.T, mode string) {
 	t.Helper()
 	ready := filepath.Join(t.TempDir(), "ready")
