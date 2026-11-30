@@ -48,6 +48,11 @@ const (
 	// ovProbeStderrFlood is how much the "stderr-flood" helper writes between its
 	// first and its last stderr line.
 	ovProbeStderrFlood = 16 << 20
+	// ovProbeStderrFloodMaxHeap is how much the live heap may grow in that run, far
+	// above what the bounded collector keeps and far below the flood.
+	ovProbeStderrFloodMaxHeap = ovProbeStderrFlood / 4
+	ovProbeStderrFirstLine    = "first stderr line"
+	ovProbeStderrLastLine     = "last stderr line"
 )
 
 // The helper modes, the values of ovProbeHelperEnv.
@@ -132,9 +137,9 @@ func TestOVProbeHelperProcess(t *testing.T) {
 		fmt.Println("OVPROBE_OK")
 		os.Exit(0)
 	case ovProbeModeStderrFlood:
-		fmt.Fprintln(os.Stderr, "first stderr line")
+		fmt.Fprintln(os.Stderr, ovProbeStderrFirstLine)
 		fmt.Fprintln(os.Stderr, strings.Repeat("x", ovProbeStderrFlood))
-		fmt.Fprintln(os.Stderr, "last stderr line")
+		fmt.Fprintln(os.Stderr, ovProbeStderrLastLine)
 		os.Exit(2)
 	case ovProbeModeNoMarker:
 		// Exits cleanly but never prints the completion marker (e.g. killed
@@ -559,9 +564,9 @@ func TestRunOVProbeStderrFloodIsBounded(t *testing.T) {
 	runtime.GC()
 	runtime.ReadMemStats(&after)
 	runtime.KeepAlive(cmd)
-	require.ErrorContains(t, err, "first stderr line")
-	require.ErrorContains(t, err, "last stderr line")
-	assert.Less(t, after.HeapAlloc, before.HeapAlloc+ovProbeStderrFlood/4)
+	require.ErrorContains(t, err, ovProbeStderrFirstLine)
+	require.ErrorContains(t, err, ovProbeStderrLastLine)
+	assert.Less(t, after.HeapAlloc, before.HeapAlloc+ovProbeStderrFloodMaxHeap)
 }
 
 func TestOVProbeStderrKeepsHeadAndTail(t *testing.T) {
