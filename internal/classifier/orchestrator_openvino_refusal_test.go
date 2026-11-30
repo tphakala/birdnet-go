@@ -1,6 +1,9 @@
 package classifier
 
 import (
+	"encoding/json"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -139,6 +142,23 @@ func TestOpenVINORefusalNotices_Sequence(t *testing.T) {
 	require.Len(t, notices, 1)
 	assert.Equal(t, notification.MsgOpenVINORefusedNoDeviceMessage, notices[0].MessageKey)
 
+	// The device check failed instead: one notice, which a change of the wanted devices
+	// does not replace, because its text names none.
+	o.recordLoadFailure(RegistryIDBat, wrappedRefusal(RegistryIDBat, ovReasonDeviceCheckFailed, "gpu"))
+	o.recordLoadFailure(RegistryIDBirdNETV3, wrappedRefusal(RegistryIDBirdNETV3, ovReasonDeviceCheckFailed, "GPU.1"))
+	o.syncOpenVINORefusalNotices()
+	notices = refusalNotices(t, svc)
+	require.Len(t, notices, 1)
+	assert.Equal(t, notification.MsgOpenVINORefusedDeviceCheckFailedMessage, notices[0].MessageKey)
+	noticeID := notices[0].ID
+	o.recordLoadFailure(RegistryIDBat, wrappedRefusal(RegistryIDBat, ovReasonDeviceCheckFailed, "GPU.1"))
+	o.recordLoadFailure(RegistryIDBirdNETV3, wrappedRefusal(RegistryIDBirdNETV3, ovReasonDeviceCheckFailed, "gpu"))
+	o.syncOpenVINORefusalNotices()
+	notices = refusalNotices(t, svc)
+	require.Len(t, notices, 1)
+	assert.Equal(t, noticeID, notices[0].ID, "the device is not part of the signature")
+	o.modelLoadErrors.Delete(RegistryIDBirdNETV3)
+
 	// After Delete-style stop nothing new is raised.
 	o.modelLoadErrors.Delete(RegistryIDBat)
 	o.syncOpenVINORefusalNotices()
@@ -147,6 +167,32 @@ func TestOpenVINORefusalNotices_Sequence(t *testing.T) {
 	o.recordLoadFailure(RegistryIDBat, wrappedRefusal(RegistryIDBat, ovReasonNoDevice, ""))
 	o.syncOpenVINORefusalNotices()
 	assert.Empty(t, refusalNotices(t, svc), "a stopped latch raises nothing")
+}
+
+// TestOpenVINORefusalFallbacksMatchEnglishLocale pins that every refusal group has a
+// notice, and that its English fallback equals the en.json string of its message key.
+func TestOpenVINORefusalFallbacksMatchEnglishLocale(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../frontend/static/messages/en.json") //nolint:gosec // repo-relative test input
+	require.NoError(t, err)
+	var doc struct {
+		Notifications struct {
+			Content struct {
+				OpenVINORefused map[string]string `json:"openvinoRefused"`
+			} `json:"content"`
+		} `json:"notifications"`
+	}
+	require.NoError(t, json.Unmarshal(data, &doc))
+	en := doc.Notifications.Content.OpenVINORefused
+	st := &refusalGroupState{ids: []string{"id"}, names: []string{refusalPlaceholderModels}, device: refusalPlaceholderDevice}
+	for g := range refusalGroupCount {
+		n := newOpenVINORefusalNotification(g, st)
+		require.NotNilf(t, n, "group %d has no notice", g)
+		key, ok := strings.CutPrefix(n.MessageKey, "notifications.content.openvinoRefused.")
+		require.Truef(t, ok, "group %d has message key %q", g, n.MessageKey)
+		require.Contains(t, en, key)
+		assert.Equal(t, en[key], n.Message, n.MessageKey)
+	}
 }
 
 // errToggle holds the error a fake builder returns; nil makes it succeed.

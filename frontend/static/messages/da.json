@@ -567,7 +567,8 @@
         "deviceMissingMessage": "Disse modeller er sat til at køre på OpenVINO-enheden {device}, som ikke kan bruges på dette system, så de er ikke indlæst: {models}. Vælg en anden OpenVINO-enhed, eller sæt backend og OpenVINO-enheden til Automatisk, under Indstillinger > Analyse > Inferens.",
         "noDeviceMessage": "Inferens-backend er sat til OpenVINO, men dette system har ingen OpenVINO-enhed, der kan køre disse modeller, så de er ikke indlæst: {models}. Sæt backend til Automatisk eller ONNX Runtime under Indstillinger > Analyse > Inferens.",
         "modelUnsupportedMessage": "Disse modeller er sat til at køre på OpenVINO, men deres modelfiler kan ikke køre på OpenVINO, så de er ikke indlæst: {models}. Installer deres OpenVINO-variant fra modelgalleriet under Indstillinger > Analyse > Modeller, eller sæt backend og OpenVINO-enheden til Automatisk under Indstillinger > Analyse > Inferens.",
-        "loadFailedMessage": "OpenVINO kunne ikke indlæse disse modeller på {device}, så de er ikke indlæst: {models}. Programloggen angiver OpenVINO-fejlen. Vælg en anden OpenVINO-enhed, eller sæt backend og OpenVINO-enheden til Automatisk, under Indstillinger > Analyse > Inferens."
+        "loadFailedMessage": "OpenVINO kunne ikke indlæse disse modeller på {device}, så de er ikke indlæst: {models}. Programloggen angiver OpenVINO-fejlen. Vælg en anden OpenVINO-enhed, eller sæt backend og OpenVINO-enheden til Automatisk, under Indstillinger > Analyse > Inferens.",
+        "deviceCheckFailedMessage": "Disse modeller er sat til at køre på OpenVINO, men kontrollen af OpenVINO-enheder mislykkedes eller blev ikke færdig i tide, så de er ikke indlæst: {models}. Programloggen angiver fejlen. Genstart BirdNET-Go for at kontrollere igen, eller sæt backend og OpenVINO-enheden til Automatisk under Indstillinger > Analyse > Inferens."
       }
     },
     "loading": "Indlæser notifikationer..."
