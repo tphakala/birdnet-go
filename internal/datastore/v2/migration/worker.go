@@ -769,8 +769,8 @@ func (w *Worker) completeValidation(_ context.Context) runAction {
 }
 
 // processDirtyIDs fetches and migrates known dirty IDs from the state manager.
-// Dirty IDs are records that failed migration previously and are the most likely
-// cause of count mismatches. Iterates over batches until all dirty IDs are
+// Dirty IDs are records that failed migration previously, the most likely cause of
+// count mismatches, and the record an interrupted final drain ended at. Iterates over batches until all dirty IDs are
 // processed or no progress is made (to avoid infinite loops on persistent errors).
 // Returns the number of dirty IDs reconciled (migrated from legacy, or removed from v2 when
 // the legacy row was deleted).
