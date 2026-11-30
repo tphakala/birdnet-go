@@ -42,8 +42,8 @@ const (
 	// ovProbeHelperFailed is the exit code of a helper that could not set itself up.
 	// No mode exits with it, so the test fails instead of passing without its setup.
 	ovProbeHelperFailed = 4
-	// ovProbeShortTimeout is the probe timeout of the tests that let it expire. A
-	// timeout near zero would make the start of the child fail instead.
+	// ovProbeShortTimeout is the probe timeout of the runOVProbe tests that let it
+	// expire. A timeout near zero would make the start of the child fail instead.
 	ovProbeShortTimeout = 500 * time.Millisecond
 	// ovProbeStderrFlood is how much the "stderr-flood" helper writes between its
 	// first and its last stderr line.
