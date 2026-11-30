@@ -152,8 +152,8 @@ type ovHostFacts struct {
 	ortAvailable bool   // ONNX Runtime is available for this model's settings
 	gpuFailed    bool   // the process-wide OpenVINO GPU fault latch is set (inference.OpenVINOGPUFault)
 
-	// gpus lists the OpenVINO GPU devices present, and the reason to decline the GPU
-	// with when their presence is unknown (see openVINOGPUs).
+	// gpus lists the OpenVINO GPU devices present. When their presence is unknown the
+	// list is empty and the reason to decline the GPU with is set (see openVINOGPUs).
 	gpus func() ([]inference.OpenVINODevice, OpenVINOReason)
 }
 
@@ -455,9 +455,9 @@ var (
 // (hosts with several GPUs list only the indexed ones), with the adapter name and
 // type the probe reported. The list is empty when there is no GPU or OpenVINO is
 // unusable. undetermined is the reason to decline the GPU with when the device check
-// failed or timed out, so whether a GPU is present is unknown; otherwise it is empty.
-// It loads the OpenVINO core first (InitOpenVINO is idempotent and
-// fast on repeat); a load failure means no usable OV at all.
+// failed or timed out, so whether a GPU is present is unknown; the list is then empty
+// too. Otherwise undetermined is empty. It loads the OpenVINO core first (InitOpenVINO
+// is idempotent and fast on repeat); a load failure means no usable OV at all.
 func openVINOGPUs(libraryPath string) (gpus []inference.OpenVINODevice, undetermined OpenVINOReason) {
 	if err := ovInitCore(libraryPath); err != nil {
 		// A merely-absent OpenVINO library is the expected CPU-only case, not a
