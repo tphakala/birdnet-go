@@ -4,6 +4,7 @@ package classifier
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -90,4 +91,42 @@ func requireNotRefused(t *testing.T, err error, requestedDevice string) {
 		t.Fatalf("OpenVINO refused the model (device %q requested): %v", requestedDevice, err)
 	}
 	require.NoError(t, err)
+}
+
+// TestBuildPerch_MissingFileIsNotOpenedByOpenVINO verifies that under an explicit
+// selection a missing Perch model file is refused without an OpenVINO open attempt
+// and that the one report names the missing file. Not parallel: captureReports uses
+// package state.
+func TestBuildPerch_MissingFileIsNotOpenedByOpenVINO(t *testing.T) {
+	library := os.Getenv("OV_TEST_LIB")
+	if err := inference.InitOpenVINO(library); err != nil {
+		t.Skipf("OpenVINO is not available: %v", err)
+	}
+	if !inference.CheckORTAvailability("").Available {
+		t.Skip("ONNX Runtime is not installed")
+	}
+	settings := &conf.Settings{}
+	settings.BirdNET.Backend = conf.BackendPrefOpenVINO
+	settings.BirdNET.OpenVINODevice = conf.OVDeviceCPU
+	settings.BirdNET.OpenVINOPath = library
+	settings.Perch.ModelPath = filepath.Join(t.TempDir(), "perch_v2_no_dft.onnx")
+	settings.Perch.LabelPath = writeLabelFile(t)
+	o := &Orchestrator{}
+	o.SetModelsDir(t.TempDir())
+
+	take := captureReports(t)
+	_, _, err := o.buildPerch(settings, 1)
+	reports := take()
+
+	refusal, ok := errors.AsType[*OpenVINORefusalError](err)
+	require.True(t, ok, "want a refusal, got %v", err)
+	if refusal.Reason == ovReasonCPUUnsupported {
+		t.Skip("this host cannot run Perch on the OpenVINO CPU device")
+	}
+	assert.Equal(t, ovReasonLoadFailed, refusal.Reason)
+	assert.Equal(t, inference.OVDeviceCPU, refusal.Device)
+	require.EqualError(t, err, refusal.Error(), "the refusal text is unchanged")
+	require.ErrorIs(t, err, errModelFileMissing)
+	requireBuilderReport(t, reports)
+	require.ErrorIs(t, reports[0], errModelFileMissing)
 }

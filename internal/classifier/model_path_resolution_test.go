@@ -10,6 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/errors"
+	"github.com/tphakala/birdnet-go/internal/inference"
+	"github.com/tphakala/birdnet-go/internal/inference/bsgbat"
 	"github.com/tphakala/birdnet-go/internal/notification"
 )
 
@@ -1425,4 +1428,95 @@ func TestResolveFamilyPaths_SafeUnderOrchestratorLock(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("resolveFamilyPaths deadlocked while o.mu was held; it must not acquire o.mu")
 	}
+}
+
+// TestModelFileAbsent verifies that only a confirmed absence counts.
+func TestModelFileAbsent(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "model.onnx")
+	require.NoError(t, os.WriteFile(existing, []byte("m"), 0o600))
+
+	assert.True(t, modelFileAbsent(filepath.Join(dir, "missing.onnx")))
+	assert.False(t, modelFileAbsent(existing))
+	if runtime.GOOS != "windows" { // Windows answers path-not-found, which is an absence
+		assert.False(t, modelFileAbsent(filepath.Join(existing, "below.onnx")), "a path below a regular file is not a confirmed absence")
+	}
+}
+
+// missingModelFileMessage is the text ONNX Runtime reports for a model file that
+// does not exist.
+const missingModelFileMessage = "File doesn't exist"
+
+// requireBuilderReport asserts reports is exactly one report, the builder's.
+func requireBuilderReport(t *testing.T, reports []*errors.EnhancedError) {
+	t.Helper()
+	require.Len(t, reports, 1, "one missing model file is one report")
+	assert.Equal(t, "classifier.orchestrator", reports[0].GetComponent())
+	assert.Equal(t, string(errors.CategoryModelInit), reports[0].GetCategory())
+}
+
+// TestBuild_MissingModelFileIsReportedOnce verifies that a model file that does not
+// exist is reported once, by the builder, and that a file that exists but cannot be
+// loaded keeps the constructor's own report. Not parallel: captureReports uses
+// package state.
+func TestBuild_MissingModelFileIsReportedOnce(t *testing.T) {
+	if !inference.CheckORTAvailability("").Available {
+		t.Skip("ONNX Runtime is not installed")
+	}
+	buildFrom := func(t *testing.T, id, model, labels string) error {
+		t.Helper()
+		settings := &conf.Settings{}
+		settings.BirdNET.Backend, settings.BirdNET.OpenVINODevice = conf.BackendPrefAuto, conf.OVDeviceAuto
+		fields, ok := familyFields(settings, id)
+		require.True(t, ok)
+		*fields.Model, *fields.Labels = model, labels
+		settings.Bat.EmbeddingModel = labels // any existing file: the classifier head is opened first
+		o := &Orchestrator{}
+		o.SetModelsDir(t.TempDir())
+		_, err := openvinoCapableSecondaryBuilders[id](o, settings, 1)
+		return err
+	}
+
+	speciesLabels := writeLabelFile(t)
+	bsgBatLabels := filepath.Join(t.TempDir(), "labels.txt")
+	require.NoError(t, os.WriteFile(bsgBatLabels, []byte("Nyctalus noctula\n"+bsgbat.BackgroundLabel+"\n"), 0o600))
+
+	families := []struct{ name, id, labels string }{
+		{"Perch v2", RegistryIDPerchV2, speciesLabels},
+		{"BirdNET v3.0", RegistryIDBirdNETV3, speciesLabels},
+		{"BirdNET+ v3.0", RegistryIDBirdNETPlusV3, speciesLabels},
+		{"bats", RegistryIDBat, speciesLabels},
+		{"BSG-BAT", RegistryIDBSGBat, bsgBatLabels},
+	}
+	for _, fam := range families {
+		t.Run(fam.name, func(t *testing.T) {
+			take := captureReports(t)
+			err := buildFrom(t, fam.id, filepath.Join(t.TempDir(), "model_no_dft.onnx"), fam.labels)
+			require.ErrorContains(t, err, missingModelFileMessage)
+			requireBuilderReport(t, take())
+		})
+	}
+
+	t.Run("a present but unloadable file keeps the constructor's report", func(t *testing.T) {
+		take := captureReports(t)
+		model := filepath.Join(t.TempDir(), "model_no_dft.onnx")
+		require.Error(t, buildFrom(t, RegistryIDPerchV2, model, speciesLabels))
+		requireBuilderReport(t, take())
+
+		require.NoError(t, os.WriteFile(model, []byte("not a model"), 0o600))
+		require.Error(t, buildFrom(t, RegistryIDPerchV2, model, speciesLabels))
+		fromConstructor := 0
+		for _, report := range take() {
+			if report.GetContext()["model_path"] == model {
+				fromConstructor++
+			}
+		}
+		assert.Equal(t, 1, fromConstructor, "a file that exists is reported as before")
+
+		require.NoError(t, os.Remove(model))
+		require.Error(t, buildFrom(t, RegistryIDPerchV2, model, speciesLabels))
+		requireBuilderReport(t, take())
+	})
 }
