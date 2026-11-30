@@ -1440,6 +1440,7 @@ func TestModelFileAbsent(t *testing.T) {
 
 	assert.True(t, modelFileAbsent(filepath.Join(dir, "missing.onnx")))
 	assert.False(t, modelFileAbsent(existing))
+	assert.False(t, modelFileAbsent(""), "an unset path is not a confirmed absence")
 	if runtime.GOOS != "windows" { // Windows answers path-not-found, which is an absence
 		assert.False(t, modelFileAbsent(filepath.Join(existing, "below.onnx")), "a path below a regular file is not a confirmed absence")
 	}

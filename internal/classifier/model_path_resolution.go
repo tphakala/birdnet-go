@@ -160,10 +160,13 @@ func (s modelFileSet) nonEmptyMembersPresence(needEmbeddings bool) presenceResul
 var errModelFileMissing = errors.NewStd("model file does not exist")
 
 // modelFileAbsent reports whether path is CONFIRMED absent on disk. Any other stat
-// error (a permissions failure, an I/O error) answers false, as in
-// nonEmptyMembersPresence. The constructors use it to leave an open failure
+// error (a permissions failure, an I/O error) answers false, and so does an empty
+// path, as in nonEmptyMembersPresence. The constructors use it to leave an open failure
 // unreported when the file is missing, so their builder's report is the only one.
 func modelFileAbsent(path string) bool {
+	if path == "" {
+		return false
+	}
 	_, err := os.Stat(path)
 	return errors.Is(err, fs.ErrNotExist)
 }
