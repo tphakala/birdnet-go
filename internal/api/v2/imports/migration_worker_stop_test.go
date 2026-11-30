@@ -358,12 +358,13 @@ func TestStopMigrationWorker_InterruptedDrainResumesOnNextRun(t *testing.T) {
 		waited := time.Since(started)
 		time.Sleep(migrationWorkerStopTimeout)
 		synctest.Wait()
-		env.assertProgress(t, watermark+2, watermark+2, 0)
+		env.assertProgress(t, watermark+2, watermark+2, 1) // the row it stopped at
 		require.NoError(t, err)
 		assert.Equal(t, 2*rowTime, waited)
 
 		slow.Store(0)
 		env.startWorker(t)
+		time.Sleep(tailSyncWait)
 		synctest.Wait()
 		setMigrationWorkerCancel(t, env.cancelWorker)
 		require.NoError(t, StopMigrationWorker(t.Context()))

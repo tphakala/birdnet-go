@@ -1218,8 +1218,9 @@ func (w *Worker) runTailSync(ctx context.Context) runAction {
 // tailSyncBatch processes a single batch of post-completion records.
 // Returns the number of records synced and whether we've reached the end
 // (fewer than batchSize records found, or an error occurred). An interrupt of the
-// final drain ends the batch after the row in progress; the rows up to there are
-// recorded like those of a complete batch.
+// final drain ends the batch after the row in progress. The rows up to there are
+// recorded like those of a complete batch, and the last of them is also marked
+// dirty, whether or not it was copied.
 func (w *Worker) tailSyncBatch(ctx context.Context) (synced int64, done bool) {
 	// Get current migration state to find the watermark
 	state, err := w.stateManager.GetState()
@@ -1267,6 +1268,17 @@ func (w *Worker) tailSyncBatch(ctx context.Context) (synced int64, done bool) {
 			continue
 		}
 		synced++
+	}
+
+	// With every detection in v2 and none dirty, the next boot switches to v2 and
+	// hides the related rows that the interrupted drain no longer copies. A dirty id
+	// keeps that boot on the legacy schema, where the worker catches up with both.
+	if lastID > 0 && w.isDrainInterrupted() {
+		if err := w.stateManager.AddDirtyID(lastID); err != nil {
+			w.logger.Error("tail sync: failed to mark the last detection of the interrupted drain",
+				logger.Uint64("id", uint64(lastID)),
+				logger.Error(err))
+		}
 	}
 
 	// Update the watermark so we don't re-process these records

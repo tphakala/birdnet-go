@@ -926,9 +926,9 @@ const tailScanMaxBatches = 100_000
 // unverifiable tail from a genuinely unreconciled one.
 func legacyTailReconciledInV2(legacyDB, v2DB *gorm.DB, lastMigratedID uint, notesTable, detectionsTable, dirtyTable string, log logger.Logger) (bool, error) {
 	// Outstanding dirty IDs mean the migration worker failed to sync some records to
-	// v2 and has not reconciled them yet. Tail sync can advance LastMigratedID past a
-	// record it failed to migrate, so the membership check below would not see those;
-	// the dirty-ID set catches them.
+	// v2, or was interrupted in its final drain, and has not reconciled them yet. Tail
+	// sync can advance LastMigratedID past a record it failed to migrate, so the
+	// membership check below would not see those; the dirty-ID set catches them.
 	pending, err := pendingDirtyIDs(v2DB, dirtyTable, lastMigratedID, log)
 	if err != nil {
 		return false, err

@@ -33,6 +33,8 @@ const (
 	pastShutdownWait = stopTestShutdownWait + 100*time.Millisecond
 	// stopTestBudget is the context of a Stop call, the core shutdown tier.
 	stopTestBudget = 3 * time.Second
+	// stopTestTailSync outlasts the interval of the worker's tail sync.
+	stopTestTailSync = 15 * time.Second
 	// stopTestSettle outlasts every delay a test adds and the worker's backoffs.
 	stopTestSettle = 30 * time.Second
 )
@@ -117,9 +119,20 @@ type serviceStopEnv struct {
 // with the migration in MIGRATING.
 func newServiceStopEnv(t *testing.T) *serviceStopEnv {
 	t.Helper()
+	env := openServiceStopEnv(t, filepath.Join(t.TempDir(), "birdnet.db"))
+	require.NoError(t, env.sm.StartMigration(0))
+	require.NoError(t, env.sm.TransitionToDualWrite())
+	require.NoError(t, env.sm.TransitionToMigrating())
+	return env
+}
+
+// openServiceStopEnv builds the environment over the databases at path, which are
+// created when they do not exist.
+func openServiceStopEnv(t *testing.T, path string) *serviceStopEnv {
+	t.Helper()
 	settings := &conf.Settings{}
 	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = filepath.Join(t.TempDir(), "birdnet.db")
+	settings.Output.SQLite.Path = path
 
 	// Built around an opened connection: SQLiteStore.Open starts monitoring
 	// goroutines the bubble would wait for.
@@ -190,10 +203,6 @@ func newServiceStopEnv(t *testing.T) *serviceStopEnv {
 	})
 	require.NoError(t, err)
 	importsapi.SetMigrationDependencies(env.sm, env.worker)
-
-	require.NoError(t, env.sm.StartMigration(0))
-	require.NoError(t, env.sm.TransitionToDualWrite())
-	require.NoError(t, env.sm.TransitionToMigrating())
 	return env
 }
 
@@ -211,11 +220,17 @@ func (env *serviceStopEnv) toCompleted(t *testing.T) {
 func (env *serviceStopEnv) seedNotes(t *testing.T, n uint) {
 	t.Helper()
 	for id := uint(1); id <= n; id++ {
-		require.NoError(t, env.store.DB.Create(&datastore.Note{
-			ID: id, SourceNode: "n", Date: "2026-01-01", Time: "10:00:00",
-			ScientificName: "Parus major", CommonName: "Great Tit", Confidence: 0.9,
-		}).Error)
+		env.seedNote(t, id)
 	}
+}
+
+// seedNote stores one note in the legacy database.
+func (env *serviceStopEnv) seedNote(t *testing.T, id uint) {
+	t.Helper()
+	require.NoError(t, env.store.DB.Create(&datastore.Note{
+		ID: id, SourceNode: "n", Date: "2026-01-01", Time: "10:00:00",
+		ScientificName: "Parus major", CommonName: "Great Tit", Confidence: 0.9,
+	}).Error)
 }
 
 // seedDetections stores notes 1 to n in both databases and sets the watermark.
@@ -232,6 +247,24 @@ func (env *serviceStopEnv) seedDetections(t *testing.T, n uint) {
 		require.NoError(t, v2.Create(&entities.Detection{ID: id, LabelID: label.ID, ModelID: 1, DetectedAt: 1, Confidence: 0.9}).Error)
 	}
 	require.NoError(t, env.sm.IncrementProgress(n, int64(n)))
+}
+
+// unmigrated reports what the boot check says about a stopped service's databases.
+func (env *serviceStopEnv) unmigrated(t *testing.T) bool {
+	t.Helper()
+	pending, err := datastoreV2.HasUnmigratedLegacyRecords(env.store.Settings, GetLogger())
+	require.NoError(t, err)
+	return pending
+}
+
+// slowLookups makes every v2 read of table take delay.
+func (env *serviceStopEnv) slowLookups(t *testing.T, table string, delay time.Duration) {
+	t.Helper()
+	require.NoError(t, env.svc.v2Manager.DB().Callback().Query().Before("gorm:query").Register("test:slow_lookup", func(db *gorm.DB) {
+		if db.Statement.Table == table {
+			time.Sleep(delay)
+		}
+	}))
 }
 
 // slowWrites makes every v2 insert into table and delete from it outlast the
@@ -381,6 +414,7 @@ func TestDatabaseService_Stop_InFlightWriteCommits(t *testing.T) {
 			check: func(t *testing.T, got reopenedV2) {
 				t.Helper()
 				assert.Equal(t, uint(1), got.state.LastMigratedID)
+				assert.Equal(t, int64(1), got.dirty, "the drain stopped at this row")
 			},
 		},
 		{
@@ -456,6 +490,55 @@ func TestDatabaseService_Stop_InFlightWriteCommits(t *testing.T) {
 				if tt.check != nil {
 					tt.check(t, got)
 				}
+			})
+		})
+	}
+}
+
+// A shutdown wait that ends in the last pending detection completes the copy of the
+// detections, but not of the related data. The next boot must not switch to v2
+// until a run of the worker has copied that too.
+func TestDatabaseService_Stop_InterruptInLastDetectionKeepsRelatedReachable(t *testing.T) {
+	const lateNote = 2
+	for _, writing := range []bool{false, true} {
+		name := "in a lookup"
+		if writing {
+			name = "in the insert"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				env := newServiceStopEnv(t)
+				env.seedDetections(t, lateNote-1)
+				env.toCompleted(t)
+				env.seedNote(t, lateNote)
+				require.NoError(t, env.store.DB.Create(commentsSite.row(lateNote, 1)).Error)
+				if writing {
+					env.slowWrites(t, "detections")
+				} else {
+					env.slowLookups(t, "detections", pastShutdownWait)
+				}
+				env.start(t)
+
+				env.stopService(t)
+
+				require.False(t, env.worker.IsRunning())
+				got := env.reopened(t, commentsSite.table)
+				assert.Equal(t, uint(lateNote), got.state.LastMigratedID)
+				require.Zero(t, got.rows, "the related data was not reached")
+				assert.True(t, env.unmigrated(t), "the next boot must stay on the legacy schema")
+
+				// The next boot: its worker copies the comment and clears the marker.
+				next := openServiceStopEnv(t, env.store.Settings.Output.SQLite.Path)
+				next.start(t)
+				time.Sleep(stopTestTailSync)
+				synctest.Wait()
+				next.stopService(t)
+
+				got = next.reopened(t, commentsSite.table)
+				assert.Equal(t, int64(1), got.rows)
+				assert.Zero(t, got.dirty)
+				assert.Empty(t, got.state.ErrorMessage)
+				assert.False(t, next.unmigrated(t), "the boot after that can switch to v2")
 			})
 		})
 	}
