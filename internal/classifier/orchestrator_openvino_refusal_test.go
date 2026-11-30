@@ -142,14 +142,21 @@ func TestOpenVINORefusalNotices_Sequence(t *testing.T) {
 	require.Len(t, notices, 1)
 	assert.Equal(t, notification.MsgOpenVINORefusedNoDeviceMessage, notices[0].MessageKey)
 
-	// The device check failed instead: one notice although the models want different
-	// devices, because its text names none.
+	// The device check failed instead: one notice, which a change of the wanted devices
+	// does not replace, because its text names none.
 	o.recordLoadFailure(RegistryIDBat, wrappedRefusal(RegistryIDBat, ovReasonDeviceCheckFailed, "gpu"))
 	o.recordLoadFailure(RegistryIDBirdNETV3, wrappedRefusal(RegistryIDBirdNETV3, ovReasonDeviceCheckFailed, "GPU.1"))
 	o.syncOpenVINORefusalNotices()
 	notices = refusalNotices(t, svc)
 	require.Len(t, notices, 1)
 	assert.Equal(t, notification.MsgOpenVINORefusedDeviceCheckFailedMessage, notices[0].MessageKey)
+	noticeID := notices[0].ID
+	o.recordLoadFailure(RegistryIDBat, wrappedRefusal(RegistryIDBat, ovReasonDeviceCheckFailed, "GPU.1"))
+	o.recordLoadFailure(RegistryIDBirdNETV3, wrappedRefusal(RegistryIDBirdNETV3, ovReasonDeviceCheckFailed, "gpu"))
+	o.syncOpenVINORefusalNotices()
+	notices = refusalNotices(t, svc)
+	require.Len(t, notices, 1)
+	assert.Equal(t, noticeID, notices[0].ID, "the device is not part of the signature")
 	o.modelLoadErrors.Delete(RegistryIDBirdNETV3)
 
 	// After Delete-style stop nothing new is raised.
