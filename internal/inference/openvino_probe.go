@@ -6,9 +6,8 @@ package inference
 // that stack aborts the process before Go can recover: glibc heap-corruption
 // detection raises SIGABRT during cgo execution, which took down the whole
 // analyzer in a systemd crash-loop (issue #4236). Running the first
-// enumeration in a short-lived child process turns that worst case into an
-// ordinary "OpenVINO unavailable" fallback to ONNX Runtime, matching the
-// backend's stated philosophy that any OpenVINO failure degrades to ORT.
+// enumeration in a short-lived child process turns that worst case into a
+// failed device check the caller can handle.
 //
 // The child is this same executable invoked as `support openvino-probe`,
 // which loads the core, enumerates devices, and reports them on stdout using

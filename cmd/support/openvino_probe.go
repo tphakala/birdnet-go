@@ -13,7 +13,7 @@ import (
 // process, enumerates the available devices, and reports them on stdout as
 // marker-prefixed lines the parent parses. A crash anywhere in the vendor
 // driver stack during enumeration then kills only this child, and the parent
-// falls back to ONNX Runtime instead of crash-looping (issue #4236). The
+// sees a failed device check instead of crash-looping (issue #4236). The
 // command is hidden because it is an internal protocol, not a user surface.
 func OpenVINOProbeCommand(settings *conf.Settings) *cobra.Command {
 	var libraryPath string
