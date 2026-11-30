@@ -54,8 +54,9 @@ type predictionsPass struct {
 // tables as well. It writes neither the migration phase nor the progress
 // counters. It returns datastoreV2.ErrRelatedSyncNotRecorded when the related
 // data was not copied by this version for the current migration attempt.
-// Phases that fail do not stop the others; the errors are joined. An interrupted
-// final drain (see interruptible) ends each phase with errDrainInterrupted.
+// Phases that fail do not stop the others; the errors are joined. In an interrupted
+// final drain (see interruptible) a phase that stops at a check returns
+// errDrainInterrupted.
 func (m *RelatedDataMigrator) SyncTail(ctx context.Context, fullScan bool) (TailSyncResult, error) {
 	var result TailSyncResult
 	if m.legacyStore == nil {
@@ -114,9 +115,10 @@ func (m *RelatedDataMigrator) SyncTail(ctx context.Context, fullScan bool) (Tail
 	return result, errors.Join(errs...)
 }
 
-// interruptible returns a copy of m whose related data passes stop before their
-// next legacy read, and before writing the rows of the read they are in, once
-// interrupted reports true. A write that is under way is finished and recorded.
+// interruptible returns a copy of m whose related data passes stop at their next check
+// once interrupted reports true: before and after a legacy read, before a review is
+// compared and before a lock is removed. Worker.InterruptDrain says what they
+// complete.
 func (m *RelatedDataMigrator) interruptible(interrupted func() bool) *RelatedDataMigrator {
 	c := *m
 	c.interrupted = interrupted

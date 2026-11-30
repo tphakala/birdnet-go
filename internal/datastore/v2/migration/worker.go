@@ -389,13 +389,17 @@ func (w *Worker) stop(ctx context.Context, skipDrain bool) error {
 	}
 }
 
-// InterruptDrain ends the final drain if one is running and reports whether one
-// was. The drain finishes and records what it is in the middle of, then starts
-// nothing new; it checks between rows, batches and phases and after each legacy
-// read. No database call is cancelled: a write that is under way commits. What the
+// InterruptDrain ends the final drain if one is running and reports whether one was.
+// The drain checks for it between detections, batches and phases, after each legacy
+// read, and before each review that is compared and each lock that is removed; past a
+// check that sees it, it starts nothing new. What it is in the middle of is finished
+// and recorded: a detection, a batch of comments or predictions and the lock inserts
+// of a batch once their rows are read, the update of a review or the removal of a
+// lock, and the inserts of missing reviews once every review of the batch is compared
+// (an earlier interrupt leaves them out). No database call is cancelled. What the
 // drain did not reach is left for a later run of the worker, if there is one.
-// InterruptDrain does not wait for the worker (see Stop). It has no effect on a
-// worker that is not in its final drain, nor on the drain of a later run.
+// InterruptDrain does not wait for the worker (see Stop). It has no effect on a worker
+// that is not in its final drain, nor on the drain of a later run.
 func (w *Worker) InterruptDrain() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
