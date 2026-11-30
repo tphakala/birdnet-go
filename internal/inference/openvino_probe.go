@@ -87,7 +87,7 @@ var ovProbeTimeout = 60 * time.Second
 // plus the optimize notice evaluated shortly after the API server starts.
 const ovProbeTimeoutCooldown = 10 * time.Minute
 
-// errOVProbeTimedOut marks the error of a probe child that was killed by
+// errOVProbeTimedOut marks the error of a probe run that was not finished within
 // ovProbeTimeout, the one transient failure that is remembered.
 var errOVProbeTimedOut = errors.NewStd("child timed out")
 
@@ -185,15 +185,16 @@ func newOVProbeCommand(ctx context.Context, exe, libraryPath string) *exec.Cmd {
 // child process so a driver-stack crash cannot abort the caller. Callers treat
 // any error as "no OpenVINO devices" and fall back to ONNX Runtime.
 //
-// Caching: a successful result, and any failure produced by the child itself
-// (signaled, non-zero exit, no completion marker), is cached for the life of
-// the process per library path, so a crashing driver stack is not re-executed
-// on every hot reload; only a changed libraryPath re-probes. Failures that
-// never reached a child verdict (executable lookup, pipe or start errors, the
-// probe timeout) are transient and are NOT cached, so the next call retries. A
-// timeout is retried only after ovProbeTimeoutCooldown: until then callers for
-// that path get its error at once, without a new child, while a different path
-// is probed as usual. Concurrent callers for the same path share one child.
+// Caching: a successful result, and any failure the child itself produced within
+// the probe timeout (signaled, non-zero exit, no completion marker), is cached
+// for the life of the process per library path, so a crashing driver stack is
+// not re-executed on every hot reload; only a changed libraryPath re-probes.
+// Failures that never reached a child verdict (executable lookup, pipe, start or
+// read errors, a run not finished within the probe timeout) are transient and
+// are NOT cached, so the next call retries. A timeout is retried only after
+// ovProbeTimeoutCooldown: until then callers for that path get its error at
+// once, without a new child, while a different path is probed as usual.
+// Concurrent callers for the same path share one child.
 func OpenVINOProbeDevices(libraryPath string) ([]string, error) {
 	res, err := probeOpenVINO(libraryPath)
 	return res.devices, err
@@ -355,8 +356,9 @@ func runOVProbe(libraryPath string) (devices []string, info []OpenVINODevice, ca
 	waitErr := cmd.Wait()
 
 	if ctx.Err() != nil {
-		// The context killed the child: a timeout, not a verdict, so it is not
-		// cached. The sentinel makes probeAndPublish start the cooldown.
+		// The deadline passed before the run was finished: a timeout, not a
+		// verdict, so it is not cached. The sentinel makes probeAndPublish start
+		// the cooldown.
 		return nil, nil, false, errors.Newf("openvino probe: %w after %s", errOVProbeTimedOut, ovProbeTimeout).
 			Category(errors.CategorySystem).Build()
 	}
