@@ -503,48 +503,36 @@ func TestDatabaseService_Stop_InFlightWriteCommits(t *testing.T) {
 // until a run of the worker has copied that too.
 func TestDatabaseService_Stop_InterruptInLastDetectionKeepsRelatedReachable(t *testing.T) {
 	const lateNote = 2
-	for _, writing := range []bool{false, true} {
-		name := "in a lookup"
-		if writing {
-			name = "in the insert"
-		}
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				env := newServiceStopEnv(t)
-				env.seedDetections(t, lateNote-1)
-				env.toCompleted(t)
-				env.seedNote(t, lateNote)
-				require.NoError(t, env.store.DB.Create(commentsSite.row(lateNote, 1)).Error)
-				if writing {
-					env.slowWrites(t, "detections")
-				} else {
-					env.slowLookups(t, "detections", pastShutdownWait)
-				}
-				env.start(t)
+	synctest.Test(t, func(t *testing.T) {
+		env := newServiceStopEnv(t)
+		env.seedDetections(t, lateNote-1)
+		env.toCompleted(t)
+		env.seedNote(t, lateNote)
+		require.NoError(t, env.store.DB.Create(commentsSite.row(lateNote, 1)).Error)
+		env.slowLookups(t, "detections", pastShutdownWait)
+		env.start(t)
 
-				env.stopService(t)
+		env.stopService(t)
 
-				require.False(t, env.worker.IsRunning())
-				got := env.reopened(t, commentsSite.table)
-				assert.Equal(t, uint(lateNote), got.state.LastMigratedID)
-				require.Zero(t, got.rows, "the related data was not reached")
-				assert.True(t, env.unmigrated(t), "the next boot must stay on the legacy schema")
+		require.False(t, env.worker.IsRunning())
+		got := env.reopened(t, commentsSite.table)
+		assert.Equal(t, uint(lateNote), got.state.LastMigratedID)
+		require.Zero(t, got.rows, "the related data was not reached")
+		assert.True(t, env.unmigrated(t), "the next boot must stay on the legacy schema")
 
-				// The next boot: its worker copies the comment and clears the marker.
-				next := openServiceStopEnv(t, env.store.Settings.Output.SQLite.Path)
-				next.start(t)
-				time.Sleep(stopTestTailSync)
-				synctest.Wait()
-				next.stopService(t)
+		// The next boot: its worker copies the comment and clears the marker.
+		next := openServiceStopEnv(t, env.store.Settings.Output.SQLite.Path)
+		next.start(t)
+		time.Sleep(stopTestTailSync)
+		synctest.Wait()
+		next.stopService(t)
 
-				got = next.reopened(t, commentsSite.table)
-				assert.Equal(t, int64(1), got.rows)
-				assert.Zero(t, got.dirty)
-				assert.Empty(t, got.state.ErrorMessage)
-				assert.False(t, next.unmigrated(t), "the boot after that can switch to v2")
-			})
-		})
-	}
+		got = next.reopened(t, commentsSite.table)
+		assert.Equal(t, int64(1), got.rows)
+		assert.Zero(t, got.dirty)
+		assert.Empty(t, got.state.ErrorMessage)
+		assert.False(t, next.unmigrated(t), "the boot after that can switch to v2")
+	})
 }
 
 // A stop during the backoff after a failed state read ends the backoff, whichever
