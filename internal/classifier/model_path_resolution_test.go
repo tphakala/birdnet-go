@@ -1468,7 +1468,8 @@ func TestBuild_MissingModelFileIsReportedOnce(t *testing.T) {
 	speciesLabels := writeLabelFile(t)
 	bsgBatLabels := filepath.Join(t.TempDir(), "labels.txt")
 	require.NoError(t, os.WriteFile(bsgBatLabels, []byte("Nyctalus noctula\n"+bsgbat.BackgroundLabel+"\n"), 0o600))
-	// Any model ONNX Runtime can open serves as the bat classifier head.
+	// The bat classifier head: a tracked model with fixed input and output sizes, and
+	// the label file that matches its output.
 	headModel := filepath.Join("data", "BirdNET_MData_V2.onnx")
 	headLabels := filepath.Join("data", "labels", "V2.4", "BirdNET_GLOBAL_6K_V2.4_Labels_en_us.txt")
 
