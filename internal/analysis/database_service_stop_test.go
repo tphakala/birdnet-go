@@ -630,6 +630,29 @@ func TestDatabaseService_Stop_WorkerOutlivesWait(t *testing.T) {
 			},
 		},
 		{
+			name: "inside the watermark write",
+			setup: func(t *testing.T, env *serviceStopEnv) {
+				t.Helper()
+				env.seedNotes(t, 1)
+				env.toCompleted(t)
+				env.slowLookups(t, "detections", pastShutdownWait)
+				// Before the transaction, so the delay holds no connection.
+				require.NoError(t, env.svc.v2Manager.DB().Callback().Update().Before("gorm:begin_transaction").Register("test:slow_watermark", func(db *gorm.DB) {
+					if db.Statement.Table == "migration_states" && time.Now().After(env.legacy.deadline) {
+						time.Sleep(slowRead)
+					}
+				}))
+			},
+			check: func(t *testing.T, tr *sentry.MockTransport, env *serviceStopEnv) {
+				t.Helper()
+				assert.Empty(t, tr.Events())
+				got := env.reopened(t, "detections")
+				assert.Equal(t, int64(1), got.rows)
+				assert.Zero(t, got.state.LastMigratedID, "the watermark did not move")
+				assert.Equal(t, int64(1), got.dirty, "the row is marked before the watermark moves")
+			},
+		},
+		{
 			name: "inside the auxiliary copy",
 			setup: func(_ *testing.T, env *serviceStopEnv) {
 				env.legacy.delays[imageCacheRead] = slowRead
