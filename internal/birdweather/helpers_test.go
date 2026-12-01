@@ -5,19 +5,27 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/notification"
+	goflac "github.com/tphakala/go-flac/pcm"
 )
 
 const (
+	// testSoundscapeDuration is the soundscape length given to PostDetection in tests
+	testSoundscapeDuration = 3 * time.Second
+
 	flacMagic                  = "fLaC"
 	flacMagicLen               = 4
 	flacMetadataBlockHeaderLen = 4
@@ -37,6 +45,86 @@ const (
 	flacMinBlockSizeOffset = flacMagicLen + flacMetadataBlockHeaderLen // body byte 0 (file byte 8)
 	flacMaxBlockSizeOffset = flacMinBlockSizeOffset + 2                // body byte 2 (file byte 10)
 )
+
+// roundTripFunc adapts a function to http.RoundTripper.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+// RoundTrip calls f.
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// newTestClient returns a client with debug output off whose HTTP requests go to transport.
+func newTestClient(t *testing.T, transport http.RoundTripper) *BwClient {
+	t.Helper()
+	settings := MockSettings()
+	settings.Realtime.Birdweather.Debug = false
+	client, err := New(settings)
+	require.NoError(t, err)
+	client.HTTPClient.Transport = transport
+	return client
+}
+
+// isSoundscapeUpload reports whether req uploads audio rather than posting a detection.
+func isSoundscapeUpload(req *http.Request) bool {
+	return req.Header.Get("Content-Type") == "application/octet-stream"
+}
+
+// acceptedResponse returns the BirdWeather success response to req.
+func acceptedResponse(req *http.Request) *http.Response {
+	body := `{"success": true}`
+	if isSoundscapeUpload(req) {
+		body = `{"success": true, "soundscape": {"id": 12345}}`
+	}
+	return &http.Response{
+		StatusCode: http.StatusCreated,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Request:    req,
+	}
+}
+
+// refusingTransport returns a transport that fails the test on any request.
+func refusingTransport(t *testing.T) http.RoundTripper {
+	t.Helper()
+	return roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		assert.Fail(t, "no request expected", "got %s %s", req.Method, req.URL)
+		return nil, fmt.Errorf("unexpected request")
+	})
+}
+
+// decodeToInt16 decodes a FLAC byte stream back to []int16.
+func decodeToInt16(t *testing.T, flacBytes []byte) []int16 {
+	t.Helper()
+	dec, err := goflac.NewDecoder(bytes.NewReader(flacBytes))
+	require.NoError(t, err)
+	decoded, err := io.ReadAll(dec)
+	require.NoError(t, err)
+	out := make([]int16, len(decoded)/conf.BytesPerSample)
+	for i := range out {
+		out[i] = int16(binary.LittleEndian.Uint16(decoded[i*conf.BytesPerSample:])) //nolint:gosec // G115: PCM bit reinterpretation
+	}
+	return out
+}
+
+// testSoundscape returns one second of 48 kHz silence.
+func testSoundscape() Soundscape {
+	return Soundscape{PCMData: make([]byte, conf.SampleRate*conf.BytesPerSample), SampleRate: conf.SampleRate}
+}
+
+// testToneHz is high enough that a loudness plan made at the wrong sample rate is
+// visible. At 440 Hz, planning 32 kHz audio at 48 kHz moves the gain by 0.13 dB
+// only, against 1.32 dB at 1 kHz.
+const testToneHz = 1000
+
+// sineSoundscape builds a soundscape holding a testToneHz sine at the given peak dBFS.
+func sineSoundscape(sampleRate, samples int, dbfs float64) Soundscape {
+	amp := math.Pow(10, dbfs/20) * 32767
+	b := make([]byte, samples*conf.BytesPerSample)
+	for i := range samples {
+		v := int16(amp * math.Sin(2*math.Pi*testToneHz*float64(i)/float64(sampleRate)))
+		binary.LittleEndian.PutUint16(b[i*conf.BytesPerSample:], uint16(v)) //nolint:gosec // G115: sample within int16 range
+	}
+	return Soundscape{PCMData: b, SampleRate: sampleRate}
+}
 
 func flacStreamInfo(t *testing.T, data []byte) (sampleRate, totalSamples uint64) {
 	t.Helper()
@@ -702,11 +790,11 @@ func TestSaveBufferToFile(t *testing.T) {
 		testData := []byte("fake FLAC audio data for testing")
 		buffer := bytes.NewBuffer(testData)
 
-		startTime := time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
-		endTime := startTime.Add(3 * time.Second)
+		startTime := time.Date(2024, 1, 15, 10, 30, 0, 250*int(time.Millisecond), time.UTC)
+		endTime := startTime.Add(5 * time.Second)
 
 		// Call the function
-		err := saveBufferToFile(buffer, filename, startTime, endTime)
+		err := saveBufferToFile(buffer, filename, startTime, endTime, 32000)
 		require.NoError(t, err)
 
 		// Verify audio file was created
@@ -728,8 +816,9 @@ func TestSaveBufferToFile(t *testing.T) {
 
 		assert.Contains(t, metaStr, "File: test_audio.flac")
 		assert.Contains(t, metaStr, "Format: .flac")
-		assert.Contains(t, metaStr, "Duration: 3s")
-		assert.Contains(t, metaStr, "Sample Rate: 48000 Hz")
+		assert.Contains(t, metaStr, "Start Time: 2024-01-15T10:30:00.25Z\n")
+		assert.Contains(t, metaStr, "Duration: 5s")
+		assert.Contains(t, metaStr, "Sample Rate: 32000 Hz")
 		// FLAC files should NOT have WAV-specific metadata
 		assert.NotContains(t, metaStr, "Estimated PCM Data Size")
 	})
@@ -742,7 +831,7 @@ func TestSaveBufferToFile(t *testing.T) {
 		startTime := time.Now()
 		endTime := startTime.Add(time.Second)
 
-		err := saveBufferToFile(nil, filename, startTime, endTime)
+		err := saveBufferToFile(nil, filename, startTime, endTime, 32000)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "buffer is nil")
 	})
@@ -758,17 +847,19 @@ func TestSaveBufferToFile(t *testing.T) {
 		startTime := time.Now()
 		endTime := startTime.Add(time.Second)
 
-		err := saveBufferToFile(buffer, filename, startTime, endTime)
+		err := saveBufferToFile(buffer, filename, startTime, endTime, 32000)
 		require.NoError(t, err)
 		assert.FileExists(t, filename)
 	})
 }
 
-// TestGenerateTestPCMData tests the test PCM data generation helper
-func TestGenerateTestPCMData(t *testing.T) {
+// TestGenerateTestSoundscape tests the connection test soundscape helper
+func TestGenerateTestSoundscape(t *testing.T) {
 	t.Parallel()
 
-	data := generateTestPCMData()
+	soundscape := generateTestSoundscape()
+	assert.Equal(t, 500*time.Millisecond, soundscape.Duration())
+	data := soundscape.PCMData
 
 	// Expected size: 48000 samples/sec / 2 (0.5 sec) * 2 bytes/sample = 48000 bytes
 	expectedSize := testAudioSampleRate / testAudioDurationFraction * testAudioBytesPerSample

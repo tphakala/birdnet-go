@@ -729,7 +729,7 @@ func TestTaskDetectionFor_DropsPCMForDatabaseJobs(t *testing.T) {
 	t.Parallel()
 
 	det := testDetection()
-	det.pcmData3s = []byte{1, 2, 3}
+	det.soundscape.PCMData = []byte{1, 2, 3}
 	db := &DatabaseAction{}
 
 	tests := []struct {
@@ -746,7 +746,7 @@ func TestTaskDetectionFor_DropsPCMForDatabaseJobs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := taskDetectionFor(&det, tt.action)
-			assert.Equal(t, tt.wantPCM, len(got.pcmData3s) > 0)
+			assert.Equal(t, tt.wantPCM, len(got.soundscape.PCMData) > 0)
 			assert.Equal(t, det.Result.Species, got.Result.Species)
 		})
 	}
@@ -1036,7 +1036,7 @@ func TestProcessApprovedDetection_DatabaseJobCarriesNoPCM(t *testing.T) {
 	settings.Realtime.Audio.Export.Enabled = true
 
 	det := testDetection()
-	det.pcmData3s = []byte{1, 2, 3, 4}
+	det.soundscape.PCMData = []byte{1, 2, 3, 4}
 	item := &PendingDetection{Detection: det, FirstDetected: time.Now(), Source: e2eSource}
 	p.processApprovedDetection(item, det.Result.Species.CommonName, settings)
 
@@ -1048,10 +1048,10 @@ func TestProcessApprovedDetection_DatabaseJobCarriesNoPCM(t *testing.T) {
 		require.True(t, ok, "job payload is a Detections value")
 		if strings.Contains(job.Action.GetDescription(), "Database save") {
 			sawDatabase = true
-			assert.Empty(t, data.pcmData3s, "the database job must not hold the audio")
+			assert.Empty(t, data.soundscape.PCMData, "the database job must not hold the audio")
 		} else {
 			sawOther = true
-			assert.NotEmpty(t, data.pcmData3s, "other jobs keep the audio: %s", job.Action.GetDescription())
+			assert.NotEmpty(t, data.soundscape.PCMData, "other jobs keep the audio: %s", job.Action.GetDescription())
 		}
 	}
 	assert.True(t, sawDatabase, "a database job was queued")

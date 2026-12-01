@@ -566,9 +566,9 @@ type PreRendererSubmit interface {
 type BirdWeatherAction struct {
 	// Settings is the snapshot captured when the action was built; used only
 	// when liveSettings is nil or returns nil.
-	Settings *conf.Settings
-	Result   detection.Result // Domain model (single source of truth)
-	pcmData  []byte
+	Settings   *conf.Settings
+	Result     detection.Result // Domain model (single source of truth)
+	soundscape birdweather.Soundscape
 	// BwClient is the client captured when the action was built; used only when
 	// liveClient is nil.
 	BwClient     *birdweather.BwClient
@@ -584,7 +584,7 @@ type BirdWeatherAction struct {
 	liveClient    func() *birdweather.BwClient
 	Description   string
 	CorrelationID string            // Detection correlation ID for log tracking
-	mu            sync.Mutex        // Protect concurrent access to Result and pcmData
+	mu            sync.Mutex        // Protect concurrent access to Result and soundscape
 	rateLimit     rateLimitDecision // Event-tracker verdict of the first attempt, reused by queue retries
 }
 

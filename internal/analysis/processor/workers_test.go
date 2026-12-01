@@ -1,10 +1,14 @@
 package processor
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,8 +21,10 @@ import (
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/detection"
 	"github.com/tphakala/birdnet-go/internal/errors"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 	"github.com/tphakala/birdnet-go/internal/privacy"
 	"github.com/tphakala/birdnet-go/internal/testutil"
+	goflac "github.com/tphakala/go-flac/pcm"
 )
 
 // Mock types are now defined in test_helpers_test.go:
@@ -1368,7 +1374,7 @@ func TestBirdWeatherAction_Execute_UploadsResultInstant(t *testing.T) {
 	action := &BirdWeatherAction{
 		Settings:     settings,
 		Result:       det.Result,
-		pcmData:      make([]byte, 48000*2),
+		soundscape:   birdweather.Soundscape{PCMData: make([]byte, conf.SampleRate*conf.BytesPerSample), SampleRate: conf.SampleRate},
 		BwClient:     client,
 		EventTracker: NewEventTracker(time.Hour),
 	}
@@ -1434,6 +1440,107 @@ func TestBirdWeatherAction_Execute_NilResolverResultUsesCapturedSettings(t *test
 	assert.Contains(t, err.Error(), "BirdWeather client is not initialized")
 }
 
+// TestBirdWeatherAction_Execute_SkipsUnknownSampleRate verifies that a detection whose
+// window has no known sample rate is skipped for good: nothing is sent, the job is not
+// retried, and the skip is logged once.
+// Not parallel: it captures the global log output.
+func TestBirdWeatherAction_Execute_SkipsUnknownSampleRate(t *testing.T) {
+	for _, rate := range []int{0, -1} {
+		t.Run(fmt.Sprintf("%d Hz", rate), func(t *testing.T) {
+			logs := logtest.CaptureBufferAt(t, slog.LevelWarn)
+
+			settings := &conf.Settings{}
+			settings.Realtime.Birdweather.Enabled = true
+			client, err := birdweather.New(settings)
+			require.NoError(t, err)
+			client.HTTPClient.Transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				assert.Fail(t, "no request expected", "got %s %s", req.Method, req.URL)
+				return nil, fmt.Errorf("unexpected request")
+			})
+
+			action := &BirdWeatherAction{
+				Settings:     settings,
+				Result:       testDetection().Result,
+				soundscape:   birdweather.Soundscape{PCMData: make([]byte, conf.SampleRate*conf.BytesPerSample), SampleRate: rate},
+				BwClient:     client,
+				EventTracker: NewEventTracker(time.Hour),
+			}
+
+			require.NoError(t, action.Execute(t.Context(), nil))
+			out := logs.String()
+			assert.Equal(t, 1, strings.Count(out, "operation=birdweather_unknown_sample_rate"), "captured:\n%s", out)
+			assert.Contains(t, out, "level=WARN")
+			// An unregistered model resolves to the default model name, which would mislead.
+			assert.NotContains(t, out, "model=")
+		})
+	}
+}
+
+// TestBirdWeatherAction_Execute_RetryUploadsSameSoundscape verifies that the window and
+// rate of the action reach BirdWeather, and that a retry after a failed upload sends
+// the same ones.
+func TestBirdWeatherAction_Execute_RetryUploadsSameSoundscape(t *testing.T) {
+	t.Parallel()
+
+	settings := &conf.Settings{}
+	settings.Realtime.Birdweather.Enabled = true
+	client, err := birdweather.New(settings)
+	require.NoError(t, err)
+
+	var uploads [][]byte
+	var posted struct {
+		SoundscapeEndTime string `json:"soundscapeEndTime"`
+	}
+	client.HTTPClient.Transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		status, body := http.StatusCreated, `{"success": true}`
+		if req.Header.Get("Content-Type") == "application/octet-stream" {
+			uploads = append(uploads, raw)
+			body = `{"success": true, "soundscape": {"id": 12345}}`
+			if len(uploads) == 1 {
+				status, body = http.StatusInternalServerError, `{"success": false}`
+			}
+		} else if err := json.Unmarshal(raw, &posted); err != nil {
+			return nil, err
+		}
+		return &http.Response{
+			StatusCode: status,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    req,
+		}, nil
+	})
+
+	det := testDetection()
+	det.Result.Timestamp = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	const rate, seconds = 32000, 5
+	// Not silent, so a cleared or replaced window changes the upload.
+	pcm := sinePCMAtRate(rate, seconds, testSineFreqHz, testSineAmp)
+	action := &BirdWeatherAction{
+		Settings:     settings,
+		Result:       det.Result,
+		soundscape:   birdweather.Soundscape{PCMData: pcm, SampleRate: rate},
+		BwClient:     client,
+		EventTracker: NewEventTracker(time.Hour),
+	}
+
+	require.Error(t, action.Execute(t.Context(), nil), "first upload fails")
+	require.NoError(t, action.Execute(t.Context(), nil), "retry succeeds")
+
+	require.Len(t, uploads, 2)
+	assert.Equal(t, uploads[0], uploads[1], "the retry uploads the same audio")
+	dec, err := goflac.NewDecoder(bytes.NewReader(uploads[1]))
+	require.NoError(t, err)
+	decoded, err := io.ReadAll(dec)
+	require.NoError(t, err)
+	require.Len(t, decoded, len(pcm))
+	assert.True(t, slices.ContainsFunc(decoded, func(b byte) bool { return b != 0 }), "the upload is not silent")
+	assert.Equal(t, "2026-01-01T12:00:05.000+0000", posted.SoundscapeEndTime)
+}
+
 // TestBirdWeatherAction_Execute_FollowsReconfigureAfterBuild verifies that an
 // action built before a settings change or a client removal uses the settings
 // and client in effect when it executes, the way a queued retry does.
@@ -1485,6 +1592,8 @@ func TestBirdWeatherAction_Execute_FollowsReconfigureAfterBuild(t *testing.T) {
 			p := &Processor{Settings: initial, EventTracker: NewEventTracker(time.Hour), BwClient: &birdweather.BwClient{}}
 
 			action := defaultActionOfType[*BirdWeatherAction](t, p, initial)
+			// A known rate keeps the unknown-rate skip from hiding a client that is reached.
+			action.soundscape.SampleRate = conf.SampleRate
 
 			tt.change(p, initial)
 

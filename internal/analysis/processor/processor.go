@@ -278,7 +278,7 @@ func normalDetectionWindow(settings *conf.Settings) time.Duration {
 
 type Detections struct {
 	CorrelationID string                       // Unique detection identifier for log correlation
-	pcmData3s     []byte                       // 3s PCM data containing the detection
+	soundscape    birdweather.Soundscape       // Analysis window of the model that scored the detection, with its sample rate
 	Result        detection.Result             // Detection result containing highest match
 	Results       []detection.AdditionalResult // Additional BirdNET prediction results
 }
@@ -1454,9 +1454,13 @@ func (p *Processor) createDetection(settings *conf.Settings, item classifier.Res
 	// Generate unique correlation ID for detection tracking
 	correlationID := p.generateCorrelationID(commonName, item.StartTime)
 
+	// An unknown model leaves the rate at 0, which the BirdWeather action refuses
+	// to upload.
+	spec, _ := classifier.GetModelSpec(item.ModelID)
+
 	return Detections{
 		CorrelationID: correlationID,
-		pcmData3s:     item.PCMdata,
+		soundscape:    birdweather.Soundscape{PCMData: item.PCMdata, SampleRate: spec.EffectiveSampleRate()},
 		Result:        detectionResult,
 		Results:       additionalResults,
 	}
@@ -2651,7 +2655,7 @@ func (p *Processor) getDefaultActions(det *Detections, settings *conf.Settings) 
 				EventTracker:  p.GetEventTracker(),
 				BwClient:      bwClient,
 				Result:        det.Result, // Domain model (single source of truth)
-				pcmData:       det.pcmData3s,
+				soundscape:    det.soundscape,
 				RetryConfig:   bwRetryConfig,
 				CorrelationID: det.CorrelationID,
 				liveSettings:  p.currentSettings,

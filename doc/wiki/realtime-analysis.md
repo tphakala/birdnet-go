@@ -126,7 +126,7 @@ MySQL and MariaDB are supported only in the LTS releases BirdNET-Go is tested wi
 
 ## BirdWeather support
 
-BirdNET-Go supports BirdWeather API for uploading captured audio clips and BirdNET results to birdweather.com. BirdNET-Go uploads 3 second audio clips to BirdWeather
+BirdNET-Go supports BirdWeather API for uploading captured audio clips and BirdNET results to birdweather.com. BirdNET-Go uploads the analysis window of the model that made the detection, at that model's sample rate: 3 seconds for BirdNET v2.4, 5 seconds for BirdNET v3.0, BirdNET+ v3.0 and Perch v2, and about half a second to one second for the bat models.
 
 For Birdweather API access you need a token which can be requested by email from tim@birdweather.com. You can use following template for token request
 

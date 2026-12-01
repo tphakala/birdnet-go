@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/analysis/jobqueue"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/datastore"
@@ -417,4 +418,17 @@ func waitForChannel(t *testing.T, ch <-chan struct{}, timeout time.Duration, msg
 func waitForChannelWithLog(t *testing.T, ch <-chan struct{}, timeout time.Duration, failMsg, successMsg string) {
 	t.Helper()
 	testutil.WaitForChannelWithLog(t, ch, timeout, failMsg, successMsg)
+}
+
+// actionOfType returns the first action of type T that p builds for det.
+func actionOfType[T Action](t *testing.T, p *Processor, det *Detections, settings *conf.Settings) T {
+	t.Helper()
+	for _, a := range p.getDefaultActions(det, settings) {
+		if typed, ok := a.(T); ok {
+			return typed
+		}
+	}
+	var zero T
+	require.Failf(t, "action not built", "no %T in the default actions", zero)
+	return zero
 }
