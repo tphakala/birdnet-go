@@ -26,7 +26,7 @@ func TestEncodeWithNativeFLAC_LogsEncoderAttribution(t *testing.T) {
 	logs := logtest.CaptureBufferAt(t, slog.LevelInfo)
 
 	client := &BwClient{Settings: &conf.Settings{}}
-	res, err := client.encodeWithNativeFLAC(sinePCM(conf.SampleRate, -30), testTimestamp)
+	res, err := client.encodeWithNativeFLAC(sineSoundscape(conf.SampleRate, conf.SampleRate, -30), testTimestamp)
 	require.NoError(t, err)
 	require.NotNil(t, res)
 

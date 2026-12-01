@@ -50,11 +50,14 @@ const (
 	testAudioDurationFraction = 2 // sampleRate / 2 = 0.5 seconds
 )
 
-// generateTestPCMData creates a small test PCM data buffer (500ms of silence)
+// generateTestSoundscape creates a small test soundscape (500ms of silence)
 // This is used in multiple test functions to avoid code duplication
-func generateTestPCMData() []byte {
+func generateTestSoundscape() Soundscape {
 	numSamples := testAudioSampleRate / testAudioDurationFraction // 0.5 seconds
-	return make([]byte, numSamples*testAudioBytesPerSample)
+	return Soundscape{
+		PCMData:    make([]byte, numSamples*testAudioBytesPerSample),
+		SampleRate: testAudioSampleRate,
+	}
 }
 
 // newSecureHTTPClient creates an HTTP client for one-shot connectivity and
@@ -788,14 +791,14 @@ func (b *BwClient) testSoundscapeUpload(ctx context.Context) TestResult {
 	defer uploadCancel()
 
 	return runTest(uploadCtx, SoundscapeUpload, func(ctx context.Context) error {
-		// Generate a small test PCM data (500ms of silence)
-		testPCMData := generateTestPCMData()
+		// Generate a small test soundscape (500ms of silence)
+		testSoundscape := generateTestSoundscape()
 
 		// Generate current timestamp in the required format
 		timestamp := time.Now().Format("2006-01-02T15:04:05.000-0700")
 
 		// Attempt to upload the test soundscape
-		soundscapeID, err := b.UploadSoundscape(timestamp, testPCMData)
+		soundscapeID, err := b.UploadSoundscape(timestamp, testSoundscape)
 		if err != nil {
 			log.Error("BirdWeather soundscape upload failed", logger.Error(err))
 			return fmt.Errorf("failed to upload soundscape: %w", err)
@@ -831,7 +834,7 @@ func (b *BwClient) testDetectionPost(ctx context.Context, soundscapeID string) T
 		confidence := 0.3 // 30% confidence to indicate this is not a real detection
 
 		// Post the test detection
-		err := b.PostDetection(soundscapeID, timestamp, commonName, scientificName, confidence)
+		err := b.PostDetection(soundscapeID, timestamp, commonName, scientificName, confidence, generateTestSoundscape().Duration())
 		if err != nil {
 			// Check if this is a CategoryNotFound error (species not recognized)
 			if errors.IsNotFound(err) {
@@ -1033,8 +1036,8 @@ func (b *BwClient) UploadTestSoundscape(ctx context.Context) TestResult {
 		}
 	}
 
-	// Generate a small test PCM data (500ms of silence)
-	testPCMData := generateTestPCMData()
+	// Generate a small test soundscape (500ms of silence)
+	testSoundscape := generateTestSoundscape()
 
 	// Generate current timestamp in the required format
 	timestamp := time.Now().Format("2006-01-02T15:04:05.000-0700")
@@ -1046,7 +1049,7 @@ func (b *BwClient) UploadTestSoundscape(ctx context.Context) TestResult {
 	}, 1)
 
 	go func() {
-		id, err := b.UploadSoundscape(timestamp, testPCMData)
+		id, err := b.UploadSoundscape(timestamp, testSoundscape)
 		resultChan <- struct {
 			id  string
 			err error
@@ -1104,7 +1107,7 @@ func (b *BwClient) PostTestDetection(ctx context.Context, soundscapeID string) T
 	resultChan := make(chan error, 1)
 
 	go func() {
-		err := b.PostDetection(soundscapeID, timestamp, commonName, scientificName, confidence)
+		err := b.PostDetection(soundscapeID, timestamp, commonName, scientificName, confidence, generateTestSoundscape().Duration())
 		resultChan <- err
 	}()
 

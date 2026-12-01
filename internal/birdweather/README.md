@@ -24,13 +24,15 @@ The package provides a client interface for interacting with the BirdWeather API
 
 ```go
 type Interface interface {
-    Publish(note *datastore.Note, detectedAt time.Time, pcmData []byte) error
-    UploadSoundscape(timestamp string, pcmData []byte) (soundscapeID string, err error)
-    PostDetection(soundscapeID, timestamp, commonName, scientificName string, confidence float64) error
+    Publish(note *datastore.Note, detectedAt time.Time, soundscape Soundscape) error
+    UploadSoundscape(timestamp string, soundscape Soundscape) (soundscapeID string, err error)
+    PostDetection(soundscapeID, timestamp, commonName, scientificName string, confidence float64, duration time.Duration) error
     TestConnection(ctx context.Context, resultChan chan<- TestResult)
     Close()
 }
 ```
+
+`Soundscape` holds the audio of one upload: 16-bit mono PCM and the rate it was sampled at. Audio without a positive sample rate is rejected with a validation error.
 
 ### Client Implementation
 
@@ -54,7 +56,7 @@ the native go-flac encoder, entirely in Go:
 
 ```go
 // Native FLAC encoding with go-audio-dsp loudnorm EBU R128 loudness normalization.
-func (b *BwClient) encodeWithNativeFLAC(pcmData []byte, timestamp string) (*audioEncodingResult, error)
+func (b *BwClient) encodeWithNativeFLAC(soundscape Soundscape, timestamp string) (*audioEncodingResult, error)
 ```
 
 The encoder writes directly to an in-memory buffer with no temporary file and no
@@ -130,14 +132,14 @@ import (
 
 // detectedAt is the detection's own instant (for example detection.Result.Timestamp).
 // Publish uploads it with its UTC offset; the note's Date and Time are not used for it.
-func publishDetection(client *birdweather.BwClient, detectedAt time.Time, pcmData []byte) error {
+func publishDetection(client *birdweather.BwClient, detectedAt time.Time, soundscape birdweather.Soundscape) error {
     note := &datastore.Note{
         CommonName:    "Eurasian Blackbird",
         ScientificName: "Turdus merula",
         Confidence:    0.95,
     }
 
-    return client.Publish(note, detectedAt, pcmData)
+    return client.Publish(note, detectedAt, soundscape)
 }
 ```
 
@@ -205,12 +207,7 @@ When debug mode is enabled (`Settings.Realtime.Birdweather.Debug = true`), the f
 - **Raw PCM Data**: Saves the original PCM audio data before any processing
   - Stored in `debug/birdweather/pcm/` directory
   - Filename format: `bw_pcm_debug_*.raw`
-  - Includes detailed metadata in accompanying `.txt` file:
-    - Timestamp information
-    - Bird species details
-    - Confidence score
-    - Audio specifications (sample rate, bit depth, etc.)
-    - Expected duration
+  - 16-bit little-endian mono, without a header; the sample rate is in the "Saved debug PCM file" log line, which is logged at debug level and appears only where the logging configuration lets debug lines of the birdweather module through
 
 - **Audio Files**: Saves the processed FLAC upload file
   - Stored in `debug/birdweather/flac/` directory
@@ -244,8 +241,7 @@ settings := &conf.Settings{
 debug/
 ├── birdweather/
 │   ├── pcm/                      # Raw PCM audio data
-│   │   ├── bw_pcm_debug_*.raw    # Raw PCM files
-│   │   └── bw_pcm_debug_*.txt    # Metadata files
+│   │   └── bw_pcm_debug_*.raw    # Raw PCM files
 │   └── flac/                     # Processed FLAC upload files
 │       ├── bw_debug_*.flac       # FLAC audio files
 │       └── bw_debug_*.txt        # Metadata files
@@ -284,7 +280,7 @@ Comprehensive tests are provided for all key functionality:
 
 ## Limitations
 
-- Audio data is expected to be 16-bit PCM at 48kHz sample rate
+- Audio data must be 16-bit mono PCM, and `Soundscape.SampleRate` must be the rate it was sampled at
 - Location accuracy is limited to 4 decimal places
 - Network connectivity is required for all API operations
 - **Location coordinates** are currently ignored by BirdWeather's API. Despite the location randomization feature, BirdWeather always uses the coordinates assigned to your station ID/token rather than the coordinates submitted with detections.

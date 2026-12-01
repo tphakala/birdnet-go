@@ -68,7 +68,7 @@ The system only collects essential technical information needed for debugging:
 
 **Note**: The following applies specifically to telemetry. Other optional integrations (BirdWeather, MQTT, backups) may transmit different data when explicitly configured. See [Privacy Statement](../../PRIVACY.md) for complete details.
 
-- **Personal audio recordings** (except 3-second clips for BirdWeather when configured)
+- **Personal audio recordings** (except short audio clips (up to 5 seconds) for BirdWeather when configured)
 - **Continuous bird detection results** (except when shared via configured integrations)
 - **Actual RTSP URLs, IP addresses, or hostnames** (anonymized in telemetry)
 - **Usernames, passwords, or authentication credentials**

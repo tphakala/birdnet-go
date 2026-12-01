@@ -977,14 +977,7 @@ func TestMqttAction_Execute_RetryReusesEventTrackerDecision(t *testing.T) {
 func defaultActionOfType[T Action](t *testing.T, p *Processor, settings *conf.Settings) T {
 	t.Helper()
 	det := testDetection()
-	for _, a := range p.getDefaultActions(&det, settings) {
-		if typed, ok := a.(T); ok {
-			return typed
-		}
-	}
-	var zero T
-	require.Failf(t, "action not built", "no %T in the default actions", zero)
-	return zero
+	return actionOfType[T](t, p, &det, settings)
 }
 
 // TestMqttAction_Execute_ResolvesSettingsOncePerAttempt verifies that one
