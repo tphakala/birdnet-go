@@ -31,10 +31,9 @@ inputs:
   fix-arm64-cc-symlink:
     description: >-
       When 'true', resolve the installed aarch64-linux-gnu-gcc-N and symlink it
-      to aarch64-linux-gnu-gcc. cache-apt-pkgs-action restores debs but skips
-      post-install triggers, so the symlink update-alternatives would normally
-      manage is missing. Leave 'false' for native or mingw targets that do not
-      use the aarch64 cross gcc.
+      to aarch64-linux-gnu-gcc, so the unversioned name always points at the
+      installed cross compiler. Leave 'false' for native or mingw targets that
+      do not use the aarch64 cross gcc.
     required: false
     default: 'false'
 
@@ -62,8 +61,7 @@ runs:
       if: inputs.fix-arm64-cc-symlink == 'true'
       shell: bash
       run: |
-        # cache-apt-pkgs-action restores debs but skips post-install triggers,
-        # so create the symlink that update-alternatives would normally manage.
+        # Point the unversioned name at the installed aarch64 cross gcc.
         # Resolve the installed aarch64 gcc version dynamically so a future
         # runner-image gcc bump does not break the symlink.
         aarch64_gcc=$(find /usr/bin -maxdepth 1 -name 'aarch64-linux-gnu-gcc-[0-9]*' | sort -V | tail -1)

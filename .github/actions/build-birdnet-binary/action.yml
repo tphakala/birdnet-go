@@ -47,22 +47,17 @@ runs:
     # cross toolchain; the darwin target runs on macOS and skips this.
     - name: Install Linux system dependencies
       if: runner.os == 'Linux'
-      # Route through the shared composite for the continue-on-error +
-      # outcome-checked reinstall fallback, so a corrupt apt cache (tar exit 2)
-      # cannot hard-fail the build. execute-install-scripts: 'false' preserves
-      # the prior behavior; the symlink fix step below handles post-install.
       uses: ./.github/actions/setup-apt-packages
       with:
         packages: build-essential pkg-config gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64
-        cache-version: '1.0'
-        execute-install-scripts: 'false'
 
     - name: Fix cross-compiler symlinks
       if: runner.os == 'Linux'
       shell: bash
       run: |
-        # cache-apt-pkgs-action restores debs but skips post-install triggers,
-        # so create the symlinks that update-alternatives would normally manage
+        # Select the posix threading variant of the mingw compilers explicitly
+        # rather than relying on the update-alternatives default, and point the
+        # unversioned aarch64 gcc name at the installed cross compiler.
         sudo ln -sf /usr/bin/x86_64-w64-mingw32-gcc-posix /usr/bin/x86_64-w64-mingw32-gcc
         sudo ln -sf /usr/bin/x86_64-w64-mingw32-g++-posix /usr/bin/x86_64-w64-mingw32-g++
         # Resolve the installed aarch64 gcc version dynamically so a future
