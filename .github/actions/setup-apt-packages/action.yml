@@ -100,8 +100,12 @@ runs:
         if [ -n "$reason" ]; then
           # A cache bump only helps when a good list was cached badly. A list
           # the action cannot install at all (e.g. a virtual package it pins
-          # to the wrong version) fails again on every miss.
-          if [ "$APT_CACHE_HIT" = "true" ]; then
+          # to the wrong version) fails again on every miss, and a name it
+          # cannot resolve fails the cached step itself before any cache is
+          # used.
+          if [ "$APT_CACHE_OUTCOME" != "success" ]; then
+            hint="If this repeats, read the cached install step's log: a package name it cannot resolve fails it every time; a cache it cannot restore needs a cache-version bump."
+          elif [ "$APT_CACHE_HIT" = "true" ]; then
             hint="If this repeats, bump cache-version for this caller; if it returns after a bump, check the package list."
           else
             hint="If this repeats, check the package list for virtual or transitional packages and name the concrete package instead."
