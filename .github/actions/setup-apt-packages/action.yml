@@ -65,16 +65,6 @@ runs:
         if [ "$APT_CACHE_OUTCOME" != "success" ]; then
           reason="cached install step ended with outcome=$APT_CACHE_OUTCOME"
         else
-          declare -A restored=()
-          if [ "$APT_CACHE_HIT" = "true" ]; then
-            IFS=, read -r -a entries <<< "$APT_RESTORED"
-            for entry in "${entries[@]}"; do
-              name="${entry%%=*}"
-              if [[ $entry == *=* && $name =~ $name_re ]]; then
-                restored["$name"]=1
-              fi
-            done
-          fi
           checked=0
           missing=""
           IFS=, read -r -a entries <<< "$APT_RESOLVED"
@@ -85,8 +75,11 @@ runs:
               continue
             fi
             checked=$((checked + 1))
+            if [ "$APT_CACHE_HIT" = "true" ] && [[ ",$APT_RESTORED," == *",$name="* ]]; then
+              continue
+            fi
             status="$(dpkg-query -W -f='${db:Status-Status}\n' "$name" 2>/dev/null || true)"
-            if grep -qx installed <<< "$status" || [ -n "${restored[$name]:-}" ]; then
+            if grep -qx installed <<< "$status"; then
               continue
             fi
             missing="$missing $name"
@@ -99,7 +92,15 @@ runs:
         fi
 
         if [ -n "$reason" ]; then
-          echo "::warning::setup-apt-packages: $reason; reinstalling directly. If this repeats on a cache hit, bump cache-version for this caller."
+          # A cache bump only helps when a good list was cached badly. A list
+          # the action cannot install at all (e.g. a virtual package it pins
+          # to the wrong version) fails again on every miss.
+          if [ "$APT_CACHE_HIT" = "true" ]; then
+            hint="If this repeats, bump cache-version for this caller; if it returns after a bump, check the package list."
+          else
+            hint="If this repeats, check the package list for virtual or transitional packages and name the concrete package instead."
+          fi
+          echo "::warning::setup-apt-packages: $reason; reinstalling directly. $hint"
           sudo apt-get update -qq \
             -o Acquire::Retries=3 \
             -o Acquire::http::Timeout=30
