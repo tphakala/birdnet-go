@@ -65,7 +65,9 @@ runs:
         shopt -s nullglob
         files=("$dir"/*.deb)
         if [ "${#files[@]}" -gt 0 ]; then
-          content="$(printf '%s\n' "${files[@]##*/}" | sort | sha256sum | cut -c1-12)"
+          # Hash names and contents, so a file replaced by a good copy of the
+          # same version still changes the key and gets saved.
+          content="$(cd "$dir" && sha256sum -- *.deb | sha256sum | cut -c1-12)"
           echo "key=${APT_DEBS_PREFIX}${content}" >> "$GITHUB_OUTPUT"
         fi
 
