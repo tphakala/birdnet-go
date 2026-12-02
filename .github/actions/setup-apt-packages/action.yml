@@ -58,11 +58,35 @@ runs:
         # apt downloads as root either way; saying so keeps it from warning.
         debs=(-o "Dir::Cache::archives=$dir" -o APT::Sandbox::User=root)
         sudo apt-get update -qq "${net[@]}"
+        # apt reuses a .deb in its archive directory on name and size alone, so
+        # a corrupt cached file would reach dpkg. Restored files go aside, and
+        # only those matching the hash apt prints for a package it needs return.
+        shopt -s nullglob
+        restored=("$dir"/*.deb)
+        if [ "${#restored[@]}" -gt 0 ]; then
+          held="$(mktemp -d "$HOME/.cache/apt-debs-held.XXXXXX")"
+          mv -- "${restored[@]}" "$held/"
+          reused=0
+          # Each line: 'URI' file-name size ALGO:hex
+          while read -r _ file _ hash; do
+            case "${hash%%:*}" in
+              MD5Sum) sum=md5sum ;;
+              SHA1) sum=sha1sum ;;
+              SHA256) sum=sha256sum ;;
+              SHA512) sum=sha512sum ;;
+              *) continue ;;
+            esac
+            if [ -f "$held/$file" ] && [ "$("$sum" < "$held/$file" | cut -d' ' -f1)" = "${hash#*:}" ]; then
+              mv -- "$held/$file" "$dir/"
+              reused=$((reused + 1))
+            fi
+          done < <(sudo apt-get install -y --print-uris "${debs[@]}" -- "${pkgs[@]}" 2>/dev/null | grep "^'" || true)
+          echo "Reusing ${reused} of ${#restored[@]} cached package files."
+        fi
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${net[@]}" "${debs[@]}" -- "${pkgs[@]}"
         # Drop cached files the archive no longer offers, so the cache does
         # not grow from one package update to the next.
         sudo apt-get autoclean -qq "${debs[@]}"
-        shopt -s nullglob
         files=("$dir"/*.deb)
         if [ "${#files[@]}" -gt 0 ]; then
           # Hash names and contents, so a file replaced by a good copy of the
