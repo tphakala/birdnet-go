@@ -377,27 +377,9 @@ jobs:
           REPO_NAME=$(echo "${GITHUB_REPOSITORY}" | cut -d'/' -f2)
           echo "DOCKERHUB_REPO=tphakala/${REPO_NAME}" >> ${GITHUB_ENV}
 
-      # This job does not check out the repo, so it cannot use the shared
-      # ./.github/actions/setup-apt-packages composite; the continue-on-error +
-      # outcome-checked reinstall fallback is inlined instead so a corrupt apt
-      # cache (tar exit 2) cannot hard-fail the podman-compatibility test.
-      - name: Install Podman
-        id: apt-podman
-        continue-on-error: true
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
-        with:
-          packages: podman
-          version: 1.0
-      - name: Verify Podman
-        run: |
-          # Reinstall directly if the cache restore did not succeed or podman is
-          # missing/broken after the (continue-on-error) cached install above.
-          if [ "${{ steps.apt-podman.outcome }}" != "success" ] || ! podman --version > /dev/null 2>&1; then
-            echo "::warning::Podman apt cache restore did not succeed (outcome=${{ steps.apt-podman.outcome }}); reinstalling directly"
-            sudo apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=30
-            sudo apt-get install -y --fix-broken -o Acquire::Retries=3 -o Acquire::http::Timeout=30 podman
-          fi
-          podman --version
+      # Podman ships with the ubuntu-24.04 runner image.
+      - name: Check Podman
+        run: podman --version
 
       - name: Test Podman compatibility
         env:
