@@ -67,10 +67,10 @@ runs:
         else
           checked=0
           missing=""
-          IFS=, read -r -a entries <<< "$APT_RESOLVED"
+          IFS=$',\n' read -r -d '' -a entries <<< "$APT_RESOLVED" || true
           for entry in "${entries[@]}"; do
             name="${entry%%=*}"
-            if [[ $entry != *=* || ! $name =~ $name_re ]]; then
+            if [[ $entry != *=?* || ! $name =~ $name_re ]]; then
               missing="$missing $entry"
               continue
             fi
