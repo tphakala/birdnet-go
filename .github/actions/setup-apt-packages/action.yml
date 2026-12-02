@@ -3,7 +3,7 @@ description: 'Install APT packages with caching, timeouts, and automatic fallbac
 
 inputs:
   packages:
-    description: 'Space-separated list of APT packages to install'
+    description: 'Space-separated list of APT package names to install. Plain names only: version pins and release or architecture qualifiers are refused, because the install is verified by package name.'
     required: true
   cache-version:
     description: 'Cache key version (bump to invalidate)'
@@ -49,18 +49,24 @@ runs:
       run: |
         sudo ldconfig
 
+        name_re='^[a-z0-9][a-z0-9+.-]+$'
         read -r -d '' -a pkgs <<< "$APT_PACKAGES" || true
         if [ "${#pkgs[@]}" -eq 0 ]; then
           echo "::error::setup-apt-packages: no packages requested"
           exit 1
         fi
+        for pkg in "${pkgs[@]}"; do
+          if [[ ! $pkg =~ $name_re ]]; then
+            echo "::error::setup-apt-packages: '$pkg' is not a plain package name; this step checks installed packages by name, so version pins and release or architecture qualifiers are not supported"
+            exit 1
+          fi
+        done
 
         # Decide whether the cached install left every package in place.
         # On a miss the action ran apt, so dpkg is the authority. On a hit the
         # action untars files without registering them with dpkg, so its
         # restored list also counts. Output that does not parse as
         # name=version means reinstall, never skip.
-        name_re='^[a-z0-9][a-z0-9+.-]+$'
         reason=""
         if [ "$APT_CACHE_OUTCOME" != "success" ]; then
           reason="cached install step ended with outcome=$APT_CACHE_OUTCOME"
