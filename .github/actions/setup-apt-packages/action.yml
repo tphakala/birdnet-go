@@ -25,7 +25,10 @@ runs:
           exit 1
         fi
         list="$(printf '%s\n' "${pkgs[@]}" | sort -u | sha256sum | cut -c1-12)"
-        echo "prefix=apt-debs-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-unknown}-${list}-" >> "$GITHUB_OUTPUT"
+        {
+          echo "list=$list"
+          echo "prefix=apt-debs-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-unknown}-${list}-"
+        } >> "$GITHUB_OUTPUT"
 
     # Restores the newest cache for this package list: the key is only a
     # prefix, so it never matches exactly and restore-keys picks the latest.
@@ -33,7 +36,7 @@ runs:
       id: apt-debs-restore
       uses: actions/cache/restore@v6
       with:
-        path: ~/.cache/apt-debs/*.deb
+        path: ~/.cache/apt-debs/${{ steps.apt-debs.outputs.list }}/*.deb
         key: ${{ steps.apt-debs.outputs.prefix }}
         restore-keys: ${{ steps.apt-debs.outputs.prefix }}
 
@@ -42,10 +45,13 @@ runs:
       shell: bash
       env:
         APT_PACKAGES: ${{ inputs.packages }}
+        APT_DEBS_LIST: ${{ steps.apt-debs.outputs.list }}
         APT_DEBS_PREFIX: ${{ steps.apt-debs.outputs.prefix }}
       run: |
         read -r -d '' -a pkgs <<< "$APT_PACKAGES" || true
-        dir="$HOME/.cache/apt-debs"
+        # One directory per package list, so a second call in the same job
+        # does not cache the first call's files under its own key.
+        dir="$HOME/.cache/apt-debs/$APT_DEBS_LIST"
         mkdir -p "$dir/partial"
         net=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30)
         # The _apt sandbox user cannot write to a directory under $HOME, so
@@ -75,5 +81,5 @@ runs:
       continue-on-error: true
       uses: actions/cache/save@v6
       with:
-        path: ~/.cache/apt-debs/*.deb
+        path: ~/.cache/apt-debs/${{ steps.apt-debs.outputs.list }}/*.deb
         key: ${{ steps.apt-install.outputs.key }}
