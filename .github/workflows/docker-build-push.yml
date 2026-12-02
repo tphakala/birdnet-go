@@ -377,14 +377,9 @@ jobs:
           REPO_NAME=$(echo "${GITHUB_REPOSITORY}" | cut -d'/' -f2)
           echo "DOCKERHUB_REPO=tphakala/${REPO_NAME}" >> ${GITHUB_ENV}
 
-      # This job does not check out the repo, so it cannot use the shared
-      # ./.github/actions/setup-apt-packages composite; the same plain apt-get
-      # install is inlined instead.
-      - name: Install Podman
-        run: |
-          sudo apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=30
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 -o Acquire::http::Timeout=30 podman
-          podman --version
+      # Podman ships with the ubuntu-24.04 runner image.
+      - name: Check Podman
+        run: podman --version
 
       - name: Test Podman compatibility
         env:

@@ -92,9 +92,8 @@ jobs:
         if: matrix.goos == 'windows'
         run: |
           # Select the posix threading variant of the mingw compilers explicitly
-          # rather than relying on the update-alternatives default. The aarch64
-          # cross gcc symlink is handled by the setup-tflite-cross step below
-          # via fix-arm64-cc-symlink.
+          # rather than relying on the update-alternatives default, which is
+          # the win32 variant.
           sudo ln -sf /usr/bin/x86_64-w64-mingw32-gcc-posix /usr/bin/x86_64-w64-mingw32-gcc
           sudo ln -sf /usr/bin/x86_64-w64-mingw32-g++-posix /usr/bin/x86_64-w64-mingw32-g++
 
@@ -103,7 +102,6 @@ jobs:
         with:
           tflite-asset: ${{ matrix.tflite_asset }}
           libdir: ${{ matrix.libdir }}
-          fix-arm64-cc-symlink: ${{ matrix.goarch == 'arm64' }}
 
       - name: Build smoke (cross-compile, non-test code)
         run: |
@@ -202,7 +200,7 @@ jobs:
         if: matrix.goos == 'windows'
         run: |
           # Same as the cross-build job: select the posix threading variant
-          # explicitly rather than relying on the update-alternatives default.
+          # explicitly rather than the win32 default.
           sudo ln -sf /usr/bin/x86_64-w64-mingw32-gcc-posix /usr/bin/x86_64-w64-mingw32-gcc
           sudo ln -sf /usr/bin/x86_64-w64-mingw32-g++-posix /usr/bin/x86_64-w64-mingw32-g++
 
@@ -211,7 +209,6 @@ jobs:
         with:
           tflite-asset: ${{ matrix.tflite_asset }}
           libdir: ${{ matrix.libdir }}
-          fix-arm64-cc-symlink: ${{ matrix.goarch == 'arm64' }}
 
       - name: Build smoke (openvino tag, non-test code)
         run: |
