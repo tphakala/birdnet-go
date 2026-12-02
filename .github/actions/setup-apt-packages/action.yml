@@ -24,8 +24,11 @@ runs:
   using: 'composite'
   steps:
     # continue-on-error keeps a cache-restore infra failure (e.g. a corrupt
-    # cache making tar exit 2) from failing the whole job. The verify step
-    # below inspects this step's outcome and falls back to a direct install.
+    # cache making tar exit 2) from failing the whole job. The action also
+    # ignores apt's exit status, so a failed install can end with outcome
+    # success and nothing installed. The verify step below checks both the
+    # outcome and the packages the action reports, and falls back to a
+    # direct install.
     - name: Install APT packages (cached)
       id: apt-cache
       continue-on-error: true
@@ -37,29 +40,72 @@ runs:
 
     - name: Refresh shared library cache and verify
       shell: bash
+      env:
+        APT_CACHE_OUTCOME: ${{ steps.apt-cache.outcome }}
+        APT_CACHE_HIT: ${{ steps.apt-cache.outputs.cache-hit }}
+        APT_RESOLVED: ${{ steps.apt-cache.outputs.package-version-list }}
+        APT_RESTORED: ${{ steps.apt-cache.outputs.all-package-version-list }}
+        APT_PACKAGES: ${{ inputs.packages }}
       run: |
         sudo ldconfig
 
-        FAILED=""
-
-        # If the cache-restore action itself did not succeed (e.g. a corrupt
-        # cache made tar exit 2), continue-on-error above kept the job alive but
-        # the packages may be missing or only half-installed. Force a clean
-        # reinstall of the full set so a cache/infra error can never fail the
-        # whole job.
-        if [ "${{ steps.apt-cache.outcome }}" != "success" ]; then
-          echo "::warning::APT cache restore did not succeed (outcome=${{ steps.apt-cache.outcome }}); reinstalling packages directly"
-          FAILED="$FAILED ${{ inputs.packages }}"
+        read -r -d '' -a pkgs <<< "$APT_PACKAGES" || true
+        if [ "${#pkgs[@]}" -eq 0 ]; then
+          echo "::error::setup-apt-packages: no packages requested"
+          exit 1
         fi
 
-        if [ -n "$FAILED" ]; then
-          echo "::warning::Broken after cache restore:$FAILED. Reinstalling..."
+        # Decide whether the cached install left every package in place.
+        # On a miss the action ran apt, so dpkg is the authority. On a hit the
+        # action untars files without registering them with dpkg, so its
+        # restored list also counts. Output that does not parse as
+        # name=version means reinstall, never skip.
+        name_re='^[a-z0-9][a-z0-9+.-]+$'
+        reason=""
+        if [ "$APT_CACHE_OUTCOME" != "success" ]; then
+          reason="cached install step ended with outcome=$APT_CACHE_OUTCOME"
+        else
+          declare -A restored=()
+          if [ "$APT_CACHE_HIT" = "true" ]; then
+            IFS=, read -r -a entries <<< "$APT_RESTORED"
+            for entry in "${entries[@]}"; do
+              name="${entry%%=*}"
+              if [[ $entry == *=* && $name =~ $name_re ]]; then
+                restored["$name"]=1
+              fi
+            done
+          fi
+          checked=0
+          missing=""
+          IFS=, read -r -a entries <<< "$APT_RESOLVED"
+          for entry in "${entries[@]}"; do
+            name="${entry%%=*}"
+            if [[ $entry != *=* || ! $name =~ $name_re ]]; then
+              missing="$missing $entry"
+              continue
+            fi
+            checked=$((checked + 1))
+            status="$(dpkg-query -W -f='${db:Status-Status}\n' "$name" 2>/dev/null || true)"
+            if grep -qx installed <<< "$status" || [ -n "${restored[$name]:-}" ]; then
+              continue
+            fi
+            missing="$missing $name"
+          done
+          if [ "$checked" -eq 0 ]; then
+            reason="no usable package list from the cache action"
+          elif [ -n "$missing" ]; then
+            reason="not installed after the cached install (cache-hit=$APT_CACHE_HIT):$missing"
+          fi
+        fi
+
+        if [ -n "$reason" ]; then
+          echo "::warning::setup-apt-packages: $reason; reinstalling directly. If this repeats on a cache hit, bump cache-version for this caller."
           sudo apt-get update -qq \
             -o Acquire::Retries=3 \
             -o Acquire::http::Timeout=30
-          sudo apt-get install -y --fix-broken \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --fix-broken \
             -o Acquire::Retries=3 \
             -o Acquire::http::Timeout=30 \
-            ${{ inputs.packages }}
+            "${pkgs[@]}"
           sudo ldconfig
         fi
