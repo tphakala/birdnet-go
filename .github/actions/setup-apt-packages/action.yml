@@ -1,19 +1,20 @@
 name: 'Setup APT Packages'
-description: 'Install APT packages with apt-get, with download retries and timeouts'
+description: 'Install APT packages with apt-get, caching the downloaded .deb files between runs'
 
 inputs:
   packages:
     description: 'Space-separated list of APT packages to install.'
     required: true
 
+# Plain apt-get rather than a cache action: awalsh128/cache-apt-pkgs-action
+# ignores apt's exit status, archives files without root (so root-only files
+# go missing from the cache) and downloads apt-fast unpinned on a cache miss.
+# Only the download is cached here; apt and dpkg still install every package.
 runs:
   using: 'composite'
   steps:
-    # Plain apt-get rather than a cache action: awalsh128/cache-apt-pkgs-action
-    # ignores apt's exit status, archives files without root (so root-only
-    # files go missing from the cache) and downloads apt-fast unpinned on a
-    # cache miss. apt-get fails the step when a package cannot be installed.
-    - name: Install APT packages
+    - name: Prepare APT package cache
+      id: apt-debs
       shell: bash
       env:
         APT_PACKAGES: ${{ inputs.packages }}
@@ -23,10 +24,56 @@ runs:
           echo "::error::setup-apt-packages: no packages requested"
           exit 1
         fi
-        sudo apt-get update -qq \
-          -o Acquire::Retries=3 \
-          -o Acquire::http::Timeout=30
-        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-          -o Acquire::Retries=3 \
-          -o Acquire::http::Timeout=30 \
-          -- "${pkgs[@]}"
+        list="$(printf '%s\n' "${pkgs[@]}" | sort -u | sha256sum | cut -c1-12)"
+        echo "prefix=apt-debs-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-unknown}-${list}-" >> "$GITHUB_OUTPUT"
+
+    # Restores the newest cache for this package list: the key is only a
+    # prefix, so it never matches exactly and restore-keys picks the latest.
+    - name: Restore downloaded APT packages
+      id: apt-debs-restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/apt-debs/*.deb
+        key: ${{ steps.apt-debs.outputs.prefix }}
+        restore-keys: ${{ steps.apt-debs.outputs.prefix }}
+
+    - name: Install APT packages
+      id: apt-install
+      shell: bash
+      env:
+        APT_PACKAGES: ${{ inputs.packages }}
+        APT_DEBS_PREFIX: ${{ steps.apt-debs.outputs.prefix }}
+      run: |
+        read -r -d '' -a pkgs <<< "$APT_PACKAGES" || true
+        dir="$HOME/.cache/apt-debs"
+        mkdir -p "$dir/partial"
+        net=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30)
+        # The _apt sandbox user cannot write to a directory under $HOME, so
+        # apt downloads as root either way; saying so keeps it from warning.
+        debs=(-o "Dir::Cache::archives=$dir" -o APT::Sandbox::User=root)
+        sudo apt-get update -qq "${net[@]}"
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${net[@]}" "${debs[@]}" -- "${pkgs[@]}"
+        # Drop cached files the archive no longer offers, so the cache does
+        # not grow from one package update to the next.
+        sudo apt-get autoclean -qq "${debs[@]}"
+        shopt -s nullglob
+        files=("$dir"/*.deb)
+        if [ "${#files[@]}" -gt 0 ]; then
+          content="$(printf '%s\n' "${files[@]##*/}" | sort | sha256sum | cut -c1-12)"
+          echo "key=${APT_DEBS_PREFIX}${content}" >> "$GITHUB_OUTPUT"
+        fi
+
+    # Saved right after the install, so a later failing step does not lose
+    # the downloads, and only when the cached files changed. Pull requests
+    # only restore: a cache saved on a PR branch is visible to that branch
+    # alone. A cache service error must not fail the run.
+    - name: Save downloaded APT packages
+      if: >-
+        github.event_name != 'pull_request' &&
+        steps.apt-install.outputs.key != '' &&
+        steps.apt-install.outputs.key != steps.apt-debs-restore.outputs.cache-matched-key
+      continue-on-error: true
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.cache/apt-debs/*.deb
+        key: ${{ steps.apt-install.outputs.key }}
