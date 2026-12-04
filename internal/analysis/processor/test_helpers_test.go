@@ -159,12 +159,11 @@ func (m *MockMqttAction) GetDescription() string {
 
 // --- Simple Action (for composite action tests) ---
 
-// SimpleAction tracks execution timing for the composite action tests.
+// SimpleAction is a composite action step for tests: it waits executeDelay and then runs
+// onExecute, unless the context ends during the wait.
 type SimpleAction struct {
 	name         string
 	executeDelay time.Duration
-	executedAt   time.Time
-	executed     bool
 	executeMutex sync.Mutex
 	onExecute    func() // Callback for additional behavior
 }
@@ -183,9 +182,6 @@ func (a *SimpleAction) ExecuteContext(ctx context.Context, data any) error {
 			return err
 		}
 	}
-
-	a.executedAt = time.Now()
-	a.executed = true
 
 	if a.onExecute != nil {
 		a.onExecute()
@@ -209,18 +205,6 @@ func (a *SimpleAction) interruptibleSleep(ctx context.Context, duration time.Dur
 
 func (a *SimpleAction) GetDescription() string {
 	return a.name
-}
-
-func (a *SimpleAction) GetExecutionTime() time.Time {
-	a.executeMutex.Lock()
-	defer a.executeMutex.Unlock()
-	return a.executedAt
-}
-
-func (a *SimpleAction) WasExecuted() bool {
-	a.executeMutex.Lock()
-	defer a.executeMutex.Unlock()
-	return a.executed
 }
 
 // --- Mock Settings ---
