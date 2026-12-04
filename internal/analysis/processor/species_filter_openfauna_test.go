@@ -45,35 +45,26 @@ func TestResolveSpeciesFilter_LocalizedCommonNameViaOpenFauna(t *testing.T) {
 		"localized bat common name must reverse-resolve to scientific via OpenFauna")
 }
 
-// TestResolveSpeciesFilter_ReverseHitNotInLabelsStaysUnresolved verifies that a
-// localized common name OpenFauna reverse-resolves to a species absent from the
-// loaded model labels is NOT resolved: filters must never match a species that no
-// loaded model can emit, and the entry stays unresolved so it is still flagged.
-func TestResolveSpeciesFilter_ReverseHitNotInLabelsStaysUnresolved(t *testing.T) {
+// TestResolveSpeciesFilter_ReverseHitNotInLabelsAndUnknownEntryStayUnresolved
+// verifies two kinds of entry that must not resolve, in one call so the OpenFauna
+// reverse lookup (a pass over the whole dataset) runs once:
+//   - a localized common name that OpenFauna reverse-resolves to a species absent
+//     from the loaded model labels: filters must never match a species that no
+//     loaded model can emit, and the entry stays unresolved so it is still flagged;
+//   - a genuinely unknown entry, which is not silently accepted.
+func TestResolveSpeciesFilter_ReverseHitNotInLabelsAndUnknownEntryStayUnresolved(t *testing.T) {
 	t.Parallel()
 
 	// "mopsilepakko" reverse-resolves to "Barbastella barbastellus" via OpenFauna,
 	// but that species is not in the loaded labels here (no bat model loaded).
 	labels := []string{"Turdus merula_Eurasian Blackbird"}
 	isAll, resolved := resolveSpeciesFilter(
-		[]string{"mopsilepakko"}, labels, nil, "fi", "test",
+		[]string{"mopsilepakko", "definitely-not-a-species-xyz"}, labels, nil, "fi", "test",
 	)
 
 	assert.False(t, isAll)
-	assert.Empty(t, resolved, "a reverse hit absent from the loaded labels must not resolve")
-}
-
-// TestResolveSpeciesFilter_UnknownEntryStaysUnresolved verifies that a genuinely
-// unknown entry does not resolve to anything (and is not silently accepted).
-func TestResolveSpeciesFilter_UnknownEntryStaysUnresolved(t *testing.T) {
-	t.Parallel()
-
-	isAll, resolved := resolveSpeciesFilter(
-		[]string{"definitely-not-a-species-xyz"}, []string{"Turdus merula_Eurasian Blackbird"}, nil, "fi", "test",
-	)
-
-	assert.False(t, isAll)
-	assert.Empty(t, resolved, "an unknown entry must not resolve to any species")
+	assert.Empty(t, resolved,
+		"neither a reverse hit absent from the loaded labels nor an unknown entry may resolve")
 }
 
 // TestResolveSpeciesFilter_PerchSoundClass verifies that a Perch multi-word
