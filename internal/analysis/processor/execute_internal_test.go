@@ -1141,7 +1141,6 @@ func TestExecuteCommandAction_EnvironmentIsolation(t *testing.T) {
 	err := action.Execute(t.Context(), createTestDetections("Test Bird"))
 	require.NoError(t, err)
 
-	// Execute returns only after the process has exited, so the file is complete.
 	output, err := os.ReadFile(outputPath) //nolint:gosec // test file path is controlled
 	require.NoError(t, err)
 
