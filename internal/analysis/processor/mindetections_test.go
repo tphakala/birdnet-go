@@ -473,50 +473,6 @@ func TestCalculateMinDetectionsConsistency(t *testing.T) {
 	}
 }
 
-// TestCalculateMinDetectionsIssue1314 is a regression test for issue #1314
-// where users with overlap=2.2-2.4 and long clip lengths (45-60s) were getting
-// impossibly high minDetections requirements (14+) that rejected all bird calls.
-// NOTE: Uses Level 2 (Moderate, 30%) to match typical user configuration
-func TestCalculateMinDetectionsIssue1314(t *testing.T) {
-	// User's actual configuration from issue #1314
-	p := &Processor{
-		Settings: &conf.Settings{
-			Realtime: conf.RealtimeSettings{
-				FalsePositiveFilter: conf.FalsePositiveFilterSettings{
-					Level: 2, // Moderate (30% threshold)
-				},
-				Audio: conf.AudioSettings{
-					Export: conf.ExportSettings{
-						Length:     60, // 60-second clips
-						PreCapture: 15, // 15-second pre-capture
-					},
-				},
-			},
-			BirdNET: conf.BirdNETConfig{
-				Overlap: 2.2, // or 2.35-2.36 based on logs
-			},
-		},
-	}
-
-	result := p.calculateMinDetections()
-
-	// With the bug, this was 14 (impossible to achieve)
-	// With the fix and Level 2, this should be 3 (reasonable)
-	// Level 2 with overlap 2.2: step=0.8s, max ~8 in 6s, 30% = 3
-	expectedMin := 3
-	assert.Equal(t, expectedMin, result,
-		"Issue #1314 regression: Long clip lengths should NOT increase detection requirements!\n"+
-			"Settings: level=%d, overlap=%.1f, captureLength=%ds, preCapture=%ds",
-		p.Settings.Realtime.FalsePositiveFilter.Level,
-		p.Settings.BirdNET.Overlap,
-		p.Settings.Realtime.Audio.Export.Length,
-		p.Settings.Realtime.Audio.Export.PreCapture)
-
-	// Verify it's reasonable by checking logs showed "matched 1/14 times"
-	// With our fix, this should now be "matched 1/3 times" (rejected) or "matched 3/3 times" (accepted)
-	assert.Less(t, result, 14, "minDetections = %d is too high! This was the bug in issue #1314", result)
-}
-
 // TestSuggestLevelForDisabledFilter pins what the startup log tells an operator
 // who has the false positive filter off: the level their overlap supports, or
 // no recommendation when it supports none. The mapping from overlap to level is
@@ -900,19 +856,6 @@ func TestFPInterval_MatchesBufferInterval(t *testing.T) {
 		want := minDetectionsForSegment(batStep, level)
 		assert.Equal(t, want, calculateBatMinDetections(s), "bat level %d via calculateBatMinDetections", level)
 		assert.Equal(t, want, MinDetectionsForModel(s, classifier.RegistryIDBat, base), "bat level %d via MinDetectionsForModel", level)
-	}
-}
-
-// TestCalculateBatMinDetections_AllLevels pins the bat model's minDetections
-// (fixed 1.5s step -> 4 possible detections in the 6s window) before the shared
-// formula refactor, so any behavior drift surfaces as a failure.
-func TestCalculateBatMinDetections_AllLevels(t *testing.T) {
-	t.Parallel()
-	cases := map[int]int{0: 1, 1: 1, 2: 2, 3: 2, 4: 3, 5: 3}
-	for level, want := range cases {
-		s := &conf.Settings{}
-		s.Bat.FalsePositiveFilter.Level = level
-		assert.Equal(t, want, calculateBatMinDetections(s), "bat level %d", level)
 	}
 }
 

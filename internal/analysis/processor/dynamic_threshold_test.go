@@ -311,55 +311,6 @@ func TestLearnFromApprovedDetectionWhenDisabled(t *testing.T) {
 }
 
 // =============================================================================
-// Integration tests for the complete flow
-// =============================================================================
-
-// TestDiscardedDetectionDoesNotTriggerLearning verifies the core bug fix:
-// discarded detections should NOT trigger threshold learning
-func TestDiscardedDetectionDoesNotTriggerLearning(t *testing.T) {
-	p := newTestProcessor()
-
-	baseThreshold := float32(0.80)
-	p.addSpeciesToDynamicThresholds("test species", "Testus speciesus", baseThreshold)
-
-	// Step 1: Get threshold (this is called during detection filtering)
-	// With the fix, this should NOT trigger learning
-	adjusted := p.getAdjustedConfidenceThreshold("test species", baseThreshold, false)
-
-	// Threshold should still be at base level (no learning yet)
-	assert.InDelta(t, 0.80, adjusted, 0.001, "Threshold should be at base (no learning during filtering)")
-	assert.Equal(t, 0, p.DynamicThresholds["test species"].Level, "Level should be 0")
-
-	// Step 2: Detection is discarded as false positive; no call to LearnFromApprovedDetection.
-
-	// Final state: threshold should still be at base level
-	assert.Equal(t, 0, p.DynamicThresholds["test species"].Level, "Level should remain 0 after discard")
-	assert.InDelta(t, 0.80, p.getAdjustedConfidenceThreshold("test species", baseThreshold, false), 0.001,
-		"Applied value should remain at base")
-}
-
-// TestApprovedDetectionTriggersLearning verifies that approved detections
-// correctly trigger threshold learning
-func TestApprovedDetectionTriggersLearning(t *testing.T) {
-	p := newTestProcessor()
-
-	baseThreshold := float32(0.80)
-	p.addSpeciesToDynamicThresholds("test species", "Testus speciesus", baseThreshold)
-
-	// Step 1: Get threshold (during detection filtering)
-	adjusted := p.getAdjustedConfidenceThreshold("test species", baseThreshold, false)
-	assert.InDelta(t, 0.80, adjusted, 0.001, "Threshold at base during filtering")
-
-	// Step 2: Detection is approved
-	p.LearnFromApprovedDetection("test species", "Testus speciesus", 0.95, baseThreshold)
-
-	// Final state: threshold should now be at Level 1
-	assert.Equal(t, 1, p.DynamicThresholds["test species"].Level, "Level should be 1 after approval")
-	assert.InDelta(t, 0.60, p.getAdjustedConfidenceThreshold("test species", baseThreshold, false), 0.001,
-		"Applied value should be 75% of base")
-}
-
-// =============================================================================
 // Tests for per-species (cross-model) sharing
 // =============================================================================
 

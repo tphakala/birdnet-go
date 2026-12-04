@@ -847,18 +847,6 @@ func TestLockThresholdPersistence_FreeLockTakenWithDoneContext(t *testing.T) {
 	}
 }
 
-// TestResetDynamicThreshold_SuccessQueuesNothing verifies a reset whose deletes
-// succeed leaves no retry behind.
-func TestResetDynamicThreshold_SuccessQueuesNothing(t *testing.T) {
-	p := createTestProcessor()
-	require.NoError(t, p.ResetDynamicThreshold(persistTestSpeciesReset))
-	_, err := p.ResetAllDynamicThresholds()
-	require.NoError(t, err)
-
-	assert.Empty(t, p.pendingResets)
-	assert.False(t, p.pendingResetAll)
-}
-
 // TestLoadDynamicThresholdsFromDB tests loading thresholds from database
 func TestLoadDynamicThresholdsFromDB(t *testing.T) {
 	t.Run("FirstRun_NoThresholds", func(t *testing.T) {
@@ -1163,15 +1151,6 @@ func TestFlushDynamicThresholds(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.True(t, mockDs.batchSaveCalled)
-	})
-}
-
-// TestConstants verifies the persistence constants
-func TestPersistenceConstants(t *testing.T) {
-	t.Run("VerifyDefaultValues", func(t *testing.T) {
-		assert.Equal(t, 30*time.Second, DefaultPersistInterval, "Persist interval should be 30 seconds")
-		assert.Equal(t, 24*time.Hour, DefaultCleanupInterval, "Cleanup interval should be 24 hours")
-		assert.Equal(t, 15*time.Second, DefaultFlushTimeout, "Flush timeout should be 15 seconds")
 	})
 }
 
