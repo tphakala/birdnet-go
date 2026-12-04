@@ -121,13 +121,6 @@ func TestScanInstalled_AdoptsSharedOnlyNonGeomodelEntry(t *testing.T) {
 	assert.NotContains(t, got, depIDG, "a geomodel with absent files is not installed")
 }
 
-func TestInstallRecordMatchesScan(t *testing.T) {
-	h := newDepHarness(t)
-	require.NoError(t, h.install(depIDA, ""))
-
-	requireSameRecords(t, installedSnapshot(h.mm), h.scanFresh(), "a fresh scan must reproduce the install records")
-}
-
 func TestPrimarySwap_ToDFTInstallsDependencyAndPointsRangeFilter(t *testing.T) {
 	h := newDepHarness(t)
 

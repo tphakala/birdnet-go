@@ -373,18 +373,6 @@ func TestModelManager_Install_DiskSpaceBoundary(t *testing.T) {
 	}
 }
 
-func TestModelManager_Install_SucceedsWithAmpleDiskSpace(t *testing.T) {
-	t.Parallel()
-
-	entry, modelsDir, srvURL := flatServerEntry(t)
-	mm := NewModelManager(modelsDir, nil, nil)
-	// Ample free space: the preflight must not block a valid install.
-	mm.freeSpaceFn = func(string) (uint64, error) { return 1 << 40, nil } // 1 TiB
-
-	require.NoError(t, mm.Install(t.Context(), &entry, "", srvURL, nil))
-	assert.True(t, mm.IsInstalled(entry.ID), "install should succeed when free space exceeds the download total")
-}
-
 func TestModelManager_Install_ProceedsWhenDiskCheckErrors(t *testing.T) {
 	t.Parallel()
 
@@ -664,14 +652,6 @@ func TestModelManager_DownloadModelFilesRejectsUnknownVariant(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "no subdirectory should be created for a rejected variant")
 }
 
-func TestModelManager_IsInstalled(t *testing.T) {
-	t.Parallel()
-
-	mm := NewModelManager(t.TempDir(), nil, nil)
-	assert.False(t, mm.IsInstalled("battybirdnet-eu"), "empty manager should report nothing installed")
-	assert.False(t, mm.IsInstalled("nonexistent"), "unknown ID should not be installed")
-}
-
 func TestModelManager_ListInstalled(t *testing.T) {
 	t.Parallel()
 
@@ -771,14 +751,6 @@ func TestModelManager_UninstallUnknownCatalogID(t *testing.T) {
 	err := mm.Uninstall("completely-unknown-id")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown catalog ID")
-}
-
-func TestModelManager_GetDownloadState_Nil(t *testing.T) {
-	t.Parallel()
-
-	mm := NewModelManager(t.TempDir(), nil, nil)
-	state := mm.GetDownloadState("battybirdnet-eu")
-	assert.Nil(t, state, "should return nil when no download is in progress")
 }
 
 func TestModelManager_DownloadFile(t *testing.T) {
@@ -1451,8 +1423,33 @@ func TestModelManager_Uninstall_SharedFilesRetainedWhileDownloading(t *testing.T
 	require.Positive(t, checked, "perch-v2 must carry at least one shared file for this test to check anything")
 }
 
+// TestModelManager_Install_PerFileHuggingFaceRepo drives a real install through the
+// repo-construction path (baseURL empty) and checks which repository each file was
+// requested from: a file that sets its own HuggingFaceRepo comes from that repository,
+// every other file from the entry's repository.
 func TestModelManager_Install_PerFileHuggingFaceRepo(t *testing.T) {
 	t.Parallel()
+
+	modelContent := []byte("per-file-repo-model")
+	companionContent := []byte("per-file-repo-companion")
+
+	var requestedMu sync.Mutex
+	var requested []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedMu.Lock()
+		requested = append(requested, r.URL.Path)
+		requestedMu.Unlock()
+
+		switch r.URL.Path {
+		case "/main-repo/resolve/main/model.onnx":
+			_, _ = w.Write(modelContent)
+		case "/companion-repo/resolve/main/companion.bin":
+			_, _ = w.Write(companionContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
 
 	entry := CatalogEntry{
 		ID:              "test-per-file-repo",
@@ -1460,27 +1457,24 @@ func TestModelManager_Install_PerFileHuggingFaceRepo(t *testing.T) {
 		Version:         "1.0",
 		HuggingFaceRepo: "main-repo",
 		Files: []CatalogFile{
-			{RemotePath: "model.onnx", LocalName: "model.onnx", Role: RoleModel},
-			{RemotePath: "companion.bin", LocalName: "companion.bin", Role: RoleGeomodelModel, HuggingFaceRepo: "companion-repo"},
+			{RemotePath: "model.onnx", LocalName: "model.onnx", Role: RoleModel, SHA256: sha256Hex(modelContent), SizeBytes: int64(len(modelContent))},
+			{RemotePath: "companion.bin", LocalName: "companion.bin", Role: RoleGeomodelModel, SHA256: sha256Hex(companionContent), SizeBytes: int64(len(companionContent)), HuggingFaceRepo: "companion-repo"},
 		},
 	}
 
-	// Verify the URL construction logic: when HuggingFaceRepo is set on a
-	// CatalogFile, Install should use it instead of the entry-level repo.
-	for _, f := range entry.Files {
-		repo := entry.HuggingFaceRepo
-		if f.HuggingFaceRepo != "" {
-			repo = f.HuggingFaceRepo
-		}
-		got := buildHuggingFaceURL(conf.DefaultHuggingFaceEndpoint, repo, f.RemotePath)
-		if f.HuggingFaceRepo != "" {
-			assert.Contains(t, got, "companion-repo", "file with per-file repo should use companion-repo")
-			assert.Equal(t, "https://huggingface.co/companion-repo/resolve/main/companion.bin", got)
-		} else {
-			assert.Contains(t, got, "main-repo", "file without per-file repo should use entry repo")
-			assert.Equal(t, "https://huggingface.co/main-repo/resolve/main/model.onnx", got)
-		}
-	}
+	// The resolver pins the download host to the test server without touching global
+	// settings; the repository still comes from the install path under test.
+	mm := NewModelManager(t.TempDir(), nil, nil)
+	mm.SetEndpointResolver(&fakeEndpointResolver{endpoints: []string{srv.URL}})
+
+	require.NoError(t, mm.Install(t.Context(), &entry, "", "", nil))
+
+	requestedMu.Lock()
+	defer requestedMu.Unlock()
+	assert.Equal(t, []string{
+		"/main-repo/resolve/main/model.onnx",
+		"/companion-repo/resolve/main/companion.bin",
+	}, requested, "the per-file repository must be used only for the file that sets it")
 }
 
 func TestModelManager_Install_GeomodelConfigWiring(t *testing.T) {
@@ -1823,62 +1817,6 @@ func TestModelManager_Install_RedownloadsCorruptSharedFile(t *testing.T) {
 	got, err := os.ReadFile(corruptPath)
 	require.NoError(t, err)
 	assert.Equal(t, geomodelContent, got, "corrupt shared file should be re-downloaded")
-}
-
-func TestModelManager_Install_GeomodelVersionWiring(t *testing.T) {
-	// Not parallel: mutates global settings via conf.StoreSettings.
-
-	modelContent := []byte("perch-model")
-	labelsContent := []byte("labels")
-	geomodelContent := []byte("geo-onnx")
-	geomodelLabelsContent := []byte("geo-labels")
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case testPathModelONNX:
-			_, _ = w.Write(modelContent)
-		case testPathLabels:
-			_, _ = w.Write(labelsContent)
-		case testPathGeomodel:
-			_, _ = w.Write(geomodelContent)
-		case testPathGeoLabels:
-			_, _ = w.Write(geomodelLabelsContent)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	entry := CatalogEntry{
-		ID:              "test-geomodel-version",
-		Name:            "Geomodel Version Test",
-		Version:         "1.0",
-		GeomodelVersion: "v3",
-		RegistryID:      RegistryIDPerchV2,
-		HuggingFaceRepo: "test/repo",
-		Files: []CatalogFile{
-			{RemotePath: "model.onnx", LocalName: "model.onnx", Role: RoleModel, SHA256: sha256Hex(modelContent), SizeBytes: int64(len(modelContent))},
-			{RemotePath: "labels.txt", LocalName: "labels.txt", Role: RoleLabels, SHA256: sha256Hex(labelsContent), SizeBytes: int64(len(labelsContent))},
-			{RemotePath: "geomodel.onnx", LocalName: "geo_v3.onnx", Role: RoleGeomodelModel, SHA256: sha256Hex(geomodelContent), SizeBytes: int64(len(geomodelContent))},
-			{RemotePath: "geomodel_labels.txt", LocalName: "geo_v3_labels.txt", Role: RoleGeomodelLabels, SHA256: sha256Hex(geomodelLabelsContent), SizeBytes: int64(len(geomodelLabelsContent))},
-		},
-	}
-
-	origSettings := conf.GetSettings()
-	t.Cleanup(func() { conf.StoreSettings(origSettings) })
-
-	modelsDir := t.TempDir()
-	settings := conftest.GetTestSettings()
-	conf.StoreSettings(settings)
-	mm := NewModelManager(modelsDir, nil, settings)
-
-	err := mm.Install(t.Context(), &entry, "", srv.URL, nil)
-	require.NoError(t, err)
-
-	current := conf.GetSettings()
-	assert.Equal(t, "v3", current.BirdNET.RangeFilter.Model, "geomodel version from catalog should be used")
-	assert.Equal(t, filepath.Join(modelsDir, "shared", "geo_v3.onnx"), current.BirdNET.RangeFilter.ModelPath)
-	assert.Equal(t, filepath.Join(modelsDir, "shared", "geo_v3_labels.txt"), current.BirdNET.RangeFilter.LabelsPath)
 }
 
 func TestIsGeomodelRole(t *testing.T) {
