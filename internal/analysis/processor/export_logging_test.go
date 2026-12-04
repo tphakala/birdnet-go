@@ -602,12 +602,15 @@ func TestExecute_RealErrorDuringShutdownStaysAtWarn(t *testing.T) {
 // job queue wraps every execution in a timeout, so a hung encoder blows the
 // deadline, and that is exactly the failure this line exists to surface. It must
 // not be filed under "cancelled" at Debug.
+//
+// FLAC, because flac.EncodePCM checks the context before it writes and returns
+// ctx.Err(), so the export fails with a real context.DeadlineExceeded. WAV takes
+// no context, so a WAV export would ignore the expired context and never reach
+// the deadline branch of the classification.
 func TestExecute_TimedOutExportStaysAtWarn(t *testing.T) {
 	logs := logtest.CaptureBuffer(t)
 	dir := t.TempDir()
-	// WAV takes no context, so the blocked output path is a real error.
-	blockOutputPath(t, dir, "clip.wav")
-	a := newExportLogAction(t, dir, "clip.wav", audioformat.WAV)
+	a := newExportLogAction(t, dir, "clip.flac", audioformat.FLAC)
 
 	// An already-expired deadline, which is what the job queue's execution
 	// timeout leaves on the context when an encode runs long.
@@ -615,12 +618,19 @@ func TestExecute_TimedOutExportStaysAtWarn(t *testing.T) {
 	defer cancel()
 	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded, "the test context must be expired, not cancelled")
 
-	require.Error(t, a.Execute(ctx, nil))
+	err := a.Execute(ctx, nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "the export must fail with the real deadline error")
+	require.NotErrorIs(t, err, context.Canceled, "a timeout is not a cancellation")
 
 	out := logs.String()
-	assert.Contains(t, out, "Audio clip export failed",
-		"a timeout is a real failure and must not be filed as shutdown")
-	assert.NotContains(t, out, "Audio clip export cancelled")
+	line := logLineContaining(t, out, "operation=audio_export_failed")
+	assert.Contains(t, line, "level=WARN",
+		"a timeout is a real failure and must be logged at Warn")
+	assert.Contains(t, line, "Audio clip export failed")
+	assert.NotContains(t, out, "Audio clip export cancelled",
+		"a timeout must not be filed as shutdown")
+	assert.NotContains(t, out, "level=ERROR",
+		"the job queue owns the ERROR for this failure; the export line only adds context")
 }
 
 // A bat/ultrasonic capture above the analysis rate is stored losslessly in the

@@ -11,6 +11,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tphakala/go-m4a/aacm4a"
+	mp3pcm "github.com/tphakala/go-mp3/pcm"
+	"github.com/tphakala/go-opus/oggopus"
 
 	"github.com/tphakala/birdnet-go/internal/audiocore/aac"
 	"github.com/tphakala/birdnet-go/internal/audiocore/audioformat"
@@ -96,14 +99,80 @@ func TestEncodeClip_FLACAndWAVAlwaysNative(t *testing.T) {
 	assert.Equal(t, clipenc.NativeWAV, wavEncoder.Encoder)
 }
 
-// Static Export.Gain must reach the native lossy encoders, not just FLAC.
+// Static Export.Gain must reach the native lossy encoders, not just FLAC. Each
+// format is encoded for real at 0 dB and at -6 dB and decoded again; the
+// attenuated clip must come back audibly quieter. A path that drops the gain
+// between encodeClip and the codec writes two identical clips and fails.
 func TestEncodeClip_NativeLossyAppliesStaticGain(t *testing.T) {
-	a := newExportTestAction(t, "96k")
-	a.Settings.Realtime.Audio.Export.Gain = -6
+	const staticGainDB = -6.0
 
-	gainDB, _, err := a.resolveExportGainDB(t.Context(), conf.SampleRate, audioformat.AAC)
+	tests := []struct {
+		format  string
+		bitrate string
+		ext     string
+	}{
+		{audioformat.AAC, "96k", ".m4a"},
+		{audioformat.MP3, "96k", ".mp3"},
+		{audioformat.Opus, "64k", ".opus"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.format, func(t *testing.T) {
+			dir := t.TempDir()
+			encodedRMS := func(name string, gainDB float64) float64 {
+				a := newExportTestAction(t, tt.bitrate)
+				a.pcmData = sinePCMBytes(8000, 0.25, 1000) // short clip, enough for the codec to settle
+				a.Settings.Realtime.Audio.Export.Gain = gainDB
+				out := filepath.Join(dir, name+tt.ext)
+				_, err := a.encodeClip(t.Context(), conf.SampleRate, tt.format, out)
+				require.NoError(t, err)
+				return decodedRMS(t, tt.format, out)
+			}
+
+			plain := encodedRMS("plain", 0)
+			require.Positive(t, plain, "the ungained clip must decode to audible samples")
+			attenuated := encodedRMS("quiet", staticGainDB)
+
+			// -6 dB is a factor of about 0.5 in amplitude; the bound leaves room for
+			// the codec's own error while staying well below an ungained clip.
+			assert.Less(t, attenuated, plain*0.75,
+				"a %.0f dB static gain must reach the %s encoder", staticGainDB, tt.format)
+		})
+	}
+}
+
+// decodedRMS decodes a clip written by the native lossy encoders and returns the
+// RMS of its samples.
+func decodedRMS(t *testing.T, format, path string) float64 {
+	t.Helper()
+	f, err := os.Open(path) //nolint:gosec // test-controlled temp path
 	require.NoError(t, err)
-	assert.InDelta(t, -6.0, gainDB, 0.001, "static gain must pass through when normalization is off")
+	defer func() { _ = f.Close() }()
+
+	var pcm []byte
+	switch format {
+	case audioformat.AAC:
+		dec, _, decErr := aacm4a.NewDecoder(f)
+		require.NoError(t, decErr)
+		pcm, err = io.ReadAll(dec)
+	case audioformat.MP3:
+		pcm, _, err = mp3pcm.DecodeInterleaved(f)
+	case audioformat.Opus:
+		dec, decErr := oggopus.NewDecoder(f)
+		require.NoError(t, decErr)
+		pcm, err = io.ReadAll(dec)
+	default:
+		require.Failf(t, "unsupported format", "no decoder for %q", format)
+	}
+	require.NoError(t, err)
+
+	samples := len(pcm) / 2
+	require.Positive(t, samples, "decoded clip must not be empty")
+	var sum float64
+	for i := range samples {
+		v := float64(int16(binary.LittleEndian.Uint16(pcm[i*2:]))) //nolint:gosec // G115: PCM16 reinterpretation
+		sum += v * v
+	}
+	return math.Sqrt(sum / float64(samples))
 }
 
 // With normalization enabled the measured EBU R128 gain replaces the static

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/diskmanager"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 )
 
 // noLockedClipsDB is a diskmanager.Interface with no locked clips.
@@ -81,7 +82,14 @@ func TestBuildClipPath_NeverEndsInDot(t *testing.T) {
 	}
 }
 
+// TestBuildClipPath_FallbackWarnsOnlyOnce pins the log, not a flag: ten
+// concurrent callers that all take the empty-extension fallback with the same
+// Export.Type must leave exactly one warning line, so a guard that lets every
+// caller through floods the log.
+//
+// It replaces the global logger, so it must not run in parallel.
 func TestBuildClipPath_FallbackWarnsOnlyOnce(t *testing.T) {
+	logs := logtest.CaptureBuffer(t)
 	resetBuildClipPathFallbackOnce()
 	t.Cleanup(resetBuildClipPathFallbackOnce)
 
@@ -96,10 +104,8 @@ func TestBuildClipPath_FallbackWarnsOnlyOnce(t *testing.T) {
 	}
 	wg.Wait()
 
-	// sync.Once guarantees at-most-one; the bool confirms it fired at least
-	// once under concurrent load. Exact-once is a stdlib invariant.
-	assert.True(t, buildClipPathFallbackWarned(),
-		"expected sync.Once to have fired after empty-Type calls")
+	assert.Equal(t, 1, countLines(t, logs.String(), "buildClipPath_fallback"),
+		"concurrent callers with the same bad Export.Type must produce one warning")
 }
 
 // TestBuildClipPath_PerchSoundClassRoundTrip proves that a clip path built for a
