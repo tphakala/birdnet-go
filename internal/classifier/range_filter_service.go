@@ -519,13 +519,25 @@ func (rfs *rangeFilterService) clearSpeciesCache() {
 // snapshot the scores were computed against (never nil); a caller that also needs the
 // covered labels, participants or generation must read them from this state rather than
 // a fresh loadState(), so scores and those fields cannot straddle a concurrent reload.
+//
+// It builds the exclude matcher from settings on every call (one OpenFauna dataset
+// pass when the exclude list is not empty). A caller that already holds a matcher
+// built from the same settings uses probableSpeciesExcluding instead.
 func (rfs *rangeFilterService) probableSpecies(date time.Time, week float32, settings *conf.Settings) (probableSpecies []SpeciesScore, geomodel *LabelVocabulary, filterActive bool, state *rangeFilterState, err error) {
-	rfs.Debug("Applying range filter")
-
-	// Build the exclude matcher once: it reverse-resolves localized common-name
-	// exclude entries through OpenFauna a single time so the per-score matches()
-	// below (and zeroScoresForAllLabels) stay off the dataset scan.
+	// The matcher reverse-resolves localized common-name exclude entries through
+	// OpenFauna a single time so the per-score matches() in the scoring below (and
+	// zeroScoresForAllLabels) stay off the dataset scan.
 	excluder := newExcludeMatcher(settings.Realtime.Species.Exclude, settings.BirdNET.Locale)
+	return rfs.probableSpeciesExcluding(date, week, settings, excluder)
+}
+
+// probableSpeciesExcluding is probableSpecies with the exclude matcher supplied by
+// the caller. excluder must have been built from settings (newExcludeMatcher with
+// settings.Realtime.Species.Exclude and settings.BirdNET.Locale), so the scores and
+// the matcher that filters them describe one settings snapshot; the scoring and the
+// return values are otherwise exactly those documented on probableSpecies.
+func (rfs *rangeFilterService) probableSpeciesExcluding(date time.Time, week float32, settings *conf.Settings, excluder excludeMatcher) (probableSpecies []SpeciesScore, geomodel *LabelVocabulary, filterActive bool, state *rangeFilterState, err error) {
+	rfs.Debug("Applying range filter")
 
 	// coveredLabels is the classifier label space the loaded backend maps onto: v2.4's
 	// labels on a v2.4 install (byte-identical to the former settings.BirdNET.Labels),
@@ -634,7 +646,7 @@ func (rfs *rangeFilterService) probableSpecies(date time.Time, week float32, set
 // reproduces its own fallback: probableSpecies returns zero scores for
 // predictNotLoaded, runs the legacy predictFilter path for predictLegacy, and scores
 // the geomodel rows for predictUniversal; BuildRangeFilter treats anything but
-// predictUniversal as its o.GetProbableSpecies fallback.
+// predictUniversal as its probableSpeciesExcluding fallback.
 type predictKind int
 
 const (

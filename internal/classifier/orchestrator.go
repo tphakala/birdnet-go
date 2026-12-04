@@ -1201,7 +1201,12 @@ func (o *Orchestrator) GetAllProbableSpeciesWithSettings(date time.Time, week fl
 	// cannot desync them. geoLabels is non-nil only on the universal (v3 geomodel)
 	// path, where it covers every scientific name the geomodel knows regardless of
 	// threshold.
-	scores, geo, _, rfState, err := rfs.probableSpecies(date, week, settings)
+	//
+	// The exclude matcher is built once here and shared by the range-filter scoring, the
+	// participant backfill and the bat loop below, so a non-empty exclude list costs one
+	// OpenFauna dataset pass per call.
+	excluder := newExcludeMatcher(settings.Realtime.Species.Exclude, settings.BirdNET.Locale)
+	scores, geo, _, rfState, err := rfs.probableSpeciesExcluding(date, week, settings, excluder)
 	if err != nil {
 		return nil, err
 	}
@@ -1219,7 +1224,6 @@ func (o *Orchestrator) GetAllProbableSpeciesWithSettings(date time.Time, week fl
 	// fails the uncovered participants open wholesale. It reads the built-over participant
 	// snapshot from rfState, the SAME range-filter generation probableSpecies scored, so a
 	// concurrent reload cannot desync geo from the participant walk.
-	excluder := newExcludeMatcher(settings.Realtime.Species.Exclude, settings.BirdNET.Locale)
 	scores = append(scores, rfs.uncoveredParticipantSpecies(rfState, settings, geo, excluder, seenSci)...)
 
 	// Bat-group models are intentionally not location-filtered: the Bat entry

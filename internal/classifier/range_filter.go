@@ -102,7 +102,7 @@ func writeIncludedSpeciesDebug(includedSpecies []string) {
 // BuildRangeFilter updates the range filter with current probable species.
 // If the active range filter implements UniversalSpeciesPredictor, the
 // species list is derived directly from the geomodel's own labels
-// (typically ~12K species). Otherwise it falls back to GetProbableSpecies,
+// (typically ~12K species). Otherwise it falls back to probableSpeciesExcluding,
 // which is limited to the BirdNET classifier's label set.
 func BuildRangeFilter(o *Orchestrator) error {
 	start := time.Now()
@@ -117,7 +117,8 @@ func BuildRangeFilter(o *Orchestrator) error {
 	// Build the exclude matcher once for the whole rebuild: it reverse-resolves localized
 	// common-name exclude entries through OpenFauna a single time, so the per-score
 	// matches() in scoreProbableSpecies and the participant backfill below stay off the
-	// dataset scan. Every branch (universal, fail-open, legacy) shares it.
+	// dataset scan. Every branch (universal, fail-open, legacy) shares it, including the
+	// default branch's probableSpeciesExcluding call.
 	excluder := newExcludeMatcher(settings.Realtime.Species.Exclude, settings.BirdNET.Locale)
 
 	// The range-filter service is created once at construction and never reassigned, so
@@ -184,10 +185,12 @@ func BuildRangeFilter(o *Orchestrator) error {
 
 	default:
 		// Legacy classifier path, or the synthetic-zero fail-open list for a not-loaded
-		// backend or unconfigured location. GetProbableSpecies shares the scoring tail
-		// with the read path and, on the fail-open branch, returns failOpenScores over
-		// the covered labels.
-		speciesScores, err := o.GetProbableSpecies(today, 0.0)
+		// backend or unconfigured location. probableSpeciesExcluding shares the scoring
+		// tail with the read path and, on the fail-open branch, returns failOpenScores
+		// over the covered labels. It scores against this rebuild's settings snapshot
+		// and the matcher built from it above, instead of re-reading settings through
+		// o.GetProbableSpecies, which would build a second matcher.
+		speciesScores, _, _, _, err := rfs.probableSpeciesExcluding(today, 0.0, settings, excluder)
 		if err != nil {
 			return errors.New(err).
 				Category(errors.CategoryValidation).
