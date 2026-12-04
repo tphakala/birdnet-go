@@ -377,10 +377,11 @@ func TestExecute_SuccessLogCarriesEffectiveBitrate(t *testing.T) {
 // job queue logs the same root cause as ERROR right afterwards. Two ERROR lines
 // for one failure would double-count and double-alert.
 //
-// It must not leak the export directory either. Only the clip's relative path is
-// logged, matching the success line, because support logs and uploaded support
-// dumps are read by someone other than the operator.
-func TestExecute_FailureLogNamesEncoderAtWarnWithoutExportDir(t *testing.T) {
+// The clip_path field holds the path relative to the export directory, matching
+// the success line, because support logs and uploaded support dumps are read by
+// someone other than the operator. The error field carries the encoder's error
+// text as returned, which can name the full output path.
+func TestExecute_FailureLogNamesEncoderAtWarnWithRelativeClipPath(t *testing.T) {
 	logs := logtest.CaptureBuffer(t)
 	dir := t.TempDir()
 	blockOutputPath(t, dir, "clip.m4a")
@@ -393,6 +394,7 @@ func TestExecute_FailureLogNamesEncoderAtWarnWithoutExportDir(t *testing.T) {
 	assert.Contains(t, line, "Audio clip export failed")
 	assert.Contains(t, line, "level=WARN",
 		"the job queue owns the ERROR for this failure; this line only adds context")
+	assert.NotContains(t, out, "level=ERROR", "the export itself must log no ERROR line for the failure")
 	assert.Contains(t, line, "encoder="+clipenc.NativeAAC,
 		"a failed export must be attributable to the encoder that failed")
 	assert.Contains(t, line, "format="+audioformat.AAC)
