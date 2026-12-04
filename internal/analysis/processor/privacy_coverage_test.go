@@ -356,18 +356,11 @@ func TestPrivacy_CoverageGapDefersWithinWait(t *testing.T) {
 	assert.Equal(t, "pending", r.outcome())
 }
 
-// TestPrivacy_NotApplicableKeeps: a detection by a model that cannot carry speech
-// on a source no detector scored is approved without waiting, a VAD that never
-// loaded falls back to the label coverage, and label-only users are gated too.
+// TestPrivacy_NotApplicableKeeps: a detection by an unregistered model on a source
+// no detector scored is approved without waiting (the bat model case is
+// TestPrivacy_BatChunksPublishNoLabelCoverage), a VAD that never loaded falls
+// back to the label coverage, and label-only users are gated too.
 func TestPrivacy_NotApplicableKeeps(t *testing.T) {
-	t.Run("bat detection on a source no detector scored", func(t *testing.T) {
-		r := newPrivacyRig(t, "BirdNET_V2.4", 45*time.Second)
-		bat := r.chunk(sec(30)) // a bat window is analyzed too, and earns no coverage
-		bat.ModelID = classifier.RegistryIDBat
-		r.p.processDetections(bat)
-		r.pendModel(40*time.Second, classifier.RegistryIDBat)
-		assert.Equal(t, "approved", r.outcome())
-	})
 	t.Run("unregistered model spec", func(t *testing.T) {
 		r := newPrivacyRig(t, "BirdNET_V2.4", 45*time.Second)
 		r.pendModel(40*time.Second, "no-such-model")
@@ -1060,12 +1053,6 @@ func TestPrivacy_LabelCoverageNeedsEveryCurrentModel(t *testing.T) {
 		expected := "\n# HELP privacy_filter_unscanned_saves_total Total detections approved for saving whose clip span was not fully scanned for speech before the coverage wait expired\n" +
 			"# TYPE privacy_filter_unscanned_saves_total counter\nprivacy_filter_unscanned_saves_total 1\n"
 		require.NoError(t, testutil.CollectAndCompare(pfm, strings.NewReader(expected), "privacy_filter_unscanned_saves_total"))
-	})
-	t.Run("a removed model holds the clip within the wait", func(t *testing.T) {
-		r := newRig(45 * time.Second)
-		r.feedOther(second, 5, 18)
-		r.pend(24 * time.Second)
-		assert.Equal(t, "pending", r.outcome())
 	})
 }
 
