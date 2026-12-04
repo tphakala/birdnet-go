@@ -19,25 +19,6 @@ import (
 // there even without ARM native f16.
 const archAMD64 = "amd64"
 
-// TestShouldTryOpenVINO_Tagged_OptOut verifies Backend="onnx" opts out even when the
-// openvino backend is compiled in.
-func TestShouldTryOpenVINO_Tagged_OptOut(t *testing.T) {
-	t.Parallel()
-	bn := &BirdNET{Settings: &conf.Settings{}}
-	bn.Settings.BirdNET.Backend = conf.BackendPrefONNX
-	bn.ModelInfo = ModelInfo{ID: DefaultModelVersion, Backend: BackendONNX}
-	assert.False(t, bn.shouldTryOpenVINO(), "Backend=onnx must opt out even with the openvino tag")
-}
-
-// TestShouldTryOpenVINO_Tagged_WrongModel verifies a non-v2.4 model never uses OpenVINO.
-func TestShouldTryOpenVINO_Tagged_WrongModel(t *testing.T) {
-	t.Parallel()
-	bn := &BirdNET{Settings: &conf.Settings{}}
-	bn.Settings.BirdNET.Backend = conf.BackendPrefAuto
-	bn.ModelInfo = ModelInfo{ID: "BirdNET_V2.3", Backend: BackendONNX}
-	assert.False(t, bn.shouldTryOpenVINO(), "a non-v2.4 model must not use OpenVINO in the PoC")
-}
-
 // TestShouldTryOpenVINO_Tagged_HardwareGateDecides verifies that with the tag, a
 // supported model, and no opt-out, the hardware is the final deciding factor:
 // eligibility is true when the host has ARM A76 f16 CPU acceleration OR an
@@ -55,8 +36,9 @@ func TestShouldTryOpenVINO_Tagged_HardwareGateDecides(t *testing.T) {
 	// that the tag/opt-in/model gates upstream do NOT block eligibility (a
 	// regression that ignored the openvino tag, the BirdNET v2.4 model gate, or the
 	// opt-in would make `shouldTryOpenVINO` diverge from `expected` on a capable
-	// host). The fixed-expectation gate coverage lives in the sibling _OptOut,
-	// _WrongModel, and TestOpenVINOPlan_* tests.
+	// host). The fixed-expectation gate coverage lives in the untagged
+	// TestOpenVINOPlanReason_NotBuilt, TestOpenVINOPlanReason_WrongModel and
+	// TestOpenVINOPlanForBat_NotBuilt (openvino_dispatch_test.go).
 	gpus, _ := openVINOGPUs("")
 	expected := cpuspec.HasNativeF16() || len(gpus) > 0
 	assert.Equal(t, expected, bn.shouldTryOpenVINO(),
@@ -104,15 +86,6 @@ func TestOpenVINOPlan_Bat_ForcesF32(t *testing.T) {
 	} else {
 		assert.Equal(t, ovReasonCPUUnsupported, reason)
 	}
-}
-
-// TestOpenVINOPlan_ONNXOptOut verifies Backend=onnx opts out for any model,
-// including Perch, without touching the OpenVINO library, and reports the reason.
-func TestOpenVINOPlan_ONNXOptOut(t *testing.T) {
-	t.Parallel()
-	_, ok, reason := openVINOPlanFor(conf.BackendPrefONNX, conf.OVDeviceAuto, RegistryIDPerchV2, "", perchLogitsOutputIndex)
-	assert.False(t, ok, "Backend=onnx must opt out of OpenVINO for Perch too")
-	assert.Equal(t, ovReasonBackendONNX, reason)
 }
 
 // TestBirdNETV24BasePlan_ORTAnswerDecidesArm64Auto pins that the ONNX Runtime

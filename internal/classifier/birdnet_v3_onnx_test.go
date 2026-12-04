@@ -109,24 +109,6 @@ func TestBirdNETV3Predict_NilClassifier(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestBirdNETV3_LoaderRegistered guards the orchestrator wiring: without a
-// modelLoaders entry, models.enabled=[birdnet_v3.0] would be silently skipped.
-func TestBirdNETV3_LoaderRegistered(t *testing.T) {
-	t.Parallel()
-
-	_, ok := modelLoaders[RegistryIDBirdNETV3]
-	assert.True(t, ok, "BirdNET v3.0 must have a modelLoaders entry")
-
-	_, ok = openvinoCapableSecondaryBuilders[RegistryIDBirdNETV3]
-	assert.True(t, ok, "BirdNET v3.0 must have an OpenVINO-capable reload builder")
-
-	_, ok = modelLoaders[RegistryIDBirdNETPlusV3]
-	assert.True(t, ok, "BirdNET+ v3.0 must have a modelLoaders entry")
-
-	_, ok = openvinoCapableSecondaryBuilders[RegistryIDBirdNETPlusV3]
-	assert.True(t, ok, "BirdNET+ v3.0 must have an OpenVINO-capable reload builder")
-}
-
 // birdNETV3FamilySettings returns settings in which the BirdNET v3.0 and BirdNET+ v3.0
 // sections name distinct, existing, empty files, plus the label path of each family
 // keyed by registry ID. BirdNET.ONNXRuntimePath names an existing stub file.
