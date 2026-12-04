@@ -282,14 +282,6 @@ func applySigmoidToPredictionsReuse(predictions []float32, sensitivity float64, 
 	return buffer
 }
 
-// trimResultsToMax trims the results to a maximum specified count.
-func trimResultsToMax(results []datastore.Results, maxResults int) []datastore.Results {
-	if len(results) > maxResults {
-		return results[:maxResults]
-	}
-	return results
-}
-
 // getTopKResults returns the top k results without fully sorting the array.
 // Uses a partial sort algorithm that's more efficient than sorting all results.
 // It additionally retains the strongest human and dog vocalization classes even

@@ -424,11 +424,10 @@ func TestAddUserOverrideSpeciesScores_Provenance(t *testing.T) {
 	}
 }
 
-// TestResolveOverrideLabelsWithSource_MatchesResolveOverrideLabels pins the two
-// resolvers together: resolveOverrideLabels is a thin wrapper, and the label slice must
-// stay byte-identical (order included) so adding provenance cannot perturb the
-// inclusion working set or the deterministic append order of the 1.0 species.
-func TestResolveOverrideLabelsWithSource_MatchesResolveOverrideLabels(t *testing.T) {
+// TestResolveOverrideLabelsWithSource_LabelOrderAndProvenance pins the label slice
+// (order included, since it feeds the inclusion working set and the deterministic
+// append order of the 1.0 species) and the setting that named each label.
+func TestResolveOverrideLabelsWithSource_LabelOrderAndProvenance(t *testing.T) {
 	t.Parallel()
 
 	settings := conftest.GetTestSettings()
@@ -439,21 +438,16 @@ func TestResolveOverrideLabelsWithSource_MatchesResolveOverrideLabels(t *testing
 	}
 	geoLabels := []string{"Turdus merula_Common Blackbird", "Parus major_Great Tit"}
 
-	withSource, sources := resolveOverrideLabelsWithSource(settings, geoLabels)
+	labels, sources := resolveOverrideLabelsWithSource(settings, geoLabels)
 
-	// Assert the labels concretely rather than only against resolveOverrideLabels:
-	// the wrapper delegates, so a self-comparison would pass even if both returned
-	// nothing. Order is part of the contract, since these labels feed the inclusion
-	// working set and the deterministic append order of the equal-scored 1.0 species.
+	// Order is part of the contract, since these labels feed the inclusion working
+	// set and the deterministic append order of the equal-scored 1.0 species.
 	assert.Equal(t, []string{
 		"Parus major_Talitiainen",   // include entry, resolved via the classifier labels
 		"Turdus merula_Mustarastas", // config key, resolved via the classifier labels
 		"definitely not a species",  // unresolvable include entry, kept verbatim
 		"zzz species",               // unresolvable config key, kept verbatim
-	}, withSource)
-
-	assert.Equal(t, resolveOverrideLabels(settings, geoLabels), withSource,
-		"the provenance-carrying resolver must return the same labels in the same order")
+	}, labels)
 
 	assert.Equal(t, map[string]overrideSource{
 		"Parus major_Talitiainen":   {manuallyIncluded: true},

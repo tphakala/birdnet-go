@@ -19,32 +19,6 @@ import (
 // there even without ARM native f16.
 const archAMD64 = "amd64"
 
-// TestShouldTryOpenVINO_Tagged_HardwareGateDecides verifies that with the tag, a
-// supported model, and no opt-out, the hardware is the final deciding factor:
-// eligibility is true when the host has ARM A76 f16 CPU acceleration OR an
-// available Intel OpenVINO GPU (BirdNET v2.4 runs there at f32). This keeps the
-// test robust on any host (rpi5 A76, amd64+iGPU, or amd64 CPU-only).
-func TestShouldTryOpenVINO_Tagged_HardwareGateDecides(t *testing.T) {
-	t.Parallel()
-	bn := &BirdNET{Settings: &conf.Settings{}}
-	bn.Settings.BirdNET.Backend = conf.BackendPrefOpenVINO
-	bn.ModelInfo = ModelInfo{ID: DefaultModelVersion, Backend: BackendONNX}
-	// Compute the same hardware availability the planner uses (auto path: GPU
-	// preferred when present, else the ARM f16 CPU gate). The hardware portion of
-	// `expected` is intentionally mirror-logic of the implementation, so it proves
-	// nothing about the device decision itself; what this test actually guards is
-	// that the tag/opt-in/model gates upstream do NOT block eligibility (a
-	// regression that ignored the openvino tag, the BirdNET v2.4 model gate, or the
-	// opt-in would make `shouldTryOpenVINO` diverge from `expected` on a capable
-	// host). The fixed-expectation gate coverage lives in the untagged
-	// TestOpenVINOPlanReason_NotBuilt, TestOpenVINOPlanReason_WrongModel and
-	// TestOpenVINOPlanForBat_NotBuilt (openvino_dispatch_test.go).
-	gpus, _ := openVINOGPUs("")
-	expected := cpuspec.HasNativeF16() || len(gpus) > 0
-	assert.Equal(t, expected, bn.shouldTryOpenVINO(),
-		"with tag, supported model, and opt-in, eligibility must equal ARM f16 CPU capability or OV GPU availability")
-}
-
 // TestOpenVINOPlan_ExplicitCPU verifies the explicit CPU device gate: allowed on
 // ARMv8.2 (HasNativeF16) and on amd64 (x86 OV CPU is SIGILL-safe), rejected on
 // ARMv8.0 (A72). It carries the requested output index through. The explicit-CPU

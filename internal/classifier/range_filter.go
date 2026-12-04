@@ -346,29 +346,21 @@ func overrideSpeciesNames(settings *conf.Settings) []string {
 	return names
 }
 
-// resolveOverrideLabels canonicalizes the user's force-include overrides (the
-// realtime.species.include entries and .config keys) into concrete model labels,
-// shared by both inclusion-set appenders. Each entry resolves, in order, to its
-// matching geomodel labels, the active classifier's localized labels, or - for a
-// species a non-primary model emits as a scientific-only label, named by its
-// localized common name (e.g. the Finnish bat/mammal "kettu"/"ilves") - the
-// scientific name(s) reverse-resolved from OpenFauna. The forward,
-// scientific-keyed label matching cannot reverse those, since the localized name
-// lives only in OpenFauna. Entries that resolve to nothing are kept verbatim, so the
-// name resolver legitimately reports a genuinely unresolvable entry. Reverse
-// resolution for every otherwise-unresolved entry is batched into one dataset scan,
-// keeping the cost off the per-entry path on the (cold) range-filter rebuild.
-func resolveOverrideLabels(settings *conf.Settings, geoLabels []string) []string {
-	labels, _ := resolveOverrideLabelsWithSource(settings, geoLabels)
-	return labels
-}
-
-// resolveOverrideLabelsWithSource is resolveOverrideLabels plus provenance: it
-// additionally reports, per resolved label, whether the label was reached from
+// resolveOverrideLabelsWithSource canonicalizes the user's force-include overrides
+// (the realtime.species.include entries and .config keys) into concrete model
+// labels, for addUserOverrideSpeciesScores. Each entry resolves, in order, to its
+// matching geomodel labels, the active classifier's localized labels, or, for a
+// species another model emits as a scientific-only label named by its localized
+// common name (e.g. the Finnish bat/mammal "kettu"/"ilves"), the scientific
+// name(s) reverse-resolved from OpenFauna. The forward, scientific-keyed label
+// matching cannot reverse those, since the localized name lives only in OpenFauna.
+// Entries that resolve to nothing are kept verbatim, so the name resolver
+// legitimately reports a genuinely unresolvable entry. Reverse resolution for every
+// otherwise-unresolved entry is batched into one dataset scan, keeping the cost off
+// the per-entry path on the (cold) range-filter rebuild.
+//
+// It additionally reports, per resolved label, whether the label was reached from
 // realtime.species.include, from a realtime.species.config key, or from both.
-// Resolution is otherwise identical, so the returned label slice matches
-// resolveOverrideLabels exactly, order included, and the OpenFauna reverse lookup
-// stays batched into the single dataset scan shared by both lists.
 func resolveOverrideLabelsWithSource(settings *conf.Settings, geoLabels []string) (labels []string, sources map[string]overrideSource) {
 	entries := overrideSpeciesEntries(settings)
 	labels = make([]string, 0, len(entries))
