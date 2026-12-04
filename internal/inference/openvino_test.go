@@ -1,7 +1,6 @@
 package inference
 
 import (
-	"bytes"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -33,7 +32,7 @@ func (f faultClassifier) NumClasses() int                         { return 1 }
 func (f faultClassifier) Close() error                            { return nil }
 
 // ovGPUFaultLogCount counts the GPU fault ERROR records in a captured log.
-func ovGPUFaultLogCount(buf *bytes.Buffer) int {
+func ovGPUFaultLogCount(buf *logtest.Buffer) int {
 	return strings.Count(buf.String(), "OpenVINO GPU failed")
 }
 
