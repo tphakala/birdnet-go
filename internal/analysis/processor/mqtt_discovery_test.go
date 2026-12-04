@@ -2,6 +2,8 @@ package processor
 
 import (
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -97,21 +99,41 @@ func TestScheduleDiscoveryPublish_Debounce(t *testing.T) {
 	p.discoveryDebounceMu.Unlock()
 }
 
+// TestScheduleDiscoveryPublish_ResetsTimer pins the debounce: a second
+// schedule call moves the publish out to a full debounce period after that
+// call, and the first call's timer never publishes. The fake clock lets the test
+// stand past the time the first timer was due and count what reached the broker.
+// A schedule that keeps the first timer, or replaces it without stopping it,
+// publishes at that time and fails.
+//
+// It publishes through the live settings snapshot, so it must not run in
+// parallel.
 func TestScheduleDiscoveryPublish_ResetsTimer(t *testing.T) {
-	t.Parallel()
-	p := &Processor{}
+	live := newLifecycleSettings(true)
+	useLiveSettings(t, live)
 
-	p.scheduleDiscoveryPublish()
-	p.discoveryDebounceMu.Lock()
-	firstTimer := p.discoveryDebounce
-	p.discoveryDebounceMu.Unlock()
-	assert.NotNil(t, firstTimer)
+	// The bubble keeps every sleep on the fake clock; no t.Parallel inside it.
+	synctest.Test(t, func(t *testing.T) {
+		p := newLifecycleProcessor(t, "Backyard")
+		client := NewMockMQTTClient()
+		p.SetMQTTClient(client)
 
-	p.scheduleDiscoveryPublish()
-	p.discoveryDebounceMu.Lock()
-	secondTimer := p.discoveryDebounce
-	secondTimer.Stop()
-	p.discoveryDebounceMu.Unlock()
+		p.scheduleDiscoveryPublish()
 
-	assert.NotNil(t, secondTimer, "second call should create a new timer")
+		// Part way through the debounce period, a second source event arrives.
+		time.Sleep(discoveryDebounceDuration / 2)
+		p.scheduleDiscoveryPublish()
+
+		// Now 1.25 periods after the first call: past the time its timer was due (1
+		// period) and before the time the second call's is (1.5 periods).
+		time.Sleep(discoveryDebounceDuration * 3 / 4)
+		synctest.Wait()
+		assert.Zero(t, client.GetPublishCalls(),
+			"the second schedule call must push the publish out, not leave the first timer to fire")
+
+		// The second timer was due at 1.5 periods after the first call.
+		time.Sleep(discoveryDebounceDuration / 2)
+		synctest.Wait()
+		assert.Positive(t, client.GetPublishCalls(), "the reset timer must publish discovery when it fires")
+	})
 }

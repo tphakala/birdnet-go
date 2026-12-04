@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 )
 
 // TestPublishMQTT_NilClient_ReturnsSentinel verifies that PublishMQTT returns
@@ -30,17 +31,19 @@ func TestPublishMQTT_NilClient_ReturnsSentinel(t *testing.T) {
 		"error must be identifiable as ErrMQTTClientNotReady (got %v)", err)
 }
 
-// TestPublishMQTT_NilClient_WarnsOnlyOnce verifies that the one-shot warn
-// log fires at most once across concurrent callers. This prevents log floods
-// when the MQTT broker is unreachable but enabled in settings.
+// TestPublishMQTT_NilClient_WarnsOnlyOnce verifies that the not-ready warning
+// for one topic is logged once across concurrent callers, by counting the
+// lines. This prevents log floods when the MQTT broker is unreachable but
+// enabled in settings.
+//
+// It replaces the global logger, so it must not run in parallel.
 func TestPublishMQTT_NilClient_WarnsOnlyOnce(t *testing.T) {
-	t.Parallel()
+	logs := logtest.CaptureBuffer(t)
 
 	p := &Processor{}
 
-	// Fire many concurrent publish attempts — the sync.Once guarantee is the
-	// contract we are verifying. If race-detector complains here, we have
-	// a real concurrency bug.
+	// Fire many concurrent publish attempts at one topic. The per-topic guard
+	// is what is under test; under -race this also checks the guard itself.
 	const goroutines = 32
 	const callsPer = 50
 	var wg sync.WaitGroup
@@ -55,10 +58,13 @@ func TestPublishMQTT_NilClient_WarnsOnlyOnce(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Confirm the sentinel is still returned after the once has fired —
-	// the behavior must be idempotent and not degrade.
+	// Confirm the sentinel is still returned after the guard has fired: the
+	// behavior must be idempotent and not degrade.
 	err := p.PublishMQTT(t.Context(), "t", "p")
-	assert.ErrorIs(t, err, ErrMQTTClientNotReady)
+	require.ErrorIs(t, err, ErrMQTTClientNotReady)
+
+	assert.Equal(t, 1, countLines(t, logs.String(), "publish_mqtt_not_ready"),
+		"concurrent publishes on one topic must produce one warning")
 }
 
 // TestPublishMQTT_WithClient_DelegatesToClient verifies that when a client
