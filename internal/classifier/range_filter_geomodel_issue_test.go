@@ -27,13 +27,11 @@ func TestGeomodelIssueFor(t *testing.T) {
 		{"v2.4 only on legacy config needs no geomodel", conf.RangeFilterSettings{Model: conf.RangeFilterModelLegacy}, false, false, false, GeomodelIssueNone},
 		{"geomodel backend serves the set", conf.RangeFilterSettings{}, true, true, true, GeomodelIssueNone},
 		{"default config, no files, no backend", conf.RangeFilterSettings{}, true, false, false, GeomodelIssueNotInstalled},
-		{"default config, no files, v2.4 MData backend", conf.RangeFilterSettings{}, true, false, false, GeomodelIssueNotInstalled},
 		{"legacy pin with files yields to the geomodel", conf.RangeFilterSettings{Model: conf.RangeFilterModelLegacy}, true, false, true, GeomodelIssueLoadFailed},
 		{"stock MData path with files yields to the geomodel", conf.RangeFilterSettings{ModelPath: filepath.Join(DefaultModelDirectory, DefaultRangeFilterV2ONNXModelName)}, true, false, true, GeomodelIssueLoadFailed},
 		{"strict ONNX path without labels, with files", conf.RangeFilterSettings{ModelPath: "/m/custom.onnx"}, true, false, true, GeomodelIssueNotSelected},
 		{"latest with files and no backend", conf.RangeFilterSettings{Model: conf.RangeFilterModelLatest}, true, false, true, GeomodelIssueLoadFailed},
 		{"explicit v3 with no files", conf.RangeFilterSettings{Model: conf.RangeFilterModelV3}, true, false, false, GeomodelIssueLoadFailed},
-		{"explicit v3 with MData backend", conf.RangeFilterSettings{Model: conf.RangeFilterModelV3}, true, false, false, GeomodelIssueLoadFailed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -128,9 +126,10 @@ func TestBuildMetaModel_StockMDataConfigYieldsToGeomodel(t *testing.T) {
 	}
 }
 
-// TestReload_FailureMarksStateUntilNextPublishedState checks that a failed reload that
-// keeps the previous backend is visible in the status, and that the next successful
-// reload clears it.
+// TestReload_FailureMarksStateUntilNextPublishedState checks that a failed reload keeps
+// the previous backend, its kind and its generation (a transient failure must not tear
+// down a working range filter), that the failure is visible in the status, and that the
+// next successful reload clears it.
 func TestReload_FailureMarksStateUntilNextPublishedState(t *testing.T) {
 	settings := conftest.GetTestSettings()
 	settings.BirdNET.Labels = nil
@@ -156,6 +155,7 @@ func TestReload_FailureMarksStateUntilNextPublishedState(t *testing.T) {
 	require.Error(t, o.rangeFilter.reload(settings, o.rangeFilterView))
 	st := o.rangeFilter.loadState()
 	assert.Same(t, kept, st.backend, "failed reload keeps the previous backend")
+	assert.Equal(t, rfKindGeomodelV3, st.kind, "failed reload keeps the previous backend's kind")
 	assert.Equal(t, uint64(5), st.generation, "failed reload does not bump the generation")
 	failed := o.RangeFilterStatus()
 	assert.True(t, failed.ReloadFailed)

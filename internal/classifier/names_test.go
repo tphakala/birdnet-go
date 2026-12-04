@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestBirdNETLabelResolver_KnownSpecies(t *testing.T) {
+func TestBirdNETLabelResolver_Resolve(t *testing.T) {
 	t.Parallel()
 
 	labels := []string{
@@ -14,41 +14,29 @@ func TestBirdNETLabelResolver_KnownSpecies(t *testing.T) {
 		"Turdus merula_Eurasian Blackbird",
 		"Parus major_Great Tit",
 	}
-	resolver := NewBirdNETLabelResolver(labels)
 
-	assert.Equal(t, "Eurasian Blackbird", resolver.Resolve("Turdus merula", "en"))
-	assert.Equal(t, "Great Tit", resolver.Resolve("Parus major", "en"))
-	assert.Equal(t, "Rufous-faced Warbler", resolver.Resolve("Abroscopus albogularis", "en"))
-}
-
-func TestBirdNETLabelResolver_UnknownSpecies(t *testing.T) {
-	t.Parallel()
-
-	labels := []string{
-		"Turdus merula_Eurasian Blackbird",
+	tests := []struct {
+		name       string
+		labels     []string
+		scientific string
+		want       string
+	}{
+		{"first label", labels, "Abroscopus albogularis", "Rufous-faced Warbler"},
+		{"middle label", labels, "Turdus merula", "Eurasian Blackbird"},
+		{"last label", labels, "Parus major", "Great Tit"},
+		{"unknown species", []string{"Turdus merula_Eurasian Blackbird"}, "Nonexistent species", ""},
+		{"lower case query", labels, "turdus merula", "Eurasian Blackbird"},
+		{"upper case query", labels, "TURDUS MERULA", "Eurasian Blackbird"},
+		{"no labels", nil, "Turdus merula", ""},
 	}
-	resolver := NewBirdNETLabelResolver(labels)
 
-	assert.Empty(t, resolver.Resolve("Nonexistent species", "en"))
-}
-
-func TestBirdNETLabelResolver_CaseInsensitive(t *testing.T) {
-	t.Parallel()
-
-	labels := []string{
-		"Turdus merula_Eurasian Blackbird",
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			resolver := NewBirdNETLabelResolver(tt.labels)
+			assert.Equal(t, tt.want, resolver.Resolve(tt.scientific, "en"))
+		})
 	}
-	resolver := NewBirdNETLabelResolver(labels)
-
-	assert.Equal(t, "Eurasian Blackbird", resolver.Resolve("turdus merula", "en"))
-	assert.Equal(t, "Eurasian Blackbird", resolver.Resolve("TURDUS MERULA", "en"))
-}
-
-func TestBirdNETLabelResolver_EmptyLabels(t *testing.T) {
-	t.Parallel()
-
-	resolver := NewBirdNETLabelResolver(nil)
-	assert.Empty(t, resolver.Resolve("Turdus merula", "en"))
 }
 
 // Compile-time check that BirdNETLabelResolver implements NameResolver.

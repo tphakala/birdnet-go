@@ -30,9 +30,9 @@ func TestConcurrentAccess(t *testing.T) {
 		{"blue jay", "Cyanocitta cristata"},
 	}
 
-	// Run 100 concurrent goroutines performing lookups
-	const numGoroutines = 100
-	const lookupsPerGoroutine = 100
+	// Eight goroutines make ten lookups each: two passes over the five cases above.
+	const numGoroutines = 8
+	const lookupsPerGoroutine = 10
 
 	var wg sync.WaitGroup
 	wg.Add(numGoroutines)

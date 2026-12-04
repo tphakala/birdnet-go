@@ -27,72 +27,55 @@ func writeTaxonomyFixture(t *testing.T) string {
 	return path
 }
 
-func TestTaxonomyResolver_EnglishDefault(t *testing.T) {
+func TestTaxonomyResolver_Locales(t *testing.T) {
 	t.Parallel()
-	path := writeTaxonomyFixture(t)
 
-	resolver, err := NewTaxonomyResolver(path, "en-uk")
-	require.NoError(t, err)
+	tests := []struct {
+		name   string
+		locale string
+		// want maps a scientific name to the common name the locale must resolve it to.
+		want map[string]string
+	}{
+		{"english default", "en-uk", map[string]string{
+			"Struthio camelus":         "Common Ostrich",
+			"Dromaius novaehollandiae": "Emu",
+			"Apteryx mantelli":         "North Island Brown Kiwi",
+		}},
+		{"german", "de", map[string]string{
+			"Struthio camelus":         "Afrikanischer Strauß",
+			"Dromaius novaehollandiae": "Emu",
+			"Tinamus major":            "Großtinamu",
+		}},
+		{"finnish", "fi", map[string]string{
+			"Struthio camelus": "Afrikkanstrutssi",
+			"Tinamus major":    "Isotinami",
+		}},
+		{"chinese", "zh", map[string]string{
+			"Struthio camelus":         "鸵鸟",
+			"Dromaius novaehollandiae": "鸸鹋",
+		}},
+		{"portuguese (Portugal)", "pt-pt", map[string]string{
+			"Struthio camelus": "Avestruz-comum",
+			"Apteryx mantelli": "Quivi-castanho",
+		}},
+		{"unsupported locale falls back to English", "ar", map[string]string{
+			"Struthio camelus": "Common Ostrich",
+		}},
+	}
 
-	assert.Equal(t, "Common Ostrich", resolver.Resolve("Struthio camelus", ""))
-	assert.Equal(t, "Emu", resolver.Resolve("Dromaius novaehollandiae", ""))
-	assert.Equal(t, "North Island Brown Kiwi", resolver.Resolve("Apteryx mantelli", ""))
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := writeTaxonomyFixture(t)
 
-func TestTaxonomyResolver_GermanLocale(t *testing.T) {
-	t.Parallel()
-	path := writeTaxonomyFixture(t)
+			resolver, err := NewTaxonomyResolver(path, tt.locale)
+			require.NoError(t, err)
 
-	resolver, err := NewTaxonomyResolver(path, "de")
-	require.NoError(t, err)
-
-	assert.Equal(t, "Afrikanischer Strauß", resolver.Resolve("Struthio camelus", ""))
-	assert.Equal(t, "Emu", resolver.Resolve("Dromaius novaehollandiae", ""))
-	assert.Equal(t, "Großtinamu", resolver.Resolve("Tinamus major", ""))
-}
-
-func TestTaxonomyResolver_FinnishLocale(t *testing.T) {
-	t.Parallel()
-	path := writeTaxonomyFixture(t)
-
-	resolver, err := NewTaxonomyResolver(path, "fi")
-	require.NoError(t, err)
-
-	assert.Equal(t, "Afrikkanstrutssi", resolver.Resolve("Struthio camelus", ""))
-	assert.Equal(t, "Isotinami", resolver.Resolve("Tinamus major", ""))
-}
-
-func TestTaxonomyResolver_ChineseLocale(t *testing.T) {
-	t.Parallel()
-	path := writeTaxonomyFixture(t)
-
-	resolver, err := NewTaxonomyResolver(path, "zh")
-	require.NoError(t, err)
-
-	assert.Equal(t, "鸵鸟", resolver.Resolve("Struthio camelus", ""))
-	assert.Equal(t, "鸸鹋", resolver.Resolve("Dromaius novaehollandiae", ""))
-}
-
-func TestTaxonomyResolver_PortuguesePortugal(t *testing.T) {
-	t.Parallel()
-	path := writeTaxonomyFixture(t)
-
-	resolver, err := NewTaxonomyResolver(path, "pt-pt")
-	require.NoError(t, err)
-
-	assert.Equal(t, "Avestruz-comum", resolver.Resolve("Struthio camelus", ""))
-	assert.Equal(t, "Quivi-castanho", resolver.Resolve("Apteryx mantelli", ""))
-}
-
-func TestTaxonomyResolver_FallbackToEnglish(t *testing.T) {
-	t.Parallel()
-	path := writeTaxonomyFixture(t)
-
-	resolver, err := NewTaxonomyResolver(path, "ar")
-	require.NoError(t, err)
-
-	assert.Equal(t, "Common Ostrich", resolver.Resolve("Struthio camelus", ""),
-		"unsupported locale should fall back to English com_name")
+			for scientific, want := range tt.want {
+				assert.Equal(t, want, resolver.Resolve(scientific, ""), "%s in locale %q", scientific, tt.locale)
+			}
+		})
+	}
 }
 
 func TestTaxonomyResolver_CaseInsensitive(t *testing.T) {

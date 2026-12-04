@@ -1,8 +1,6 @@
 package classifier
 
 import (
-	"bytes"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -10,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/conf/conftest"
-	"github.com/tphakala/birdnet-go/internal/logger"
 	"github.com/tphakala/birdnet-go/internal/openfauna"
 )
 
@@ -71,42 +68,6 @@ func TestBuildRangeFilter_BareLocalizedCommonNameOverride_ForceIncludesViaGate(t
 		"force-included species must pass the inclusion gate (localized label)")
 	assert.True(t, conf.GetSettings().IsSpeciesIncluded("Parus major_Great Tit"),
 		"force-included species must pass the inclusion gate (geomodel label)")
-}
-
-// TestBuildRangeFilter_BareLocalizedCommonNameOverride_DoesNotPolluteNameResolver
-// proves the cosmetic half of issue #982: once the override is canonicalized, the
-// OpenFauna resolver receives the scientific name "Parus major" (resolvable in fi)
-// instead of the bare "Talitiainen", so the "could not localize" WARN no longer
-// names a fully localizable species. Not parallel: mutates the global logger.
-func TestBuildRangeFilter_BareLocalizedCommonNameOverride_DoesNotPolluteNameResolver(t *testing.T) {
-	settings, rf := overrideTestSettings(t, "fi")
-	conftest.SetTestSettings(settings)
-	t.Cleanup(func() { conftest.SetTestSettings(nil) })
-
-	var buf bytes.Buffer
-	capture := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
-	cl, err := logger.NewCentralLogger(
-		&logger.LoggingConfig{
-			Console:       &logger.ConsoleOutput{Enabled: false},
-			FileOutput:    &logger.FileOutput{Enabled: false},
-			ModuleOutputs: logger.DisabledModuleOutputs(),
-			DefaultLevel:  "debug",
-		},
-		capture,
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = cl.Close() })
-	prev := logger.Global()
-	logger.SetGlobal(cl)
-	t.Cleanup(func() { logger.SetGlobal(prev) })
-
-	o := buildTestOrchestrator(t, settings, rf)
-	o.openfauna = openfauna.NewResolver()
-	require.NoError(t, BuildRangeFilter(o))
-
-	out := buf.String()
-	assert.NotContains(t, out, "Talitiainen",
-		"a canonicalized override must not appear in the openfauna unresolved WARN")
 }
 
 // TestGetProbableSpecies_BareLocalizedCommonNameOverride_CanonicalizesLabel covers
@@ -185,39 +146,34 @@ func TestGetProbableSpecies_NonPrimaryLocalizedCommonOverride_ReverseResolvesToS
 		"the bare localized common name must not survive as a species score label")
 }
 
-// TestBuildRangeFilter_NonPrimaryLocalizedCommonOverride_DoesNotPolluteNameResolver
-// proves the cosmetic half: once "Kettu" is canonicalized to "Vulpes vulpes"
-// (resolvable in fi), the working set no longer feeds a bare common name to the
-// resolver, so the "could not localize" WARN does not fire. Not parallel: global logger.
-func TestBuildRangeFilter_NonPrimaryLocalizedCommonOverride_DoesNotPolluteNameResolver(t *testing.T) {
+// TestBuildRangeFilter_LocalizedOverrides_DoNotPolluteNameResolver proves the cosmetic
+// half of the force-include fix: the OpenFauna resolver receives the scientific names of
+// force-included species, not the localized common names the user typed, so the "could
+// not localize" WARN never names a fully localizable species. Both overrides share one
+// rebuild. "Talitiainen" is a bare common name that matches a classifier label
+// ("Parus major_Talitiainen"); "Kettu" matches no label and reaches "Vulpes vulpes" only
+// by reverse resolution through OpenFauna. Not parallel: mutates the global logger.
+func TestBuildRangeFilter_LocalizedOverrides_DoNotPolluteNameResolver(t *testing.T) {
 	settings, rf := overrideTestSettings(t, "fi")
-	settings.Realtime.Species.Include = []string{"Kettu"}
+	settings.Realtime.Species.Include = []string{"Talitiainen", "Kettu"}
 	conftest.SetTestSettings(settings)
 	t.Cleanup(func() { conftest.SetTestSettings(nil) })
 
-	var buf bytes.Buffer
-	capture := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
-	cl, err := logger.NewCentralLogger(
-		&logger.LoggingConfig{
-			Console:       &logger.ConsoleOutput{Enabled: false},
-			FileOutput:    &logger.FileOutput{Enabled: false},
-			ModuleOutputs: logger.DisabledModuleOutputs(),
-			DefaultLevel:  "debug",
-		},
-		capture,
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = cl.Close() })
-	prev := logger.Global()
-	logger.SetGlobal(cl)
-	t.Cleanup(func() { logger.SetGlobal(prev) })
+	buf := newCaptureLogger(t)
 
 	o := buildTestOrchestrator(t, settings, rf)
 	o.openfauna = openfauna.NewResolver()
 	require.NoError(t, BuildRangeFilter(o))
 
-	assert.NotContains(t, buf.String(), "could not localize",
-		"a reverse-resolved override must not leave an unresolvable working-set entry")
+	out := buf.String()
+	t.Run("bare localized common name", func(t *testing.T) {
+		assert.NotContains(t, out, "Talitiainen",
+			"a canonicalized override must not appear in the openfauna unresolved WARN")
+	})
+	t.Run("no unresolvable working-set species", func(t *testing.T) {
+		assert.NotContains(t, out, "could not localize",
+			"a reverse-resolved override must not leave an unresolvable working-set entry")
+	})
 }
 
 // TestBuildRangeFilter_UnresolvableOverride_StaysVerbatim guards against the reverse

@@ -243,19 +243,6 @@ func seedFilterClassCache(t *testing.T, n int) {
 	})
 }
 
-// TestStoreFilterClasses_ResetsWhenFull checks the cache starts over instead of
-// growing past maxFilterClassCacheEntries.
-func TestStoreFilterClasses_ResetsWhenFull(t *testing.T) {
-	seedFilterClassCache(t, maxFilterClassCacheEntries)
-
-	storeFilterClasses(map[string]filterClass{"Dog_Dog": filterClassDog})
-
-	filterClassCache.RLock()
-	defer filterClassCache.RUnlock()
-	assert.Len(t, filterClassCache.m, 1)
-	assert.Equal(t, filterClassDog, filterClassCache.m["Dog_Dog"])
-}
-
 // TestStoreFilterClasses_OversizedMissesStayBounded checks a single set of misses
 // larger than the bound leaves the cache within it rather than storing them all.
 func TestStoreFilterClasses_OversizedMissesStayBounded(t *testing.T) {

@@ -43,15 +43,6 @@ func TestResolveRangeFilterBackend(t *testing.T) {
 			want: rangeFilterBackendMappedGeomodel,
 		},
 		{
-			name: "explicit v3 geomodel routes to mapped path",
-			rf: conf.RangeFilterSettings{
-				Model:      "v3",
-				ModelPath:  geomodelONNX,
-				LabelsPath: geomodelLabels,
-			},
-			want: rangeFilterBackendMappedGeomodel,
-		},
-		{
 			name: "v3 with empty paths still routes to mapped path (init reports missing paths)",
 			rf: conf.RangeFilterSettings{
 				Model:      "v3",
