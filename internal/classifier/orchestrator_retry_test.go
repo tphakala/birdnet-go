@@ -15,6 +15,15 @@ import (
 
 // stubModelLoader replaces the loader for registryID for the test and restores it
 // on cleanup. The stub counts calls and either registers a mock instance or fails.
+//
+// The tests in this file stub only models that take no part in range filtering
+// (ParticipatesInRangeFilter is false, for example BSG and BSG_BAT). LoadModel and
+// UnloadModel rebuild the range filter and the name resolver for a participant, and
+// that rebuild is a full pass over the embedded OpenFauna dataset, which the
+// properties pinned here (failure key, retry order, retry gating) do not read.
+// Keep the mock's default label (it carries a common name) for the same reason: a
+// scientific-only label makes the species index build run a batch lookup in that
+// dataset.
 func stubModelLoader(t *testing.T, registryID string, calls *atomic.Int32, fail *atomic.Bool) {
 	t.Helper()
 	orig, had := modelLoaders[registryID]
@@ -52,10 +61,10 @@ func TestRetryFailedLoadsForBackendChange(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(o.Delete)
 
-	var perchCalls, v3Calls atomic.Int32
-	var perchFail, v3Fail atomic.Bool
-	stubModelLoader(t, RegistryIDPerchV2, &perchCalls, &perchFail)
-	stubModelLoader(t, RegistryIDBirdNETPlusV3, &v3Calls, &v3Fail)
+	var bsgBatCalls, bsgCalls atomic.Int32
+	var bsgBatFail, bsgFail atomic.Bool
+	stubModelLoader(t, RegistryIDBSGBat, &bsgBatCalls, &bsgBatFail)
+	stubModelLoader(t, RegistryIDBSG, &bsgCalls, &bsgFail)
 
 	withBackend := func(backend string, ids ...string) {
 		s := conftest.GetTestSettings()
@@ -64,35 +73,35 @@ func TestRetryFailedLoadsForBackendChange(t *testing.T) {
 		conftest.SetTestSettings(s)
 	}
 
-	// Perch fails under backend auto, BirdNET+ v3.0 under onnx.
-	withBackend(conf.BackendPrefAuto, conf.ModelIDPerchV2, conf.ModelIDBirdNETPlusV3)
-	o.recordLoadFailure(RegistryIDPerchV2, errors.NewStd("boom"))
-	withBackend(conf.BackendPrefONNX, conf.ModelIDPerchV2, conf.ModelIDBirdNETPlusV3)
-	o.recordLoadFailure(RegistryIDBirdNETPlusV3, errors.NewStd("boom"))
+	// BSG_BAT fails under backend auto, BSG under onnx.
+	withBackend(conf.BackendPrefAuto, conf.ModelIDBSGBat, conf.ModelIDBSG)
+	o.recordLoadFailure(RegistryIDBSGBat, errors.NewStd("boom"))
+	withBackend(conf.BackendPrefONNX, conf.ModelIDBSGBat, conf.ModelIDBSG)
+	o.recordLoadFailure(RegistryIDBSG, errors.NewStd("boom"))
 
 	loaded := o.RetryFailedLoadsForBackendChange()
-	assert.Equal(t, []string{RegistryIDPerchV2}, loaded, "only the model that failed under other settings is retried")
-	assert.True(t, o.IsModelLoaded(RegistryIDPerchV2))
-	assert.False(t, o.IsModelLoaded(RegistryIDBirdNETPlusV3))
-	assert.EqualValues(t, 1, perchCalls.Load())
-	assert.Zero(t, v3Calls.Load())
-	assert.NotContains(t, o.LoadErrors(), RegistryIDPerchV2, "a successful retry clears the record")
+	assert.Equal(t, []string{RegistryIDBSGBat}, loaded, "only the model that failed under other settings is retried")
+	assert.True(t, o.IsModelLoaded(RegistryIDBSGBat))
+	assert.False(t, o.IsModelLoaded(RegistryIDBSG))
+	assert.EqualValues(t, 1, bsgBatCalls.Load())
+	assert.Zero(t, bsgCalls.Load())
+	assert.NotContains(t, o.LoadErrors(), RegistryIDBSGBat, "a successful retry clears the record")
 
 	assert.Empty(t, o.RetryFailedLoadsForBackendChange(), "a second retry under unchanged settings does nothing")
-	assert.Zero(t, v3Calls.Load())
+	assert.Zero(t, bsgCalls.Load())
 
 	// A disabled model is not retried even when its key differs.
-	withBackend(conf.BackendPrefOpenVINO, conf.ModelIDPerchV2)
+	withBackend(conf.BackendPrefOpenVINO, conf.ModelIDBSGBat)
 	assert.Empty(t, o.RetryFailedLoadsForBackendChange())
-	assert.Zero(t, v3Calls.Load(), "a disabled model is not retried")
+	assert.Zero(t, bsgCalls.Load(), "a disabled model is not retried")
 
 	// A retry that fails again records the new key, so the next retry does nothing.
-	v3Fail.Store(true)
-	withBackend(conf.BackendPrefOpenVINO, conf.ModelIDPerchV2, conf.ModelIDBirdNETPlusV3)
+	bsgFail.Store(true)
+	withBackend(conf.BackendPrefOpenVINO, conf.ModelIDBSGBat, conf.ModelIDBSG)
 	assert.Empty(t, o.RetryFailedLoadsForBackendChange())
-	assert.EqualValues(t, 1, v3Calls.Load())
+	assert.EqualValues(t, 1, bsgCalls.Load())
 	assert.Empty(t, o.RetryFailedLoadsForBackendChange())
-	assert.EqualValues(t, 1, v3Calls.Load(), "the failed retry recorded the current key")
+	assert.EqualValues(t, 1, bsgCalls.Load(), "the failed retry recorded the current key")
 }
 
 // TestRecordLoadFailure_KeyIsTakenBeforeTheLoad pins that a failure is stamped with the
@@ -114,35 +123,35 @@ func TestRecordLoadFailure_KeyIsTakenBeforeTheLoad(t *testing.T) {
 	t.Cleanup(o.Delete)
 
 	var calls atomic.Int32
-	orig, had := modelLoaders[RegistryIDPerchV2]
-	modelLoaders[RegistryIDPerchV2] = func(orc *Orchestrator, _ int) error {
+	orig, had := modelLoaders[RegistryIDBSGBat]
+	modelLoaders[RegistryIDBSGBat] = func(orc *Orchestrator, _ int) error {
 		if calls.Add(1) == 1 {
 			// The user saves a new backend while this load is still running, then it fails.
 			changed := conftest.GetTestSettings()
-			changed.Models.Enabled = []string{conf.ModelIDPerchV2}
+			changed.Models.Enabled = []string{conf.ModelIDBSGBat}
 			changed.BirdNET.Backend = conf.BackendPrefONNX
 			conftest.SetTestSettings(changed)
 			return errors.NewStd("simulated load failure")
 		}
-		orc.models[RegistryIDPerchV2] = &modelEntry{instance: &mockModelInstance{id: RegistryIDPerchV2}}
+		orc.models[RegistryIDBSGBat] = &modelEntry{instance: &mockModelInstance{id: RegistryIDBSGBat}}
 		return nil
 	}
 	t.Cleanup(func() {
 		if had {
-			modelLoaders[RegistryIDPerchV2] = orig
+			modelLoaders[RegistryIDBSGBat] = orig
 		} else {
-			delete(modelLoaders, RegistryIDPerchV2)
+			delete(modelLoaders, RegistryIDBSGBat)
 		}
 	})
 
 	enabled := conftest.GetTestSettings()
-	enabled.Models.Enabled = []string{conf.ModelIDPerchV2}
+	enabled.Models.Enabled = []string{conf.ModelIDBSGBat}
 	conftest.SetTestSettings(enabled)
 
-	require.Error(t, o.LoadModel(RegistryIDPerchV2))
+	require.Error(t, o.LoadModel(RegistryIDBSGBat))
 	require.EqualValues(t, 1, calls.Load())
 
-	assert.Equal(t, []string{RegistryIDPerchV2}, o.RetryFailedLoadsForBackendChange(),
+	assert.Equal(t, []string{RegistryIDBSGBat}, o.RetryFailedLoadsForBackendChange(),
 		"the load never ran under the new backend, so the settings change must retry it")
 }
 
@@ -167,68 +176,68 @@ func TestRetryFailedLoadsForBackendChange_RechecksCandidateMidRetry(t *testing.T
 
 	cases := []struct {
 		name string
-		// during runs inside the BirdNET+ v3.0 load, which comes first in ID order.
+		// during runs inside the BSG load, which comes first in ID order.
 		during func(orc *Orchestrator)
-		// wantPerchLoaded is whether Perch ends up loaded (by the other path).
-		wantPerchLoaded bool
+		// wantBSGBatLoaded is whether BSG_BAT ends up loaded (by the other path).
+		wantBSGBatLoaded bool
 	}{
 		{"disabled", func(*Orchestrator) {
 			changed := conftest.GetTestSettings()
-			changed.Models.Enabled = []string{conf.ModelIDBirdNETPlusV3}
+			changed.Models.Enabled = []string{conf.ModelIDBSG}
 			changed.BirdNET.Backend = conf.BackendPrefOpenVINO
 			conftest.SetTestSettings(changed)
 		}, false},
 		{"loaded by another path", func(orc *Orchestrator) {
-			orc.models[RegistryIDPerchV2] = &modelEntry{instance: &mockModelInstance{id: RegistryIDPerchV2}}
+			orc.models[RegistryIDBSGBat] = &modelEntry{instance: &mockModelInstance{id: RegistryIDBSGBat}}
 		}, true},
 		{"settings back to the ones it failed under", func(*Orchestrator) {
 			changed := conftest.GetTestSettings()
-			changed.Models.Enabled = []string{conf.ModelIDBirdNETPlusV3, conf.ModelIDPerchV2}
+			changed.Models.Enabled = []string{conf.ModelIDBSG, conf.ModelIDBSGBat}
 			changed.BirdNET.Backend = conf.BackendPrefAuto
 			conftest.SetTestSettings(changed)
 		}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var perchCalls, v3Calls atomic.Int32
+			var bsgBatCalls, bsgCalls atomic.Int32
 			var noFail atomic.Bool
-			stubModelLoader(t, RegistryIDPerchV2, &perchCalls, &noFail)
-			origV3, hadV3 := modelLoaders[RegistryIDBirdNETPlusV3]
-			modelLoaders[RegistryIDBirdNETPlusV3] = func(orc *Orchestrator, _ int) error {
-				v3Calls.Add(1)
+			stubModelLoader(t, RegistryIDBSGBat, &bsgBatCalls, &noFail)
+			origBSG, hadBSG := modelLoaders[RegistryIDBSG]
+			modelLoaders[RegistryIDBSG] = func(orc *Orchestrator, _ int) error {
+				bsgCalls.Add(1)
 				tc.during(orc)
-				orc.models[RegistryIDBirdNETPlusV3] = &modelEntry{instance: &mockModelInstance{id: RegistryIDBirdNETPlusV3}}
+				orc.models[RegistryIDBSG] = &modelEntry{instance: &mockModelInstance{id: RegistryIDBSG}}
 				return nil
 			}
 			t.Cleanup(func() {
-				if hadV3 {
-					modelLoaders[RegistryIDBirdNETPlusV3] = origV3
+				if hadBSG {
+					modelLoaders[RegistryIDBSG] = origBSG
 				} else {
-					delete(modelLoaders, RegistryIDBirdNETPlusV3)
+					delete(modelLoaders, RegistryIDBSG)
 				}
-				require.NoError(t, o.UnloadModel(RegistryIDBirdNETPlusV3))
-				if tc.wantPerchLoaded {
-					require.NoError(t, o.UnloadModel(RegistryIDPerchV2))
+				require.NoError(t, o.UnloadModel(RegistryIDBSG))
+				if tc.wantBSGBatLoaded {
+					require.NoError(t, o.UnloadModel(RegistryIDBSGBat))
 				}
-				for _, id := range []string{RegistryIDPerchV2, RegistryIDBirdNETPlusV3} {
+				for _, id := range []string{RegistryIDBSGBat, RegistryIDBSG} {
 					o.modelLoadErrors.Delete(id)
 					o.modelUnloaded.Delete(id)
 				}
 				conftest.SetTestSettings(settings)
 			})
 
-			o.recordLoadFailure(RegistryIDBirdNETPlusV3, errors.NewStd("boom"))
-			o.recordLoadFailure(RegistryIDPerchV2, errors.NewStd("boom"))
+			o.recordLoadFailure(RegistryIDBSG, errors.NewStd("boom"))
+			o.recordLoadFailure(RegistryIDBSGBat, errors.NewStd("boom"))
 			changed := conftest.GetTestSettings()
-			changed.Models.Enabled = []string{conf.ModelIDBirdNETPlusV3, conf.ModelIDPerchV2}
+			changed.Models.Enabled = []string{conf.ModelIDBSG, conf.ModelIDBSGBat}
 			changed.BirdNET.Backend = conf.BackendPrefOpenVINO
 			conftest.SetTestSettings(changed)
 
 			loaded := o.RetryFailedLoadsForBackendChange()
-			assert.Equal(t, []string{RegistryIDBirdNETPlusV3}, loaded, "only the candidate that was still wanted is retried")
-			assert.EqualValues(t, 1, v3Calls.Load())
-			assert.Zero(t, perchCalls.Load(), "the Perch loader must not run")
-			assert.Equal(t, tc.wantPerchLoaded, o.IsModelLoaded(RegistryIDPerchV2))
+			assert.Equal(t, []string{RegistryIDBSG}, loaded, "only the candidate that was still wanted is retried")
+			assert.EqualValues(t, 1, bsgCalls.Load())
+			assert.Zero(t, bsgBatCalls.Load(), "the BSG_BAT loader must not run")
+			assert.Equal(t, tc.wantBSGBatLoaded, o.IsModelLoaded(RegistryIDBSGBat))
 		})
 	}
 }
@@ -241,14 +250,14 @@ func TestRetryFailedLoadsForBackendChange_KeyFieldsAndOrder(t *testing.T) {
 	isolateTestConfig(t)
 
 	settings := conftest.GetTestSettings()
-	settings.Models.Enabled = []string{conf.ModelIDPerchV2, conf.ModelIDBirdNETPlusV3}
+	settings.Models.Enabled = []string{conf.ModelIDBSGBat, conf.ModelIDBSG}
 	conftest.SetTestSettings(settings)
 	t.Cleanup(func() { conftest.SetTestSettings(nil) })
 
-	var perchCalls, v3Calls atomic.Int32
+	var bsgBatCalls, bsgCalls atomic.Int32
 	var noFail atomic.Bool
-	stubModelLoader(t, RegistryIDPerchV2, &perchCalls, &noFail)
-	stubModelLoader(t, RegistryIDBirdNETPlusV3, &v3Calls, &noFail)
+	stubModelLoader(t, RegistryIDBSGBat, &bsgBatCalls, &noFail)
+	stubModelLoader(t, RegistryIDBSG, &bsgCalls, &noFail)
 
 	changes := []struct {
 		name   string
@@ -274,8 +283,8 @@ func TestRetryFailedLoadsForBackendChange_KeyFieldsAndOrder(t *testing.T) {
 			conftest.SetTestSettings(settings)
 
 			// Both models fail under the current settings, then one field changes.
-			o.recordLoadFailure(RegistryIDPerchV2, errors.NewStd("boom"))
-			o.recordLoadFailure(RegistryIDBirdNETPlusV3, errors.NewStd("boom"))
+			o.recordLoadFailure(RegistryIDBSGBat, errors.NewStd("boom"))
+			o.recordLoadFailure(RegistryIDBSG, errors.NewStd("boom"))
 			assert.Empty(t, o.RetryFailedLoadsForBackendChange(), "unchanged settings retry nothing")
 
 			next := conf.CloneSettings(settings)
@@ -283,7 +292,7 @@ func TestRetryFailedLoadsForBackendChange_KeyFieldsAndOrder(t *testing.T) {
 			conftest.SetTestSettings(next)
 			t.Cleanup(func() { conftest.SetTestSettings(settings) })
 
-			assert.Equal(t, []string{RegistryIDBirdNETPlusV3, RegistryIDPerchV2}, o.RetryFailedLoadsForBackendChange(),
+			assert.Equal(t, []string{RegistryIDBSG, RegistryIDBSGBat}, o.RetryFailedLoadsForBackendChange(),
 				"a change to %s retries every failed model, in registry ID order", tc.name)
 		})
 	}
@@ -297,30 +306,30 @@ func TestLoadEnabledModels_FailureKeyIsTakenBeforeTheLoad(t *testing.T) {
 	isolateTestConfig(t)
 
 	settings := conftest.GetTestSettings()
-	settings.Models.Enabled = []string{conf.ModelIDPerchV2}
+	settings.Models.Enabled = []string{conf.ModelIDBSGBat}
 	settings.BirdNET.Backend = conf.BackendPrefAuto
 	conftest.SetTestSettings(settings)
 	t.Cleanup(func() { conftest.SetTestSettings(nil) })
 
 	var calls atomic.Int32
-	orig, had := modelLoaders[RegistryIDPerchV2]
-	modelLoaders[RegistryIDPerchV2] = func(orc *Orchestrator, _ int) error {
+	orig, had := modelLoaders[RegistryIDBSGBat]
+	modelLoaders[RegistryIDBSGBat] = func(orc *Orchestrator, _ int) error {
 		if calls.Add(1) == 1 {
 			// The user saves a new backend while this startup load is running, then it fails.
 			changed := conftest.GetTestSettings()
-			changed.Models.Enabled = []string{conf.ModelIDPerchV2}
+			changed.Models.Enabled = []string{conf.ModelIDBSGBat}
 			changed.BirdNET.Backend = conf.BackendPrefONNX
 			conftest.SetTestSettings(changed)
 			return errors.NewStd("simulated load failure")
 		}
-		orc.models[RegistryIDPerchV2] = &modelEntry{instance: &mockModelInstance{id: RegistryIDPerchV2}}
+		orc.models[RegistryIDBSGBat] = &modelEntry{instance: &mockModelInstance{id: RegistryIDBSGBat}}
 		return nil
 	}
 	t.Cleanup(func() {
 		if had {
-			modelLoaders[RegistryIDPerchV2] = orig
+			modelLoaders[RegistryIDBSGBat] = orig
 		} else {
-			delete(modelLoaders, RegistryIDPerchV2)
+			delete(modelLoaders, RegistryIDBSGBat)
 		}
 	})
 
@@ -329,7 +338,7 @@ func TestLoadEnabledModels_FailureKeyIsTakenBeforeTheLoad(t *testing.T) {
 	t.Cleanup(o.Delete)
 	require.EqualValues(t, 1, calls.Load(), "construction must have tried the load once")
 
-	assert.Equal(t, []string{RegistryIDPerchV2}, o.RetryFailedLoadsForBackendChange(),
+	assert.Equal(t, []string{RegistryIDBSGBat}, o.RetryFailedLoadsForBackendChange(),
 		"the startup load never ran under the new backend, so the settings change must retry it")
 }
 
@@ -341,7 +350,7 @@ func TestLoadEnabledModels_FailureKeyFollowsSettingsTheLoaderSaw(t *testing.T) {
 	// Not parallel: swaps modelLoaders and the global settings snapshot.
 	isolateTestConfig(t)
 
-	enabled := []string{conf.ModelIDPerchV2, conf.ModelIDBirdNETPlusV3}
+	enabled := []string{conf.ModelIDBSGBat, conf.ModelIDBSG}
 	settings := conftest.GetTestSettings()
 	settings.Models.Enabled = enabled
 	settings.BirdNET.Backend = conf.BackendPrefAuto
@@ -370,7 +379,7 @@ func TestLoadEnabledModels_FailureKeyFollowsSettingsTheLoaderSaw(t *testing.T) {
 			return nil
 		}
 	}
-	for _, id := range []string{RegistryIDPerchV2, RegistryIDBirdNETPlusV3} {
+	for _, id := range []string{RegistryIDBSGBat, RegistryIDBSG} {
 		orig, had := modelLoaders[id]
 		modelLoaders[id] = stub(id)
 		t.Cleanup(func() {

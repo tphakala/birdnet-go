@@ -13,8 +13,9 @@ import (
 
 // TestLoadInstalledModels_HonorsEnabledSet pins the core Phase 4 guarantee that a
 // downloaded-but-disabled gallery model is NOT hot-loaded during the startup scan, while an
-// enabled installed model is. It drives loadInstalledModels directly against a real
-// orchestrator with an overridden Perch loader (so no real model file is needed): the gate is
+// enabled installed model is. It drives loadInstalledModels directly against a bare test
+// orchestrator (no range filter or name resolver, so loading the Perch mock rebuilds neither)
+// with an overridden Perch loader (so no real model file is needed): the gate is
 // mm.orchestrator.modelIDEnabled(entry.RegistryID). Not parallel: overrides the global Perch
 // loader and publishes the global settings snapshot.
 func TestLoadInstalledModels_HonorsEnabledSet(t *testing.T) {
@@ -29,8 +30,7 @@ func TestLoadInstalledModels_HonorsEnabledSet(t *testing.T) {
 	conftest.SetTestSettings(settings)
 	t.Cleanup(func() { conftest.SetTestSettings(nil) })
 
-	o, err := NewOrchestrator(settings)
-	require.NoError(t, err, "construction must succeed even if the embedded v2.4 is unavailable (N=0)")
+	o := newTestOrchestrator(t)
 	t.Cleanup(func() { o.Delete() })
 
 	// Override the Perch loader so LoadModel registers a mock and records invocation, with no
