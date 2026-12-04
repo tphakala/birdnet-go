@@ -383,7 +383,7 @@ func pendingKeyForDetection(sourceID string, det *Detections) string {
 // when filtering is disabled (level 0). It analyzes current overlap settings
 // and suggests an appropriate filter level that matches the user's configuration.
 func suggestLevelForDisabledFilter(overlap float64) {
-	recommendedLevel, _ := getRecommendedLevelForOverlap(overlap)
+	recommendedLevel := getRecommendedLevelForOverlap(overlap)
 	if recommendedLevel > 0 {
 		GetLogger().Info("False positive filtering is disabled",
 			logger.Int("current_level", 0),
@@ -415,7 +415,7 @@ func suggestLevelForDisabledFilter(overlap float64) {
 func validateOverlapForLevel(level int, overlap, minOverlap float64, minDetections int) {
 	if overlap < minOverlap {
 		// Overlap is too low for this level
-		recommendedForCurrent, _ := getRecommendedLevelForOverlap(overlap)
+		recommendedForCurrent := getRecommendedLevelForOverlap(overlap)
 		GetLogger().Warn("Overlap below recommended minimum for filtering level",
 			logger.Int("level", level),
 			logger.String("level_name", getLevelName(level)),
@@ -2995,13 +2995,6 @@ func (p *Processor) getDisplayNameForSource(sourceID string) string {
 	// Fallback: sanitize the source to prevent credential exposure in logs
 	// This handles cases where sourceID might be a raw RTSP URL
 	return privacy.SanitizeRTSPUrl(sourceID)
-}
-
-// Shutdown gracefully stops all processor components using a default combined timeout.
-func (p *Processor) Shutdown() error {
-	ctx, cancel := context.WithTimeout(context.Background(), DefaultFlushTimeout+30*time.Second)
-	defer cancel()
-	return p.ShutdownWithContext(ctx)
 }
 
 // cancelThresholdLifecycle cancels the threshold persistence and cleanup

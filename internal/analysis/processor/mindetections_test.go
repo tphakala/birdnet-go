@@ -146,24 +146,21 @@ func TestCalculateMinDetections_OverlapVariation(t *testing.T) {
 // that recommends appropriate filtering levels based on overlap.
 func TestGetRecommendedLevelForOverlap(t *testing.T) {
 	tests := []struct {
-		overlap           float64
-		expectedLevel     int
-		overlapSufficient bool
+		overlap       float64
+		expectedLevel int
 	}{
-		{0.0, 0, true}, // Very low overlap -> Level 0
-		{1.5, 0, true}, // Low overlap -> Level 0
-		{2.0, 1, true}, // Can support Level 1
-		{2.2, 2, true}, // Can support Level 2
-		{2.4, 3, true}, // Can support Level 3
-		{2.7, 4, true}, // Can support Level 4
-		{2.8, 5, true}, // Can support Level 5
-		{2.9, 5, true}, // High overlap -> Level 5
+		{0.0, 0}, // Very low overlap -> Level 0
+		{1.5, 0}, // Low overlap -> Level 0
+		{2.0, 1}, // Can support Level 1
+		{2.2, 2}, // Can support Level 2
+		{2.4, 3}, // Can support Level 3
+		{2.7, 4}, // Can support Level 4
+		{2.8, 5}, // Can support Level 5
+		{2.9, 5}, // High overlap -> Level 5
 	}
 
 	for _, tt := range tests {
-		level, sufficient := getRecommendedLevelForOverlap(tt.overlap)
-		assert.Equal(t, tt.expectedLevel, level, "Overlap %.1f", tt.overlap)
-		assert.Equal(t, tt.overlapSufficient, sufficient, "Overlap %.1f", tt.overlap)
+		assert.Equal(t, tt.expectedLevel, getRecommendedLevelForOverlap(tt.overlap), "Overlap %.1f", tt.overlap)
 	}
 }
 

@@ -14,7 +14,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tphakala/birdnet-go/internal/datastore"
 	"github.com/tphakala/birdnet-go/internal/detection"
 	"github.com/tphakala/birdnet-go/internal/errors"
 )
@@ -544,70 +543,6 @@ func TestBuildSafeArguments_AllFields(t *testing.T) {
 	assert.Contains(t, argsStr, "42.3601")  // Latitude
 	assert.Contains(t, argsStr, "-71.0589") // Longitude
 	assert.Contains(t, argsStr, "95")       // Confidence (normalized)
-}
-
-// =============================================================================
-// getNoteValueByName tests
-// =============================================================================
-
-func TestGetNoteValueByName_ValidFields(t *testing.T) {
-	t.Parallel()
-
-	note := &datastore.Note{
-		CommonName:     "American Robin",
-		ScientificName: "Turdus migratorius",
-		Confidence:     0.95,
-		Date:           "2024-01-15",
-		Time:           "14:30:00",
-		Latitude:       42.3601,
-		Longitude:      -71.0589,
-	}
-
-	tests := []struct {
-		fieldName string
-		expected  any
-	}{
-		{"CommonName", "American Robin"},
-		{"ScientificName", "Turdus migratorius"},
-		{"Confidence", 0.95},
-		{"Date", "2024-01-15"},
-		{"Time", "14:30:00"},
-		{"Latitude", 42.3601},
-		{"Longitude", -71.0589},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.fieldName, func(t *testing.T) {
-			t.Parallel()
-			result := getNoteValueByName(note, tt.fieldName)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestGetNoteValueByName_NonExistentField(t *testing.T) {
-	t.Parallel()
-
-	note := &datastore.Note{CommonName: "Test"}
-	result := getNoteValueByName(note, "NonExistentField")
-	assert.Nil(t, result)
-}
-
-func TestGetNoteValueByName_CaseSensitive(t *testing.T) {
-	t.Parallel()
-
-	note := &datastore.Note{CommonName: "Test"}
-
-	// Correct case
-	result := getNoteValueByName(note, "CommonName")
-	assert.Equal(t, "Test", result)
-
-	// Wrong case - should return nil
-	result = getNoteValueByName(note, "commonname")
-	assert.Nil(t, result)
-
-	result = getNoteValueByName(note, "COMMONNAME")
-	assert.Nil(t, result)
 }
 
 // =============================================================================
