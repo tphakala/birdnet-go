@@ -1130,7 +1130,7 @@ func TestExecuteCommandAction_EnvironmentIsolation(t *testing.T) {
 	tmpDir := t.TempDir()
 	outputPath := filepath.Join(tmpDir, "env_output.txt")
 
-	scriptContent := "#!/bin/sh\nenv > " + outputPath + "\nsync\n"
+	scriptContent := "#!/bin/sh\nenv > " + outputPath + "\n"
 	scriptPath := createTestScript(t, "env_script.sh", scriptContent)
 
 	action := &ExecuteCommandAction{
@@ -1141,7 +1141,8 @@ func TestExecuteCommandAction_EnvironmentIsolation(t *testing.T) {
 	err := action.Execute(t.Context(), createTestDetections("Test Bird"))
 	require.NoError(t, err)
 
-	output := readFileEventually(t, outputPath)
+	output, err := os.ReadFile(outputPath) //nolint:gosec // test file path is controlled
+	require.NoError(t, err)
 
 	// Verify output does NOT contain our secret environment variable
 	assert.NotContains(t, string(output), testEnvKey)
