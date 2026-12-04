@@ -363,7 +363,7 @@ func TestFailOpenScores_ResolvesOverridesAgainstCoveredLabels(t *testing.T) {
 	settings.Realtime.Species.Include = []string{"Common Blackbird"}
 
 	covered := []string{"Turdus merula_Common Blackbird", "Parus major_Great Tit"}
-	excluder := newExcludeMatcher(settings.Realtime.Species.Exclude, settings.BirdNET.Locale)
+	excluder := forwardOnlyExcludeMatcher(settings.Realtime.Species.Exclude...)
 
 	labels := speciesScoreLabels(failOpenScores(covered, excluder, settings, nil))
 
@@ -787,6 +787,7 @@ func TestUncoveredParticipantSpecies_Table(t *testing.T) {
 		{id: RegistryIDBirdNETV24, labels: v24Labels},
 		{id: RegistryIDPerchV2, labels: perchLabels},
 	}
+	excluder := forwardOnlyExcludeMatcher("Pied Flycatcher")
 
 	tests := []struct {
 		name          string
@@ -811,7 +812,6 @@ func TestUncoveredParticipantSpecies_Table(t *testing.T) {
 
 			rfs := newRangeFilterService(nil)
 			rfs.state.Store(&rangeFilterState{participants: participants, anchoredOnV24: tt.anchoredOnV24})
-			excluder := newExcludeMatcher([]string{"Pied Flycatcher"}, "en-us")
 
 			out := rfs.uncoveredParticipantSpecies(rfs.loadState(), settings, tt.geo, excluder, map[string]bool{})
 			assert.ElementsMatch(t, tt.want, labelsOf(out))
