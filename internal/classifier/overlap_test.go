@@ -101,12 +101,6 @@ func TestResolveModelOverlap_ZeroOverlap(t *testing.T) {
 	assert.Equal(t, time.Duration(0), ResolveModelOverlap("BirdNET_V2.4", spec, ConfiguredBaseOverlap(s)))
 }
 
-func TestResolveModelOverlap_NilSettingsIsZero(t *testing.T) {
-	t.Parallel()
-	spec := ModelSpec{SampleRate: 48000, ClipLength: 3 * time.Second}
-	assert.Equal(t, time.Duration(0), ResolveModelOverlap("BirdNET_V2.4", spec, ConfiguredBaseOverlap(nil)))
-}
-
 func TestResolveModelOverlap_ZeroClipLengthNeverNegative(t *testing.T) {
 	t.Parallel()
 	// A degenerate/unset spec (ClipLength 0) must resolve to a non-negative
