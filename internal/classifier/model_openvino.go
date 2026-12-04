@@ -646,22 +646,6 @@ func applyOpenVINOQuantizationPolicy(plan openVINOPlan, ok bool, reason OpenVINO
 	return plan, true, ""
 }
 
-// shouldTryOpenVINO reports whether the OpenVINO backend is eligible for the
-// primary classifier: the boolean form of openVINOPlan, dropping the plan and the
-// decline reason. True only when built with the openvino tag, the model is the
-// BirdNET v2.4 identity, config does not opt out, a supported device is
-// available (the Intel iGPU, or the ARM A76 CPU on an explicit opt-in or when ONNX
-// Runtime is unavailable; both at f32, see openVINOPrecisionFor for why BirdNET
-// v2.4 never uses f16), and the model file is not INT8 or of
-// unrecognized precision on the auto backend (see
-// applyOpenVINOQuantizationPolicy). initializeModel calls openVINOPlan directly
-// so it can also log the decline reason; this predicate keeps the eligibility
-// gate independently assertable in tests.
-func (bn *BirdNET) shouldTryOpenVINO() bool {
-	_, ok, _ := bn.openVINOPlan()
-	return ok
-}
-
 // openVINOPrecisionLabel renders an OpenVINO precision hint for logging. An empty
 // hint means the backend default, which is f16 (see openVINOPrecisionFor).
 func openVINOPrecisionLabel(precision string) string {

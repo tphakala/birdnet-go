@@ -67,30 +67,6 @@ func BenchmarkSortResults(b *testing.B) {
 	}
 }
 
-// BenchmarkTrimResultsToMax measures the performance of trimming results to top N.
-func BenchmarkTrimResultsToMax(b *testing.B) {
-	// Create test results
-	results := make([]datastore.Results, 6522)
-	for i := range results {
-		results[i] = datastore.Results{
-			Species:    generateSpeciesName(i),
-			Confidence: float32(i%100) / 100.0,
-		}
-	}
-
-	b.ResetTimer()
-	b.ReportAllocs()
-
-	for b.Loop() {
-		trimmed := trimResultsToMax(results, 10)
-
-		// Verify trimming worked
-		if len(trimmed) != 10 {
-			b.Errorf("Expected 10 results, got %d", len(trimmed))
-		}
-	}
-}
-
 // BenchmarkPairLabelsAndConfidenceOptimized tests the optimized buffer reuse version
 func BenchmarkPairLabelsAndConfidenceOptimized(b *testing.B) {
 	speciesCount := 6522
@@ -176,7 +152,7 @@ func BenchmarkTopKResultsOptimized(b *testing.B) {
 			copy(testResults, results)
 
 			sortResults(testResults)
-			trimmed := trimResultsToMax(testResults, 10)
+			trimmed := testResults[:10]
 
 			if len(trimmed) != 10 {
 				b.Errorf("Expected 10 results, got %d", len(trimmed))
@@ -232,7 +208,7 @@ func BenchmarkFullPipelineOptimized(b *testing.B) {
 			sortResults(results)
 
 			// Step 4: Trim to top 10 results
-			finalResults := trimResultsToMax(results, 10)
+			finalResults := results[:10]
 
 			// Prevent compiler optimization
 			if len(finalResults) != 10 {

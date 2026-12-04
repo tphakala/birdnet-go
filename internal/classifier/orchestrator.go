@@ -913,13 +913,6 @@ func (o *Orchestrator) ResolveName(scientificName, locale string) string {
 	return ""
 }
 
-// OpenFaunaResolver returns the orchestrator's authoritative name resolver so
-// display surfaces that cannot import the classifier package (the datastore) and
-// the api/v2 controller can share the same instance. Never nil after construction.
-func (o *Orchestrator) OpenFaunaResolver() *openfauna.Resolver {
-	return o.openfauna
-}
-
 // RebuildNameResolver rebuilds the OpenFauna sparse index for the given working
 // set (range-filtered label strings) at the active BirdNET.Locale. Label strings
 // in "Scientific_Common" form are reduced to their scientific name; an empty
