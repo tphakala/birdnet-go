@@ -175,10 +175,8 @@ func preserveFilterClassesUncached(top, all []datastore.Results) []datastore.Res
 
 // TestPreserveFilterClasses_CachedMatchesUncached runs the cached scan against the
 // uncached reference over every committed BirdNET label locale, twice per locale.
-// The first round normally classifies labels the cache does not hold yet and the
-// second reads them from it, so both paths are compared. The cache is process-wide
-// and bounded, so an earlier test or the bound can change which labels a round finds
-// cached.
+// Each locale starts from an empty cache: the first round classifies every label
+// and the second reads every label from the cache, so both paths are compared.
 func TestPreserveFilterClasses_CachedMatchesUncached(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("data", "labels", "V2.4", "*.txt"))
 	require.NoError(t, err)
@@ -192,6 +190,11 @@ func TestPreserveFilterClasses_CachedMatchesUncached(t *testing.T) {
 		labels := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
 
 		t.Run(filepath.Base(file), func(t *testing.T) {
+			// The cache is process-wide and starts over when it reaches
+			// maxFilterClassCacheEntries, which all locales together exceed. An empty
+			// cache per locale keeps the first round from starting it over, so the
+			// second round finds every label cached.
+			seedFilterClassCache(t, 0)
 			all := make([]datastore.Results, len(labels))
 			for round := range rounds {
 				for i := range all {
@@ -201,8 +204,23 @@ func TestPreserveFilterClasses_CachedMatchesUncached(t *testing.T) {
 				want := preserveFilterClassesUncached(slices.Clip(slices.Clone(top)), all)
 				got := preserveFilterClasses(slices.Clip(slices.Clone(top)), all)
 				assert.Equal(t, want, got, "round %d", round)
+				if round == 0 {
+					requireAllFilterClassesCached(t, labels)
+				}
 			}
 		})
+	}
+}
+
+// requireAllFilterClassesCached fails the test unless filterClassCache holds every
+// label.
+func requireAllFilterClassesCached(t *testing.T, labels []string) {
+	t.Helper()
+	filterClassCache.RLock()
+	defer filterClassCache.RUnlock()
+	for _, label := range labels {
+		_, ok := filterClassCache.m[label]
+		require.True(t, ok, "label %q must be cached", label)
 	}
 }
 
