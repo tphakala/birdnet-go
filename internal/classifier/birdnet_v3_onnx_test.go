@@ -290,17 +290,17 @@ func TestNewBirdNETV3_RejectsOtherArchitecture(t *testing.T) {
 	}
 }
 
-// TestBirdNETV3_CatalogEntry guards the catalog entry shape: correct repo, visible
-// in the gallery, and the expected model/labels/geomodel/taxonomy companion files.
+// TestBirdNETV3_CatalogEntry guards the catalog entry shape that
+// TestGetCatalogEntry does not pin (it covers the name, category, registry ID and
+// visibility): the repo, the preview channel, and the expected
+// model/labels/geomodel/taxonomy companion files.
 func TestBirdNETV3_CatalogEntry(t *testing.T) {
 	t.Parallel()
 
 	entry, ok := GetCatalogEntry("birdnet-v3.0")
 	require.True(t, ok, "birdnet-v3.0 catalog entry must exist")
 
-	assert.Equal(t, RegistryIDBirdNETV3, entry.RegistryID)
 	assert.Equal(t, "tphakala/BirdNET-v3.0-Models", entry.HuggingFaceRepo)
-	assert.False(t, entry.Hidden, "v3.0 is visible in the gallery (public HF repo, pinned checksums, RAM-floor gated)")
 	assert.True(t, entry.RequiresONNX)
 
 	// v3.0 ships as a developer preview: the gallery flags it as not the GA build

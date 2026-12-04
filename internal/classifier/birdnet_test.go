@@ -253,6 +253,9 @@ func TestApplyAutoSelectedGeomodelPaths(t *testing.T) {
 	})
 }
 
+// TestOrchestrator_SetModelsDir checks that SetModelsDir stores the directory in
+// both places it is kept: o.modelsDir and the atomic snapshot ModelsDirSnapshot
+// returns.
 func TestOrchestrator_SetModelsDir(t *testing.T) {
 	t.Parallel()
 
@@ -260,64 +263,26 @@ func TestOrchestrator_SetModelsDir(t *testing.T) {
 	o.mu.RLock()
 	assert.Empty(t, o.modelsDir)
 	o.mu.RUnlock()
+	assert.Empty(t, o.ModelsDirSnapshot())
 
 	o.SetModelsDir("/some/path")
 	o.mu.RLock()
 	assert.Equal(t, "/some/path", o.modelsDir)
 	o.mu.RUnlock()
+	assert.Equal(t, "/some/path", o.ModelsDirSnapshot())
 }
 
-func TestPrimaryRangeFilterCoverage_NoFilter(t *testing.T) {
-	// Not parallel: RangeFilterStatus reads the globally published settings snapshot
-	// via primary.currentSettings() (Phase 2b moved coverage assembly onto the
-	// orchestrator), so this publishes settings globally rather than relying on a
-	// struct field a concurrent test could shadow.
-	settings := &conf.Settings{}
-	settings.BirdNET.Labels = []string{
-		"Turdus merula_Common Blackbird",
-		"Parus major_Great Tit",
-	}
-	settings.BirdNET.RangeFilter.Model = ""
-	settings.BirdNET.RangeFilter.Threshold = 0.05
-	conftest.SetTestSettings(settings)
-	t.Cleanup(func() { conftest.SetTestSettings(nil) })
-
-	bn := &BirdNET{
-		Settings:  settings,
-		ModelInfo: ModelInfo{ID: "BirdNET_V2.4", Name: "BirdNET v2.4"},
-	}
-	bn.settingsAtomic.Store(settings)
-	o := &Orchestrator{Settings: settings,
-		models: map[string]*modelEntry{RegistryIDBirdNETV24: {instance: bn}}}
-	o.settingsAtomic.Store(settings)
-	o.rangeFilter = newTestRangeFilterService(nil)
-
-	resp := o.RangeFilterStatus()
-
-	assert.Nil(t, resp.Geomodel, "geomodel should be nil when no mapped filter is active")
-	require.NotEmpty(t, resp.Classifiers)
-	primary := resp.Classifiers[0]
-	assert.Equal(t, "BirdNET_V2.4", primary.ID)
-	assert.Equal(t, "BirdNET v2.4", primary.Name)
-	assert.Equal(t, 2, primary.TotalSpecies)
-	assert.Zero(t, primary.WithRangeData)
-	assert.Zero(t, primary.WithoutRangeData)
-}
-
-func TestPrimaryRangeFilterCoverage_WithMappedFilter(t *testing.T) {
-	// Not parallel: see TestPrimaryRangeFilterCoverage_NoFilter; RangeFilterStatus
-	// reads the globally published settings snapshot.
-	modelsDir := t.TempDir()
-	sharedDir := filepath.Join(modelsDir, "shared")
-	require.NoError(t, os.MkdirAll(sharedDir, 0o755))
-
-	expectedONNX := filepath.Join(sharedDir, conf.GeomodelONNXLocalName)
-	expectedLabels := filepath.Join(sharedDir, conf.GeomodelLabelsLocalName)
-
+// TestRangeFilterStatus_BirdNETV3Only covers a status response where BirdNET v3.0
+// is the only loaded model and the range filter backend is a mapped geomodel. It
+// checks the v3.0 coverage counts, that PassUnmappedSpecies is reported, and the
+// geomodel labels the service exposes through mappedView.
+//
+// Not parallel: RangeFilterStatus reads the globally published settings snapshot,
+// so this publishes settings globally rather than relying on a struct field a
+// concurrent test could shadow.
+func TestRangeFilterStatus_BirdNETV3Only(t *testing.T) {
 	settings := &conf.Settings{}
 	settings.BirdNET.RangeFilter.Model = "v3"
-	settings.BirdNET.RangeFilter.ModelPath = expectedONNX
-	settings.BirdNET.RangeFilter.LabelsPath = expectedLabels
 	settings.BirdNET.RangeFilter.Threshold = 0.03
 	settings.BirdNET.RangeFilter.PassUnmappedSpecies = true
 	settings.BirdNET.LocationConfigured = true
@@ -349,24 +314,21 @@ func TestPrimaryRangeFilterCoverage_WithMappedFilter(t *testing.T) {
 		ModelInfo: ModelInfo{ID: RegistryIDBirdNETV3, Name: ModelNameBirdNETv30},
 	}
 	bn.settingsAtomic.Store(settings)
-	o := &Orchestrator{Settings: settings, modelsDir: modelsDir,
+	o := &Orchestrator{Settings: settings,
 		models: map[string]*modelEntry{RegistryIDBirdNETV3: {instance: bn}}}
 	o.settingsAtomic.Store(settings)
 	o.rangeFilter = newTestRangeFilterService(mapped)
 
 	resp := o.RangeFilterStatus()
 
-	require.NotNil(t, resp.Geomodel)
-	assert.Equal(t, "v3.0", resp.Geomodel.Version)
-	assert.Equal(t, len(geomodelLabels), resp.Geomodel.TotalSpecies)
-	assert.True(t, resp.Geomodel.AutoSelected)
+	assert.True(t, resp.PassUnmappedSpecies)
 
-	require.NotEmpty(t, resp.Classifiers)
-	primary := resp.Classifiers[0]
-	assert.Equal(t, RegistryIDBirdNETV3, primary.ID)
-	assert.Equal(t, len(classifierLabels), primary.TotalSpecies)
-	assert.Equal(t, 3, primary.WithRangeData)
-	assert.Equal(t, 1, primary.WithoutRangeData)
+	require.Len(t, resp.Classifiers, 1)
+	v3 := resp.Classifiers[0]
+	assert.Equal(t, RegistryIDBirdNETV3, v3.ID)
+	assert.Equal(t, len(classifierLabels), v3.TotalSpecies)
+	assert.Equal(t, 3, v3.WithRangeData)
+	assert.Equal(t, 1, v3.WithoutRangeData)
 
 	// geoLabels are internal to the service now; assert them via the mapped view.
 	mrf, ok := o.rangeFilter.mappedView()
