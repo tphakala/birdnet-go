@@ -469,7 +469,11 @@ func TestDependencyLifecycle_Transitions(t *testing.T) {
 		},
 	}
 	for name, steps := range sequences {
+		hasUninstall := slices.ContainsFunc(steps, func(s depStep) bool { return s.op == "uninstall" })
 		for _, rescanBeforeUninstall := range []bool{false, true} {
+			if rescanBeforeUninstall && !hasUninstall {
+				continue // the rescan only runs before an "uninstall" step, so this variant would repeat the plain one
+			}
 			label := name
 			if rescanBeforeUninstall {
 				label += " (rescan before every uninstall)"
