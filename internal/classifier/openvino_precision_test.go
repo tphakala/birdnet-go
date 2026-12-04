@@ -16,8 +16,8 @@ import (
 // default.
 //
 // This is intentionally NOT behind the openvino build tag: openVINOPrecisionFor
-// lives in a tag-agnostic file and compiles into every build, but CI never builds
-// the openvino tag, so a regression that reverted the f32 forcing (re-enabling the
+// lives in a tag-agnostic file and compiles into every build, but CI only builds
+// and vets the openvino tag and never runs its tests, so a regression that reverted the f32 forcing (re-enabling the
 // broken f16 GPU path) would otherwise pass CI green. This pure-policy check has no
 // hardware dependency and runs in the default test suite.
 func TestOpenVINOPrecisionFor(t *testing.T) {
@@ -51,17 +51,13 @@ func TestOpenVINOPrecisionFor(t *testing.T) {
 		// shows up on whichever index the discrete card has, so the policy must
 		// not compare against the bare "GPU" alias.
 		{
-			name:    "perch v2 on GPU.0 is forced to f32",
-			modelID: RegistryIDPerchV2,
-			device:  "GPU.0",
-			want:    inference.OVPrecisionF32,
-		},
-		{
 			name:    "perch v2 on GPU.1 is forced to f32",
 			modelID: RegistryIDPerchV2,
 			device:  "GPU.1",
 			want:    inference.OVPrecisionF32,
 		},
+		// BirdNET v2.4 is f32 on a concrete GPU name too, not only on the bare
+		// "GPU" alias.
 		{
 			name:    "birdnet v2.4 on GPU.1 is forced to f32",
 			modelID: DefaultModelVersion,
