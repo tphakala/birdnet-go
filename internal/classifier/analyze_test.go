@@ -294,9 +294,9 @@ func TestPairLabelsAndConfidenceReuse(t *testing.T) {
 	}
 }
 
-// TestSortResults tests the sortResults function: the slice keeps its length and
-// comes back in descending confidence order. Equal confidences may come back in
-// any order, so only the confidence sequence is checked.
+// TestSortResults tests the sortResults function: the slice keeps the same
+// records and comes back in descending confidence order. Equal confidences may
+// come back in any order, so the records are compared without regard to order.
 func TestSortResults(t *testing.T) {
 	t.Parallel()
 
@@ -344,7 +344,7 @@ func TestSortResults(t *testing.T) {
 
 			sortResults(results)
 
-			assert.Len(t, results, len(tt.input))
+			assert.ElementsMatch(t, tt.input, results)
 
 			for i := 1; i < len(results); i++ {
 				assert.LessOrEqual(t, results[i].Confidence, results[i-1].Confidence,
