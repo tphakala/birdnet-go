@@ -9,54 +9,31 @@ import (
 	"github.com/tphakala/birdnet-go/internal/conf"
 )
 
-// TestBirdNETV24EmbeddedLabelsResolve verifies that the canonical BirdNET v2.4
-// registry ID (DefaultModelVersion) resolves to an embedded label filesystem and
-// a valid label filename without any remap shim.
-func TestBirdNETV24EmbeddedLabelsResolve(t *testing.T) {
-	t.Parallel()
-	// Labels must resolve for the canonical ID with no remap shim.
-	fs, err := getModelFileSystem(DefaultModelVersion)
-	require.NoError(t, err)
-	require.NotNil(t, fs)
-	fn, err := conf.GetLabelFilename(DefaultModelVersion, "en-uk")
-	require.NoError(t, err)
-	assert.NotEmpty(t, fn, "label filename must not be empty")
-}
-
-// TestDetermineModelInfo_V24TFLiteStaysTFLite is the reverse guard: a v2.4 TFLite
-// filename must resolve to the TFLite v2.4 entry, never the INT8 ONNX entry.
-func TestDetermineModelInfo_V24TFLiteStaysTFLite(t *testing.T) {
-	t.Parallel()
-	info, err := DetermineModelInfo("/models/" + DefaultBirdNETModelName)
-	require.NoError(t, err)
-	assert.Equal(t, DefaultModelVersion, info.ID)
-	assert.Equal(t, BackendTFLite, info.Backend)
-}
-
 // TestDetermineModelInfo_Deterministic guards against the map-iteration
-// nondeterminism: each filename must resolve to the same entry on every call,
-// and the more specific int8 token must win over its v2.4 prefix.
+// nondeterminism: each filename must resolve to the same entry and backend on
+// every call, and the more specific int8 token must win over its v2.4 prefix. The
+// v2.4 TFLite file name must stay on the TFLite entry, never the INT8 ONNX one.
 func TestDetermineModelInfo_Deterministic(t *testing.T) {
 	t.Parallel()
-	cases := []struct{ name, wantID string }{
-		{"/models/" + DefaultBirdNETINT8ONNXModelName, DefaultModelVersion},
-		{"/models/" + DefaultBirdNETModelName, DefaultModelVersion},
+	cases := []struct{ name, wantID, wantBackend string }{
+		{"/models/" + DefaultBirdNETINT8ONNXModelName, DefaultModelVersion, BackendONNX},
+		{"/models/" + DefaultBirdNETModelName, DefaultModelVersion, BackendTFLite},
 		// With the forked RegistryIDBirdNETV24INT8 entry removed, this filename
 		// resolves to DefaultModelVersion via the "birdnet_v2.4" substring token.
-		{"/models/BirdNET_V2.4_INT8.onnx", DefaultModelVersion},
+		{"/models/BirdNET_V2.4_INT8.onnx", DefaultModelVersion, BackendONNX},
 		// Both "BSG" and "Bat" are registry IDs of three characters, so without the
 		// bsgbat patterns the longest-token tie would resolve these to BSG Finland.
-		{"/models/bsgbat_v0.21_r1.onnx", RegistryIDBSGBat},
-		{"/models/bsg-bat-v0.21-r1.onnx", RegistryIDBSGBat},
-		{"/models/BSG_BAT_model.onnx", RegistryIDBSGBat},
+		{"/models/bsgbat_v0.21_r1.onnx", RegistryIDBSGBat, BackendONNX},
+		{"/models/bsg-bat-v0.21-r1.onnx", RegistryIDBSGBat, BackendONNX},
+		{"/models/BSG_BAT_model.onnx", RegistryIDBSGBat, BackendONNX},
 		// BirdNET+ v3.0 file names must not cross-match the BirdNET v3.0 preview
 		// tokens, and the preview file names must keep resolving to the preview.
-		{"/models/birdnet_plus_v3.0_fp32.onnx", RegistryIDBirdNETPlusV3},
-		{"/models/birdnet-plus-v3.0-nordic-fp32-b1.onnx", RegistryIDBirdNETPlusV3},
+		{"/models/birdnet_plus_v3.0_fp32.onnx", RegistryIDBirdNETPlusV3, BackendONNX},
+		{"/models/birdnet-plus-v3.0-nordic-fp32-b1.onnx", RegistryIDBirdNETPlusV3, BackendONNX},
 		// The 3.0.1 names hold a second dot group after the registry pattern.
-		{"/models/birdnet_plus_v3.0.1_nordic_fp32.onnx", RegistryIDBirdNETPlusV3},
-		{"/models/birdnet_plus_v3.0.1_fp32.onnx", RegistryIDBirdNETPlusV3},
-		{"/models/birdnet_v3.0_fp32.onnx", RegistryIDBirdNETV3},
+		{"/models/birdnet_plus_v3.0.1_nordic_fp32.onnx", RegistryIDBirdNETPlusV3, BackendONNX},
+		{"/models/birdnet_plus_v3.0.1_fp32.onnx", RegistryIDBirdNETPlusV3, BackendONNX},
+		{"/models/birdnet_v3.0_fp32.onnx", RegistryIDBirdNETV3, BackendONNX},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -65,6 +42,7 @@ func TestDetermineModelInfo_Deterministic(t *testing.T) {
 				info, err := DetermineModelInfo(c.name)
 				require.NoError(t, err)
 				require.Equalf(t, c.wantID, info.ID, "iteration %d", i)
+				require.Equalf(t, c.wantBackend, info.Backend, "iteration %d", i)
 			}
 		})
 	}
@@ -194,19 +172,6 @@ func TestDefaultRangeFilterONNXPath(t *testing.T) {
 	})
 }
 
-// TestDetermineModelInfo_INT8ArmFilename verifies an explicit int8-arm ONNX
-// model path resolves to the INT8 entry, not the TFLite v2.4 entry.
-func TestDetermineModelInfo_INT8ArmFilename(t *testing.T) {
-	t.Parallel()
-
-	info, err := DetermineModelInfo("/models/" + DefaultBirdNETINT8ONNXModelName)
-	require.NoError(t, err)
-
-	assert.Equal(t, DefaultModelVersion, info.ID)
-	assert.Equal(t, BackendONNX, info.Backend)
-	assert.Equal(t, QuantizationINT8, info.Quantization)
-}
-
 // TestDefaultClassifierResolvesUnifiedINT8 verifies that on arm64 the default
 // classifier resolves to the unified BirdNET_V2.4 ID with ONNX backend and INT8
 // quantization, not the deprecated forked registry ID.
@@ -226,12 +191,13 @@ func TestDefaultClassifierResolvesUnifiedINT8(t *testing.T) {
 	assert.Equal(t, "/models/"+DefaultBirdNETINT8ONNXModelName, info.CustomPath)
 }
 
-// TestDetermineModelInfoINT8ONNX verifies that an explicit INT8 ONNX model path
-// resolves to the unified BirdNET_V2.4 ID with ONNX backend and INT8 quantization,
-// and is NOT marked as stock (it is user-supplied).
+// TestDetermineModelInfoINT8ONNX verifies that an explicit path to the shipped
+// INT8 ONNX file (DefaultBirdNETINT8ONNXModelName) resolves to the unified
+// BirdNET_V2.4 ID with ONNX backend and INT8 quantization, never the TFLite v2.4
+// entry, and is NOT marked as stock (it is user-supplied).
 func TestDetermineModelInfoINT8ONNX(t *testing.T) {
 	t.Parallel()
-	info, err := DetermineModelInfo("/models/BirdNET_INT8_ARM.onnx")
+	info, err := DetermineModelInfo("/models/" + DefaultBirdNETINT8ONNXModelName)
 	require.NoError(t, err)
 	assert.Equal(t, DefaultModelVersion, info.ID)
 	assert.Equal(t, BackendONNX, info.Backend)

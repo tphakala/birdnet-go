@@ -277,11 +277,12 @@ func TestResolveFamilyPaths_BatEmbeddingsParticipateInAtomicity(t *testing.T) {
 		"the same two files are a complete set for a family that needs no embeddings")
 }
 
-// TestResolveFamilyPaths_EmptyMemberFilledMissingMemberReplaced pins A1's rule:
-// an EMPTY configured member is filled from the gallery with no repair (it is the
-// supported gallery-owns-it convention), whereas a MISSING non-empty member makes
-// the whole set stale and triggers the fallback + repair.
-func TestResolveFamilyPaths_EmptyMemberFilledMissingMemberReplaced(t *testing.T) {
+// TestResolveFamilyPaths_EmptyMemberFilledWithoutRepair pins that an EMPTY
+// configured member is filled from the gallery with no repair (it is the
+// supported gallery-owns-it convention). A MISSING non-empty member, which makes
+// the whole set stale and triggers the fallback + repair, is pinned in
+// TestResolveFamilyPaths_MissingConfiguredPathFallsBackToInstalled.
+func TestResolveFamilyPaths_EmptyMemberFilledWithoutRepair(t *testing.T) {
 	t.Parallel()
 
 	entry, ok := GetCatalogEntry("perch-v2")
@@ -294,29 +295,15 @@ func TestResolveFamilyPaths_EmptyMemberFilledMissingMemberReplaced(t *testing.T)
 	o := &Orchestrator{}
 	o.SetModelsDir(modelsDir)
 
-	t.Run("empty member is filled from the gallery without a repair", func(t *testing.T) {
-		t.Parallel()
-		res := o.resolveFamilyPaths(RegistryIDPerchV2, modelFileSet{
-			model:  installedModel, // present
-			labels: "",             // empty: the gallery owns it
-		}, false)
-		assert.False(t, res.substituted,
-			"filling an EMPTY member from the gallery is not a substitution: nothing the user chose was replaced")
-		assert.False(t, res.repairable, "an empty member is not stale, so no repair is queued")
-		assert.Equal(t, installedModel, res.resolved.model, "the present configured model is kept")
-		assert.Equal(t, installedLabels, res.resolved.labels, "the empty labels member is filled from the gallery")
-	})
-
-	t.Run("a missing non-empty member replaces the set with a repair", func(t *testing.T) {
-		t.Parallel()
-		res := o.resolveFamilyPaths(RegistryIDPerchV2, modelFileSet{
-			model:  "/nonexistent/perch_v2.onnx",
-			labels: "/nonexistent/perch_v2_labels.txt",
-		}, false)
-		assert.True(t, res.substituted, "a missing non-empty member replaces what the user chose")
-		assert.True(t, res.repairable, "a missing non-empty member is stale and queues a repair")
-		assert.Equal(t, installedModel, res.resolved.model)
-	})
+	res := o.resolveFamilyPaths(RegistryIDPerchV2, modelFileSet{
+		model:  installedModel, // present
+		labels: "",             // empty: the gallery owns it
+	}, false)
+	assert.False(t, res.substituted,
+		"filling an EMPTY member from the gallery is not a substitution: nothing the user chose was replaced")
+	assert.False(t, res.repairable, "an empty member is not stale, so no repair is queued")
+	assert.Equal(t, installedModel, res.resolved.model, "the present configured model is kept")
+	assert.Equal(t, installedLabels, res.resolved.labels, "the empty labels member is filled from the gallery")
 }
 
 // TestResolveFamilyPaths_EmptyMemberFilledFromConfiguredVariant asserts that when
@@ -593,9 +580,9 @@ func TestQueuePathCorrection_HealthySetQueuesNothing(t *testing.T) {
 
 // TestPathCorrection_QueuedThenDrainedRepairsConfig is the POSITIVE test for the
 // self-heal. It covers the middle of the chain that the two negative tests above
-// and TestApplyPathCorrection_PersistsRepairedPaths leave uncovered: that a stale
-// configured set is actually QUEUED, and that draining the queue actually
-// APPLIES the repair.
+// leave uncovered: that a stale configured set is actually QUEUED, and that
+// draining the queue actually APPLIES the repair: the repaired paths reach both
+// the published snapshot and config.yaml.
 //
 // Without it the entire self-heal can be deleted in silence. Two mutations leave
 // the rest of the suite green: reducing queuePathCorrection to a no-op, and
@@ -1093,58 +1080,6 @@ func TestPlanPathCorrection(t *testing.T) {
 		assert.Equal(t, correctionNoop, outcome,
 			"a configured path already equal to the resolved value is not a change")
 	})
-}
-
-// TestApplyPathCorrection_PersistsRepairedPaths exercises applyPathCorrection end
-// to end (StoreSettings + SaveSettings). It pins that StoreSettings runs BEFORE
-// SaveSettings: SaveSettings persists whatever StoreSettings last published, so
-// reversing them would write the stale snapshot and the file would still hold the
-// old paths. redirectConfigFile points conf.SaveSettings at a temp file so the
-// developer's own ~/.config/birdnet-go/config.yaml is never touched.
-func TestApplyPathCorrection_PersistsRepairedPaths(t *testing.T) {
-	// Not parallel: mutates the conf global settings and conf.ConfigPath.
-	redirectConfigFile(t)
-
-	entry, ok := GetCatalogEntry("perch-v2")
-	require.True(t, ok)
-	galleryName := modelRoleLocalName(t, variantByID(t, &entry, "fp32").Files)
-	galleryLabelsName := labelsRoleLocalName(t, variantByID(t, &entry, "fp32").Files)
-
-	modelsDir := t.TempDir()
-	o := &Orchestrator{}
-	o.SetModelsDir(modelsDir)
-
-	// Stale gallery-managed paths published as the current settings.
-	stale := &conf.Settings{}
-	stalePath := filepath.Join(modelsDir, "perch-v2", galleryName)
-	stale.Perch.ModelPath = stalePath
-	stale.Perch.LabelPath = filepath.Join(modelsDir, "perch-v2", galleryLabelsName)
-	origSettings := conf.GetSettings()
-	conf.StoreSettings(stale)
-	t.Cleanup(func() { conf.StoreSettings(origSettings) })
-
-	newModel := "/models/perch-v2/perch_v2_reunion_no_dft.onnx"
-	newLabels := "/models/perch-v2/perch_v2_reunion_labels.txt"
-	o.applyPathCorrection(&pendingPathCorrection{
-		registryID: RegistryIDPerchV2,
-		resolved:   modelFileSet{model: newModel, labels: newLabels},
-		repairable: true,
-	})
-
-	// The published snapshot carries the repaired paths.
-	got := conf.GetSettings()
-	require.NotNil(t, got)
-	assert.Equal(t, newModel, got.Perch.ModelPath)
-	assert.Equal(t, newLabels, got.Perch.LabelPath)
-
-	// And so does the persisted file. If SaveSettings ran BEFORE StoreSettings it
-	// would have persisted the stale snapshot instead.
-	data, err := os.ReadFile(conf.ConfigPath)
-	require.NoError(t, err)
-	assert.Contains(t, string(data), newModel,
-		"the persisted config must carry the repaired path; StoreSettings must run before SaveSettings")
-	assert.NotContains(t, string(data), stalePath,
-		"the stale model path must not survive in the persisted config")
 }
 
 // TestApplyPathCorrection_NoWriteWhenNothingChanged pins the redundant-write
