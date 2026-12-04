@@ -60,24 +60,30 @@ func TestBuildClipPath_EmptyTypeFallsBackToWav(t *testing.T) {
 		"path must never end in a bare dot, got %q", got)
 }
 
-func TestBuildClipPath_NeverEndsInDot(t *testing.T) {
-	// Class-of-bug invariant: regardless of Type value, the returned path
-	// must not end in a bare dot.
+// TestBuildClipPath_ExtensionForUnusualExportTypes checks the extension of the
+// path for Export.Type values other than the plain format names: whitespace
+// falls back to wav, an unrecognized name is used as it is, and aac is stored
+// as m4a. The empty type is covered by TestBuildClipPath_EmptyTypeFallsBackToWav.
+func TestBuildClipPath_ExtensionForUnusualExportTypes(t *testing.T) {
 	resetBuildClipPathFallbackOnce()
 	t.Cleanup(resetBuildClipPathFallbackOnce)
 
-	inputs := []string{"", " ", "wav", "mp3", "aac", "opus", "flac", "garbage"}
+	tests := []struct {
+		name       string
+		exportType string
+		wantExt    string
+	}{
+		{"whitespace falls back to wav", " ", ".wav"},
+		{"unrecognized type is used as it is", "garbage", ".garbage"},
+		{"aac is stored as m4a", "aac", ".m4a"},
+	}
 	ts := time.Date(2026, 3, 14, 9, 37, 1, 0, time.UTC)
 
-	for _, in := range inputs {
-		t.Run("type="+in, func(t *testing.T) {
-			p := newProcessorWithExportType(t, in)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newProcessorWithExportType(t, tt.exportType)
 			got := p.buildClipPath(p.Settings, "Strix aluco", 0.94, 15, ts)
-			assert.False(t, strings.HasSuffix(got, "."),
-				"path must never end in bare dot (type=%q, got %q)", in, got)
-			ext := strings.TrimPrefix(strings.TrimSpace(path.Ext(got)), ".")
-			assert.NotEmpty(t, ext,
-				"path must have a non-empty, non-whitespace extension (type=%q, got %q)", in, got)
+			assert.Equal(t, tt.wantExt, path.Ext(got), "type=%q, got %q", tt.exportType, got)
 		})
 	}
 }

@@ -329,45 +329,59 @@ func TestExecute_SuccessLogCarriesGainAndDuration(t *testing.T) {
 	assert.NotContains(t, out, "bitrate_kbps=")
 }
 
-// A lossy format reports the bitrate the encode used. 96k is within every
-// codec's range, so this covers the ordinary case only; the clamping the field
-// also has to survive is the test below.
-func TestExecute_SuccessLogCarriesBitrateForLossyFormats(t *testing.T) {
-	logs := logtest.CaptureBuffer(t)
-	dir := t.TempDir()
-	a := newExportLogAction(t, dir, "clip.m4a", audioformat.AAC)
-
-	require.NoError(t, a.Execute(t.Context(), nil))
-
-	out := logs.String()
-	assert.Contains(t, out, "encoder="+clipenc.NativeAAC)
-	assert.Contains(t, out, "bitrate_kbps=96")
-}
-
 // The logged bitrate is the EFFECTIVE one, not the configured one: it exists to
 // explain the size of the file on disk, so a setting the codec refused would be
-// actively misleading. Opus caps at 256 kbps, so a 320k configuration is the
+// actively misleading. AAC at 96k is the ordinary case, where the configured and
+// the effective value agree. Opus caps at 256 kbps, so a 320k configuration is the
 // case that tells the two apart.
-func TestExecute_SuccessLogCarriesClampedBitrate(t *testing.T) {
-	logs := logtest.CaptureBuffer(t)
-	dir := t.TempDir()
-	a := newExportLogAction(t, dir, "clip.opus", audioformat.Opus)
-	a.Settings.Realtime.Audio.Export.Bitrate = "320k"
+func TestExecute_SuccessLogCarriesEffectiveBitrate(t *testing.T) {
+	tests := []struct {
+		name        string
+		format      string
+		clipName    string
+		bitrate     string
+		wantEncoder string
+		wantKbps    string
+		notWant     string
+	}{
+		{"aac as configured", audioformat.AAC, "clip.m4a", "96k", clipenc.NativeAAC, "bitrate_kbps=96", ""},
+		{"opus clamped to the codec cap", audioformat.Opus, "clip.opus", "320k", clipenc.NativeOpus, "bitrate_kbps=256", "bitrate_kbps=320"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := logtest.CaptureBuffer(t)
+			dir := t.TempDir()
+			a := newExportLogAction(t, dir, tt.clipName, tt.format)
+			a.Settings.Realtime.Audio.Export.Bitrate = tt.bitrate
 
-	require.NoError(t, a.Execute(t.Context(), nil))
+			require.NoError(t, a.Execute(t.Context(), nil))
 
-	out := logs.String()
-	assert.Contains(t, out, "encoder="+clipenc.NativeOpus)
-	assert.Contains(t, out, "bitrate_kbps=256",
-		"the clamped bitrate explains the file on disk; the configured 320k does not")
-	assert.NotContains(t, out, "bitrate_kbps=320")
+			out := logs.String()
+			assert.Contains(t, out, "encoder="+tt.wantEncoder)
+			assert.Contains(t, out, tt.wantKbps,
+				"the logged bitrate must be the effective one that explains the file on disk")
+			if tt.notWant != "" {
+				assert.NotContains(t, out, tt.notWant,
+					"the configured bitrate the codec refused must not be logged")
+			}
+		})
+	}
 }
 
 // The gap this change closes: a failed export used to leave nothing but the job
 // queue's own line ("Job failed permanently", or "Job scheduled for retry after
 // failure" on the attempts before it), which names neither the encoder nor the
 // format, so the encoder behind a failure could not be told from the logs.
-func TestExecute_FailureLogNamesNativeEncoder(t *testing.T) {
+//
+// The failure line is WARN, not ERROR: the error is returned unchanged, so the
+// job queue logs the same root cause as ERROR right afterwards. Two ERROR lines
+// for one failure would double-count and double-alert.
+//
+// The clip_path field holds the path relative to the export directory, matching
+// the success line, because support logs and uploaded support dumps are read by
+// someone other than the operator. The error field carries the encoder's error
+// text as returned, which can name the full output path.
+func TestExecute_FailureLogNamesEncoderAtWarnWithRelativeClipPath(t *testing.T) {
 	logs := logtest.CaptureBuffer(t)
 	dir := t.TempDir()
 	blockOutputPath(t, dir, "clip.m4a")
@@ -376,36 +390,20 @@ func TestExecute_FailureLogNamesNativeEncoder(t *testing.T) {
 	require.Error(t, a.Execute(t.Context(), nil))
 
 	out := logs.String()
-	assert.Contains(t, out, "Audio clip export failed")
-	assert.Contains(t, out, "encoder="+clipenc.NativeAAC,
+	line := logLineContaining(t, out, "operation=audio_export_failed")
+	assert.Contains(t, line, "Audio clip export failed")
+	assert.Contains(t, line, "level=WARN",
+		"the job queue owns the ERROR for this failure; this line only adds context")
+	assert.NotContains(t, out, "level=ERROR", "the export itself must log no ERROR line for the failure")
+	assert.Contains(t, line, "encoder="+clipenc.NativeAAC,
 		"a failed export must be attributable to the encoder that failed")
-	assert.Contains(t, out, "format="+audioformat.AAC)
-	assert.Contains(t, out, "operation=audio_export_failed")
-	assert.Contains(t, out, "detection_id=export-log-test")
+	assert.Contains(t, line, "format="+audioformat.AAC)
+	assert.Contains(t, line, "detection_id=export-log-test")
 	// A rejected bitrate is one of the ways a lossy encode fails, so the value
 	// that was going to be used must not be a second question.
-	assert.Contains(t, out, "bitrate_kbps=96")
-}
-
-// The failure line is WARN, not ERROR: the error is returned unchanged, so the
-// job queue logs the same root cause as ERROR right afterwards. Two ERROR lines
-// for one failure would double-count and double-alert.
-func TestExecute_FailureLogIsWarnNotError(t *testing.T) {
-	logs := logtest.CaptureBuffer(t)
-	dir := t.TempDir()
-	blockOutputPath(t, dir, "clip.mp3")
-	a := newExportLogAction(t, dir, "clip.mp3", audioformat.MP3)
-
-	require.Error(t, a.Execute(t.Context(), nil))
-
-	out := logs.String()
-	require.Contains(t, out, "Audio clip export failed")
-	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
-		if strings.Contains(line, "Audio clip export failed") {
-			assert.Contains(t, line, "level=WARN",
-				"the job queue owns the ERROR for this failure; this line only adds context")
-		}
-	}
+	assert.Contains(t, line, "bitrate_kbps=96")
+	assert.Contains(t, line, "clip_path=clip.m4a")
+	assert.NotContains(t, out, "clip_path="+dir)
 }
 
 // A format no native encoder handles is an export error attributed to no encoder,
@@ -529,21 +527,6 @@ func TestRelativeClipPath(t *testing.T) {
 			assert.False(t, filepath.IsAbs(got), "a support log must not carry an absolute path")
 		})
 	}
-}
-
-// The failure log must not leak the export directory. Only the clip's basename
-// is logged, matching the success line, because support logs and uploaded
-// support dumps are read by someone other than the operator.
-func TestExecute_FailureLogOmitsFullPath(t *testing.T) {
-	logs := logtest.CaptureBuffer(t)
-	dir := t.TempDir()
-	blockOutputPath(t, dir, "clip.mp3")
-	a := newExportLogAction(t, dir, "clip.mp3", audioformat.MP3)
-
-	require.Error(t, a.Execute(t.Context(), nil))
-
-	assert.Contains(t, logs.String(), "clip_path=clip.mp3")
-	assert.NotContains(t, logs.String(), "clip_path="+dir)
 }
 
 // A cancelled export is shutdown, not a defect: an export in flight when the

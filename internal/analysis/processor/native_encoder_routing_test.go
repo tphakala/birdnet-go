@@ -359,36 +359,30 @@ func TestEncodeClip_UltrasonicRatesWithNormalization(t *testing.T) {
 // A clip whose source rate is below 48kHz and whose lossy native encoder
 // cannot carry that rate is resampled UP to 48kHz (accepted by every native lossy
 // encoder), so the configured format is preserved.
-// A rate the encoder already supports is kept as-is (no needless resample), and
-// FfmpegPath changes nothing for any lossy format.
+// A rate the encoder already supports is kept as-is (no needless resample).
 func TestResolveExportParams_SubRateResamplesForNativeEncoder(t *testing.T) {
 	tests := []struct {
 		name       string
 		format     string
-		ffmpegPath string
 		rate       int
 		wantRate   int
 		wantFormat string
 	}{
 		// Above 48k (non-bat): downsampled to 48k, format kept (the sibling branch).
-		{"opus 96k downsamples to 48k", audioformat.Opus, "", 96000, conf.SampleRate, audioformat.Opus},
-		// Unsupported sub-48k rate: resample up to 48k, keep the format, whether or
-		// not FFmpeg is configured.
-		{"opus 44.1k resamples to 48k", audioformat.Opus, "", 44100, conf.SampleRate, audioformat.Opus},
-		{"opus 44.1k with ffmpeg still resamples to 48k", audioformat.Opus, "/usr/bin/ffmpeg", 44100, conf.SampleRate, audioformat.Opus},
-		{"aac 22.05k resamples to 48k", audioformat.AAC, "", 22050, conf.SampleRate, audioformat.AAC},
-		{"mp3 22.05k resamples to 48k", audioformat.MP3, "", 22050, conf.SampleRate, audioformat.MP3},
-		{"aac 22.05k with ffmpeg still resamples to 48k", audioformat.AAC, "/usr/bin/ffmpeg", 22050, conf.SampleRate, audioformat.AAC},
-		{"mp3 22.05k with ffmpeg still resamples to 48k", audioformat.MP3, "/usr/bin/ffmpeg", 22050, conf.SampleRate, audioformat.MP3},
-		{"aac 16k with ffmpeg resamples to 48k", audioformat.AAC, "/usr/bin/ffmpeg", 16000, conf.SampleRate, audioformat.AAC},
-		{"mp3 8k with ffmpeg resamples to 48k", audioformat.MP3, "/usr/bin/ffmpeg", 8000, conf.SampleRate, audioformat.MP3},
+		{"opus 96k downsamples to 48k", audioformat.Opus, 96000, conf.SampleRate, audioformat.Opus},
+		// Unsupported sub-48k rate: resample up to 48k, keep the format.
+		{"opus 44.1k resamples to 48k", audioformat.Opus, 44100, conf.SampleRate, audioformat.Opus},
+		{"aac 22.05k resamples to 48k", audioformat.AAC, 22050, conf.SampleRate, audioformat.AAC},
+		{"mp3 22.05k resamples to 48k", audioformat.MP3, 22050, conf.SampleRate, audioformat.MP3},
+		{"aac 16k resamples to 48k", audioformat.AAC, 16000, conf.SampleRate, audioformat.AAC},
+		{"mp3 8k resamples to 48k", audioformat.MP3, 8000, conf.SampleRate, audioformat.MP3},
 		// Rate the native encoder already supports: encode at the source rate.
-		{"opus 8k stays at source", audioformat.Opus, "", 8000, 8000, audioformat.Opus},
-		{"opus 16k stays at source", audioformat.Opus, "", 16000, 16000, audioformat.Opus},
-		{"opus 48k stays at source", audioformat.Opus, "", conf.SampleRate, conf.SampleRate, audioformat.Opus},
-		{"aac 44.1k stays at source", audioformat.AAC, "", 44100, 44100, audioformat.AAC},
-		{"mp3 32k stays at source", audioformat.MP3, "", 32000, 32000, audioformat.MP3},
-		{"mp3 44.1k stays at source", audioformat.MP3, "", 44100, 44100, audioformat.MP3},
+		{"opus 8k stays at source", audioformat.Opus, 8000, 8000, audioformat.Opus},
+		{"opus 16k stays at source", audioformat.Opus, 16000, 16000, audioformat.Opus},
+		{"opus 48k stays at source", audioformat.Opus, conf.SampleRate, conf.SampleRate, audioformat.Opus},
+		{"aac 44.1k stays at source", audioformat.AAC, 44100, 44100, audioformat.AAC},
+		{"mp3 32k stays at source", audioformat.MP3, 32000, 32000, audioformat.MP3},
+		{"mp3 44.1k stays at source", audioformat.MP3, 44100, 44100, audioformat.MP3},
 	}
 
 	for _, tt := range tests {
@@ -397,7 +391,6 @@ func TestResolveExportParams_SubRateResamplesForNativeEncoder(t *testing.T) {
 			a := newExportTestAction(t, "96k")
 			a.sourceSampleRate = tt.rate
 			a.Settings.Realtime.Audio.Export.Type = tt.format
-			a.Settings.Realtime.Audio.FfmpegPath = tt.ffmpegPath
 
 			rate, format, _ := a.resolveExportParams("/clips/2026/07/19/clip")
 			assert.Equal(t, tt.wantRate, rate, "resolved sample rate")
@@ -405,53 +398,6 @@ func TestResolveExportParams_SubRateResamplesForNativeEncoder(t *testing.T) {
 		})
 	}
 }
-
-// End to end: a sub-48k clip that resolveExportParams resamples up to 48k must then
-// actually encode in the configured native format and produce a non-empty file, not
-// merely avoid the WAV downgrade.
-func TestResolveExportParams_ResampledSubRateEncodesNatively(t *testing.T) {
-	tests := []struct {
-		name       string
-		format     string
-		ext        string
-		rate       int
-		ffmpegPath string
-		wantEnc    string
-	}{
-		{"opus 44.1k encodes native opus", audioformat.Opus, ".opus", 44100, "", clipenc.NativeOpus},
-		{"aac 22.05k encodes native aac", audioformat.AAC, ".m4a", 22050, "", clipenc.NativeAAC},
-		{"mp3 22.05k encodes native mp3", audioformat.MP3, ".mp3", 22050, "", clipenc.NativeMP3},
-		{"aac 22.05k with ffmpeg encodes native aac", audioformat.AAC, ".m4a", 22050, "/usr/bin/ffmpeg", clipenc.NativeAAC},
-		{"mp3 22.05k with ffmpeg encodes native mp3", audioformat.MP3, ".mp3", 22050, "/usr/bin/ffmpeg", clipenc.NativeMP3},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-
-			a := newExportTestAction(t, "96k")
-			a.sourceSampleRate = tt.rate
-			a.Settings.Realtime.Audio.Export.Type = tt.format
-			a.Settings.Realtime.Audio.FfmpegPath = tt.ffmpegPath
-
-			out := filepath.Join(t.TempDir(), "clip"+tt.ext)
-			rate, format, path := a.resolveExportParams(out)
-			require.Equal(t, conf.SampleRate, rate, "the sub-48k clip must be resampled to 48k")
-			require.Equal(t, tt.format, format, "the configured format must be kept")
-
-			enc, err := a.encodeClip(t.Context(), rate, format, path)
-			require.NoError(t, err)
-			assert.Equal(t, tt.wantEnc, enc.Encoder, "the resampled clip must encode with the native encoder")
-
-			info, statErr := os.Stat(path)
-			require.NoError(t, statErr)
-			assert.Positive(t, info.Size(), "the encoded clip must not be empty")
-		})
-	}
-}
-
-// ffmpegPathOptions are the two FfmpegPath states lossy export must treat
-// identically: it never depends on FFmpeg.
-var ffmpegPathOptions = []string{"", "/usr/bin/ffmpeg"}
 
 // lossyNativeFormats pairs each lossy export format with its file extension and
 // native encoder tag.
@@ -495,46 +441,50 @@ var losslessNativeFormats = []struct {
 	{audioformat.FLAC, ".flac", clipenc.NativeFLAC},
 }
 
-// AAC and MP3 clips at a rate their encoder rejects are resampled to 48 kHz, for a
-// bat-model clip below 48 kHz too, and FFmpeg's presence changes nothing.
+// Lossy clips at a rate their encoder rejects are resampled to 48 kHz, for a
+// bat-model clip below 48 kHz too.
 func TestResolveExportParams_BatSubRateUpsamplesForLossy(t *testing.T) {
 	for _, lf := range lossyNativeFormats {
-		for _, ffmpegPath := range ffmpegPathOptions {
-			t.Run(fmt.Sprintf("%s_ffmpeg=%q", lf.format, ffmpegPath), func(t *testing.T) {
-				a := newExportTestAction(t, "96k")
-				a.modelName = batModelName
-				a.pcmData = sinePCMAtRate(22050, 0.5, 1000, 8000)
-				a.sourceSampleRate = 22050
-				a.Settings.Realtime.Audio.Export.Type = lf.format
-				a.Settings.Realtime.Audio.FfmpegPath = ffmpegPath
+		t.Run(lf.format, func(t *testing.T) {
+			a := newExportTestAction(t, "96k")
+			a.modelName = batModelName
+			a.pcmData = sinePCMAtRate(22050, 0.5, 1000, 8000)
+			a.sourceSampleRate = 22050
+			a.Settings.Realtime.Audio.Export.Type = lf.format
 
-				out := filepath.Join(t.TempDir(), "clip"+lf.ext)
-				rate, format, path := a.resolveExportParams(out)
-				require.Equal(t, conf.SampleRate, rate)
-				require.Equal(t, lf.format, format)
-				assert.Equal(t, lf.ext, filepath.Ext(path))
+			out := filepath.Join(t.TempDir(), "clip"+lf.ext)
+			rate, format, path := a.resolveExportParams(out)
+			require.Equal(t, conf.SampleRate, rate)
+			require.Equal(t, lf.format, format)
+			assert.Equal(t, lf.ext, filepath.Ext(path))
 
-				enc, err := a.encodeClip(t.Context(), rate, format, path)
-				require.NoError(t, err)
-				assert.Equal(t, lf.encoder, enc.Encoder)
-				assert.FileExists(t, path)
-			})
-		}
+			enc, err := a.encodeClip(t.Context(), rate, format, path)
+			require.NoError(t, err)
+			assert.Equal(t, lf.encoder, enc.Encoder)
+			assert.FileExists(t, path)
+		})
 	}
 }
 
 // A capture buffer ending in half a sample is trimmed before the resample, so the
-// resampler's odd-length error cannot strand an AAC or MP3 clip.
+// resampler's odd-length error cannot strand a lossy clip. Each format is tried
+// below the analysis rate; Opus is also tried at 44.1 kHz, a rate it does not
+// carry that sits just under the analysis rate. The resampled clip must encode
+// natively into a non-empty file.
 func TestResolveExportParams_OddLengthPCMResamplesAfterTrimForLossy(t *testing.T) {
+	const opusNearAnalysisRate = 44100
 	for _, lf := range lossyNativeFormats {
-		for _, ffmpegPath := range ffmpegPathOptions {
-			t.Run(fmt.Sprintf("%s_ffmpeg=%q", lf.format, ffmpegPath), func(t *testing.T) {
+		sourceRates := []int{testSubAnalysisRate}
+		if lf.format == audioformat.Opus {
+			sourceRates = append(sourceRates, opusNearAnalysisRate)
+		}
+		for _, sourceRate := range sourceRates {
+			t.Run(fmt.Sprintf("%s_%dHz", lf.format, sourceRate), func(t *testing.T) {
 				a := newExportTestAction(t, "96k")
-				a.pcmData = append(sinePCMAtRate(testSubAnalysisRate, testSineSeconds, testSineFreqHz, testSineAmp), strayPCMByte)
+				a.pcmData = append(sinePCMAtRate(sourceRate, testSineSeconds, testSineFreqHz, testSineAmp), strayPCMByte)
 				require.Equal(t, 1, len(a.pcmData)%testPCMFrameBytes)
-				a.sourceSampleRate = testSubAnalysisRate
+				a.sourceSampleRate = sourceRate
 				a.Settings.Realtime.Audio.Export.Type = lf.format
-				a.Settings.Realtime.Audio.FfmpegPath = ffmpegPath
 
 				out := filepath.Join(t.TempDir(), "clip"+lf.ext)
 				rate, format, path := a.resolveExportParams(out)
@@ -545,6 +495,10 @@ func TestResolveExportParams_OddLengthPCMResamplesAfterTrimForLossy(t *testing.T
 				enc, err := a.encodeClip(t.Context(), rate, format, path)
 				require.NoError(t, err)
 				assert.Equal(t, lf.encoder, enc.Encoder)
+
+				info, statErr := os.Stat(path)
+				require.NoError(t, statErr)
+				assert.Positive(t, info.Size(), "the encoded clip must not be empty")
 			})
 		}
 	}
@@ -646,47 +600,44 @@ func TestTrimPartialSample(t *testing.T) {
 	}
 }
 
-// When the resample cannot run at all (a source rate the resampler rejects), an AAC
-// or MP3 clip is neither routed to FFmpeg nor written as WAV: the format and
-// extension stay, the encoder rejects the unsupported rate, and the export fails
-// through the normal failure path with no file on disk.
+// When the resample cannot run at all (a source rate the resampler rejects), a
+// lossy clip is not written as WAV: the format and extension stay, the encoder
+// rejects the unsupported rate, and the export fails through the normal failure
+// path with no file on disk.
 func TestExecute_UnrecoverableResampleFailsLossyWithoutWAV(t *testing.T) {
 	const unresamplableRate = 100 // ratio to 48 kHz is outside the resampler's range
 	for _, lf := range lossyNativeFormats {
-		for _, ffmpegPath := range ffmpegPathOptions {
-			t.Run(fmt.Sprintf("%s_ffmpeg=%q", lf.format, ffmpegPath), func(t *testing.T) {
-				logs := logtest.CaptureBuffer(t)
-				dir := t.TempDir()
-				a := newExportLogAction(t, dir, "clip"+lf.ext, lf.format)
-				a.sourceSampleRate = unresamplableRate
-				a.Settings.Realtime.Audio.FfmpegPath = ffmpegPath
+		t.Run(lf.format, func(t *testing.T) {
+			logs := logtest.CaptureBuffer(t)
+			dir := t.TempDir()
+			a := newExportLogAction(t, dir, "clip"+lf.ext, lf.format)
+			a.sourceSampleRate = unresamplableRate
 
-				rate, format, path := a.resolveExportParams(filepath.Join(dir, "clip"+lf.ext))
-				assert.Equal(t, unresamplableRate, rate)
-				assert.Equal(t, lf.format, format, "never downgraded to WAV")
-				assert.Equal(t, lf.ext, filepath.Ext(path))
+			rate, format, path := a.resolveExportParams(filepath.Join(dir, "clip"+lf.ext))
+			assert.Equal(t, unresamplableRate, rate)
+			assert.Equal(t, lf.format, format, "never downgraded to WAV")
+			assert.Equal(t, lf.ext, filepath.Ext(path))
 
-				err := a.Execute(t.Context(), nil)
-				require.Error(t, err)
+			err := a.Execute(t.Context(), nil)
+			require.Error(t, err)
 
-				out := logs.String()
-				assert.Contains(t, out, "Audio clip export failed")
-				assert.Contains(t, out, "encoder="+lf.encoder)
-				assert.NotContains(t, out, "encoder="+clipenc.NativeWAV)
+			out := logs.String()
+			assert.Contains(t, out, "Audio clip export failed")
+			assert.Contains(t, out, "encoder="+lf.encoder)
+			assert.NotContains(t, out, "encoder="+clipenc.NativeWAV)
 
-				entries, readErr := os.ReadDir(dir)
-				require.NoError(t, readErr)
-				assert.Empty(t, entries, "no clip, WAV or otherwise, may be written")
-			})
-		}
+			entries, readErr := os.ReadDir(dir)
+			require.NoError(t, readErr)
+			assert.Empty(t, entries, "no clip, WAV or otherwise, may be written")
+		})
 	}
 }
 
-// AAC, MP3 and Opus resolve identically with and without FFmpeg, never strand to WAV,
-// follow the format the stored name records, and always end on a rate their native
-// encoder carries. A bat capture above 48kHz is never named lossy (its name records
-// UltrasonicType, WAV or FLAC), so those combinations are skipped.
-func TestResolveExportParams_LossyNativeIndependentOfFFmpeg(t *testing.T) {
+// AAC, MP3 and Opus never strand to WAV, follow the format the stored name
+// records, and always end on a rate their native encoder carries. A bat capture
+// above 48kHz is never named lossy (its name records UltrasonicType, WAV or FLAC),
+// so those combinations are skipped.
+func TestResolveExportParams_LossyNativeKeepsFormatAtEncodableRate(t *testing.T) {
 	rates := []int{8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 96000, 192000}
 	for _, lf := range lossyNativeFormats {
 		for _, rate := range rates {
@@ -695,39 +646,29 @@ func TestResolveExportParams_LossyNativeIndependentOfFFmpeg(t *testing.T) {
 					continue
 				}
 				t.Run(fmt.Sprintf("%s_%dHz_bat=%t", lf.format, rate, isBat), func(t *testing.T) {
-					type result struct {
-						rate         int
-						format, path string
+					a := newExportTestAction(t, "96k")
+					if isBat {
+						a.modelName = batModelName
 					}
-					results := make([]result, 0, len(ffmpegPathOptions))
-					for _, ffmpegPath := range ffmpegPathOptions {
-						a := newExportTestAction(t, "96k")
-						if isBat {
-							a.modelName = batModelName
-						}
-						a.pcmData = sinePCMAtRate(rate, 0.1, 1000, 8000)
-						a.sourceSampleRate = rate
-						a.Settings.Realtime.Audio.Export.Type = lf.format
-						a.Settings.Realtime.Audio.Export.UltrasonicType = audioformat.FLAC
-						a.Settings.Realtime.Audio.FfmpegPath = ffmpegPath
+					a.pcmData = sinePCMAtRate(rate, 0.1, 1000, 8000)
+					a.sourceSampleRate = rate
+					a.Settings.Realtime.Audio.Export.Type = lf.format
+					a.Settings.Realtime.Audio.Export.UltrasonicType = audioformat.FLAC
 
-						r, f, p := a.resolveExportParams("/clips/clip" + lf.ext)
-						results = append(results, result{r, f, p})
-						assert.NotEqual(t, audioformat.WAV, f, "lossy formats must never strand to WAV")
-						require.Equal(t, lf.format, f, "the stored name decides the format")
-						enc, err := selectEncoder(f)
-						require.NoError(t, err)
-						assert.Equal(t, lf.encoder, enc)
-						switch lf.format {
-						case audioformat.AAC:
-							assert.NoError(t, aac.Supports(r, conf.BitDepth, conf.NumChannels))
-						case audioformat.MP3:
-							assert.NoError(t, mp3.Supports(r, conf.BitDepth, conf.NumChannels))
-						default:
-							assert.NoError(t, opus.Supports(r, conf.BitDepth, conf.NumChannels))
-						}
+					r, f, _ := a.resolveExportParams("/clips/clip" + lf.ext)
+					assert.NotEqual(t, audioformat.WAV, f, "lossy formats must never strand to WAV")
+					require.Equal(t, lf.format, f, "the stored name decides the format")
+					enc, err := selectEncoder(f)
+					require.NoError(t, err)
+					assert.Equal(t, lf.encoder, enc)
+					switch lf.format {
+					case audioformat.AAC:
+						assert.NoError(t, aac.Supports(r, conf.BitDepth, conf.NumChannels))
+					case audioformat.MP3:
+						assert.NoError(t, mp3.Supports(r, conf.BitDepth, conf.NumChannels))
+					default:
+						assert.NoError(t, opus.Supports(r, conf.BitDepth, conf.NumChannels))
 					}
-					assert.Equal(t, results[0], results[1], "FfmpegPath must not change AAC/MP3 resolution")
 				})
 			}
 		}
