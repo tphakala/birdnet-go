@@ -381,74 +381,68 @@ func TestRaceCondition_CompositeActionSolution(t *testing.T) {
 func TestCompositeAction_TimeoutProtection(t *testing.T) {
 	t.Parallel()
 
-	// This test ensures CompositeAction properly handles actions that hang or take too long
+	synctest.Test(t, func(t *testing.T) { //nolint:thelper // synctest callback, not a test helper
+		// This test ensures CompositeAction properly handles actions that hang or take too long
 
-	executionTracker := make([]string, 0, 2)
-	executionMutex := sync.Mutex{}
+		executionTracker := make([]string, 0, 2)
+		executionMutex := sync.Mutex{}
 
-	// Create a fast action that completes quickly
-	fastAction := &SimpleAction{
-		name:         "Fast Action",
-		executeDelay: 100 * time.Millisecond,
-		onExecute: func() {
-			executionMutex.Lock()
-			executionTracker = append(executionTracker, "fast")
-			executionMutex.Unlock()
-		},
-	}
+		// Create a fast action that completes quickly
+		fastAction := &SimpleAction{
+			name:         "Fast Action",
+			executeDelay: 100 * time.Millisecond,
+			onExecute: func() {
+				executionMutex.Lock()
+				executionTracker = append(executionTracker, "fast")
+				executionMutex.Unlock()
+			},
+		}
 
-	// Create a hanging action that would exceed timeout
-	hangingAction := &SimpleAction{
-		name:         "Hanging Action",
-		executeDelay: 5 * time.Second, // This will exceed our custom timeout
-		onExecute: func() {
-			executionMutex.Lock()
-			executionTracker = append(executionTracker, "hanging")
-			executionMutex.Unlock()
-		},
-	}
+		// Create a hanging action that would exceed timeout
+		hangingAction := &SimpleAction{
+			name:         "Hanging Action",
+			executeDelay: 5 * time.Second, // This will exceed our custom timeout
+			onExecute: func() {
+				executionMutex.Lock()
+				executionTracker = append(executionTracker, "hanging")
+				executionMutex.Unlock()
+			},
+		}
 
-	// Use a shorter timeout for faster test execution
-	shortTimeout := 2 * time.Second
+		// Use a shorter timeout for faster test execution
+		shortTimeout := 2 * time.Second
 
-	// Create CompositeAction with custom timeout
-	compositeAction := &CompositeAction{
-		Actions:     []Action{fastAction, hangingAction},
-		Description: "Test timeout protection",
-		Timeout:     &shortTimeout, // Override default timeout
-	}
+		// Create CompositeAction with custom timeout
+		compositeAction := &CompositeAction{
+			Actions:     []Action{fastAction, hangingAction},
+			Description: "Test timeout protection",
+			Timeout:     &shortTimeout, // Override default timeout
+		}
 
-	detection := createSimpleDetection()
-	startTime := time.Now()
+		detection := createSimpleDetection()
+		startTime := time.Now()
 
-	// Execute the composite action (should timeout on second action)
-	err := compositeAction.Execute(t.Context(), detection)
-	duration := time.Since(startTime)
+		// Execute the composite action (should timeout on second action)
+		err := compositeAction.Execute(t.Context(), detection)
+		duration := time.Since(startTime)
 
-	// Verify that we got a timeout error
-	require.Error(t, err, "Expected timeout error")
+		// Verify that we got a timeout error
+		require.Error(t, err, "Expected timeout error")
 
-	// Check that the error message indicates timeout
-	assert.Contains(t, err.Error(), "timed out", "Expected timeout error")
+		// Check that the error message indicates timeout
+		assert.Contains(t, err.Error(), "timed out", "Expected timeout error")
 
-	// Verify that fast action completed but hanging action did not
-	executionMutex.Lock()
-	defer executionMutex.Unlock()
+		// Verify that fast action completed but hanging action did not
+		executionMutex.Lock()
+		defer executionMutex.Unlock()
 
-	require.Len(t, executionTracker, 1, "Expected only fast action to complete")
-	assert.Equal(t, "fast", executionTracker[0], "Expected fast action to complete")
+		require.Len(t, executionTracker, 1, "Expected only fast action to complete")
+		assert.Equal(t, "fast", executionTracker[0], "Expected fast action to complete")
 
-	// Verify the timeout duration is approximately correct
-	// Should be around 2s (custom timeout) + 100ms (fast action)
-	expectedDuration := 2*time.Second + 100*time.Millisecond
-	tolerance := 500 * time.Millisecond // Allow some tolerance for test execution
-
-	assert.GreaterOrEqual(t, duration, expectedDuration-tolerance, "Duration too short")
-	assert.LessOrEqual(t, duration, expectedDuration+tolerance, "Duration too long")
-
-	t.Logf("✓ CompositeAction properly handles custom timeout")
-	t.Logf("✓ Fast action completed, hanging action was interrupted")
-	t.Logf("✓ Total duration: %v (with custom timeout: %v)", duration, shortTimeout)
+		// The fake clock makes the duration exact: the fast action's 100ms delay
+		// plus the custom 2s timeout that cuts the hanging action short.
+		assert.Equal(t, 2*time.Second+100*time.Millisecond, duration, "Duration should be the fast action delay plus the custom timeout")
+	})
 }
 
 // TestCompositeAction_DefaultTimeout verifies default timeout behavior
