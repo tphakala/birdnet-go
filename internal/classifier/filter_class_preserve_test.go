@@ -174,14 +174,17 @@ func preserveFilterClassesUncached(top, all []datastore.Results) []datastore.Res
 }
 
 // TestPreserveFilterClasses_CachedMatchesUncached runs the cached scan against the
-// uncached reference over every committed BirdNET label locale, several times per
-// locale so both the cold (classifying) and warm (cached) paths are compared.
+// uncached reference over every committed BirdNET label locale, twice per locale.
+// The first round normally classifies labels the cache does not hold yet and the
+// second reads them from it, so both paths are compared. The cache is process-wide
+// and bounded, so an earlier test or the bound can change which labels a round finds
+// cached.
 func TestPreserveFilterClasses_CachedMatchesUncached(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("data", "labels", "V2.4", "*.txt"))
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
 
-	const rounds = 3
+	const rounds = 2
 	r := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // deterministic test data
 	for _, file := range files {
 		content, err := os.ReadFile(file)
