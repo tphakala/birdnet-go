@@ -82,20 +82,20 @@ func getLevelName(level int) string {
 // based on the user's current overlap setting. This is used for smart migration
 // when users are upgrading from versions without level-based filtering.
 //
-// Returns the recommended level and a boolean indicating if the overlap is sufficient.
-func getRecommendedLevelForOverlap(overlap float64) (level int, overlapSufficient bool) {
+// Returns the highest level whose minimum overlap the given overlap meets, or 0.
+func getRecommendedLevelForOverlap(overlap float64) int {
 	// Find the highest level that the overlap can support
 	for testLevel := 5; testLevel >= 0; testLevel-- {
 		minOverlap := getMinimumOverlapForLevel(testLevel)
 		if overlap >= minOverlap {
 			// Found a level that works with this overlap
-			return testLevel, true
+			return testLevel
 		}
 	}
 
 	// If we get here, overlap is too low even for Level 0
 	// This shouldn't happen since Level 0 requires 0.0 overlap
-	return 0, true
+	return 0
 }
 
 // MinDetectionsForModel returns the confirmation count the false positive filter

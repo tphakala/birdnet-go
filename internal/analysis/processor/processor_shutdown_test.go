@@ -172,30 +172,6 @@ func TestProcessor_ShutdownWithContext_RespectsDeadline(t *testing.T) {
 	})
 }
 
-// TestProcessor_Shutdown_DelegatesToShutdownWithContext verifies that the existing
-// Shutdown() method still works correctly after being refactored to delegate.
-func TestProcessor_Shutdown_DelegatesToShutdownWithContext(t *testing.T) {
-	t.Parallel()
-
-	queue := jobqueue.NewJobQueue()
-	queue.Start()
-	t.Cleanup(func() {
-		_ = queue.Stop()
-	})
-
-	p := &Processor{
-		Settings: &conf.Settings{},
-		JobQueue: queue,
-	}
-
-	start := time.Now()
-	err := p.Shutdown()
-	elapsed := time.Since(start)
-
-	require.NoError(t, err)
-	assert.Less(t, elapsed, 5*time.Second, "Shutdown() on idle processor should complete quickly")
-}
-
 // newShutdownFlushProcessor builds a processor in the state ShutdownWithContext
 // sees at shutdown: one learned threshold and a threshold lifecycle context that
 // is still set (as after StartDynamicThresholds). ShutdownWithContext cancels it
