@@ -29,9 +29,6 @@ import (
 
 // Mock types are now defined in test_helpers_test.go:
 // - MockAction
-// - MockBirdWeatherAction
-// - MockMqttAction
-// - MockSettings
 // - testAudioSource()
 
 // TestPrivacyWrapError tests that privacy.WrapError correctly sanitizes errors
