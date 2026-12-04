@@ -302,14 +302,12 @@ func TestReloadSecondaryModels_SkipsNonOVCapableSecondary(t *testing.T) {
 	assert.Equal(t, int32(0), ortOnly.closes.Load(), "non-OV secondary must not be closed")
 }
 
-// TestBatFamilies_LoaderAndReloadBuilderWired pins that each bat family can be
-// loaded at startup (modelLoaders) and rebuilt on a backend, device or thread-count
-// change (openvinoCapableSecondaryBuilders): a registry entry without a loader is
-// recognized but never runs, and one without a reload builder keeps its old
-// backend and thread count. For Bat only the heavy embedding extractor honors the
-// OpenVINO preference (the bat head stays on ORT); BSG-BAT ignores it and is
-// listed so a thread-count change rebuilds it. The rebuild, swap and key mechanics
-// are covered by the synthetic-ID reload tests above.
+// TestBatFamilies_LoaderAndReloadBuilderWired pins that each bat family is
+// registered in modelLoaders and in openvinoCapableSecondaryBuilders: a registry
+// entry without a loader is recognized but never runs, and one without a reload
+// builder keeps its old backend and thread count. It checks registration only;
+// the rebuild, swap and key mechanics are covered by the synthetic-ID reload tests
+// above.
 func TestBatFamilies_LoaderAndReloadBuilderWired(t *testing.T) {
 	t.Parallel()
 
