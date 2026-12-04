@@ -222,14 +222,31 @@ export function getUiBasePath(): string {
 }
 
 /**
+ * Options controlling how {@link buildAppUrl} handles paths that already appear
+ * to carry the active reverse-proxy base path.
+ */
+export interface BuildAppUrlOptions {
+  /**
+   * When true, skips prepending `basePath` if `path` already starts with
+   * `basePath` on a segment boundary. Use only for URLs that may have already
+   * been rewritten externally (such as HTML/script attributes rewritten by a
+   * reverse proxy); leave false (default) for app-relative routes so prefixes
+   * that share leading segments with routes (e.g., `/api`, `/ui`) are not
+   * mistaken for an already-prefixed URL.
+   */
+  allowPrefixed?: boolean;
+}
+
+/**
  * Builds a full URL path that works with any proxy configuration.
  * Automatically detects and prepends the app's base path (if behind a proxy).
- * Idempotent: if the path already starts with the base path, it won't be added again.
  *
- * Use this function instead of hardcoded paths like `/ui/detections/123`
- * to ensure URLs work correctly when accessed through reverse proxies.
+ * Callers must pass an app-relative path (e.g., `/api/v2/...`, `/ui/...`).
+ * When a path may already include `basePath` (for example, a URL extracted from
+ * server- or proxy-rewritten HTML), pass `{ allowPrefixed: true }` explicitly.
  *
  * @param path - Relative path (e.g., '/api/v2/detections/123' or '/ui/dashboard')
+ * @param options - Optional prefixing controls
  * @returns Full path including any proxy prefix
  *
  * @example
@@ -243,12 +260,11 @@ export function getUiBasePath(): string {
  * // returns '/api/hassio_ingress/TOKEN/ui/detections/123?tab=review'
  *
  * @example
- * // Idempotent: already-prefixed path is not double-prefixed
- * // basePath = '/api/hassio_ingress/TOKEN'
- * buildAppUrl('/api/hassio_ingress/TOKEN/ui/dashboard')
- * // returns '/api/hassio_ingress/TOKEN/ui/dashboard' (unchanged)
+ * // Proxy prefix overlapping an app route root (basePath = '/api')
+ * buildAppUrl('/api/v2/system/metrics/stream')
+ * // returns '/api/api/v2/system/metrics/stream'
  */
-export function buildAppUrl(path: string): string {
+export function buildAppUrl(path: string, options?: BuildAppUrlOptions): string {
   const basePath = getAppBasePath();
 
   // Validate input to prevent open redirect vulnerabilities
@@ -259,10 +275,11 @@ export function buildAppUrl(path: string): string {
     return basePath + '/ui/dashboard';
   }
 
-  // Idempotent: if the path already starts with the base path on a segment
-  // boundary, don't add it again. This prevents double-prefixing when
-  // sub_filter has already rewritten the URL.
-  if (basePath && path.startsWith(basePath)) {
+  // Only skip prepending basePath when the caller explicitly declares that
+  // the input may already have been prefixed externally. Default callers pass
+  // app-relative routes, where a segment match like basePath='/api' and
+  // path='/api/v2/...' must still be prefixed rather than guessed away.
+  if (options?.allowPrefixed && basePath && path.startsWith(basePath)) {
     // Ensure it's a segment boundary (next char is '/' or end of path)
     if (path.length === basePath.length || path[basePath.length] === '/') {
       return path;
