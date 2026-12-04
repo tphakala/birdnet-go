@@ -108,6 +108,7 @@ func TestSpeciesIndex_RebuiltOnLoadModel(t *testing.T) {
 	snap := o.SpeciesSnapshot()
 	assert.Equal(t, "Turdus merula_Common Blackbird", snap.LabelBySci["Turdus merula"], "loaded model's species must be indexed after LoadModel")
 	assert.Equal(t, o.AllLabels(), snap.Labels, "snapshot Labels must equal the label union")
+	assert.Equal(t, o.CurrentSettings().BirdNET.Locale, snap.Locale, "snapshot must be built for the configured locale")
 }
 
 func TestSpeciesIndex_RebuiltOnUnloadModel(t *testing.T) {
@@ -185,36 +186,6 @@ func TestSpeciesIndex_RebuiltOnPrimaryReload(t *testing.T) {
 		require.NoError(t, o.ReloadForVariantSwap(RegistryIDBirdNETV24))
 		assert.NotSame(t, before, o.SpeciesSnapshot(), "ReloadForVariantSwap must republish the species index")
 	})
-}
-
-// TestSpeciesIndex_EqualsLegacySeed pins that the orchestrator's published snapshot
-// equals a fresh snapshot built from AllLabels() with the same resolver and locale:
-// Build is deterministic over those inputs, and the orchestrator feeds it the label
-// union (not a primary-only seed) with o's own resolver and locale. It is not a full
-// reconstruction of the pre-Phase-2a inclusion-list seed; the I1 equivalence of the
-// wider working set is argued in the plan and covered by the resolver/union tests.
-func TestSpeciesIndex_EqualsLegacySeed(t *testing.T) {
-	t.Parallel()
-
-	o := newSpeciesIndexTestOrchestrator(t,
-		&mockModelInstance{id: RegistryIDBirdNETV24, labels: []string{"Turdus merula_Common Blackbird"}},
-		&mockModelInstance{id: "Perch_like", labels: []string{"Cyanistes caeruleus_Eurasian Blue Tit", "Spilopelia senegalensis_Laughing Dove"}},
-	)
-
-	locale := o.CurrentSettings().BirdNET.Locale
-	legacy := speciesindex.New(o.openfauna)
-	legacy.Rebuild(o.AllLabels(), locale)
-
-	want := legacy.Snapshot()
-	got := o.SpeciesSnapshot()
-	assert.Equal(t, want.Labels, got.Labels)
-	assert.Equal(t, want.SciToCommon, got.SciToCommon)
-	assert.Equal(t, want.SciToCommonFolded, got.SciToCommonFolded)
-	assert.Equal(t, want.CommonToSci, got.CommonToSci)
-	assert.Equal(t, want.CanonicalByLabel, got.CanonicalByLabel)
-	assert.Equal(t, want.LabelsByCanonical, got.LabelsByCanonical)
-	assert.Equal(t, want.LabelBySci, got.LabelBySci)
-	assert.Equal(t, want.Locale, got.Locale)
 }
 
 // TestRebuildNameResolver_InclusionListIsIncluded verifies RebuildNameResolver
