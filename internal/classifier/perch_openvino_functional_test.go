@@ -103,9 +103,7 @@ func TestBuildPerch_MissingFileIsNotOpenedByOpenVINO(t *testing.T) {
 	if err := inference.InitOpenVINO(library); err != nil {
 		t.Skipf("OpenVINO is not available: %v", err)
 	}
-	if !inference.CheckORTAvailability("").Available {
-		t.Skip("ONNX Runtime is not installed")
-	}
+	requireORTLoads(t)
 	settings := &conf.Settings{}
 	settings.BirdNET.Backend = conf.BackendPrefOpenVINO
 	settings.BirdNET.OpenVINODevice = conf.OVDeviceCPU

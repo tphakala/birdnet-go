@@ -61,9 +61,8 @@ func TestOpenVINOFamilies_RefuseWithoutORT(t *testing.T) {
 		}},
 		{"BirdNET+ v3.0 constructor", RegistryIDBirdNETPlusV3, func(t *testing.T, backend, device string) error {
 			t.Helper()
-			if !inference.CheckORTAvailability("").Available {
-				t.Skip("ONNX Runtime is not installed: NewBirdNETV3 initializes it before the OpenVINO plan")
-			}
+			// NewBirdNETV3 initializes ONNX Runtime before the OpenVINO plan.
+			requireORTLoads(t)
 			_, err := NewBirdNETV3(&BirdNETV3Config{
 				RegistryID: RegistryIDBirdNETPlusV3, ModelPath: missing, LabelPath: writeLabelFile(t),
 				Backend: backend, OpenVINODevice: device,
