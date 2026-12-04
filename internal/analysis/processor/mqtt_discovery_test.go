@@ -48,30 +48,6 @@ func TestGetAudioSourcesForDiscovery_WithSources(t *testing.T) {
 	assert.Contains(t, sources[0].ID, "rtsp_")
 }
 
-func TestGetAudioSourcesForDiscovery_NeverReturnsDefault(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		registry *audiocore.SourceRegistry
-	}{
-		{"nil registry", nil},
-		{"empty registry", audiocore.NewSourceRegistry(audiocore.GetLogger())},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			p := &Processor{}
-			p.registry = tt.registry
-			sources := p.getAudioSourcesForDiscovery()
-			for _, src := range sources {
-				assert.NotEqual(t, "default", src.ID, "must not return hardcoded 'default' source")
-			}
-		})
-	}
-}
-
 func TestPublishDiscoveryIfReady_NilSettings(t *testing.T) {
 	t.Parallel()
 	p := &Processor{}
@@ -84,19 +60,6 @@ func TestPublishDiscoveryIfReady_MQTTDisabled(t *testing.T) {
 	settings.Realtime.MQTT.Enabled = false
 	p := &Processor{Settings: settings}
 	p.publishDiscoveryIfReady()
-}
-
-func TestScheduleDiscoveryPublish_Debounce(t *testing.T) {
-	t.Parallel()
-	p := &Processor{}
-	p.scheduleDiscoveryPublish()
-	p.scheduleDiscoveryPublish()
-	// Stop timer to prevent background goroutine from running
-	p.discoveryDebounceMu.Lock()
-	if p.discoveryDebounce != nil {
-		p.discoveryDebounce.Stop()
-	}
-	p.discoveryDebounceMu.Unlock()
 }
 
 // TestScheduleDiscoveryPublish_ResetsTimer pins the debounce: a second

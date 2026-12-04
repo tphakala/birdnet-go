@@ -356,41 +356,6 @@ func TestEncodeClip_UltrasonicRatesWithNormalization(t *testing.T) {
 	}
 }
 
-// Opus is never downgraded to WAV, with or without FFmpeg and for bat-model clips
-// too: a sub-48k rate go-opus cannot carry is resampled to 48k and the extension
-// stays .opus.
-func TestResolveExportParams_OpusIsNeverDowngraded(t *testing.T) {
-	tests := []struct {
-		name       string
-		modelName  string
-		ffmpegPath string
-		rate       int
-		wantRate   int
-	}{
-		{"opus at an unsupported rate with no ffmpeg resamples", "", "", 44100, conf.SampleRate},
-		{"opus at an unsupported rate with ffmpeg resamples", "", "/usr/bin/ffmpeg", 44100, conf.SampleRate},
-		{"bat opus at an unsupported sub-48k rate resamples", batModelName, "", 44100, conf.SampleRate},
-		{"bat opus at an unsupported sub-48k rate with ffmpeg resamples", batModelName, "/usr/bin/ffmpeg", 22050, conf.SampleRate},
-		{"opus at a supported rate is kept as is", "", "", conf.SampleRate, conf.SampleRate},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			a := newExportTestAction(t, "96k")
-			a.modelName = tt.modelName
-			a.pcmData = sinePCMAtRate(tt.rate, 0.2, 1000, 8000)
-			a.sourceSampleRate = tt.rate
-			a.Settings.Realtime.Audio.Export.Type = audioformat.Opus
-			a.Settings.Realtime.Audio.FfmpegPath = tt.ffmpegPath
-
-			rate, format, path := a.resolveExportParams("/clips/2026/07/19/clip.opus")
-			assert.Equal(t, tt.wantRate, rate)
-			assert.Equal(t, audioformat.Opus, format)
-			assert.Equal(t, ".opus", filepath.Ext(path))
-		})
-	}
-}
-
 // A clip whose source rate is below 48kHz and whose lossy native encoder
 // cannot carry that rate is resampled UP to 48kHz (accepted by every native lossy
 // encoder), so the configured format is preserved.

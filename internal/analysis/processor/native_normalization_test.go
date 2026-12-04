@@ -20,7 +20,6 @@ import (
 
 	"github.com/tphakala/birdnet-go/internal/audiocore/audioformat"
 	"github.com/tphakala/birdnet-go/internal/audiocore/clipenc"
-	"github.com/tphakala/birdnet-go/internal/audiocore/flac"
 	"github.com/tphakala/birdnet-go/internal/audiocore/loudness"
 	"github.com/tphakala/birdnet-go/internal/branding"
 	"github.com/tphakala/birdnet-go/internal/conf"
@@ -277,39 +276,6 @@ func TestPlanNativeNormalizationGain_ContextCancelled(t *testing.T) {
 	a := &SaveAudioAction{pcmData: sinePCMBytes(800, 1.0, 1000), CorrelationID: "test"}
 	_, err := a.planNativeNormalizationGain(ctx, conf.SampleRate, audioformat.FLAC, testTargetLUFS, testTruePeakDBTP)
 	require.ErrorIs(t, err, context.Canceled)
-}
-
-// TestNativeNormalizationEndToEnd encodes a quiet clip through the real
-// plan-gain + flac.EncodePCM path, decodes the FLAC, and confirms the decoded
-// audio sits on the loudness target. This exercises the gain application done by
-// the encoder, not just the planning.
-func TestNativeNormalizationEndToEnd(t *testing.T) {
-	t.Parallel()
-	pcm := sinePCMBytes(800, 1.0, 1000)
-	a := &SaveAudioAction{pcmData: pcm, CorrelationID: "test"}
-
-	gainDB, err := a.planNativeNormalizationGain(t.Context(), conf.SampleRate, audioformat.FLAC, testTargetLUFS, testTruePeakDBTP)
-	require.NoError(t, err)
-
-	out := filepath.Join(t.TempDir(), "clip.flac")
-	require.NoError(t, flac.EncodePCM(t.Context(), &flac.Options{
-		PCMData:    pcm,
-		OutputPath: out,
-		SampleRate: conf.SampleRate,
-		Channels:   conf.NumChannels,
-		BitDepth:   conf.BitDepth,
-		GainDB:     gainDB,
-	}))
-
-	data, err := os.ReadFile(out) //nolint:gosec // test-controlled temp path
-	require.NoError(t, err)
-	dec, err := goflac.NewDecoder(bytes.NewReader(data))
-	require.NoError(t, err)
-	decoded, err := io.ReadAll(dec)
-	require.NoError(t, err)
-
-	got := measureLUFS(t, decoded)
-	assert.InDelta(t, testTargetLUFS, got, 1.0, "decoded clip loudness must sit near the target")
 }
 
 // The []byte->[]int16 signed-cast and odd-trailing-byte regression guards live

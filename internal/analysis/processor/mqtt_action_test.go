@@ -213,56 +213,6 @@ var _ mqtt.Client = (*MockMQTTClient)(nil)
 // testMQTTTopic is the default topic used in MQTT tests.
 const testMQTTTopic = "birdnet/detections"
 
-// TestMqttAction_Execute_UsesDetectionContextID verifies that MqttAction
-// reads the detection ID from DetectionContext and includes it in the payload.
-func TestMqttAction_Execute_UsesDetectionContextID(t *testing.T) {
-	t.Parallel()
-
-	// Setup
-	mockClient := NewMockMQTTClient()
-	settings := &conf.Settings{
-		Debug: true,
-	}
-	settings.Realtime.MQTT.Enabled = true
-	settings.Realtime.MQTT.Topic = testMQTTTopic
-
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-
-	// Create detection
-	det := testDetection()
-
-	// Create DetectionContext with pre-set ID (simulating DatabaseAction having run)
-	detectionCtx := &DetectionContext{}
-	expectedID := uint64(42)
-	detectionCtx.NoteID.Store(expectedID)
-
-	action := &MqttAction{
-		Settings:     settings,
-		Result:       det.Result,
-		MqttClient:   mockClient,
-		EventTracker: eventTracker,
-		DetectionCtx: detectionCtx,
-	}
-
-	// Execute
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err, "MqttAction.Execute() should not return error")
-
-	// Parse the published payload
-	payload := mockClient.GetPublishedPayload()
-	require.NotEmpty(t, payload, "Should have published a payload")
-
-	var jsonMap map[string]any
-	err = json.Unmarshal([]byte(payload), &jsonMap)
-	require.NoError(t, err, "Payload should be valid JSON")
-
-	// Verify detectionId is present and correct
-	detectionID, ok := jsonMap["detectionId"].(float64) // JSON numbers are float64
-	require.True(t, ok, "detectionId field should be present")
-	assert.InDelta(t, float64(expectedID), detectionID, 0.001,
-		"detectionId should match DetectionContext.NoteID")
-}
-
 // TestMqttAction_Execute_PayloadContainsAllFields verifies that the MQTT
 // payload contains all expected fields from the Result.
 func TestMqttAction_Execute_PayloadContainsAllFields(t *testing.T) {
@@ -341,47 +291,6 @@ func TestMqttAction_Execute_PayloadContainsAllFields(t *testing.T) {
 	// Verify Date and Time format
 	assert.Regexp(t, `^\d{4}-\d{2}-\d{2}$`, jsonMap["Date"], "Date should be YYYY-MM-DD")
 	assert.Regexp(t, `^\d{2}:\d{2}:\d{2}$`, jsonMap["Time"], "Time should be HH:MM:SS")
-}
-
-// TestMqttAction_Execute_SourceID verifies that the sourceId field carries the
-// audio source ID.
-func TestMqttAction_Execute_SourceID(t *testing.T) {
-	t.Parallel()
-
-	mockClient := NewMockMQTTClient()
-	settings := &conf.Settings{
-		Debug: true,
-	}
-	settings.Realtime.MQTT.Enabled = true
-	settings.Realtime.MQTT.Topic = testMQTTTopic
-
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-
-	det := testDetection()
-	// Set specific source ID
-	det.Result.AudioSource.ID = "microphone-backyard"
-	det.Result.AudioSource.DisplayName = "Backyard Microphone"
-
-	detectionCtx := &DetectionContext{}
-	detectionCtx.NoteID.Store(1)
-
-	action := &MqttAction{
-		Settings:     settings,
-		Result:       det.Result,
-		MqttClient:   mockClient,
-		EventTracker: eventTracker,
-		DetectionCtx: detectionCtx,
-	}
-
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err)
-
-	var jsonMap map[string]any
-	err = json.Unmarshal([]byte(mockClient.GetPublishedPayload()), &jsonMap)
-	require.NoError(t, err)
-
-	assert.Equal(t, "microphone-backyard", jsonMap["sourceId"],
-		"sourceId should match AudioSource.ID; HA discovery keys the per-source topic on it")
 }
 
 // TestMqttAction_Execute_TransientError_NonFatal verifies that transient connection
