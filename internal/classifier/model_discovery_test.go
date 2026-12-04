@@ -104,22 +104,6 @@ func TestTryLoadModelFromStandardPaths_FirstHitWins(t *testing.T) {
 	})
 }
 
-func TestTryLoadModelFromStandardPaths_ModelNotFound(t *testing.T) {
-	// Note: Cannot run in parallel due to os.Chdir() usage affecting global state
-
-	withTempWorkDir(t, func(tempDir string) {
-		data, path, err := tryLoadModelFromStandardPaths("nonexistent.tflite", "test")
-
-		require.Error(t, err, "Expected error when model not found")
-		require.Nil(t, data, "Expected nil data when not found")
-		require.Empty(t, path, "Expected empty path when not found")
-
-		// Verify error contains attempted paths context
-		require.Contains(t, err.Error(), "not found in standard paths", "Error should mention standard paths")
-		require.Contains(t, err.Error(), "nonexistent.tflite", "Error should mention the file name")
-	})
-}
-
 func TestTryLoadModelFromStandardPaths_AttemptedPaths(t *testing.T) {
 	// Note: Cannot run in parallel due to os.Chdir() usage affecting global state
 

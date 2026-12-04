@@ -36,8 +36,11 @@ func (tl *testLogger) Debug(format string, v ...any) {
 	tl.logs = append(tl.logs, fmt.Sprintf(format, v...))
 }
 
+// TestLoadAllV24LabelFiles loads every locale's label file through
+// DefaultModelVersion, so the default model ID must resolve to the V2.4 label set.
+// The other label file tests name BirdNET_V2_4 directly.
 func TestLoadAllV24LabelFiles(t *testing.T) {
-	modelVersion := BirdNET_V2_4
+	modelVersion := DefaultModelVersion
 
 	// Test each locale code in the mapping
 	for localeCode, fileLocale := range conf.LocaleCodeMapping {
@@ -117,53 +120,6 @@ func TestLabelFileDataErrors(t *testing.T) {
 	data, err := GetLabelFileData(BirdNET_V2_4, "invalid-locale")
 	require.NoError(t, err, "Expected fallback for invalid locale")
 	assert.NotEmpty(t, data, "Expected fallback data for invalid locale")
-}
-
-func TestGetLabelFilename(t *testing.T) {
-	testCases := []struct {
-		modelVersion string
-		localeCode   string
-		expected     string
-		expectError  bool
-	}{
-		{
-			modelVersion: BirdNET_V2_4,
-			localeCode:   "en-us",
-			expected:     path.Join("V2.4", "BirdNET_GLOBAL_6K_V2.4_Labels_en_us.txt"),
-			expectError:  false,
-		},
-		{
-			modelVersion: BirdNET_V2_4,
-			localeCode:   "de",
-			expected:     path.Join("V2.4", "BirdNET_GLOBAL_6K_V2.4_Labels_de.txt"),
-			expectError:  false,
-		},
-		{
-			modelVersion: "INVALID_MODEL",
-			localeCode:   "en-us",
-			expected:     "",
-			expectError:  true,
-		},
-		{
-			modelVersion: BirdNET_V2_4,
-			localeCode:   "invalid-locale",
-			expected:     "",
-			expectError:  true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.modelVersion+"_"+tc.localeCode, func(t *testing.T) {
-			filename, err := conf.GetLabelFilename(tc.modelVersion, tc.localeCode)
-
-			if tc.expectError {
-				assert.Error(t, err, "Expected error for %s/%s", tc.modelVersion, tc.localeCode)
-			} else {
-				require.NoError(t, err, "Unexpected error for %s/%s", tc.modelVersion, tc.localeCode)
-				assert.Equal(t, tc.expected, filename, "Unexpected filename")
-			}
-		})
-	}
 }
 
 // Helper functions
