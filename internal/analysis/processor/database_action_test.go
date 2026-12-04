@@ -79,37 +79,54 @@ func TestDatabaseAction_Execute_AssignsID(t *testing.T) {
 }
 
 // TestDatabaseAction_Execute_StoresIDInDetectionContext verifies that
-// DatabaseAction stores the assigned ID in DetectionContext for downstream actions.
+// DatabaseAction stores the assigned ID in DetectionContext for downstream actions,
+// through the legacy datastore path and through the repository path.
 func TestDatabaseAction_Execute_StoresIDInDetectionContext(t *testing.T) {
 	t.Parallel()
 
-	// Setup
-	mockDs := NewActionMockDatastore()
-	settings := &conf.Settings{Debug: true}
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-	detectionCtx := &DetectionContext{}
-
-	det := testDetection()
-
-	action := &DatabaseAction{
-		Settings:     settings,
-		Ds:           mockDs,
-		Result:       det.Result,
-		Results:      det.Results,
-		EventTracker: eventTracker,
-		DetectionCtx: detectionCtx,
+	tests := []struct {
+		name    string
+		useRepo bool
+	}{
+		{"legacy datastore", false},
+		{"repository", true},
 	}
 
-	// Execute
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	// Verify DetectionContext has the ID
-	storedID := detectionCtx.NoteID.Load()
-	assert.Equal(t, uint64(action.Result.ID), storedID,
-		"DetectionContext.NoteID should contain the assigned ID")
-	assert.NotEqual(t, uint64(0), storedID,
-		"DetectionContext.NoteID should not be zero")
+			settings := &conf.Settings{Debug: true}
+			eventTracker := NewEventTracker(testEventTrackerInterval)
+			detectionCtx := &DetectionContext{}
+
+			det := testDetection()
+
+			action := &DatabaseAction{
+				Settings:     settings,
+				Result:       det.Result,
+				Results:      det.Results,
+				EventTracker: eventTracker,
+				DetectionCtx: detectionCtx,
+			}
+			if tt.useRepo {
+				action.Repo = NewMockDetectionRepository()
+			} else {
+				action.Ds = NewActionMockDatastore()
+			}
+
+			// Execute
+			err := action.Execute(t.Context(), nil)
+			require.NoError(t, err)
+
+			// Verify DetectionContext has the ID
+			storedID := detectionCtx.NoteID.Load()
+			assert.Equal(t, uint64(action.Result.ID), storedID,
+				"DetectionContext.NoteID should contain the assigned ID")
+			assert.NotEqual(t, uint64(0), storedID,
+				"DetectionContext.NoteID should not be zero")
+		})
+	}
 }
 
 // TestDatabaseAction_Execute_SavesResults verifies that additional results
@@ -259,38 +276,6 @@ func TestDatabaseAction_Execute_SaveIgnoresCallerCancellation(t *testing.T) {
 	require.NoError(t, action.Execute(ctx, nil))
 	assert.Equal(t, 1, repo.GetSavedCount(), "the save must run")
 	require.NoError(t, repo.ctxErr, "the save must not see the caller's cancellation")
-}
-
-// TestDatabaseAction_Execute_WithRepository_StoresIDInDetectionContext verifies that
-// the repository path also updates DetectionContext for downstream actions.
-func TestDatabaseAction_Execute_WithRepository_StoresIDInDetectionContext(t *testing.T) {
-	t.Parallel()
-
-	mockRepo := NewMockDetectionRepository()
-	settings := &conf.Settings{Debug: true}
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-	detectionCtx := &DetectionContext{}
-
-	det := testDetection()
-
-	action := &DatabaseAction{
-		Settings:     settings,
-		Repo:         mockRepo,
-		Result:       det.Result,
-		Results:      det.Results,
-		EventTracker: eventTracker,
-		DetectionCtx: detectionCtx,
-	}
-
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err)
-
-	// Verify DetectionContext has the ID from repository path
-	storedID := detectionCtx.NoteID.Load()
-	assert.Equal(t, uint64(action.Result.ID), storedID,
-		"DetectionContext.NoteID should contain the assigned ID")
-	assert.NotEqual(t, uint64(0), storedID,
-		"DetectionContext.NoteID should not be zero")
 }
 
 // TestDatabaseAction_Execute_WithRepository_ReturnsErrorOnSaveFailure verifies that
@@ -816,33 +801,6 @@ func TestDatabaseAction_PanicInsideSaveIsNotRetried(t *testing.T) {
 	assert.False(t, retry.Retryable(nil), "a save with an unknown outcome must not be repeated")
 }
 
-// TestDatabaseAction_LastAttemptOutlivingItsStepIsLoggedAsLate verifies that a
-// save which lands after the last attempt's step ended is treated as a late save.
-func TestDatabaseAction_LastAttemptOutlivingItsStepIsLoggedAsLate(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		repo := &scriptedSaveRepository{
-			MockDetectionRepository: NewMockDetectionRepository(),
-			release:                 make(chan struct{}),
-		}
-		det := testDetection()
-		action := &DatabaseAction{
-			Settings: &conf.Settings{Debug: true}, Repo: repo, Result: det.Result, Results: det.Results,
-			EventTracker: NewEventTracker(time.Hour),
-		}
-		action.saveRetryConfig()
-		action.maxAttempts.Store(1)
-
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error, 1)
-		go func() { done <- action.ExecuteContext(ctx, nil) }()
-		synctest.Wait()
-		cancel() // the job's step ends while the save is still running
-		close(repo.release)
-		require.NoError(t, <-done)
-		assert.True(t, action.windowEnded.Load(), "the late landing is recorded as the end of the window")
-	})
-}
-
 // TestDatabaseAction_SaveRetryConfigCoversTheRetryWindow verifies that the retry
 // schedule outlasts a typical database restart, and that the action expects as
 // many attempts as the queue will make.
@@ -1155,35 +1113,54 @@ func TestDatabaseAction_SlowFollowUpStepKeepsTheJobRetrying(t *testing.T) {
 
 // TestDatabaseAction_LateLandingIsOnlyTheLastAttempt verifies that a save landing
 // with an ended context is called late only for the last configured attempt,
-// because an earlier attempt is followed by one that finds the detection done.
+// because an earlier attempt is followed by one that finds the detection done. The
+// context ends either before the call or while the save is still running.
 func TestDatabaseAction_LateLandingIsOnlyTheLastAttempt(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name        string
-		maxAttempts int32
-		attempts    int32 // attempts already counted before this call
-		wantLate    bool
+		name           string
+		maxAttempts    int32
+		attempts       int32 // attempts already counted before this call
+		endsDuringSave bool  // the context ends while the save runs, not before the call
+		wantLate       bool
 	}{
-		{"middle attempt", 3, 1, false},
-		{"last attempt", 3, 2, true},
-		{"retries not configured", 0, 0, false},
+		{"middle attempt", 3, 1, false, false},
+		{"last attempt", 3, 2, false, true},
+		{"retries not configured", 0, 0, false, false},
+		{"last attempt, context ends during the save", 1, 0, true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			det := testDetection()
-			action := &DatabaseAction{
-				Settings: &conf.Settings{Debug: true}, Repo: NewMockDetectionRepository(),
-				Result: det.Result, Results: det.Results, EventTracker: NewEventTracker(time.Hour),
-			}
-			action.maxAttempts.Store(tt.maxAttempts)
-			action.attempts.Store(tt.attempts)
+			synctest.Test(t, func(t *testing.T) {
+				repo := &scriptedSaveRepository{
+					MockDetectionRepository: NewMockDetectionRepository(),
+					release:                 make(chan struct{}),
+				}
+				det := testDetection()
+				action := &DatabaseAction{
+					Settings: &conf.Settings{Debug: true}, Repo: repo,
+					Result: det.Result, Results: det.Results, EventTracker: NewEventTracker(time.Hour),
+				}
+				action.maxAttempts.Store(tt.maxAttempts)
+				action.attempts.Store(tt.attempts)
 
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
-			require.NoError(t, action.ExecuteContext(ctx, nil))
-			assert.Equal(t, tt.wantLate, action.windowEnded.Load())
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if !tt.endsDuringSave {
+					cancel()
+				}
+				done := make(chan error, 1)
+				go func() { done <- action.ExecuteContext(ctx, nil) }()
+				synctest.Wait() // the save is running
+				if tt.endsDuringSave {
+					cancel() // the job's step ends while the save is still running
+				}
+				close(repo.release)
+				require.NoError(t, <-done)
+				assert.Equal(t, tt.wantLate, action.windowEnded.Load())
+			})
 		})
 	}
 }

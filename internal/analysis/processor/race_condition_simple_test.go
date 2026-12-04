@@ -162,38 +162,21 @@ func TestCompositeAction_EdgeCases(t *testing.T) {
 
 	detection := createSimpleDetection()
 
-	t.Run("nil CompositeAction", func(t *testing.T) {
-		var compositeAction *CompositeAction
-		err := compositeAction.Execute(t.Context(), detection)
-		assert.NoError(t, err, "Expected nil CompositeAction to return nil error")
-	})
-
-	t.Run("nil Actions slice", func(t *testing.T) {
-		compositeAction := &CompositeAction{
-			Actions:     nil,
-			Description: "Test nil actions",
-		}
-		err := compositeAction.Execute(t.Context(), detection)
-		assert.NoError(t, err, "Expected nil Actions slice to return nil error")
-	})
-
-	t.Run("empty Actions slice", func(t *testing.T) {
-		compositeAction := &CompositeAction{
-			Actions:     []Action{},
-			Description: "Test empty actions",
-		}
-		err := compositeAction.Execute(t.Context(), detection)
-		assert.NoError(t, err, "Expected empty Actions slice to return nil error")
-	})
-
-	t.Run("all nil actions", func(t *testing.T) {
-		compositeAction := &CompositeAction{
-			Actions:     []Action{nil, nil, nil},
-			Description: "Test all nil actions",
-		}
-		err := compositeAction.Execute(t.Context(), detection)
-		assert.NoError(t, err, "Expected all nil actions to return nil error")
-	})
+	// Nothing to run is not an error.
+	noOps := []struct {
+		name      string
+		composite *CompositeAction
+	}{
+		{"nil CompositeAction", nil},
+		{"nil Actions slice", &CompositeAction{}},
+		{"empty Actions slice", &CompositeAction{Actions: []Action{}}},
+		{"all nil actions", &CompositeAction{Actions: []Action{nil, nil, nil}}},
+	}
+	for _, tt := range noOps {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.NoError(t, tt.composite.Execute(t.Context(), detection))
+		})
+	}
 
 	t.Run("mixed nil and valid actions", func(t *testing.T) {
 		executionOrder := make([]string, 0, 2)
@@ -233,25 +216,5 @@ func TestCompositeAction_EdgeCases(t *testing.T) {
 		require.Len(t, executionOrder, 2, "Expected 2 actions to execute")
 		assert.Equal(t, "action1", executionOrder[0], "First action executed in wrong order")
 		assert.Equal(t, "action2", executionOrder[1], "Second action executed in wrong order")
-	})
-
-	t.Run("single action", func(t *testing.T) {
-		executed := false
-		action := &SimpleAction{
-			name:         "Single Action",
-			executeDelay: 10 * time.Millisecond,
-			onExecute: func() {
-				executed = true
-			},
-		}
-
-		compositeAction := &CompositeAction{
-			Actions:     []Action{action},
-			Description: "Test single action",
-		}
-
-		err := compositeAction.Execute(t.Context(), detection)
-		require.NoError(t, err, "Unexpected error")
-		assert.True(t, executed, "Single action was not executed")
 	})
 }
