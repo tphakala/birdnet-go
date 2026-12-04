@@ -91,49 +91,49 @@ func newSnapshotTestOrchestrator(t *testing.T, threads int, loadIDs []string, fa
 func TestModelRuntimeSnapshots_FollowTopology(t *testing.T) {
 	// Not parallel: overrides the global loaders and settings snapshot.
 	const budget = 3
-	o := newSnapshotTestOrchestrator(t, budget, []string{RegistryIDPerchV2, RegistryIDBirdNETV3}, RegistryIDBat)
+	o := newSnapshotTestOrchestrator(t, budget, []string{RegistryIDBSG, RegistryIDBSGBat}, RegistryIDBat)
 
 	// 1. Load A and B.
-	require.NoError(t, o.LoadModel(RegistryIDPerchV2))
-	require.NoError(t, o.LoadModel(RegistryIDBirdNETV3))
+	require.NoError(t, o.LoadModel(RegistryIDBSG))
+	require.NoError(t, o.LoadModel(RegistryIDBSGBat))
 	snaps := snapshotByID(o)
 	require.Len(t, snaps, 2)
-	assert.Equal(t, budget, snaps[RegistryIDPerchV2].ConfiguredThreads)
-	assert.Equal(t, BackendONNX, snaps[RegistryIDPerchV2].Backend)
-	assert.Equal(t, 7, snaps[RegistryIDPerchV2].NumSpecies)
-	assert.Equal(t, "/models/"+RegistryIDPerchV2+".onnx", snaps[RegistryIDPerchV2].ModelPath)
-	assert.Equal(t, uint64(0), snaps[RegistryIDPerchV2].Generation)
-	assert.False(t, snaps[RegistryIDPerchV2].LoadedAt.IsZero())
+	assert.Equal(t, budget, snaps[RegistryIDBSG].ConfiguredThreads)
+	assert.Equal(t, BackendONNX, snaps[RegistryIDBSG].Backend)
+	assert.Equal(t, 7, snaps[RegistryIDBSG].NumSpecies)
+	assert.Equal(t, "/models/"+RegistryIDBSG+".onnx", snaps[RegistryIDBSG].ModelPath)
+	assert.Equal(t, uint64(0), snaps[RegistryIDBSG].Generation)
+	assert.False(t, snaps[RegistryIDBSG].LoadedAt.IsZero())
 
 	// 2. Reload A onto another backend and device.
-	swapped, err := o.reloadEntry(RegistryIDPerchV2, func(_ *Orchestrator, _ *conf.Settings, _ int) (ModelInstance, error) {
-		return &runtimeSnapFake{id: RegistryIDPerchV2, device: "GPU", backend: BackendOpenVINO}, nil
+	swapped, err := o.reloadEntry(RegistryIDBSG, func(_ *Orchestrator, _ *conf.Settings, _ int) (ModelInstance, error) {
+		return &runtimeSnapFake{id: RegistryIDBSG, device: "GPU", backend: BackendOpenVINO}, nil
 	}, reloadOpts{threads: 5})
 	require.NoError(t, err)
 	require.True(t, swapped)
 	snaps = snapshotByID(o)
 	require.Len(t, snaps, 2)
-	assert.Equal(t, BackendOpenVINO, snaps[RegistryIDPerchV2].Backend)
-	assert.Equal(t, "GPU", snaps[RegistryIDPerchV2].Device)
-	assert.Equal(t, uint64(1), snaps[RegistryIDPerchV2].Generation)
-	assert.Equal(t, 5, snaps[RegistryIDPerchV2].ConfiguredThreads)
+	assert.Equal(t, BackendOpenVINO, snaps[RegistryIDBSG].Backend)
+	assert.Equal(t, "GPU", snaps[RegistryIDBSG].Device)
+	assert.Equal(t, uint64(1), snaps[RegistryIDBSG].Generation)
+	assert.Equal(t, 5, snaps[RegistryIDBSG].ConfiguredThreads)
 
 	// 3. A failing reload keeps the record.
-	_, err = o.reloadEntry(RegistryIDPerchV2, func(_ *Orchestrator, _ *conf.Settings, _ int) (ModelInstance, error) {
+	_, err = o.reloadEntry(RegistryIDBSG, func(_ *Orchestrator, _ *conf.Settings, _ int) (ModelInstance, error) {
 		return nil, errors.NewStd("simulated build failure")
 	}, reloadOpts{threads: 9})
 	require.Error(t, err)
-	assert.Equal(t, snaps[RegistryIDPerchV2], snapshotByID(o)[RegistryIDPerchV2])
+	assert.Equal(t, snaps[RegistryIDBSG], snapshotByID(o)[RegistryIDBSG])
 
 	// 4. A failing load publishes nothing.
 	require.Error(t, o.LoadModel(RegistryIDBat))
 	assert.NotContains(t, snapshotByID(o), RegistryIDBat)
 
 	// 5. Unload B.
-	require.NoError(t, o.UnloadModel(RegistryIDBirdNETV3))
+	require.NoError(t, o.UnloadModel(RegistryIDBSGBat))
 	snaps = snapshotByID(o)
 	require.Len(t, snaps, 1)
-	assert.Contains(t, snaps, RegistryIDPerchV2)
+	assert.Contains(t, snaps, RegistryIDBSG)
 
 	// 6. Delete.
 	o.Delete()
@@ -145,11 +145,11 @@ func TestModelRuntimeSnapshots_FollowTopology(t *testing.T) {
 // delete the record of the instance that replaced it.
 func TestModelRuntimeSnapshots_UnloadThenReloadKeepsNewRecord(t *testing.T) {
 	// Not parallel: overrides the global loaders and settings snapshot.
-	o := newSnapshotTestOrchestrator(t, 2, []string{RegistryIDPerchV2}, "")
-	require.NoError(t, o.LoadModel(RegistryIDPerchV2))
+	o := newSnapshotTestOrchestrator(t, 2, []string{RegistryIDBSG}, "")
+	require.NoError(t, o.LoadModel(RegistryIDBSG))
 
 	o.mu.RLock()
-	oldEntry := o.models[RegistryIDPerchV2]
+	oldEntry := o.models[RegistryIDBSG]
 	o.mu.RUnlock()
 	require.NotNil(t, oldEntry)
 
@@ -159,19 +159,19 @@ func TestModelRuntimeSnapshots_UnloadThenReloadKeepsNewRecord(t *testing.T) {
 	releaseOld := sync.OnceFunc(oldEntry.mu.Unlock)
 	t.Cleanup(releaseOld)
 	unloaded := make(chan error, 1)
-	go func() { unloaded <- o.UnloadModel(RegistryIDPerchV2) }()
-	require.Eventually(t, func() bool { return !o.IsModelLoaded(RegistryIDPerchV2) }, 5*time.Second, 5*time.Millisecond)
+	go func() { unloaded <- o.UnloadModel(RegistryIDBSG) }()
+	require.Eventually(t, func() bool { return !o.IsModelLoaded(RegistryIDBSG) }, 5*time.Second, 5*time.Millisecond)
 
-	overrideModelLoader(t, RegistryIDPerchV2, func(o *Orchestrator, _ int) error {
-		o.models[RegistryIDPerchV2] = &modelEntry{instance: &runtimeSnapFake{id: RegistryIDPerchV2, device: "GPU", backend: BackendOpenVINO}}
+	overrideModelLoader(t, RegistryIDBSG, func(o *Orchestrator, _ int) error {
+		o.models[RegistryIDBSG] = &modelEntry{instance: &runtimeSnapFake{id: RegistryIDBSG, device: "GPU", backend: BackendOpenVINO}}
 		return nil
 	})
-	require.NoError(t, o.LoadModel(RegistryIDPerchV2))
+	require.NoError(t, o.LoadModel(RegistryIDBSG))
 
 	releaseOld()
 	require.NoError(t, <-unloaded)
 
-	snap, ok := snapshotByID(o)[RegistryIDPerchV2]
+	snap, ok := snapshotByID(o)[RegistryIDBSG]
 	require.True(t, ok, "the new instance's record was dropped by the old entry's teardown")
 	assert.Equal(t, BackendOpenVINO, snap.Backend)
 }
@@ -180,11 +180,11 @@ func TestModelRuntimeSnapshots_UnloadThenReloadKeepsNewRecord(t *testing.T) {
 // readers never wait on inference, a model's lock, or a model build.
 func TestModelRuntimeSnapshots_DoNotWaitForInferenceOrLoad(t *testing.T) {
 	// Not parallel: overrides the global loaders and settings snapshot.
-	o := newSnapshotTestOrchestrator(t, 2, []string{RegistryIDPerchV2}, "")
-	require.NoError(t, o.LoadModel(RegistryIDPerchV2))
+	o := newSnapshotTestOrchestrator(t, 2, []string{RegistryIDBSG}, "")
+	require.NoError(t, o.LoadModel(RegistryIDBSG))
 
 	o.mu.RLock()
-	entry := o.models[RegistryIDPerchV2]
+	entry := o.models[RegistryIDBSG]
 	o.mu.RUnlock()
 
 	o.inferenceMu.Lock()
@@ -242,17 +242,17 @@ func TestRuntimeSnapshotReaders_ZeroOrchestrator(t *testing.T) {
 // while the old entry's reload is still building.
 func TestPublishModelRuntime_ReloadSkipsForeignEntry(t *testing.T) {
 	// Not parallel: overrides the global loaders and settings snapshot.
-	o := newSnapshotTestOrchestrator(t, 2, []string{RegistryIDPerchV2}, "")
-	require.NoError(t, o.LoadModel(RegistryIDPerchV2))
+	o := newSnapshotTestOrchestrator(t, 2, []string{RegistryIDBSG}, "")
+	require.NoError(t, o.LoadModel(RegistryIDBSG))
 
-	swapped, err := o.reloadEntry(RegistryIDPerchV2, func(o *Orchestrator, _ *conf.Settings, _ int) (ModelInstance, error) {
-		o.publishModelRuntime(&modelEntry{}, &ModelRuntimeSnapshot{RegistryID: RegistryIDPerchV2, Backend: BackendOpenVINO})
-		return &runtimeSnapFake{id: RegistryIDPerchV2, device: deviceCPU, backend: BackendONNX}, nil
+	swapped, err := o.reloadEntry(RegistryIDBSG, func(o *Orchestrator, _ *conf.Settings, _ int) (ModelInstance, error) {
+		o.publishModelRuntime(&modelEntry{}, &ModelRuntimeSnapshot{RegistryID: RegistryIDBSG, Backend: BackendOpenVINO})
+		return &runtimeSnapFake{id: RegistryIDBSG, device: deviceCPU, backend: BackendONNX}, nil
 	}, reloadOpts{threads: 2})
 	require.NoError(t, err)
 	require.True(t, swapped)
 
-	assert.Equal(t, BackendOpenVINO, snapshotByID(o)[RegistryIDPerchV2].Backend,
+	assert.Equal(t, BackendOpenVINO, snapshotByID(o)[RegistryIDBSG].Backend,
 		"a reload of a replaced entry overwrote the newer entry's record")
 }
 
@@ -288,25 +288,25 @@ func TestModelRuntimeSnapshots_StartupLoad(t *testing.T) {
 // swap finds the entry orphaned and the model is not serving.
 func TestModelRuntimeSnapshots_OrphanedReloadKeepsNoRecord(t *testing.T) {
 	// Not parallel: overrides the global loaders and settings snapshot.
-	o := newSnapshotTestOrchestrator(t, 2, []string{RegistryIDPerchV2}, "")
-	require.NoError(t, o.LoadModel(RegistryIDPerchV2))
+	o := newSnapshotTestOrchestrator(t, 2, []string{RegistryIDBSG}, "")
+	require.NoError(t, o.LoadModel(RegistryIDBSG))
 
 	var unloaded atomic.Bool
 	next := &runtimeSnapFake{
-		id: RegistryIDPerchV2, device: deviceCPU, backend: BackendOpenVINO,
+		id: RegistryIDBSG, device: deviceCPU, backend: BackendOpenVINO,
 		spec: ModelSpec{SampleRate: 48000, ClipLength: 3 * time.Second},
 	}
 	next.onPredict = func() {
 		if unloaded.CompareAndSwap(false, true) {
-			assert.NoError(t, o.UnloadModel(RegistryIDPerchV2))
+			assert.NoError(t, o.UnloadModel(RegistryIDBSG))
 		}
 	}
 
-	swapped, err := o.reloadEntry(RegistryIDPerchV2, func(_ *Orchestrator, _ *conf.Settings, _ int) (ModelInstance, error) {
+	swapped, err := o.reloadEntry(RegistryIDBSG, func(_ *Orchestrator, _ *conf.Settings, _ int) (ModelInstance, error) {
 		return next, nil
 	}, reloadOpts{threads: 2})
 	require.NoError(t, err)
 	require.True(t, unloaded.Load(), "the warm-up never ran, so the swap-time orphan check was not reached")
 	assert.False(t, swapped)
-	assert.NotContains(t, snapshotByID(o), RegistryIDPerchV2)
+	assert.NotContains(t, snapshotByID(o), RegistryIDBSG)
 }
