@@ -760,6 +760,8 @@ func TestMqttAction_Execute_SpeciesDetectionTimes_NullFallback(t *testing.T) {
 			_, present := jsonMap["speciesFirstDetectedAt"]
 			assert.True(t, present, "speciesFirstDetectedAt key must always be present (no omitempty)")
 			assert.Nil(t, jsonMap["speciesFirstDetectedAt"], "speciesFirstDetectedAt must be null")
+			_, present = jsonMap["speciesLastDetectedAt"]
+			assert.True(t, present, "speciesLastDetectedAt key must always be present (no omitempty)")
 			assert.Nil(t, jsonMap["speciesLastDetectedAt"], "speciesLastDetectedAt must be null")
 		})
 	}
