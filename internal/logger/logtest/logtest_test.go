@@ -78,30 +78,41 @@ func TestCaptureRestoresGlobal(t *testing.T) {
 		"the previous global logger must be restored after the capturing subtest")
 }
 
-// captureRaceIterations bounds both the logging goroutine and the read loop in
-// TestCaptureBufferReadWhileGoroutineLogs.
+// captureRaceIterations bounds both the logging goroutine and the buffer call
+// loop in each phase of TestCaptureBufferReadWhileGoroutineLogs.
 const captureRaceIterations = 300
 
 // TestCaptureBufferReadWhileGoroutineLogs verifies the test goroutine can read
-// and reset the capture buffer while another goroutine is still logging. The
-// race detector fails this test if Write, String or Reset is unsynchronized.
+// and reset the capture buffer while another goroutine is still logging. String
+// and Reset run in separate phases, each starting after the goroutine logged its
+// first line, so a locked Reset between reads cannot order the goroutine's
+// writes before an unlocked String. The race detector fails this test if Write,
+// String or Reset is unsynchronized.
 func TestCaptureBufferReadWhileGoroutineLogs(t *testing.T) {
 	// Not parallel: swaps the process-global logger.
 	buf := logtest.CaptureBuffer(t)
 	log := logger.Global().Module("logtest")
 
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		for i := range captureRaceIterations {
-			log.Info("concurrent line", logger.Int("n", i))
+	whileLogging := func(call func()) {
+		started := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			for i := range captureRaceIterations {
+				log.Info("concurrent line", logger.Int("n", i))
+				if i == 0 {
+					close(started)
+				}
+			}
+		})
+		<-started
+		for range captureRaceIterations {
+			call()
 		}
-	})
-
-	for range captureRaceIterations {
-		_ = buf.String()
-		buf.Reset()
+		wg.Wait()
 	}
-	wg.Wait()
+
+	whileLogging(func() { _ = buf.String() })
+	whileLogging(buf.Reset)
 
 	// A Reset may have dropped any of the goroutine's lines, so check a line
 	// logged after the join instead.
