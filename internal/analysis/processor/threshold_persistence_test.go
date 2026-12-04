@@ -740,6 +740,13 @@ func TestPersistDynamicThresholds(t *testing.T) {
 		assert.Equal(t, 1, savedCrow.Level)
 		assert.InDelta(t, 0.75, savedCrow.BaseThreshold, 0.001, "BaseThreshold should be persisted")
 		assert.Equal(t, 5, savedCrow.HighConfCount)
+		// CurrentValue is derived from the base and the level at save time (level 1
+		// keeps 75% of the base).
+		assert.InDelta(t, 0.75*0.75, savedCrow.CurrentValue, 0.001, "CurrentValue derived from base and level 1")
+
+		savedJay := mockDs.thresholds["blue jay"]
+		require.NotNil(t, savedJay)
+		assert.InDelta(t, 0.8*0.5, savedJay.CurrentValue, 0.001, "CurrentValue derived from base and level 2 (50% of the base)")
 	})
 
 	t.Run("EmptyThresholdsMap", func(t *testing.T) {
@@ -917,38 +924,6 @@ func TestFlushDynamicThresholds(t *testing.T) {
 	})
 }
 
-// TestThresholdGoroutineLifecycle tests the lifecycle management of persistence goroutines
-func TestThresholdGoroutineLifecycle(t *testing.T) {
-	t.Run("StartAndStopGoroutines", func(t *testing.T) {
-		p := createTestProcessor()
-
-		// Start goroutines (creates the lifecycle context under the lock)
-		p.startThresholdGoroutines()
-
-		// Capture the context before stopping (snapshot under the lock). A non-nil
-		// snapshot proves the goroutines (and their cancel func) were installed.
-		ctx := p.snapshotThresholdsCtx()
-		require.NotNil(t, ctx)
-
-		// Wait a bit to ensure goroutines are running
-		time.Sleep(100 * time.Millisecond)
-
-		// Stop tears the goroutines down and cancels the context.
-		p.StopDynamicThresholds()
-
-		// Wait for goroutines to stop
-		time.Sleep(100 * time.Millisecond)
-
-		// Verify the captured context is done
-		select {
-		case <-ctx.Done():
-			// Context is properly cancelled
-		default:
-			assert.Fail(t, "Context should be cancelled")
-		}
-	})
-}
-
 // TestStopDynamicThresholds_ConcurrentNoRace verifies that p.thresholdsCtx is never
 // accessed without synchronization. The feature can be toggled off at runtime via the
 // settings UI, so StopDynamicThresholds can be invoked concurrently; the nil-check read
@@ -997,35 +972,10 @@ func (e NoSuchTableError) Error() string {
 	return "no such table: " + e.TableName
 }
 
-// TestBatchSaveWithBaseThreshold verifies the in-memory BaseThreshold (the model
-// base recorded at last learn) round-trips through persistence, and that the saved
-// CurrentValue is derived from it and the level.
-func TestBatchSaveWithBaseThreshold(t *testing.T) {
-	t.Run("PreserveBaseThreshold", func(t *testing.T) {
-		p := createTestProcessor()
-		mockDs := p.Ds.(*MockDatastore)
-
-		now := time.Now()
-		p.DynamicThresholds["american crow"] = &DynamicThreshold{
-			Level:         1,
-			BaseThreshold: 0.65,
-			Timer:         now.Add(24 * time.Hour),
-		}
-
-		err := p.persistDynamicThresholds(t.Context())
-
-		require.NoError(t, err)
-
-		// Verify base threshold round-trips and CurrentValue is derived (75% of 0.65).
-		savedThreshold := mockDs.thresholds["american crow"]
-		require.NotNil(t, savedThreshold)
-		assert.InDelta(t, 0.65, savedThreshold.BaseThreshold, 0.001, "BaseThreshold should round-trip")
-		assert.InDelta(t, 0.65*0.75, savedThreshold.CurrentValue, 0.001, "CurrentValue derived from base and level")
-	})
-}
-
 // TestDrainPendingResetsRequeuesOnFailure tests that failed DB deletes during
-// drainPendingResets are requeued into pendingResets for the next cycle.
+// drainPendingResets are requeued into pendingResets for the next cycle. That a
+// retry which succeeds queues nothing is asserted by
+// TestPersistDynamicThresholds_FailedResetRetriedBeforeSave.
 func TestDrainPendingResetsRequeuesOnFailure(t *testing.T) {
 	t.Run("PerSpecies_FailedDeleteRequeues", func(t *testing.T) {
 		p := createTestProcessor()
@@ -1083,19 +1033,6 @@ func TestDrainPendingResetsRequeuesOnFailure(t *testing.T) {
 			"DeleteThresholdEvents should be called even when threshold delete succeeds")
 	})
 
-	t.Run("PerSpecies_AllSucceed_NothingRequeued", func(t *testing.T) {
-		p := createTestProcessor()
-
-		// Queue species for reset, no errors configured
-		p.pendingResets["american crow"] = struct{}{}
-		p.pendingResets["blue jay"] = struct{}{}
-
-		p.drainPendingResets()
-
-		assert.Empty(t, p.pendingResets,
-			"No species should be requeued when all deletes succeed")
-	})
-
 	t.Run("ResetAll_FailedDeleteRequeues", func(t *testing.T) {
 		p := createTestProcessor()
 		mockDs := p.Ds.(*MockDatastore)
@@ -1140,19 +1077,6 @@ func TestDrainPendingResetsRequeuesOnFailure(t *testing.T) {
 			"DeleteAllDynamicThresholds should be called even when events fail")
 		assert.Equal(t, 1, mockDs.deleteAllEventsCalls,
 			"DeleteAllThresholdEvents should be called even when thresholds delete succeeds")
-	})
-
-	t.Run("ResetAll_AllSucceed_NotRequeued", func(t *testing.T) {
-		p := createTestProcessor()
-
-		p.pendingResetAll = true
-
-		p.drainPendingResets()
-
-		assert.False(t, p.pendingResetAll,
-			"pendingResetAll should not be requeued when all deletes succeed")
-		assert.Empty(t, p.pendingResets,
-			"pendingResets should remain empty after successful reset-all")
 	})
 }
 
@@ -1340,7 +1264,8 @@ func TestThresholdCleanup_SkipsStartCleanupWhenAlreadyCancelled(t *testing.T) {
 
 // TestThresholdCleanup_RunsAtStartThenDailyAndFollowsToggle verifies the database
 // cleanup runs once when the goroutine starts, then once per DefaultCleanupInterval,
-// and starts and stops with the runtime enable/disable of dynamic thresholds.
+// and starts and stops with the runtime enable/disable of dynamic thresholds. Start
+// installs the lifecycle context and stop cancels it.
 func TestThresholdCleanup_RunsAtStartThenDailyAndFollowsToggle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := createTestProcessor()
@@ -1350,6 +1275,8 @@ func TestThresholdCleanup_RunsAtStartThenDailyAndFollowsToggle(t *testing.T) {
 		p.StartDynamicThresholds()
 		synctest.Wait()
 		assert.EqualValues(t, 1, mockDs.deleteExpiredCalls.Load(), "cleanup should run once at start")
+		lifecycleCtx := p.snapshotThresholdsCtx()
+		require.NotNil(t, lifecycleCtx, "start must install the lifecycle context")
 
 		time.Sleep(DefaultCleanupInterval - time.Minute)
 		synctest.Wait()
@@ -1361,6 +1288,7 @@ func TestThresholdCleanup_RunsAtStartThenDailyAndFollowsToggle(t *testing.T) {
 
 		p.StopDynamicThresholds()
 		synctest.Wait()
+		require.ErrorIs(t, lifecycleCtx.Err(), context.Canceled, "stop must cancel the lifecycle context")
 		time.Sleep(DefaultCleanupInterval + time.Minute)
 		synctest.Wait()
 		assert.EqualValues(t, 2, mockDs.deleteExpiredCalls.Load(), "no cleanup while disabled")
