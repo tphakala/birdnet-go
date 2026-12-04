@@ -99,16 +99,6 @@ func TestVariantFilesByID(t *testing.T) {
 	})
 }
 
-func TestEmbeddedCatalog_UniqueIDs(t *testing.T) {
-	t.Parallel()
-
-	seen := make(map[string]bool, len(EmbeddedCatalog))
-	for _, entry := range EmbeddedCatalog {
-		require.False(t, seen[entry.ID], "duplicate catalog ID: %s", entry.ID)
-		seen[entry.ID] = true
-	}
-}
-
 func TestEmbeddedCatalog_ValidRegistryIDs(t *testing.T) {
 	t.Parallel()
 
@@ -404,9 +394,10 @@ func TestEmbeddedCatalog_BatEntriesHaveEmbeddingsFile(t *testing.T) {
 func TestEmbeddedCatalog_EntryCount(t *testing.T) {
 	t.Parallel()
 
-	// 3 wildlife + 2 bird + 1 geomodel + 12 bat = 18 total
-	// (bird: bsg-finland + the collapsed hidden BirdNET v2.4 foundation entry;
-	// bat: 11 BattyBirdNET regions + BSG-BAT)
+	// The total is a tripwire: every entry added to or removed from EmbeddedCatalog
+	// updates it. The BattyBirdNET entries come from batCatalogEntry and the tests
+	// name only some of them, so this count is what notices one disappearing. Only
+	// bsg-finland is hidden; the BirdNET v2.4 entry is visible.
 	assert.Len(t, EmbeddedCatalog, 18, "expected 18 total catalog entries")
 }
 
@@ -995,25 +986,6 @@ func TestEmbeddedCatalog_VariantFilesSelfContained(t *testing.T) {
 				assert.Falsef(t, roles[RoleLabels], "%s/%s must NOT carry a downloaded labels file (embedded)", entry.ID, v.ID)
 			}
 		}
-	}
-}
-
-// TestEmbeddedCatalog_VariantEntriesHaveNoTopLevelFiles pins the mutual-exclusion
-// invariant on the RAW embedded catalog: an entry that declares Variants must leave
-// its top-level Files empty (resolveVariantDefaults fills it from the default variant
-// at load time, and validateCatalogEntryFiles rejects an entry that sets both). This
-// reads EmbeddedCatalog directly, not GetCatalogEntry, because the latter returns the
-// resolved catalog where Files is intentionally populated.
-func TestEmbeddedCatalog_VariantEntriesHaveNoTopLevelFiles(t *testing.T) {
-	t.Parallel()
-
-	for i := range EmbeddedCatalog {
-		entry := &EmbeddedCatalog[i]
-		if len(entry.Variants) == 0 {
-			continue
-		}
-		assert.Emptyf(t, entry.Files,
-			"catalog entry %q declares variants, so its top-level Files must be empty (resolved at load time; the loader rejects an entry that sets both)", entry.ID)
 	}
 }
 

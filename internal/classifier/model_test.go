@@ -99,14 +99,6 @@ func TestBirdNET_RuntimeInfo_PublishAndRestore(t *testing.T) {
 	assert.Equal(t, string(QuantizationFP32), precision, "rollback must restore the previous precision")
 }
 
-func TestModelSpecDefaults(t *testing.T) {
-	t.Parallel()
-
-	spec := ModelSpec{SampleRate: 48000, ClipLength: 3 * time.Second}
-	assert.Equal(t, 48000, spec.SampleRate)
-	assert.Equal(t, 3*time.Second, spec.ClipLength)
-}
-
 func TestModelSpec_BufferInterval(t *testing.T) {
 	t.Parallel()
 
