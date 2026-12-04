@@ -95,17 +95,8 @@ func TestStandardEventBehavior(t *testing.T) {
 // EventHandler Tests
 // =============================================================================
 
-func TestEventHandler_ShouldHandleEvent_FirstEventAlwaysAllowed(t *testing.T) {
-	t.Parallel()
-
-	handler := NewEventHandler(60*time.Second, StandardEventBehavior)
-
-	// First event for any species should always be allowed
-	assert.True(t, handler.ShouldHandleEvent("American Robin", 60*time.Second))
-	assert.True(t, handler.ShouldHandleEvent("House Sparrow", 60*time.Second))
-	assert.True(t, handler.ShouldHandleEvent("Blue Jay", 60*time.Second))
-}
-
+// TestEventHandler_ShouldHandleEvent_BlocksWithinTimeout verifies a repeat event
+// inside the timeout is blocked, and that the timeout passed to each call decides.
 func TestEventHandler_ShouldHandleEvent_BlocksWithinTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -115,7 +106,12 @@ func TestEventHandler_ShouldHandleEvent_BlocksWithinTimeout(t *testing.T) {
 	require.True(t, handler.ShouldHandleEvent("American Robin", 60*time.Second))
 
 	// Immediate second event blocked
-	assert.False(t, handler.ShouldHandleEvent("American Robin", 60*time.Second))
+	require.False(t, handler.ShouldHandleEvent("American Robin", 60*time.Second))
+
+	// The same species, with a zero timeout, is allowed again straight away,
+	// every time.
+	assert.True(t, handler.ShouldHandleEvent("American Robin", 0))
+	assert.True(t, handler.ShouldHandleEvent("American Robin", 0))
 }
 
 func TestEventHandler_ShouldHandleEvent_CaseInsensitive(t *testing.T) {
@@ -177,17 +173,6 @@ func TestEventHandler_ResetEvent_CaseInsensitive(t *testing.T) {
 
 	// Should be allowed (reset worked despite case difference)
 	assert.True(t, handler.ShouldHandleEvent("american robin", 60*time.Second))
-}
-
-func TestEventHandler_ZeroTimeout(t *testing.T) {
-	t.Parallel()
-
-	handler := NewEventHandler(0, StandardEventBehavior)
-
-	// With zero timeout, events should always be allowed
-	assert.True(t, handler.ShouldHandleEvent("American Robin", 0))
-	assert.True(t, handler.ShouldHandleEvent("American Robin", 0))
-	assert.True(t, handler.ShouldHandleEvent("American Robin", 0))
 }
 
 func TestEventHandler_CustomBehaviorFunc(t *testing.T) {

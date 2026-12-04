@@ -184,25 +184,6 @@ func TestLastDetectionCache_EmptyModelIDSkipped(t *testing.T) {
 	assert.False(t, ok, "empty modelID must be skipped; no cache entry must be created")
 }
 
-// TestLastDetectionCache_IndependentModels verifies that separate modelIDs maintain
-// independent cache entries.
-func TestLastDetectionCache_IndependentModels(t *testing.T) {
-	t.Parallel()
-
-	p := minimalProcessor()
-	ts := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
-	feed(p, "model-a", "Common Blackbird", "Turdus merula", 0.90, ts)
-	feed(p, "model-b", "European Robin", "Erithacus rubecula", 0.80, ts.Add(time.Second))
-
-	gotA, okA := p.GetLastDetection("model-a")
-	require.True(t, okA)
-	assert.Equal(t, "Common Blackbird", gotA.Species)
-
-	gotB, okB := p.GetLastDetection("model-b")
-	require.True(t, okB)
-	assert.Equal(t, "European Robin", gotB.Species)
-}
-
 const lastDetTestModelID = "birdnet-v2.4"
 
 // seedDistinctSpecies inserts n detections of DISTINCT species marked
@@ -330,7 +311,8 @@ func TestRecentDetections_IndependentCopy(t *testing.T) {
 	}
 }
 
-// TestRecentDetections_PerModelIsolation verifies each model keeps its own feed.
+// TestRecentDetections_PerModelIsolation verifies each model keeps its own feed,
+// and that GetLastDetection returns the head of that model's own feed.
 func TestRecentDetections_PerModelIsolation(t *testing.T) {
 	t.Parallel()
 	p := minimalProcessor()
@@ -342,4 +324,11 @@ func TestRecentDetections_PerModelIsolation(t *testing.T) {
 
 	assert.Equal(t, []string{"a1", "a0"}, speciesMarkers(p.GetRecentDetections("model-a")), "model-a feed is isolated")
 	assert.Equal(t, []string{"b0"}, speciesMarkers(p.GetRecentDetections("model-b")), "model-b feed is isolated")
+
+	lastA, okA := p.GetLastDetection("model-a")
+	require.True(t, okA)
+	assert.Equal(t, "a1", lastA.Species, "model-a last detection is its own newest entry")
+	lastB, okB := p.GetLastDetection("model-b")
+	require.True(t, okB)
+	assert.Equal(t, "b0", lastB.Species, "model-b last detection is not another model's newer entry")
 }
