@@ -6,7 +6,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/conf/conftest"
+	"github.com/tphakala/birdnet-go/internal/inference"
 	"go.uber.org/goleak"
 )
 
@@ -40,38 +43,48 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
+// TestGetSpeciesOccurrence drives occurrenceAtTime through each exit that precedes
+// the cache and scoring path, and through the scored path itself. The backend is a
+// fake universal range filter and the exclude list is empty, so no test here pays
+// for an exclude matcher or a name resolver rebuild.
 func TestGetSpeciesOccurrence(t *testing.T) {
+	const (
+		species = "Turdus merula_Common Blackbird"
+		score   = 0.42
+	)
+
 	tests := []struct {
-		name        string
-		latitude    float64
-		longitude   float64
-		species     string
-		expected    float64
-		description string
+		name               string
+		backendLoaded      bool
+		locationConfigured bool
+		// primeCache scores the species once with the location configured, so a
+		// later call that ignores the location setting would be served that score
+		// from the occurrence cache.
+		primeCache bool
+		expected   float64
+		why        string
 	}{
 		{
-			name:        "location_not_set",
-			latitude:    0,
-			longitude:   0,
-			species:     "Turdus_merula",
-			expected:    0.0,
-			description: "Should return 0 when location is not set",
+			name:               "no_backend",
+			backendLoaded:      false,
+			locationConfigured: true,
+			expected:           0.0,
+			why:                "no range filter backend is loaded, so there is no occurrence to report",
 		},
 		{
-			name:        "no_interpreter",
-			latitude:    52.5200,
-			longitude:   13.4050,
-			species:     "Turdus_merula",
-			expected:    0.0,
-			description: "Should return 0 when range filter model is not loaded",
+			name:               "location_not_configured_ignores_cached_scores",
+			backendLoaded:      true,
+			locationConfigured: false,
+			primeCache:         true,
+			expected:           0.0,
+			why:                "with no location configured the range filter is not active, even when scores for this day are cached",
 		},
 		{
-			name:        "unknown_species",
-			latitude:    52.5200,
-			longitude:   13.4050,
-			species:     "Unknown_species",
-			expected:    0.0,
-			description: "Should return 0 for unknown species",
+			name:               "scored_species",
+			backendLoaded:      true,
+			locationConfigured: true,
+			expected:           score,
+			why:                "a configured location with a loaded backend returns the species score",
 		},
 	}
 
@@ -79,23 +92,31 @@ func TestGetSpeciesOccurrence(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			// Create a fresh BirdNET instance for each subtest
-			settings := &conf.Settings{
-				BirdNET: conf.BirdNETConfig{
-					Latitude:  tt.latitude,
-					Longitude: tt.longitude,
-					RangeFilter: conf.RangeFilterSettings{
-						Threshold: 0.01,
-					},
-				},
+			settings := conftest.GetTestSettings()
+			settings.BirdNET.Latitude = 52.5200
+			settings.BirdNET.Longitude = 13.4050
+			settings.BirdNET.LocationConfigured = true
+			settings.BirdNET.RangeFilter.Threshold = 0.01
+
+			var backend inference.RangeFilter
+			if tt.backendLoaded {
+				backend = &fakeUniversalRangeFilter{
+					geoLabels: []string{species},
+					scores:    []SpeciesScore{{Label: species, Score: score}},
+				}
+			}
+			// The range filter is owned by the orchestrator's service, so the test
+			// installs the backend there directly.
+			rfs := newTestRangeFilterService(backend)
+			at := time.Date(2026, 5, 14, 12, 0, 0, 0, time.UTC)
+
+			if tt.primeCache {
+				require.InDelta(t, score, rfs.occurrenceAtTime(species, at, settings), 0.001,
+					"priming call must score the species and fill the cache")
 			}
 
-			// The range filter is owned by the orchestrator's service since Phase 2b.
-			// With no backend loaded, occurrenceAtTime short-circuits to 0, matching the
-			// former bn.GetSpeciesOccurrence nil-range-filter fast path these cases hit.
-			rfs := newTestRangeFilterService(nil)
-			occurrence := rfs.occurrenceAtTime(tt.species, time.Now(), settings)
-			assert.InDelta(t, tt.expected, occurrence, 0.001, tt.description)
+			settings.BirdNET.LocationConfigured = tt.locationConfigured
+			assert.InDelta(t, tt.expected, rfs.occurrenceAtTime(species, at, settings), 0.001, tt.why)
 		})
 	}
 }
