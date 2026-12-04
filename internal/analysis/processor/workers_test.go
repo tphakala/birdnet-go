@@ -730,6 +730,7 @@ func TestRetryLogic(t *testing.T) {
 
 				assert.EqualValues(t, tt.wantAttempts, attemptCount.Load(), "action executions")
 				stats := realQueue.GetStats()
+				assert.Equal(t, 1, stats.TotalJobs, "total jobs")
 				assert.Equal(t, tt.wantSuccessful, stats.SuccessfulJobs, "successful jobs")
 				assert.Equal(t, tt.wantFailed, stats.FailedJobs, "failed jobs")
 				assert.Equal(t, tt.wantAttempts-1, stats.RetryAttempts, "retry attempts")
