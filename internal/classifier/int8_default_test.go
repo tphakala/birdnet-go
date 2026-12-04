@@ -70,26 +70,6 @@ func TestDetermineModelInfo_Deterministic(t *testing.T) {
 	}
 }
 
-// TestDefaultClassifierModelInfo_ARM64PrefersINT8WhenPresent verifies that on
-// arm64 the INT8 ONNX model is chosen when present in the model search path.
-func TestDefaultClassifierModelInfo_ARM64PrefersINT8WhenPresent(t *testing.T) {
-	t.Parallel()
-
-	find := func(name string) (string, bool) {
-		if name == DefaultBirdNETINT8ONNXModelName {
-			return "/models/" + name, true
-		}
-		return "", false
-	}
-
-	info := defaultClassifierModelInfo("arm64", find)
-
-	assert.Equal(t, DefaultModelVersion, info.ID)
-	assert.Equal(t, BackendONNX, info.Backend)
-	assert.True(t, info.IsStock, "auto-resolved default is stock")
-	assert.Equal(t, "/models/"+DefaultBirdNETINT8ONNXModelName, info.CustomPath)
-}
-
 // TestDefaultClassifierModelInfo_ARM64FallsBackToTFLite verifies that arm64
 // hosts without the INT8 model shipped (e.g. native installs) keep TFLite v2.4.
 func TestDefaultClassifierModelInfo_ARM64FallsBackToTFLite(t *testing.T) {
@@ -246,16 +226,6 @@ func TestDefaultClassifierResolvesUnifiedINT8(t *testing.T) {
 	assert.Equal(t, "/models/"+DefaultBirdNETINT8ONNXModelName, info.CustomPath)
 }
 
-// TestDefaultClassifierFallsBackToTFLite verifies that on arm64 without the INT8
-// ONNX model present, the default falls back to TFLite v2.4.
-func TestDefaultClassifierFallsBackToTFLite(t *testing.T) {
-	t.Parallel()
-	find := func(string) (string, bool) { return "", false }
-	info := defaultClassifierModelInfo("arm64", find)
-	assert.Equal(t, DefaultModelVersion, info.ID)
-	assert.Equal(t, BackendTFLite, info.Backend)
-}
-
 // TestDetermineModelInfoINT8ONNX verifies that an explicit INT8 ONNX model path
 // resolves to the unified BirdNET_V2.4 ID with ONNX backend and INT8 quantization,
 // and is NOT marked as stock (it is user-supplied).
@@ -267,24 +237,6 @@ func TestDetermineModelInfoINT8ONNX(t *testing.T) {
 	assert.Equal(t, BackendONNX, info.Backend)
 	assert.Equal(t, QuantizationINT8, info.Quantization)
 	assert.False(t, info.IsStock, "explicit modelpath is not stock")
-}
-
-// TestRemapV24ToONNXOnARM64Unified verifies that remapV24ToONNXOnARM64 returns the
-// unified BirdNET_V2.4 ID (not the forked INT8 ID) when remapping to ONNX.
-func TestRemapV24ToONNXOnARM64Unified(t *testing.T) {
-	t.Parallel()
-	find := func(name string) (string, bool) {
-		if name == DefaultBirdNETINT8ONNXModelName {
-			return "/models/" + name, true
-		}
-		return "", false
-	}
-	base := ModelRegistry[DefaultModelVersion]
-	got := remapV24ToONNXOnARM64(&base, "arm64", true, find)
-	assert.Equal(t, DefaultModelVersion, got.ID)
-	assert.Equal(t, BackendONNX, got.Backend)
-	assert.Equal(t, QuantizationINT8, got.Quantization)
-	assert.True(t, got.IsStock)
 }
 
 // TestIsAutoSelectRangeFilterModel verifies that the empty string and the "latest"

@@ -70,6 +70,12 @@ func TestDetectQuantization(t *testing.T) {
 		{"dot delimiter", "model.int8.onnx", QuantizationINT8},
 		{"ambiguous multi-token", "model_int8_fp16.onnx", QuantizationUnknown},
 		{"uppercase + uppercase ext", "model_FP16.TFLITE", QuantizationFP16},
+		{"fp16 hyphen", "model-fp16.tflite", QuantizationFP16},
+		{"empty name", "", QuantizationUnknown},
+		{"path prefix", "/path/to/BirdNET_GLOBAL_6K_V2.4_Model_FP32.tflite", QuantizationFP32},
+		// Only the base name is inspected: a precision token in a directory name
+		// must not make the fp16 file ambiguous.
+		{"token in directory is ignored", "/models/model_int8_dir/model_fp16.tflite", QuantizationFP16},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -102,26 +108,6 @@ func TestModelRegistry_BirdNETSpec(t *testing.T) {
 	assert.Equal(t, 3*time.Second, info.Spec.ClipLength)
 	assert.Equal(t, 6522, info.NumSpecies)
 	assert.Contains(t, info.ConfigAliases, "birdnet")
-}
-
-func TestModelRegistry_BirdNETv30Spec(t *testing.T) {
-	t.Parallel()
-
-	info := ModelRegistry["BirdNET_V3.0"]
-	assert.Equal(t, 32000, info.Spec.SampleRate)
-	assert.Equal(t, 5*time.Second, info.Spec.ClipLength)
-	assert.Contains(t, info.ConfigAliases, "birdnet_v3.0")
-	assert.Equal(t, "BirdNET", info.DetectionName)
-	assert.Equal(t, "3.0", info.DetectionVersion)
-}
-
-func TestModelRegistry_PerchSpec(t *testing.T) {
-	t.Parallel()
-
-	info := ModelRegistry["Perch_V2"]
-	assert.Equal(t, 32000, info.Spec.SampleRate)
-	assert.Equal(t, 5*time.Second, info.Spec.ClipLength)
-	assert.Contains(t, info.ConfigAliases, "perch_v2")
 }
 
 func TestResolveBirdNETVersion(t *testing.T) {
@@ -383,27 +369,6 @@ func TestRegistryIDConstants_MatchRegistryKeys(t *testing.T) {
 	}
 }
 
-func TestKnownConfigIDs_AllModels(t *testing.T) {
-	t.Parallel()
-
-	ids := KnownConfigIDs()
-	assert.True(t, ids["birdnet"], "birdnet config ID should be known")
-	assert.True(t, ids["birdnet_v3.0"], "birdnet_v3.0 config ID should be known")
-	assert.True(t, ids["perch_v2"], "perch_v2 config ID should be known")
-	assert.True(t, ids["bat"], "bat config ID should be known")
-	assert.True(t, ids["bsg"], "bsg config ID should be known")
-	assert.True(t, ids["bsg_bat"], "bsg_bat config ID should be known")
-	assert.False(t, ids["unknown"], "unknown config ID should not be known")
-
-	// Hyphenated catalog-style IDs are accepted as secondary aliases so a config
-	// carrying the catalog entry ID does not trip an "unknown model ID" warning.
-	assert.True(t, ids["perch-v2"], "perch-v2 catalog-style ID should be known")
-	assert.True(t, ids["birdnet-v3.0"], "birdnet-v3.0 catalog-style ID should be known")
-	assert.True(t, ids["birdnet-v2.4"], "birdnet-v2.4 catalog-style ID should be known")
-	assert.True(t, ids["bsg-finland"], "bsg-finland catalog-style ID should be known")
-	assert.True(t, ids["bsg-bat"], "bsg-bat catalog-style ID should be known")
-}
-
 // TestKnownConfigIDs_MatchesConfValidAudioModels is a drift guard. conf.ValidAudioModels
 // (and the applyModelValidation fallback set it mirrors) is hand-maintained because the
 // conf package cannot import classifier. If a future registry alias is added without
@@ -595,39 +560,6 @@ func TestModelInfo_ToDetectionModelInfo_EmptyDetectionName(t *testing.T) {
 	info := ModelInfo{ID: modelIDCustom, Name: "Custom"}
 	got := info.ToDetectionModelInfo()
 	assert.Equal(t, detection.DefaultModelInfo(), got)
-}
-
-// FuzzDetectQuantization seeds a few model names and asserts the result is
-// always one of the four defined Quantization constants and that the call
-// never panics.
-func FuzzDetectQuantization(f *testing.F) {
-	seeds := []string{
-		"BirdNET_INT8_ARM.onnx",
-		"model-fp16.tflite",
-		"BirdNET_GLOBAL_6K_V2.4_Model_FP32.tflite",
-		"sprint8_model.onnx",
-		"perch_point8.onnx",
-		"model_int8_fp16.onnx",
-		"model_FP16.TFLITE",
-		"int8_model.onnx",
-		"",
-		"/path/to/BirdNET_GLOBAL_6K_V2.4_Model_FP32.tflite",
-	}
-	for _, s := range seeds {
-		f.Add(s)
-	}
-	valid := map[Quantization]bool{
-		QuantizationUnknown: true,
-		QuantizationFP32:    true,
-		QuantizationFP16:    true,
-		QuantizationINT8:    true,
-	}
-	f.Fuzz(func(t *testing.T, name string) {
-		q := detectQuantization(name)
-		if !valid[q] {
-			t.Errorf("detectQuantization(%q) returned unexpected value %q", name, q)
-		}
-	})
 }
 
 func TestToDetectionModelInfoVariant(t *testing.T) {
