@@ -59,11 +59,12 @@ BirdNET-Go listens continuously to local microphones or network audio streams, i
 
 ## Quick install
 
-- **Debian, Ubuntu, and Raspberry Pi OS:**
+- **Debian, Ubuntu, and Raspberry Pi OS (install and update):**
   ```bash
   curl -fsSL https://github.com/tphakala/birdnet-go/raw/main/install.sh -o install.sh
   bash ./install.sh
   ```
+  Run the same commands again to update an existing installation. The script detects your setup and opens a menu to update, revert to a previous version, or reconfigure settings while preserving your configuration and data.
 - **Docker, Portainer, and Unraid:** Multi-arch images (`linux/amd64`, `linux/arm64`) are published with host networking recommended. See the [installation guide](https://github.com/tphakala/birdnet-go/wiki/installation), the [Docker Compose guide](https://github.com/tphakala/birdnet-go/wiki/docker_compose_guide) (`Docker/docker-compose.host.yml` or the **BirdNET-Go (host network, recommended)** Portainer template), and the [Unraid README](Unraid/README.md) (note: the Unraid host template is untested on real Unraid; bridge mode remains supported).
 - **Pre-built binaries:** Standalone archives for Linux, Windows, and macOS ship with every [release](https://github.com/tphakala/birdnet-go/releases).
 
