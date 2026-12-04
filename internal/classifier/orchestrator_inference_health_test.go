@@ -224,6 +224,13 @@ func TestClassifyInferenceError(t *testing.T) {
 	gpuFault := errors.Newf("predict: %w", inference.ErrOpenVINOGPUFault).Build()
 	assert.Equal(t, errorClassGPUFault, classifyInferenceError(gpuFault))
 	assert.Equal(t, errorClassGPUFault, classifyInferenceError(fmt.Errorf("wrapped: %w", gpuFault)))
+
+	// Each class reports its InferenceErrorClass* token (the value of
+	// ModelInferenceHealth.ErrorClass); errorClassNone reports the empty token.
+	assert.Equal(t, InferenceErrorClassNonFinite, errorClassNonFinite.String())
+	assert.Equal(t, InferenceErrorClassOther, errorClassOther.String())
+	assert.Equal(t, InferenceErrorClassGPUFault, errorClassGPUFault.String())
+	assert.Empty(t, errorClassNone.String())
 }
 
 func TestFailureStreakNeedsSync(t *testing.T) {
@@ -306,13 +313,6 @@ func TestSetInferenceHealthChangedCallback(t *testing.T) {
 	assert.Nil(t, o.inferenceHealth.changed.Load(), "nil disables the callback")
 
 	assert.NotPanics(t, func() { (&ModelManager{}).SetInferenceHealthChangedCallback(func() {}) })
-}
-
-func TestInferenceErrorClassString(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, InferenceErrorClassNonFinite, errorClassNonFinite.String())
-	assert.Equal(t, InferenceErrorClassOther, errorClassOther.String())
-	assert.Empty(t, errorClassNone.String())
 }
 
 // TestInferenceHealth_SortedByID pins the deterministic order of InferenceHealth.
