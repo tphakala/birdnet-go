@@ -19,8 +19,8 @@ import (
 // ONNX Runtime build, and auto still takes the ONNX Runtime path. BirdNET v2.4 goes through
 // initializeModel and Perch through NewPerch; the bat extractor goes through tryBatOpenVINO
 // only (NewBat is not driven, so its handling of the refusal is not pinned here); v3.0 goes
-// through its try function (which needs no ONNX Runtime) and, when ONNX Runtime is
-// installed, also through NewBirdNETV3, so the caller's refusal handling is pinned too.
+// through its try function (which needs no ONNX Runtime) and, when ONNX Runtime
+// loads, also through NewBirdNETV3, so the caller's refusal handling is pinned too.
 func TestOpenVINOFamilies_RefuseWithoutORT(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "missing_no_dft.onnx")
@@ -61,9 +61,8 @@ func TestOpenVINOFamilies_RefuseWithoutORT(t *testing.T) {
 		}},
 		{"BirdNET+ v3.0 constructor", RegistryIDBirdNETPlusV3, func(t *testing.T, backend, device string) error {
 			t.Helper()
-			if !inference.CheckORTAvailability("").Available {
-				t.Skip("ONNX Runtime is not installed: NewBirdNETV3 initializes it before the OpenVINO plan")
-			}
+			// NewBirdNETV3 initializes ONNX Runtime before the OpenVINO plan.
+			requireORTLoads(t)
 			_, err := NewBirdNETV3(&BirdNETV3Config{
 				RegistryID: RegistryIDBirdNETPlusV3, ModelPath: missing, LabelPath: writeLabelFile(t),
 				Backend: backend, OpenVINODevice: device,

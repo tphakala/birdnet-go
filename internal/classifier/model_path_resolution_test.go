@@ -1453,9 +1453,7 @@ const missingModelFileMessage = "File doesn't exist"
 // loaded keeps the constructor's own report. Not parallel: captureReports uses
 // package state.
 func TestBuild_MissingModelFileIsReportedOnce(t *testing.T) {
-	if !inference.CheckORTAvailability("").Available {
-		t.Skip("ONNX Runtime is not installed")
-	}
+	requireORTLoads(t)
 	// A failed OpenVINO load or device probe is a report of its own, so the library
 	// must load and the probe is replaced.
 	library := os.Getenv("OV_TEST_LIB")
