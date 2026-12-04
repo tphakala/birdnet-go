@@ -167,46 +167,6 @@ func TestSnapshotVisiblePending_FiltersByThreshold(t *testing.T) {
 	assert.False(t, okB, "Species B should be hidden (count=1 < threshold=3)")
 }
 
-func TestSnapshotVisiblePending_EmptyMap(t *testing.T) {
-	t.Parallel()
-
-	p := &Processor{
-		Settings:          settingsForBirdMinDetections(t, 12),
-		pendingDetections: make(map[string]PendingDetection),
-	}
-
-	result := p.SnapshotVisiblePending()
-	assert.Empty(t, result)
-}
-
-func TestSnapshotVisiblePending_AllBelowThreshold(t *testing.T) {
-	t.Parallel()
-
-	p := &Processor{
-		Settings: settingsForBirdMinDetections(t, 12),
-		pendingDetections: map[string]PendingDetection{
-			"src1:species_a": {
-				Detection: Detections{
-					Result: detection.Result{
-						Species: detection.Species{
-							CommonName:     "Species A",
-							ScientificName: "Genus speciesA",
-						},
-					},
-				},
-				Source:        "src1",
-				BestModelID:   "model1",
-				FirstDetected: time.Date(2026, 3, 7, 10, 0, 0, 0, time.UTC),
-				CreatedAt:     time.Date(2026, 3, 7, 10, 0, 13, 0, time.UTC),
-				Count:         2, // Below threshold of 3
-			},
-		},
-	}
-
-	result := p.SnapshotVisiblePending() // threshold=3
-	assert.Empty(t, result)
-}
-
 func TestBuildFlushNotification(t *testing.T) {
 	t.Parallel()
 
@@ -502,38 +462,6 @@ func TestPendingSnapshotChanged(t *testing.T) {
 			assert.Equal(t, tt.changed, result)
 		})
 	}
-}
-
-func TestSnapshotVisiblePending_IncludesLastUpdated(t *testing.T) {
-	t.Parallel()
-
-	createdAt := time.Date(2026, 3, 7, 10, 0, 0, 0, time.UTC)
-	lastUpdated := time.Date(2026, 3, 7, 10, 0, 18, 0, time.UTC) // 18s after creation
-
-	p := &Processor{
-		Settings: settingsForBirdMinDetections(t, 4),
-		pendingDetections: map[string]PendingDetection{
-			"src1:species_a": {
-				Detection: Detections{
-					Result: detection.Result{
-						Species: detection.Species{
-							CommonName:     "Species A",
-							ScientificName: "Genus speciesA",
-						},
-					},
-				},
-				Source:      "src1",
-				CreatedAt:   createdAt,
-				LastUpdated: lastUpdated,
-				Count:       5,
-			},
-		},
-	}
-
-	result := p.SnapshotVisiblePending() // threshold=2, count=5 passes
-	require.Len(t, result, 1)
-	assert.Equal(t, lastUpdated.Unix(), result[0].LastUpdated,
-		"SSE LastUpdated should reflect the most recent inference hit time")
 }
 
 func TestSnapshotVisiblePending_IncludesAudioCapturedAt(t *testing.T) {

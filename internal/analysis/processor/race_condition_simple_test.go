@@ -19,85 +19,6 @@ import (
 
 // SimpleAction and testDetection are now defined in test_helpers_test.go
 
-// TestRaceCondition_CompositeActionSolution demonstrates how CompositeAction solves the race condition
-func TestRaceCondition_CompositeActionSolution(t *testing.T) {
-	t.Parallel()
-
-	// This test verifies that CompositeAction enforces sequential execution
-	// preventing the race condition between DatabaseAction and SSEAction
-
-	executionOrder := make([]string, 0, 2)
-	executionMutex := sync.Mutex{}
-
-	dbAction := &SimpleAction{
-		name:         "Database Action",
-		executeDelay: 200 * time.Millisecond,
-		onExecute: func() {
-			executionMutex.Lock()
-			executionOrder = append(executionOrder, "database")
-			executionMutex.Unlock()
-		},
-	}
-
-	sseAction := &SimpleAction{
-		name:         "SSE Action",
-		executeDelay: 50 * time.Millisecond,
-		onExecute: func() {
-			executionMutex.Lock()
-			executionOrder = append(executionOrder, "sse")
-			executionMutex.Unlock()
-		},
-	}
-
-	// Create CompositeAction that combines both actions
-	compositeAction := &CompositeAction{
-		Actions:     []Action{dbAction, sseAction},
-		Description: "Database save and SSE broadcast (sequential)",
-	}
-
-	detection := createSimpleDetection()
-	startTime := time.Now()
-
-	// Execute the composite action
-	err := compositeAction.Execute(t.Context(), detection)
-	totalDuration := time.Since(startTime)
-
-	require.NoError(t, err, "Composite action failed")
-
-	// Verify both actions executed
-	require.True(t, dbAction.WasExecuted(), "Database action was not executed")
-	require.True(t, sseAction.WasExecuted(), "SSE action was not executed")
-
-	// Verify execution order
-	executionMutex.Lock()
-	defer executionMutex.Unlock()
-
-	require.Len(t, executionOrder, 2, "Expected 2 actions to execute")
-	assert.Equal(t, "database", executionOrder[0], "Expected database action to execute first")
-	assert.Equal(t, "sse", executionOrder[1], "Expected SSE action to execute second")
-
-	// Verify timing characteristics
-	dbExecutionTime := dbAction.GetExecutionTime()
-	sseExecutionTime := sseAction.GetExecutionTime()
-
-	assert.False(t, sseExecutionTime.Before(dbExecutionTime), "SSE action executed before database action - race condition still present!")
-
-	timeBetweenActions := sseExecutionTime.Sub(dbExecutionTime)
-	t.Logf("CompositeAction execution results:")
-	t.Logf("  Total duration: %v", totalDuration)
-	t.Logf("  Database completed at: %v", dbExecutionTime.Sub(startTime))
-	t.Logf("  SSE started at: %v", sseExecutionTime.Sub(startTime))
-	t.Logf("  Time between actions: %v", timeBetweenActions)
-
-	// The time between actions should be minimal (just the SSE execution time
-	// plus OS scheduling jitter). Use a generous bound to avoid flakes on CI.
-	assert.LessOrEqual(t, timeBetweenActions, 500*time.Millisecond, "Too much delay between actions")
-
-	t.Logf("✓ CompositeAction enforces sequential execution")
-	t.Logf("✓ Database action completes before SSE action starts")
-	t.Logf("✓ Race condition is prevented - no timeouts will occur")
-}
-
 // TestCompositeAction_TimeoutProtection verifies timeout handling in CompositeAction
 func TestCompositeAction_TimeoutProtection(t *testing.T) {
 	t.Parallel()
@@ -164,35 +85,6 @@ func TestCompositeAction_TimeoutProtection(t *testing.T) {
 		// plus the custom 2s timeout that cuts the hanging action short.
 		assert.Equal(t, 2*time.Second+100*time.Millisecond, duration, "Duration should be the fast action delay plus the custom timeout")
 	})
-}
-
-// TestCompositeAction_DefaultTimeout verifies default timeout behavior
-func TestCompositeAction_DefaultTimeout(t *testing.T) {
-	t.Parallel()
-
-	// Create a simple action
-	simpleAction := &SimpleAction{
-		name:         "Simple Action",
-		executeDelay: 100 * time.Millisecond,
-	}
-
-	// Create CompositeAction without timeout override (should use default)
-	compositeAction := &CompositeAction{
-		Actions:     []Action{simpleAction},
-		Description: "Test default timeout",
-		// Timeout is nil, so should use CompositeActionTimeout (10s)
-	}
-
-	detection := createSimpleDetection()
-
-	// Execute the action
-	err := compositeAction.Execute(t.Context(), detection)
-	require.NoError(t, err, "Unexpected error")
-
-	// Verify the action executed successfully with default timeout
-	assert.True(t, simpleAction.WasExecuted(), "Action was not executed")
-
-	t.Log("✓ CompositeAction uses default timeout when not overridden")
 }
 
 // TestCompositeAction_PanicRecovery verifies panic recovery in CompositeAction

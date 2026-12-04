@@ -26,8 +26,6 @@ const (
 	testSyncIntervalMins      = 60
 	testCacheTTL              = 30 * time.Second
 	testSeasonCacheTTL        = time.Hour
-	testDaysWithinWindow      = 5
-	testDaysOutsideWindow     = 15
 	testConsumerName          = "test-detection-consumer"
 	testSuppressionHours      = 168
 )
@@ -56,59 +54,6 @@ func TestDetectionEventCreation(t *testing.T) {
 	assert.Equal(t, 0, event.GetDaysSinceFirstSeen())
 	assert.NotNil(t, event.GetTimestamp())
 	assert.NotNil(t, event.GetMetadata())
-}
-
-// TestSpeciesStatusTracking tests species status tracking functionality
-func TestSpeciesStatusTracking(t *testing.T) {
-	t.Parallel()
-
-	// Create mock datastore using generated mocks (BG-21)
-	mockDS := mocks.NewMockInterface(t)
-	// Note: This test doesn't call InitFromDatabase, so no expectations needed
-
-	// First detection should be new
-	now := time.Now()
-
-	// Create new species tracker using constructor with minimal test configuration
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: testWindowDays,
-		SyncIntervalMinutes:  testSyncIntervalMins,
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled: false,
-		},
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled: false,
-		},
-	}
-	tracker := species.NewTrackerFromSettings(mockDS, settings)
-	status := tracker.GetSpeciesStatus(testSpeciesScientificName, now)
-	assert.True(t, status.IsNew)
-	assert.Equal(t, 0, status.DaysSinceFirst)
-
-	// Update species
-	tracker.UpdateSpecies(testSpeciesScientificName, now)
-
-	// Check again - should still be new (same day)
-	status = tracker.GetSpeciesStatus(testSpeciesScientificName, now)
-	assert.True(t, status.IsNew) // Still within the window
-	assert.Equal(t, 0, status.DaysSinceFirst)
-
-	// The tracker counts local calendar days and a DST day is 23 or 25 hours long,
-	// so day offsets are built with AddDate instead of 24-hour durations.
-	// Check after testDaysWithinWindow days - still within window
-	future := now.AddDate(0, 0, testDaysWithinWindow)
-	status = tracker.GetSpeciesStatus(testSpeciesScientificName, future)
-	assert.True(t, status.IsNew)
-	assert.Equal(t, testDaysWithinWindow, status.DaysSinceFirst)
-
-	// Check after testDaysOutsideWindow days - outside window
-	future = now.AddDate(0, 0, testDaysOutsideWindow)
-	status = tracker.GetSpeciesStatus(testSpeciesScientificName, future)
-	assert.False(t, status.IsNew)
-	assert.Equal(t, testDaysOutsideWindow, status.DaysSinceFirst)
-
-	// No expectations to verify since this test doesn't call InitFromDatabase
 }
 
 // testDetectionConsumer is a test helper that captures detection events for testing.

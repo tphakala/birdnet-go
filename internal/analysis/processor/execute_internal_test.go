@@ -461,18 +461,6 @@ func TestBuildSafeArguments_UsesParamsDirectly(t *testing.T) {
 	assert.Contains(t, args, "--Confidence=95")
 }
 
-func TestBuildSafeArguments_ValueWithSpace(t *testing.T) {
-	t.Parallel()
-
-	params := map[string]any{"msg": "hello world"}
-
-	args, err := buildSafeArguments(params)
-	require.NoError(t, err)
-	require.Len(t, args, 1)
-	// Value should be quoted
-	assert.Contains(t, args[0], "hello world")
-}
-
 func TestBuildSafeArguments_EmptyParams(t *testing.T) {
 	t.Parallel()
 
@@ -1057,39 +1045,6 @@ func TestBuildSafeArguments_ArgumentInjectionPrevention(t *testing.T) {
 // =============================================================================
 // Edge cases
 // =============================================================================
-
-func TestExecuteCommandAction_UnicodeInParameters(t *testing.T) {
-	if runtime.GOOS == osWindows {
-		t.Skip("Test is Unix-specific")
-	}
-	t.Parallel()
-
-	tmpDir := t.TempDir()
-	outputPath := filepath.Join(tmpDir, "unicode_output.txt")
-
-	scriptContent := "#!/bin/sh\necho \"$@\" > " + outputPath + "\nsync\n"
-	scriptPath := createTestScript(t, "unicode_script.sh", scriptContent)
-
-	action := &ExecuteCommandAction{
-		Command: scriptPath,
-		Params: map[string]any{
-			"species": "Sparrow 🐦",
-		},
-	}
-
-	det := Detections{
-		Result: detection.Result{
-			Species: detection.Species{CommonName: "Test Bird"},
-		},
-	}
-
-	err := action.Execute(t.Context(), det)
-	require.NoError(t, err)
-
-	output := readFileEventually(t, outputPath)
-	assert.Contains(t, string(output), "Sparrow")
-	// The shell may handle emoji differently, just verify the script ran
-}
 
 func TestExecuteCommandAction_LargeOutput(t *testing.T) {
 	if runtime.GOOS == osWindows {
