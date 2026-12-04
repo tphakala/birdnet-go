@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/conf/conftest"
 	"github.com/tphakala/birdnet-go/internal/suncalc"
 )
@@ -74,13 +75,15 @@ func TestIsNighttime(t *testing.T) {
 
 // setSchedulerTestLocation configures a location in the global settings, so refresh
 // passes its location check and the branch under test is the only thing that can
-// decide the state. Tests that call it must not run in parallel.
+// decide the state. The previous snapshot, nil or not, is restored in cleanup. Tests
+// that call it must not run in parallel.
 func setSchedulerTestLocation(t *testing.T) {
 	t.Helper()
+	prev := conf.GetSettings()
 	settings := conftest.GetTestSettings()
 	settings.BirdNET.LocationConfigured = true
 	conftest.SetTestSettings(settings)
-	t.Cleanup(func() { conftest.SetTestSettings(nil) })
+	t.Cleanup(func() { conftest.SetTestSettings(prev) })
 }
 
 func TestNighttimeScheduler_NilSunCalc(t *testing.T) {
