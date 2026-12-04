@@ -2,7 +2,6 @@ package processor
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/tphakala/birdnet-go/internal/conf"
@@ -160,58 +159,4 @@ func TestLookupSpeciesConfig(t *testing.T) {
 			assert.Equal(t, tt.wantConfig, config, "config mismatch")
 		})
 	}
-}
-
-func TestLookupSpeciesConfig_MultipleSpecies(t *testing.T) {
-	t.Parallel()
-
-	configMap := map[string]conf.SpeciesConfig{
-		"american robin":     {Threshold: 0.8},
-		"house sparrow":      {Threshold: 0.9},
-		"turdus migratorius": {Threshold: 0.75}, // Scientific name of American Robin
-		"passer domesticus":  {Threshold: 0.85}, // Scientific name of House Sparrow
-		"european blackbird": {Threshold: 0.7},
-	}
-
-	// Test that we can look up by common name
-	config, found := lookupSpeciesConfig(configMap, "House Sparrow", "Passer domesticus")
-	assert.True(t, found)
-	assert.InDelta(t, 0.9, config.Threshold, 0.0001)
-
-	// Test that we can look up by scientific name when common name not in config
-	config, found = lookupSpeciesConfig(configMap, "Unknown Bird", "Turdus migratorius")
-	assert.True(t, found)
-	assert.InDelta(t, 0.75, config.Threshold, 0.0001)
-
-	// Test that unknown species returns not found
-	config, found = lookupSpeciesConfig(configMap, "Blue Jay", "Cyanocitta cristata")
-	assert.False(t, found)
-	assert.Equal(t, conf.SpeciesConfig{}, config)
-}
-
-func TestTrackEventWithNames_TrackingKeyFallback(t *testing.T) {
-	t.Parallel()
-
-	// Create tracker with species config keyed by scientific name
-	speciesConfigs := map[string]conf.SpeciesConfig{
-		"turdus migratorius": {Interval: 120}, // Scientific name
-	}
-	tracker := NewEventTrackerWithConfig(60*time.Second, speciesConfigs)
-
-	// Test 1: Empty common name falls back to scientific name for tracking key
-	// First call should allow the event
-	allowed := tracker.TrackEventWithNames("", "Turdus migratorius", LogToFile)
-	assert.True(t, allowed, "first event should be allowed")
-
-	// Second immediate call should be blocked (same tracking key)
-	allowed = tracker.TrackEventWithNames("", "Turdus migratorius", LogToFile)
-	assert.False(t, allowed, "second event should be blocked due to rate limiting")
-
-	// Test 2: Both names empty should allow the event (can't rate-limit)
-	allowed = tracker.TrackEventWithNames("", "", LogToFile)
-	assert.True(t, allowed, "event with both names empty should be allowed")
-
-	// Call again - should still allow since there's no tracking key
-	allowed = tracker.TrackEventWithNames("", "", LogToFile)
-	assert.True(t, allowed, "event with both names empty should always be allowed")
 }

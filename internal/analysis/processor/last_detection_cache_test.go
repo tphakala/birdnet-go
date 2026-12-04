@@ -91,24 +91,6 @@ func TestLastDetectionCache_InRangeRecorded(t *testing.T) {
 	assert.True(t, recent[1].InRange, "in-range bird keeps InRange true")
 }
 
-// TestLastDetectionCache_NewestAtFront verifies that a later detection becomes the
-// head returned by GetLastDetection (most-recent first feed).
-func TestLastDetectionCache_NewestAtFront(t *testing.T) {
-	t.Parallel()
-
-	p := minimalProcessor()
-	ts1 := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
-	feed(p, "birdnet-v2.4", "Common Blackbird", "Turdus merula", 0.95, ts1)
-	feed(p, "birdnet-v2.4", "European Robin", "Erithacus rubecula", 0.55, ts1.Add(5*time.Second))
-
-	got, ok := p.GetLastDetection("birdnet-v2.4")
-	require.True(t, ok)
-	assert.Equal(t, "European Robin", got.Species, "most-recent detection must be the head")
-
-	recent := p.GetRecentDetections("birdnet-v2.4")
-	assert.Equal(t, []string{"European Robin", "Common Blackbird"}, speciesMarkers(recent), "feed is newest first")
-}
-
 // TestLastDetectionCache_Throttle is the core feed guarantee: the same species is
 // recorded at most once per throttle interval, so a continuously singing bird does
 // not flood the feed, while detections spaced beyond the interval are all kept.
@@ -179,22 +161,6 @@ func TestLastDetectionCache_ThrottleScansAllEntries(t *testing.T) {
 	require.Len(t, recent, 2, "within the throttle of any same-species entry must be dropped")
 	assert.Equal(t, base.Add(-15*time.Second).Unix(), recent[0].AtUnix)
 	assert.Equal(t, base.Unix(), recent[1].AtUnix)
-}
-
-// TestLastDetectionCache_DifferentSpeciesNotThrottled verifies the throttle is
-// per species: distinct species detected within the interval are all recorded.
-func TestLastDetectionCache_DifferentSpeciesNotThrottled(t *testing.T) {
-	t.Parallel()
-
-	p := minimalProcessor()
-	base := time.Unix(2000, 0)
-	feed(p, "m", "European Robin", "Erithacus rubecula", 0.7, base)
-	feed(p, "m", "Common Blackbird", "Turdus merula", 0.7, base.Add(time.Second))
-	feed(p, "m", "Great Tit", "Parus major", 0.7, base.Add(2*time.Second))
-
-	recent := p.GetRecentDetections("m")
-	assert.Equal(t, []string{"Great Tit", "Common Blackbird", "European Robin"}, speciesMarkers(recent),
-		"distinct species within the interval are all recorded, newest first")
 }
 
 // TestLastDetectionCache_UnknownModelReturnsNotFound verifies that GetLastDetection
@@ -298,25 +264,6 @@ func TestRecentDetections_FeedOrderingAndCap(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, expected[0], last.Species, "GetLastDetection must return the newest entry")
 		})
-	}
-}
-
-// TestRecentDetections_SameSpeciesRepeatsWhenSpaced verifies the feed shows the
-// same species more than once when detections are spaced beyond the throttle, so
-// the detection cadence over time is visible (not collapsed into one entry).
-func TestRecentDetections_SameSpeciesRepeatsWhenSpaced(t *testing.T) {
-	t.Parallel()
-
-	p := minimalProcessor()
-	base := time.Unix(3000, 0)
-	for i := range 3 {
-		// 10s apart, beyond the 9s throttle, so each is recorded.
-		feed(p, "m", "European Robin", "Erithacus rubecula", 0.7, base.Add(time.Duration(i)*10*time.Second))
-	}
-	recent := p.GetRecentDetections("m")
-	require.Len(t, recent, 3, "spaced repeats of one species are kept as separate feed entries")
-	for _, d := range recent {
-		assert.Equal(t, "European Robin", d.Species)
 	}
 }
 

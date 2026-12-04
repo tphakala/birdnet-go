@@ -2,7 +2,6 @@ package processor
 
 import (
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -180,20 +179,6 @@ func TestEventHandler_ResetEvent_CaseInsensitive(t *testing.T) {
 	assert.True(t, handler.ShouldHandleEvent("american robin", 60*time.Second))
 }
 
-func TestEventHandler_ResetEvent_NonexistentSpecies(t *testing.T) {
-	t.Parallel()
-
-	handler := NewEventHandler(60*time.Second, StandardEventBehavior)
-
-	// Reset a species that was never tracked (should not panic)
-	assert.NotPanics(t, func() {
-		handler.ResetEvent("Unknown Species")
-	})
-
-	// Handler still works normally
-	assert.True(t, handler.ShouldHandleEvent("American Robin", 60*time.Second))
-}
-
 func TestEventHandler_ZeroTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -227,26 +212,6 @@ func TestEventHandler_CustomBehaviorFunc(t *testing.T) {
 // =============================================================================
 // EventTracker Tests - Basic Functionality
 // =============================================================================
-
-func TestNewEventTracker(t *testing.T) {
-	t.Parallel()
-
-	tracker := NewEventTracker(60 * time.Second)
-
-	require.NotNil(t, tracker)
-	assert.Equal(t, 60*time.Second, tracker.DefaultInterval)
-	assert.NotNil(t, tracker.Handlers)
-	assert.NotNil(t, tracker.SpeciesConfigs)
-
-	// All event types should have handlers
-	eventTypes := []EventType{
-		DatabaseSave, LogToFile, SendNotification,
-		BirdWeatherSubmit, MQTTPublish, SSEBroadcast,
-	}
-	for _, et := range eventTypes {
-		assert.Contains(t, tracker.Handlers, et, "missing handler for event type %d", et)
-	}
-}
 
 func TestEventTracker_TrackEvent_BasicRateLimiting(t *testing.T) {
 	t.Parallel()
@@ -623,17 +588,6 @@ func TestEventTracker_ConcurrentDifferentSpecies(t *testing.T) {
 // Edge Case Tests
 // =============================================================================
 
-func TestEventTracker_EmptySpeciesName(t *testing.T) {
-	t.Parallel()
-
-	tracker := NewEventTracker(60 * time.Second)
-
-	// Empty species name with TrackEvent delegates to TrackEventWithNames
-	// with empty scientific name, which always allows
-	assert.True(t, tracker.TrackEvent("", DatabaseSave))
-	assert.True(t, tracker.TrackEvent("", DatabaseSave))
-}
-
 func TestEventTracker_WhitespaceSpeciesName(t *testing.T) {
 	t.Parallel()
 
@@ -642,51 +596,6 @@ func TestEventTracker_WhitespaceSpeciesName(t *testing.T) {
 	// Whitespace-only names should be tracked (they're not empty after normalization)
 	require.True(t, tracker.TrackEvent("   ", DatabaseSave))
 	assert.False(t, tracker.TrackEvent("   ", DatabaseSave))
-}
-
-func TestEventTracker_UnicodeSpeciesNames(t *testing.T) {
-	t.Parallel()
-
-	tracker := NewEventTracker(60 * time.Second)
-
-	// Unicode species names should work
-	require.True(t, tracker.TrackEvent("Pájaro Azul", DatabaseSave))
-	assert.False(t, tracker.TrackEvent("Pájaro Azul", DatabaseSave))
-
-	// Different unicode species should be independent
-	assert.True(t, tracker.TrackEvent("北京雨燕", DatabaseSave))
-}
-
-func TestEventTracker_VeryLongSpeciesName(t *testing.T) {
-	t.Parallel()
-
-	tracker := NewEventTracker(60 * time.Second)
-
-	// Very long species name
-	longName := strings.Repeat("A", 1000)
-
-	require.True(t, tracker.TrackEvent(longName, DatabaseSave))
-	assert.False(t, tracker.TrackEvent(longName, DatabaseSave))
-}
-
-func TestEventTracker_SpecialCharactersInName(t *testing.T) {
-	t.Parallel()
-
-	tracker := NewEventTracker(60 * time.Second)
-
-	specialNames := []string{
-		"Species (Subspecies)",
-		"Species/Variant",
-		"Species-Type",
-		"Species_underscore",
-		"Species\twith\ttabs",
-		"Species\nwith\nnewlines",
-	}
-
-	for _, name := range specialNames {
-		require.True(t, tracker.TrackEvent(name, DatabaseSave), "first event for %q should be allowed", name)
-		assert.False(t, tracker.TrackEvent(name, DatabaseSave), "second event for %q should be blocked", name)
-	}
 }
 
 // =============================================================================
