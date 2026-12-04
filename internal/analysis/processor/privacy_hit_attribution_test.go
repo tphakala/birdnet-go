@@ -133,15 +133,19 @@ func TestRecordHumanHit_OlderHitStaysInAttributionButDoesNotMoveLastHit(t *testi
 func TestReportHitDecision_NamesModelAndConfirmer(t *testing.T) {
 	infoLog := logtest.CaptureBufferAt(t, slog.LevelInfo)
 	p, settings := confirmProcessor(2.4)
-	t0 := time.Unix(1000, 0)
+	t0 := time.Unix(1000, 0).UTC()
 
 	labelHit(p, settings, confirmSource, attrModelPerch, t0)
-	labelHit(p, settings, confirmSource, attrModelBirdNET, t0.Add(time.Second))
+	labelHit(p, settings, confirmSource, attrModelBirdNET, t0.Add(5*time.Second))
 
 	out := infoLog.String()
-	assert.Contains(t, out, "human detection filtered")
-	assert.Contains(t, out, "model_id="+attrModelPerch, "the held hit is counted under its own model")
-	assert.Contains(t, out, "confirmed_by="+attrModelBirdNET, "the confirming model is named")
+	held := logLineContaining(t, out, "model_id="+attrModelPerch)
+	assert.Contains(t, held, "human detection filtered", "the held hit is counted under its own model")
+	assert.Contains(t, held, "confirmed_by="+attrModelBirdNET, "the confirming model is named")
+	assert.Contains(t, held, "hit_time=1970-01-01T00:16:40", "the held hit is logged with its own stamp")
+	confirming := logLineContaining(t, out, "model_id="+attrModelBirdNET)
+	assert.Contains(t, confirming, "human detection filtered", "the confirming hit is counted under its own model")
+	assert.Contains(t, confirming, "hit_time=1970-01-01T00:16:45", "the confirming hit is logged with its own stamp")
 }
 
 // Not parallel: logtest.CaptureBufferAt replaces the global logger.
@@ -347,20 +351,6 @@ func TestReportHitDecision_CountedLineCarriesModelAndStamp(t *testing.T) {
 	assert.Contains(t, out, "model_id="+attrModelPerch)
 	assert.Contains(t, out, "hit_time=1970-01-01T00:16:40")
 	assert.NotContains(t, out, "confirmed_by", "a hit that needed no confirmation names no confirmer")
-}
-
-// Not parallel: logtest.CaptureBufferAt replaces the global logger.
-func TestReportHitDecision_ConfirmedLineCarriesTheHeldStamp(t *testing.T) {
-	infoLog := logtest.CaptureBufferAt(t, slog.LevelInfo)
-	p, settings := confirmProcessor(2.4)
-	t0 := time.Unix(1000, 0).UTC()
-
-	labelHit(p, settings, confirmSource, attrModelPerch, t0)
-	labelHit(p, settings, confirmSource, attrModelBirdNET, t0.Add(5*time.Second))
-
-	out := infoLog.String()
-	assert.Contains(t, out, "hit_time=1970-01-01T00:16:40", "the held hit is logged with its own stamp")
-	assert.Contains(t, out, "hit_time=1970-01-01T00:16:45", "the confirming hit is logged with its own stamp")
 }
 
 // Not parallel: logtest.CaptureBufferAt replaces the global logger.
