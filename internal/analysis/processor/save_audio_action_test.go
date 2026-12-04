@@ -6,7 +6,6 @@
 package processor
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -217,19 +216,11 @@ func TestGetJobQueueRetryConfig_SaveAudioEagerHasNoRetry(t *testing.T) {
 	assert.False(t, cfg.Enabled)
 }
 
-// Guard against drift: errAudioExportDeferred is a plain sentinel today but
-// callers may wrap it (e.g. with fmt.Errorf %w) as the deferred-read path
-// evolves. Assert the wrapped form still satisfies errors.Is so
-// DefersUntilCaptureReady's ErrorIs check cannot be defeated by a future
-// wrap/unwrap change.
-func TestErrAudioExportDeferred_IsSentinel(t *testing.T) {
+// errAudioExportDeferred wraps jobqueue.ErrJobDeferred so the retry logger
+// classifies the reschedule as expected backpressure (Debug), not a failure (Warn).
+// If a refactor drops the wrap, deferrals would flood the warning stream again.
+func TestErrAudioExportDeferred_WrapsJobDeferred(t *testing.T) {
 	t.Parallel()
 
-	wrapped := fmt.Errorf("deferred execute: %w", errAudioExportDeferred)
-	require.ErrorIs(t, wrapped, errAudioExportDeferred)
-
-	// errAudioExportDeferred itself wraps jobqueue.ErrJobDeferred so the retry logger
-	// classifies the reschedule as expected backpressure (Debug), not a failure (Warn).
-	// If a refactor drops the wrap, deferrals would flood the warning stream again.
 	require.ErrorIs(t, errAudioExportDeferred, jobqueue.ErrJobDeferred)
 }

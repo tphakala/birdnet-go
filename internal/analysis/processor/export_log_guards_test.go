@@ -82,8 +82,8 @@ func TestResampleKeyDistinguishesRatePairs(t *testing.T) {
 
 	assert.NotEqual(t, resampleKey(96000, 48000), resampleKey(192000, 48000),
 		"two source rates converting to the same target must not share a key")
-	assert.Equal(t, "96000->48000", resampleKey(96000, 48000),
-		"the key names both ends of the conversion, so it stays readable in a guard dump")
+	assert.NotEqual(t, resampleKey(96000, 48000), resampleKey(96000, 44100),
+		"one source rate converting to two targets must not share a key")
 }
 
 // TestNormalizeSkipLogsOncePerFormat drives the real log site. Normalization is

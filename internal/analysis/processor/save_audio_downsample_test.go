@@ -21,64 +21,47 @@ func makeSilentPCM16(t *testing.T, sampleCount int) []byte {
 	return make([]byte, sampleCount*2)
 }
 
-// TestSaveAudioAction_BirdDownsampledTo48kHz verifies that bird detections
-// at high sample rates (e.g. 192kHz) are downsampled to 48kHz on export.
-func TestSaveAudioAction_BirdDownsampledTo48kHz(t *testing.T) {
+// TestSaveAudioAction_BirdExportedAt48kHz verifies that bird detections at high
+// sample rates (e.g. 192kHz) are downsampled to 48kHz on export, and that bird
+// audio already at 48kHz is written with a 48kHz header.
+func TestSaveAudioAction_BirdExportedAt48kHz(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := t.TempDir()
-	settings := conftest.NewTestSettings().
-		WithAudioExport(tmpDir, "wav", "192k").
-		Build()
-
-	const sourceRate = 192000
-	const durationSamples = sourceRate * 3 // 3 seconds
-	pcm := makeSilentPCM16(t, durationSamples)
-
-	action := &SaveAudioAction{
-		Settings:         settings,
-		ClipName:         "bird-192k.wav",
-		pcmData:          pcm,
-		sourceSampleRate: sourceRate,
-		modelName:        "BirdNET",
-		CorrelationID:    "test-bird-downsample",
+	tests := []struct {
+		name       string
+		sourceRate int
+		wantRate   int
+	}{
+		{"192kHz is downsampled to 48kHz", 192000, conf.SampleRate},
+		{"48kHz keeps its rate", 48000, 48000},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	require.NoError(t, action.Execute(t.Context(), nil))
+			tmpDir := t.TempDir()
+			settings := conftest.NewTestSettings().
+				WithAudioExport(tmpDir, "wav", "192k").
+				Build()
 
-	outputPath := filepath.Join(tmpDir, "bird-192k.wav")
-	rate := wavSampleRate(t, outputPath)
-	assert.Equal(t, conf.SampleRate, rate, "bird audio should be downsampled to 48kHz")
-}
+			const durationSeconds = 3
+			pcm := makeSilentPCM16(t, tt.sourceRate*durationSeconds)
 
-// TestSaveAudioAction_BirdAt48kHzNoResample verifies that bird audio already
-// at 48kHz is not resampled (no unnecessary work).
-func TestSaveAudioAction_BirdAt48kHzNoResample(t *testing.T) {
-	t.Parallel()
+			action := &SaveAudioAction{
+				Settings:         settings,
+				ClipName:         "bird.wav",
+				pcmData:          pcm,
+				sourceSampleRate: tt.sourceRate,
+				modelName:        "BirdNET",
+				CorrelationID:    "test-bird-export-rate",
+			}
 
-	tmpDir := t.TempDir()
-	settings := conftest.NewTestSettings().
-		WithAudioExport(tmpDir, "wav", "192k").
-		Build()
+			require.NoError(t, action.Execute(t.Context(), nil))
 
-	const sourceRate = 48000
-	const durationSamples = sourceRate * 3
-	pcm := makeSilentPCM16(t, durationSamples)
-
-	action := &SaveAudioAction{
-		Settings:         settings,
-		ClipName:         "bird-48k.wav",
-		pcmData:          pcm,
-		sourceSampleRate: sourceRate,
-		modelName:        "BirdNET",
-		CorrelationID:    "test-bird-48k",
+			outputPath := filepath.Join(tmpDir, "bird.wav")
+			assert.Equal(t, tt.wantRate, wavSampleRate(t, outputPath))
+		})
 	}
-
-	require.NoError(t, action.Execute(t.Context(), nil))
-
-	outputPath := filepath.Join(tmpDir, "bird-48k.wav")
-	rate := wavSampleRate(t, outputPath)
-	assert.Equal(t, sourceRate, rate, "bird audio at 48kHz should not be resampled")
 }
 
 // TestResolveExportFormat verifies the naming rule shared by the DB clip-name
