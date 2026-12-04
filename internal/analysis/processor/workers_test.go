@@ -641,9 +641,9 @@ func TestIntegrationWithJobQueue(t *testing.T) {
 
 // TestRetryLogic tests that a task whose action fails is retried by the queue
 // under the retry configuration getJobQueueRetryConfig returns for it, until the
-// action succeeds. Running out of retries is covered by
-// jobqueue.TestRetryExhaustion. It runs on the bubble's fake clock, so the queue
-// ticks and the backoff cost no wall time.
+// action succeeds or the MaxRetries retries are used up. Each case runs in a
+// synctest bubble, so the queue ticks, the backoff and the run time cost no wall
+// time.
 func TestRetryLogic(t *testing.T) {
 	// Not parallel: testRetryConfigOverride is a package global.
 	testRetryConfigOverride = nil
@@ -651,112 +651,91 @@ func TestRetryLogic(t *testing.T) {
 		testRetryConfigOverride = nil
 	}()
 
-	synctest.Test(t, func(t *testing.T) {
-		// Create a real job queue with a short processing interval for testing
-		realQueue := jobqueue.NewJobQueue()
-		realQueue.SetProcessingInterval(50 * time.Millisecond)
-		realQueue.StartWithContext(t.Context())
-		defer func() {
-			assert.NoError(t, realQueue.Stop(), "Failed to stop queue")
-		}()
+	// runTime is how long each case lets the queue run on the fake clock. It is
+	// well past the last attempt the retry configuration allows, so an attempt
+	// beyond that limit, or a rerun of a job that already succeeded, shows in the
+	// counts.
+	const runTime = 2 * time.Second
 
-		// Create a counter for tracking attempts
-		var attemptCount atomic.Int32
+	tests := []struct {
+		name           string
+		maxRetries     int
+		failCount      int // attempts that fail before one succeeds
+		wantAttempts   int
+		wantSuccessful int
+		wantFailed     int
+	}{
+		{name: "SucceedsAfterRetries", maxRetries: 5, failCount: 2, wantAttempts: 3, wantSuccessful: 1},
+		{name: "ExhaustsRetries", maxRetries: 2, failCount: 3, wantAttempts: 3, wantFailed: 1},
+	}
 
-		// Create a channel to signal when the job succeeds
-		successChan := make(chan struct{})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				realQueue := jobqueue.NewJobQueue()
+				realQueue.SetProcessingInterval(50 * time.Millisecond)
+				realQueue.StartWithContext(t.Context())
+				defer func() {
+					assert.NoError(t, realQueue.Stop(), "Failed to stop queue")
+				}()
 
-		// Number of times the action should fail before succeeding
-		const failCount = 2
-
-		// Create a retry configuration
-		retryConfig := jobqueue.RetryConfig{
-			Enabled:      true,
-			MaxRetries:   5, // More than failCount to ensure it eventually succeeds
-			InitialDelay: 10 * time.Millisecond,
-			MaxDelay:     100 * time.Millisecond,
-			Multiplier:   1.5,
-		}
-
-		// Set up the test retry config override BEFORE creating the processor
-		testRetryConfigOverride = func(action Action) (jobqueue.RetryConfig, bool) {
-			if _, ok := action.(*MockAction); ok {
-				return retryConfig, true
-			}
-			return jobqueue.RetryConfig{}, false
-		}
-
-		// Create a processor with the real queue
-		processor := &Processor{
-			JobQueue: realQueue,
-			Settings: &conf.Settings{
-				Debug: true,
-			},
-		}
-
-		// Create a mock action that fails a specified number of times before succeeding
-		mockAction := &MockAction{
-			ExecuteFunc: func(data any) error {
-				currentAttempt := int(attemptCount.Add(1))
-
-				t.Logf("Attempt %d of %d", currentAttempt, failCount+1)
-
-				if currentAttempt <= failCount {
-					// Return failure for the first N attempts
-					return fmt.Errorf("simulated failure on attempt %d", currentAttempt)
+				retryConfig := jobqueue.RetryConfig{
+					Enabled:      true,
+					MaxRetries:   tt.maxRetries,
+					InitialDelay: 10 * time.Millisecond,
+					MaxDelay:     100 * time.Millisecond,
+					Multiplier:   1.5,
+				}
+				testRetryConfigOverride = func(action Action) (jobqueue.RetryConfig, bool) {
+					if _, ok := action.(*MockAction); ok {
+						return retryConfig, true
+					}
+					return jobqueue.RetryConfig{}, false
 				}
 
-				// Signal that the job has succeeded
-				t.Logf("Job succeeded on attempt %d", currentAttempt)
-				close(successChan)
-				return nil
-			},
-		}
-
-		// Create a task with the mock action
-		retryNow := time.Now()
-		task := &Task{
-			Type: TaskTypeAction,
-			Detection: Detections{
-				Result: detection.Result{
-					Species: detection.Species{
-						CommonName:     "Retry Bird",
-						ScientificName: "Retryus maximus",
+				processor := &Processor{
+					JobQueue: realQueue,
+					Settings: &conf.Settings{
+						Debug: true,
 					},
-					Confidence:  0.95,
-					AudioSource: detection.AudioSource{ID: "test-source", SafeString: "test-source", DisplayName: "Test Source"},
-					BeginTime:   retryNow,
-					EndTime:     retryNow.Add(15 * time.Second),
-				},
-			},
-			Action: mockAction,
-		}
+				}
 
-		// Enqueue the task
-		require.NoError(t, processor.EnqueueTask(task), "Failed to enqueue task")
+				var attemptCount atomic.Int32
+				task := &Task{
+					Type: TaskTypeAction,
+					Detection: Detections{
+						Result: detection.Result{
+							Species: detection.Species{
+								CommonName:     "Retry Bird",
+								ScientificName: "Retryus maximus",
+							},
+						},
+					},
+					Action: &MockAction{
+						ExecuteFunc: func(data any) error {
+							if attempt := int(attemptCount.Add(1)); attempt <= tt.failCount {
+								return fmt.Errorf("simulated failure on attempt %d", attempt)
+							}
+							return nil
+						},
+					},
+				}
 
-		// Wait for the job to succeed with a timeout
-		successCtx, successCancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer successCancel()
-		select {
-		case <-successChan:
-			// Job succeeded after retries
-			t.Log("Success channel received signal")
-		case <-successCtx.Done():
-			require.Fail(t, "Timeout waiting for job to succeed after retries")
-		}
+				require.NoError(t, processor.EnqueueTask(task), "Failed to enqueue task")
 
-		// Let the worker record the finished job before reading the statistics
-		synctest.Wait()
+				// Let the queue run on the fake clock, then let the worker settle
+				// before reading the counts.
+				time.Sleep(runTime)
+				synctest.Wait()
 
-		// Verify that the action was executed the expected number of times
-		assert.EqualValues(t, failCount+1, attemptCount.Load(), "Expected action to be executed %d times", failCount+1)
-
-		// Verify that the job queue statistics reflect the retries and successful completion
-		stats := realQueue.GetStats()
-		assert.Equal(t, 1, stats.SuccessfulJobs, "Expected 1 successful job")
-		assert.GreaterOrEqual(t, stats.RetryAttempts, failCount, "Expected at least %d retry attempts", failCount)
-	})
+				assert.EqualValues(t, tt.wantAttempts, attemptCount.Load(), "action executions")
+				stats := realQueue.GetStats()
+				assert.Equal(t, tt.wantSuccessful, stats.SuccessfulJobs, "successful jobs")
+				assert.Equal(t, tt.wantFailed, stats.FailedJobs, "failed jobs")
+				assert.Equal(t, tt.wantAttempts-1, stats.RetryAttempts, "retry attempts")
+			})
+		})
+	}
 }
 
 // TestRetryConfigFromSettings_DisabledMeansNoRetries verifies that disabling
