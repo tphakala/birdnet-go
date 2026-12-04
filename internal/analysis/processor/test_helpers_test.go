@@ -8,13 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tphakala/birdnet-go/internal/analysis/jobqueue"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/datastore"
 	"github.com/tphakala/birdnet-go/internal/detection"
-	"github.com/tphakala/birdnet-go/internal/testutil"
 )
 
 // --- Audio Source Helpers ---
@@ -96,14 +93,12 @@ type MockAction struct {
 	mu           sync.Mutex
 	ExecuteFunc  func(data any) error // Legacy callback without context
 	ExecuteCount int
-	ExecuteData  []any
 }
 
 func (m *MockAction) Execute(ctx context.Context, data any) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ExecuteCount++
-	m.ExecuteData = append(m.ExecuteData, data)
 	if m.ExecuteFunc != nil {
 		return m.ExecuteFunc(data)
 	}
@@ -121,40 +116,6 @@ func (m *MockAction) GetExecuteCount() int {
 // GetDescription implements the Action interface.
 func (m *MockAction) GetDescription() string {
 	return "Mock Action for testing"
-}
-
-// Reset resets the mock action state.
-func (m *MockAction) Reset() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.ExecuteCount = 0
-	m.ExecuteData = nil
-}
-
-// --- Mock BirdWeather Action ---
-
-// MockBirdWeatherAction is a mock implementation of BirdWeatherAction for testing.
-type MockBirdWeatherAction struct {
-	MockAction
-	RetryConfig jobqueue.RetryConfig
-}
-
-// GetDescription returns a description for the MockBirdWeatherAction.
-func (m *MockBirdWeatherAction) GetDescription() string {
-	return "Mock BirdWeather Action for testing"
-}
-
-// --- Mock MQTT Action ---
-
-// MockMqttAction is a mock implementation of MqttAction for testing.
-type MockMqttAction struct {
-	MockAction
-	RetryConfig jobqueue.RetryConfig
-}
-
-// GetDescription returns a description for the MockMqttAction.
-func (m *MockMqttAction) GetDescription() string {
-	return "Mock MQTT Action for testing"
 }
 
 // --- Simple Action (for composite action tests) ---
@@ -205,65 +166,6 @@ func (a *SimpleAction) interruptibleSleep(ctx context.Context, duration time.Dur
 
 func (a *SimpleAction) GetDescription() string {
 	return a.name
-}
-
-// --- Mock Settings ---
-
-// MockSettings implements the necessary methods from conf.Settings for testing.
-type MockSettings struct {
-	Debug bool
-}
-
-func (s *MockSettings) IsDebug() bool {
-	return s.Debug
-}
-
-// --- Processor Setup Helpers ---
-
-// setupTestProcessor creates a processor with a real job queue and registers cleanup.
-// The queue is automatically stopped when the test completes.
-func setupTestProcessor(t *testing.T) *Processor {
-	t.Helper()
-	queue := jobqueue.NewJobQueue()
-	queue.Start()
-	t.Cleanup(func() {
-		assert.NoError(t, queue.Stop(), "Failed to stop queue")
-	})
-
-	return &Processor{
-		JobQueue: queue,
-		Settings: &conf.Settings{Debug: true},
-	}
-}
-
-// setupTestProcessorWithInterval creates a processor with a custom processing interval.
-func setupTestProcessorWithInterval(t *testing.T, interval time.Duration) *Processor {
-	t.Helper()
-	queue := jobqueue.NewJobQueue()
-	queue.SetProcessingInterval(interval)
-	queue.Start()
-	t.Cleanup(func() {
-		assert.NoError(t, queue.Stop(), "Failed to stop queue")
-	})
-
-	return &Processor{
-		JobQueue: queue,
-		Settings: &conf.Settings{Debug: true},
-	}
-}
-
-// --- Channel Wait Helpers ---
-
-// waitForChannel waits for a signal on the channel or fails after timeout.
-func waitForChannel(t *testing.T, ch <-chan struct{}, timeout time.Duration, msg string) {
-	t.Helper()
-	testutil.WaitForChannel(t, ch, timeout, msg)
-}
-
-// waitForChannelWithLog waits for a signal and logs on success.
-func waitForChannelWithLog(t *testing.T, ch <-chan struct{}, timeout time.Duration, failMsg, successMsg string) {
-	t.Helper()
-	testutil.WaitForChannelWithLog(t, ch, timeout, failMsg, successMsg)
 }
 
 // actionOfType returns the first action of type T that p builds for det.

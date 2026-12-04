@@ -19,15 +19,21 @@ import (
 	"github.com/tphakala/birdnet-go/internal/analysis/jobqueue"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/datastore"
-	"github.com/tphakala/birdnet-go/internal/detection"
-	"github.com/tphakala/birdnet-go/internal/diskmanager"
 	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/logger/logtest"
-	"gorm.io/gorm"
 )
 
-// MockDatastore implements datastore.Interface for testing
+// MockDatastore is a datastore.Interface for dynamic threshold persistence tests.
+//
+// The interface is embedded and left nil, so a method that is not defined below
+// panics with a nil pointer dereference instead of silently returning zero
+// values. The methods defined below are the ones the dynamic threshold code
+// calls through Processor.Ds (SaveThresholdEvent, and the dynamic threshold
+// load, batch save and delete calls), plus the dynamic threshold methods that
+// keep state or fail on demand, GetNotificationHistory and GetDatabaseStats.
 type MockDatastore struct {
+	datastore.Interface
+
 	thresholds                   map[string]*datastore.DynamicThreshold
 	getAllError                  error
 	saveError                    error
@@ -52,175 +58,6 @@ type MockDatastore struct {
 	deleteThresholdEventsCalls  int
 	deleteAllThresholdsCalls    int
 	deleteAllEventsCalls        int
-}
-
-// Implement all required methods from datastore.Interface
-
-func (m *MockDatastore) Open() error                                       { return nil }
-func (m *MockDatastore) Close() error                                      { return nil }
-func (m *MockDatastore) Save(*datastore.Note, []datastore.Results) error   { return nil }
-func (m *MockDatastore) EnsureModelRegistered(_ detection.ModelInfo) error { return nil }
-func (m *MockDatastore) Delete(string) error                               { return nil }
-func (m *MockDatastore) Get(string) (datastore.Note, error)                { return datastore.Note{}, nil }
-func (m *MockDatastore) SetMetrics(*datastore.Metrics)                     {}
-func (m *MockDatastore) SetSunCalcMetrics(any)                             {}
-func (m *MockDatastore) Optimize(context.Context) error                    { return nil }
-func (m *MockDatastore) GetAllNotes() ([]datastore.Note, error) {
-	return make([]datastore.Note, 0), nil
-}
-func (m *MockDatastore) GetTopBirdsData(context.Context, string, float64, int) ([]datastore.Note, error) {
-	return make([]datastore.Note, 0), nil
-}
-func (m *MockDatastore) GetBatchHourlyOccurrences(context.Context, string, string, []string, float64) (map[string][24]int, error) {
-	return make(map[string][24]int), nil
-}
-func (m *MockDatastore) SpeciesDetections(string, string, string, int, bool, int, int) ([]datastore.Note, error) {
-	return make([]datastore.Note, 0), nil
-}
-func (m *MockDatastore) GetLastDetections(int) ([]datastore.Note, error) {
-	return make([]datastore.Note, 0), nil
-}
-func (m *MockDatastore) GetAllDetectedSpecies() ([]datastore.Note, error) {
-	return make([]datastore.Note, 0), nil
-}
-func (m *MockDatastore) SearchNotes(string, bool, int, int) ([]datastore.Note, int64, error) {
-	return make([]datastore.Note, 0), 0, nil
-}
-func (m *MockDatastore) SearchNotesAdvanced(*datastore.AdvancedSearchFilters) ([]datastore.Note, int64, error) {
-	return make([]datastore.Note, 0), 0, nil
-}
-func (m *MockDatastore) GetNoteClipPath(string) (string, error) {
-	return "", datastore.ErrNoteReviewNotFound
-}
-func (m *MockDatastore) GetNoteModelType(_ string) (string, error) { return "bird", nil }
-func (m *MockDatastore) GetNoteKeptSpectrogram(_ string) (clipName, modelType string, err error) {
-	return "", "bird", nil
-}
-
-func (m *MockDatastore) RecordClipSampleRate(_ context.Context, _ uint, _ string, _ int) error {
-	return nil
-}
-
-func (m *MockDatastore) FillClipSampleRate(_ context.Context, _ uint, _ string, _ int) (bool, error) {
-	return false, nil
-}
-func (m *MockDatastore) DeleteNoteClipPath(string) error { return nil }
-func (m *MockDatastore) GetNoteReview(string) (*datastore.NoteReview, error) {
-	return nil, datastore.ErrNoteReviewNotFound
-}
-func (m *MockDatastore) SaveNoteReview(*datastore.NoteReview) error { return nil }
-func (m *MockDatastore) GetNoteComments(string) ([]datastore.NoteComment, error) {
-	return make([]datastore.NoteComment, 0), nil
-}
-func (m *MockDatastore) GetNoteResults(string) ([]datastore.Results, error) {
-	return nil, nil
-}
-func (m *MockDatastore) SaveNoteComment(*datastore.NoteComment) error { return nil }
-func (m *MockDatastore) UpdateNoteComment(string, string) error       { return nil }
-func (m *MockDatastore) DeleteNoteComment(string) error               { return nil }
-func (m *MockDatastore) SaveDailyEvents(*datastore.DailyEvents) error { return nil }
-func (m *MockDatastore) GetDailyEvents(string) (datastore.DailyEvents, error) {
-	return datastore.DailyEvents{}, nil
-}
-func (m *MockDatastore) GetAllDailyEvents() ([]datastore.DailyEvents, error) {
-	return nil, nil
-}
-func (m *MockDatastore) GetAllHourlyWeather() ([]datastore.HourlyWeather, error) {
-	return nil, nil
-}
-func (m *MockDatastore) SaveHourlyWeather(*datastore.HourlyWeather) error { return nil }
-func (m *MockDatastore) GetHourlyWeather(string) ([]datastore.HourlyWeather, error) {
-	return make([]datastore.HourlyWeather, 0), nil
-}
-func (m *MockDatastore) LatestHourlyWeather() (*datastore.HourlyWeather, error) {
-	return nil, datastore.ErrNoteReviewNotFound
-}
-func (m *MockDatastore) GetHourlyDetections(string, string, int, int, int) ([]datastore.Note, error) {
-	return make([]datastore.Note, 0), nil
-}
-func (m *MockDatastore) CountSpeciesDetections(string, string, string, int) (int64, error) {
-	return 0, nil
-}
-func (m *MockDatastore) Transaction(func(*gorm.DB) error) error { return nil }
-func (m *MockDatastore) LockNote(string) error                  { return nil }
-func (m *MockDatastore) UnlockNote(string) error                { return nil }
-func (m *MockDatastore) GetNoteLock(string) (*datastore.NoteLock, error) {
-	return nil, datastore.ErrNoteLockNotFound
-}
-func (m *MockDatastore) IsNoteLocked(string) (bool, error) { return false, nil }
-func (m *MockDatastore) GetImageCache(datastore.ImageCacheQuery) (*datastore.ImageCache, error) {
-	return nil, datastore.ErrImageCacheNotFound
-}
-func (m *MockDatastore) GetImageCacheBatch(string, []string) (map[string]*datastore.ImageCache, error) {
-	return make(map[string]*datastore.ImageCache), nil
-}
-func (m *MockDatastore) SaveImageCache(*datastore.ImageCache) error { return nil }
-func (m *MockDatastore) GetAllImageCaches(string) ([]datastore.ImageCache, error) {
-	return make([]datastore.ImageCache, 0), nil
-}
-func (m *MockDatastore) GetLockedNotesClipPaths() ([]string, error)          { return make([]string, 0), nil }
-func (m *MockDatastore) ClearNoteClipPathsByNames(_ []string) (int64, error) { return 0, nil }
-func (m *MockDatastore) RetainNoteSpectrogramsByClipNames(_ []string) (int64, error) {
-	return 0, nil
-}
-func (m *MockDatastore) GetNoteClipReferences(_ uint, _ int) ([]diskmanager.ClipReference, error) {
-	return nil, nil
-}
-func (m *MockDatastore) CountHourlyDetections(string, string, int) (int64, error) { return 0, nil }
-func (m *MockDatastore) GetSpeciesSummaryData(context.Context, string, string) ([]datastore.SpeciesSummaryData, error) {
-	return make([]datastore.SpeciesSummaryData, 0), nil
-}
-func (m *MockDatastore) GetHourlyAnalyticsData(context.Context, string, string) ([]datastore.HourlyAnalyticsData, error) {
-	return make([]datastore.HourlyAnalyticsData, 0), nil
-}
-func (m *MockDatastore) GetDailyAnalyticsData(context.Context, string, string, string) ([]datastore.DailyAnalyticsData, error) {
-	return make([]datastore.DailyAnalyticsData, 0), nil
-}
-func (m *MockDatastore) GetDetectionTrends(context.Context, string, int) ([]datastore.DailyAnalyticsData, error) {
-	return make([]datastore.DailyAnalyticsData, 0), nil
-}
-func (m *MockDatastore) GetHourlyDistribution(context.Context, string, string, string) ([]datastore.HourlyDistributionData, error) {
-	return make([]datastore.HourlyDistributionData, 0), nil
-}
-func (m *MockDatastore) GetNewSpeciesDetections(context.Context, string, string, int, int) ([]datastore.NewSpeciesData, error) {
-	return make([]datastore.NewSpeciesData, 0), nil
-}
-func (m *MockDatastore) GetSpeciesFirstDetectionInPeriod(context.Context, string, string, int, int) ([]datastore.NewSpeciesData, error) {
-	return make([]datastore.NewSpeciesData, 0), nil
-}
-func (m *MockDatastore) GetSpeciesDiversityData(context.Context, string, string) ([]datastore.DailyAnalyticsData, error) {
-	return nil, nil
-}
-func (m *MockDatastore) GetActivityHeatmap(context.Context, string, string, string) (datastore.ActivityHeatmapData, error) {
-	return datastore.ActivityHeatmapData{}, nil
-}
-func (m *MockDatastore) GetHourlyDistributionBySpecies(context.Context, string, string, []string, int) ([]datastore.SpeciesHourlyDistribution, error) {
-	return []datastore.SpeciesHourlyDistribution{}, nil
-}
-func (m *MockDatastore) GetDailyActivityOnset(context.Context, string, string, string) ([]datastore.DailyActivityOnset, error) {
-	return []datastore.DailyActivityOnset{}, nil
-}
-
-func (m *MockDatastore) GetConfidenceHistogram(context.Context, string, string, string, int, int) ([]datastore.SpeciesConfidenceHistogram, error) {
-	return []datastore.SpeciesConfidenceHistogram{}, nil
-}
-func (m *MockDatastore) GetSpeciesAccumulation(context.Context, string, string) ([]datastore.SpeciesAccumulationPoint, error) {
-	return []datastore.SpeciesAccumulationPoint{}, nil
-}
-func (m *MockDatastore) GetAudioSources(context.Context, string, string) ([]datastore.AudioSourceSummary, error) {
-	return []datastore.AudioSourceSummary{}, nil
-}
-func (m *MockDatastore) GetYearOverYear(_ context.Context, _ string) (datastore.YearOverYearResult, error) {
-	return datastore.YearOverYearResult{Points: []datastore.YearOverYearPoint{}}, nil
-}
-func (m *MockDatastore) GetSpeciesPhenology(context.Context, string, string, int) ([]datastore.SpeciesPhenologyPoint, error) {
-	return []datastore.SpeciesPhenologyPoint{}, nil
-}
-func (m *MockDatastore) GetAcousticSuccession(context.Context, string, string, []string, int) ([]datastore.SpeciesHourlyCounts, error) {
-	return []datastore.SpeciesHourlyCounts{}, nil
-}
-func (m *MockDatastore) SearchDetections(*datastore.SearchFilters) ([]datastore.DetectionRecord, int, error) {
-	return make([]datastore.DetectionRecord, 0), 0, nil
 }
 
 // Dynamic threshold methods
@@ -358,14 +195,6 @@ func (m *MockDatastore) SaveThresholdEvent(*datastore.ThresholdEvent) error {
 	return nil
 }
 
-func (m *MockDatastore) GetThresholdEvents(string, int) ([]datastore.ThresholdEvent, error) {
-	return []datastore.ThresholdEvent{}, nil
-}
-
-func (m *MockDatastore) GetRecentThresholdEvents(int) ([]datastore.ThresholdEvent, error) {
-	return []datastore.ThresholdEvent{}, nil
-}
-
 func (m *MockDatastore) DeleteThresholdEvents(speciesName string) error {
 	m.deleteThresholdEventsCalls++
 	if m.deleteEventsPerSpeciesErrors != nil {
@@ -384,11 +213,6 @@ func (m *MockDatastore) DeleteAllThresholdEvents() (int64, error) {
 	return 0, nil
 }
 
-// BG-17 fix: Add notification history methods
-func (m *MockDatastore) GetActiveNotificationHistory(_ context.Context, after time.Time) ([]datastore.NotificationHistory, error) {
-	return []datastore.NotificationHistory{}, nil
-}
-
 func (m *MockDatastore) GetNotificationHistory(_ context.Context, scientificName, notificationType string) (*datastore.NotificationHistory, error) {
 	return nil, errors.Newf("notification history not found").
 		Component("datastore").
@@ -396,72 +220,11 @@ func (m *MockDatastore) GetNotificationHistory(_ context.Context, scientificName
 		Build()
 }
 
-func (m *MockDatastore) SaveNotificationHistory(_ context.Context, history *datastore.NotificationHistory) error {
-	return nil
-}
-
-func (m *MockDatastore) DeleteExpiredNotificationHistory(_ context.Context, before time.Time) (int64, error) {
-	return 0, nil
-}
-
-func (m *MockDatastore) SchemaVersion() string { return datastore.SchemaVersionLegacy }
 func (m *MockDatastore) GetDatabaseStats(_ context.Context) (*datastore.DatabaseStats, error) {
 	return &datastore.DatabaseStats{
 		Type:      "mock",
 		Connected: true,
 	}, nil
-}
-func (m *MockDatastore) PingWithLatency(_ context.Context) (time.Duration, error) { return 0, nil }
-func (m *MockDatastore) CountDetectionsSince(_ context.Context, _ time.Time) (int, error) {
-	return 0, nil
-}
-func (m *MockDatastore) SaveAppEvent(_ context.Context, _, _, _ string, _ map[string]any) error {
-	return nil
-}
-func (m *MockDatastore) GetRecentAppEvents(_ context.Context, _ int) ([]datastore.AppEvent, error) {
-	return nil, nil
-}
-func (m *MockDatastore) GetAppEventsSince(_ context.Context, _ time.Time, _ int) ([]datastore.AppEvent, error) {
-	return nil, nil
-}
-func (m *MockDatastore) PruneAppEvents(_ context.Context, _ int) (int64, error) { return 0, nil }
-
-// Migration bulk fetch methods
-func (m *MockDatastore) GetAllReviews() ([]datastore.NoteReview, error) {
-	return nil, nil
-}
-
-func (m *MockDatastore) GetAllComments() ([]datastore.NoteComment, error) {
-	return nil, nil
-}
-
-func (m *MockDatastore) GetAllLocks() ([]datastore.NoteLock, error) {
-	return nil, nil
-}
-
-func (m *MockDatastore) GetAllResults() ([]datastore.Results, error) {
-	return nil, nil
-}
-
-// Batched migration methods
-func (m *MockDatastore) GetReviewsBatch(afterID uint, batchSize int) ([]datastore.NoteReview, error) {
-	return nil, nil
-}
-
-func (m *MockDatastore) GetCommentsBatch(afterID uint, batchSize int) ([]datastore.NoteComment, error) {
-	return nil, nil
-}
-
-func (m *MockDatastore) GetLocksBatch(afterID uint, batchSize int) ([]datastore.NoteLock, error) {
-	return nil, nil
-}
-
-func (m *MockDatastore) GetResultsBatch(afterNoteID, afterResultID uint, batchSize int) ([]datastore.Results, error) {
-	return nil, nil
-}
-
-func (m *MockDatastore) CountResults() (int64, error) {
-	return 0, nil
 }
 
 // createTestProcessor creates a processor with mock datastore for testing
