@@ -17,44 +17,11 @@ import (
 
 // Test constants for better readability and maintainability
 const (
-	testSpeciesCommonName     = "Test Bird"
-	testSpeciesScientificName = "Testus birdus"
-	testConfidence            = 0.95
-	testConfidenceDelta       = 0.001
-	testSource                = "test-source"
-	testWindowDays            = 14
-	testSyncIntervalMins      = 60
-	testCacheTTL              = 30 * time.Second
-	testSeasonCacheTTL        = time.Hour
-	testConsumerName          = "test-detection-consumer"
-	testSuppressionHours      = 168
+	testWindowDays       = 14
+	testSyncIntervalMins = 60
+	testConsumerName     = "test-detection-consumer"
+	testSuppressionHours = 168
 )
-
-// TestDetectionEventCreation tests the creation of detection events
-func TestDetectionEventCreation(t *testing.T) {
-	t.Parallel()
-
-	// Test creating a new species detection event
-	event, err := events.NewDetectionEvent(
-		testSpeciesCommonName,
-		testSpeciesScientificName,
-		testConfidence,
-		testSource,
-		true, // isNewSpecies
-		0,    // daysSinceFirstSeen
-	)
-	require.NoError(t, err)
-
-	assert.NotNil(t, event)
-	assert.Equal(t, testSpeciesCommonName, event.GetSpeciesName())
-	assert.Equal(t, testSpeciesScientificName, event.GetScientificName())
-	assert.InDelta(t, testConfidence, event.GetConfidence(), testConfidenceDelta)
-	assert.Equal(t, testSource, event.GetLocation())
-	assert.True(t, event.IsNewSpecies())
-	assert.Equal(t, 0, event.GetDaysSinceFirstSeen())
-	assert.NotNil(t, event.GetTimestamp())
-	assert.NotNil(t, event.GetMetadata())
-}
 
 // testDetectionConsumer is a test helper that captures detection events for testing.
 // It implements the detection event consumer interface and provides thread-safe
@@ -109,18 +76,27 @@ func setupEventBusWithConsumer(t *testing.T) *testDetectionConsumer {
 }
 
 // TestPublishDetectionEvent_OrdinaryDetection verifies that non-new-species
-// detections reach the event bus with isNewSpecies=false.
+// detections reach the event bus with isNewSpecies=false and that the event
+// carries the detection's species, confidence, display location and days
+// since first seen.
 func TestPublishDetectionEvent_OrdinaryDetection(t *testing.T) {
+	const (
+		daysSinceFirstSeen = 30
+		confidenceDelta    = 0.001
+	)
+
 	consumer := setupEventBusWithConsumer(t)
 
 	det := testDetection()
+	// A display name that differs from the source ID shows which one the event uses.
+	det.Result.AudioSource.DisplayName = "Garden microphone"
 	action := &DatabaseAction{
 		Settings:      &conf.Settings{Debug: true},
 		Result:        det.Result,
 		CorrelationID: "test-ordinary-det",
 	}
 
-	action.publishDetectionEvent(t.Context(), false, 30, species.NoveltyStatus{})
+	action.publishDetectionEvent(t.Context(), false, daysSinceFirstSeen, species.NoveltyStatus{})
 
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		received := consumer.GetReceivedEvents()
@@ -130,6 +106,9 @@ func TestPublishDetectionEvent_OrdinaryDetection(t *testing.T) {
 	received := consumer.GetReceivedEvents()
 	assert.Equal(t, det.Result.Species.CommonName, received[0].GetSpeciesName())
 	assert.Equal(t, det.Result.Species.ScientificName, received[0].GetScientificName())
+	assert.InDelta(t, det.Result.Confidence, received[0].GetConfidence(), confidenceDelta)
+	assert.Equal(t, "Garden microphone", received[0].GetLocation())
+	assert.Equal(t, daysSinceFirstSeen, received[0].GetDaysSinceFirstSeen())
 	assert.False(t, received[0].IsNewSpecies())
 	metadata := received[0].GetMetadata()
 	assert.NotContains(t, metadata, events.DetectionMetadataDaysSinceLastSeen)
