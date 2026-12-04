@@ -670,7 +670,9 @@ func TestBuildRangeFilter_LegacyBackend_UncoveredParticipantFailsOpen(t *testing
 			settings.BirdNET.RangeFilter.Threshold = 0.01
 			settings.BirdNET.RangeFilter.PassUnmappedSpecies = passUnmapped
 			settings.BirdNET.Labels = v24Labels
-			settings.Realtime.Species.Exclude = []string{"Pied Flycatcher"}
+			// Pied Flycatcher is a Perch label (dropped by the participant backfill);
+			// Northern Raven is a v2.4 label the legacy default branch scores itself.
+			settings.Realtime.Species.Exclude = []string{"Pied Flycatcher", "Northern Raven"}
 			conftest.SetTestSettings(settings)
 			t.Cleanup(func() { conftest.SetTestSettings(nil) })
 
@@ -685,6 +687,8 @@ func TestBuildRangeFilter_LegacyBackend_UncoveredParticipantFailsOpen(t *testing
 			assert.NotContains(t, included, "Ficedula hypoleuca_Pied Flycatcher",
 				"an excluded participant species must never be included")
 			assert.Contains(t, included, "Turdus merula_Common Blackbird")
+			assert.NotContains(t, included, "Corvus corax_Northern Raven",
+				"an excluded v2.4 species must be dropped by the legacy default branch's own scoring")
 		})
 	}
 }
@@ -1012,7 +1016,7 @@ func TestScoreProbableSpecies_ReturnsUnmappedAddedCount(t *testing.T) {
 // TestBuildRangeFilter_LegacyBackendFallback covers the build-side legacy path: a
 // non-universal backend (fakeRangeFilter satisfies inference.RangeFilter but not
 // UniversalSpeciesPredictor) drives predict to predictLegacy, so BuildRangeFilter falls
-// back to o.GetProbableSpecies. The universal-path tests never reach this dispatch branch.
+// back to probableSpeciesExcluding. The universal-path tests never reach this dispatch branch.
 func TestBuildRangeFilter_LegacyBackendFallback(t *testing.T) {
 	classifierLabels := []string{
 		"Turdus merula_Common Blackbird",
