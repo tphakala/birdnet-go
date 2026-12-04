@@ -258,53 +258,6 @@ func TestDatabaseAction_Execute_ReturnsErrorOnSaveFailure(t *testing.T) {
 	assert.NotContains(t, logs.String(), "Failed to save note and results to database")
 }
 
-// TestDatabaseAction_Execute_EventTrackerLimiting verifies that
-// DatabaseAction respects EventTracker for rate limiting.
-func TestDatabaseAction_Execute_EventTrackerLimiting(t *testing.T) {
-	t.Parallel()
-
-	mockDs := NewActionMockDatastore()
-	settings := &conf.Settings{Debug: true}
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-
-	det := testDetection()
-
-	action := &DatabaseAction{
-		Settings:     settings,
-		Ds:           mockDs,
-		Result:       det.Result,
-		Results:      det.Results,
-		EventTracker: eventTracker,
-	}
-
-	// First execute should save
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err)
-	assert.Len(t, mockDs.GetSavedNotes(), 1, "First execution should save")
-
-	// Create a new action for the same species (to test rate limiting)
-	// Note: The actual rate limiting behavior depends on EventTracker configuration
-	// This test verifies the integration between DatabaseAction and EventTracker
-	action2 := &DatabaseAction{
-		Settings:     settings,
-		Ds:           mockDs,
-		Result:       det.Result,
-		Results:      det.Results,
-		EventTracker: eventTracker,
-	}
-
-	// Second execute might be rate-limited (depends on EventTracker config).
-	// We intentionally ignore the error because:
-	// 1. Rate limiting may or may not trigger depending on timing
-	// 2. This test verifies integration, not specific rate limiting behavior
-	// 3. Either outcome (save or skip) is valid for this test
-	// TODO: Consider making this test deterministic by mocking time or EventTracker
-	_ = action2.Execute(t.Context(), nil)
-
-	// The important thing is that Execute doesn't error - the EventTracker
-	// handles rate limiting internally
-}
-
 // =============================================================================
 // Repository Path Tests (Phase 2 Migration)
 // =============================================================================

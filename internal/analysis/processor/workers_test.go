@@ -28,7 +28,6 @@ import (
 )
 
 // Mock types are now defined in test_helpers_test.go:
-// - MockJobQueue
 // - MockAction
 // - MockBirdWeatherAction
 // - MockMqttAction
@@ -1171,62 +1170,6 @@ func TestEdgeCases(t *testing.T) {
 				assert.NoError(t, err, "EnqueueTask() unexpected error")
 			}
 		})
-	}
-}
-
-// BenchmarkEnqueueTask benchmarks the EnqueueTask method
-func BenchmarkEnqueueTask(b *testing.B) {
-	// Create a mock job queue that doesn't do any locking for better performance
-	mockQueue := &MockJobQueue{
-		enqueueJob: &jobqueue.Job{ID: "bench-job"},
-	}
-
-	// Create a real job queue for the processor
-	realQueue := jobqueue.NewJobQueue()
-
-	// Create a processor with the real queue
-	processor := &Processor{
-		JobQueue: realQueue,
-	}
-
-	// Create a task
-	task := &Task{
-		Type:   TaskTypeAction,
-		Action: &MockAction{},
-	}
-
-	// Replace the real queue with our mock for testing
-	originalQueue := processor.JobQueue
-	defer func() {
-		// Restore the original queue after the test
-		processor.JobQueue = originalQueue
-	}()
-
-	// Use a custom function for benchmarking
-	enqueueTaskBench := func(task *Task) error {
-		if task == nil {
-			return fmt.Errorf("cannot enqueue nil task")
-		}
-
-		if task.Action == nil {
-			return fmt.Errorf("cannot enqueue task with nil action")
-		}
-
-		// Get retry configuration for the action
-		retryConfig := getJobQueueRetryConfig(task.Action)
-
-		// Enqueue the task to our mock queue without locking
-		_, err := mockQueue.Enqueue(b.Context(), &ActionAdapter{action: task.Action}, task.Detection, retryConfig)
-		return err
-	}
-
-	// Reset the timer to exclude setup time
-	b.ResetTimer()
-
-	// Run the benchmark
-	for b.Loop() {
-		err := enqueueTaskBench(task)
-		require.NoError(b, err, "EnqueueTask failed")
 	}
 }
 

@@ -4,7 +4,6 @@ package processor
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -90,143 +89,6 @@ func testDetectionWithSpecies(commonName, scientificName string, confidence floa
 	}
 }
 
-// --- Mock Job Queue ---
-
-// MockJobQueue is a mock implementation of the job queue interface for testing.
-type MockJobQueue struct {
-	mu              sync.Mutex
-	startCalled     bool
-	startCount      int
-	startCtx        context.Context
-	stopCalled      bool
-	stopCount       int
-	stopTimeout     time.Duration
-	enqueueErr      error
-	enqueueJob      *jobqueue.Job
-	enqueueCalls    []mockEnqueueCall
-	maxJobs         int
-	processingTime  time.Duration
-	getStatsCount   int
-	getMaxJobsCount int
-}
-
-// mockEnqueueCall tracks the arguments passed to Enqueue.
-type mockEnqueueCall struct {
-	ctx    context.Context
-	action jobqueue.Action
-	data   any
-	config jobqueue.RetryConfig
-}
-
-func (m *MockJobQueue) Start() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.startCalled = true
-	m.startCount++
-}
-
-func (m *MockJobQueue) StartWithContext(ctx context.Context) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.startCalled = true
-	m.startCount++
-	m.startCtx = ctx
-}
-
-func (m *MockJobQueue) Stop() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.stopCalled = true
-	m.stopCount++
-	return nil
-}
-
-func (m *MockJobQueue) StopWithTimeout(timeout time.Duration) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.stopCalled = true
-	m.stopCount++
-	m.stopTimeout = timeout
-	return nil
-}
-
-func (m *MockJobQueue) Enqueue(ctx context.Context, action jobqueue.Action, data any, config jobqueue.RetryConfig) (*jobqueue.Job, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	m.enqueueCalls = append(m.enqueueCalls, mockEnqueueCall{
-		ctx:    ctx,
-		action: action,
-		data:   data,
-		config: config,
-	})
-
-	if m.enqueueErr != nil {
-		return nil, m.enqueueErr
-	}
-
-	if m.enqueueJob != nil {
-		return m.enqueueJob, nil
-	}
-
-	return &jobqueue.Job{ID: fmt.Sprintf("mock-job-%d", len(m.enqueueCalls))}, nil
-}
-
-func (m *MockJobQueue) GetMaxJobs() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.getMaxJobsCount++
-	if m.maxJobs > 0 {
-		return m.maxJobs
-	}
-	return 100
-}
-
-func (m *MockJobQueue) GetStats() jobqueue.JobStatsSnapshot {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.getStatsCount++
-	return jobqueue.JobStatsSnapshot{}
-}
-
-func (m *MockJobQueue) SetProcessingInterval(interval time.Duration) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.processingTime = interval
-}
-
-// EnqueueCallCount returns the number of times Enqueue was called.
-func (m *MockJobQueue) EnqueueCallCount() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.enqueueCalls)
-}
-
-// GetEnqueueCall returns the Enqueue call at the given index.
-func (m *MockJobQueue) GetEnqueueCall(index int) (mockEnqueueCall, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if index < 0 || index >= len(m.enqueueCalls) {
-		return mockEnqueueCall{}, fmt.Errorf("index out of range: %d", index)
-	}
-	return m.enqueueCalls[index], nil
-}
-
-// Reset resets the mock job queue state.
-func (m *MockJobQueue) Reset() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.startCalled = false
-	m.startCount = 0
-	m.startCtx = nil
-	m.stopCalled = false
-	m.stopCount = 0
-	m.stopTimeout = 0
-	m.enqueueCalls = nil
-	m.getStatsCount = 0
-	m.getMaxJobsCount = 0
-}
-
 // --- Mock Action ---
 
 // MockAction is a mock implementation of the Action interface for testing.
@@ -295,9 +157,9 @@ func (m *MockMqttAction) GetDescription() string {
 	return "Mock MQTT Action for testing"
 }
 
-// --- Simple Action (for race condition tests) ---
+// --- Simple Action (for composite action tests) ---
 
-// SimpleAction tracks execution timing for race condition tests.
+// SimpleAction tracks execution timing for the composite action tests.
 type SimpleAction struct {
 	name         string
 	executeDelay time.Duration

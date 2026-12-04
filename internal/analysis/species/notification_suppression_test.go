@@ -194,3 +194,36 @@ func TestNotificationWindowPreservesConfiguredSuppression(t *testing.T) {
 		})
 	}
 }
+
+// TestNotificationSuppression_WindowSpansMidnight checks that the suppression
+// window is measured from the time of the detection passed in, so a window
+// that opens before midnight still applies after it, and stops applying once
+// the configured window has passed.
+func TestNotificationSuppression_WindowSpansMidnight(t *testing.T) {
+	t.Parallel()
+
+	const scientificName = "Parus major"
+	sent := time.Date(2025, 6, 15, 23, 30, 0, 0, time.UTC)
+
+	tests := []struct {
+		name         string
+		detectedAt   time.Time
+		wantSuppress bool
+	}{
+		{"45 minutes after, past midnight", time.Date(2025, 6, 16, 0, 15, 0, 0, time.UTC), true},
+		{"90 minutes after, past midnight", time.Date(2025, 6, 16, 1, 0, 0, 0, time.UTC), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tracker := NewTrackerFromSettings(nil, &conf.SpeciesTrackingSettings{
+				Enabled:                      true,
+				NewSpeciesWindowDays:         7,
+				NotificationSuppressionHours: 1,
+			})
+			tracker.RecordNotificationSent(scientificName, sent)
+
+			assert.Equal(t, tt.wantSuppress, tracker.ShouldSuppressNotification(scientificName, tt.detectedAt))
+		})
+	}
+}
