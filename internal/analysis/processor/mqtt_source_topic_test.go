@@ -47,15 +47,15 @@ func newSourceTopicTestAction(t *testing.T, client *MockMQTTClient, sourceID str
 }
 
 // discoveredSpeciesStateTopic runs the real HA discovery publisher for source
-// and returns the state_topic of its Last Species sensor.
-func discoveredSpeciesStateTopic(t *testing.T, source datastore.AudioSource) string {
+// under baseTopic and returns the state_topic of its Last Species sensor.
+func discoveredSpeciesStateTopic(t *testing.T, source datastore.AudioSource, baseTopic string) string {
 	t.Helper()
 
 	recorder := NewMockMQTTClient()
 	settings := &conf.Settings{}
 	publisher := mqtt.NewDiscoveryPublisher(recorder, &mqtt.DiscoveryConfig{
 		DiscoveryPrefix: "homeassistant",
-		BaseTopic:       testMQTTTopic,
+		BaseTopic:       baseTopic,
 		DeviceName:      "BirdNET-Go",
 		NodeID:          "test-node",
 		Version:         "test",
@@ -77,28 +77,44 @@ func discoveredSpeciesStateTopic(t *testing.T, source datastore.AudioSource) str
 // TestMqttAction_Execute_PublishesToDiscoveredSourceTopic verifies the end to
 // end contract behind GitHub #4349: with HA discovery enabled, a detection is
 // published to the exact topic the source's discovered sensors read, with the
-// same payload as the shared topic.
+// same payload as the shared topic. A base topic with a trailing slash must not
+// desynchronize the publisher from discovery.
 func TestMqttAction_Execute_PublishesToDiscoveredSourceTopic(t *testing.T) {
 	t.Parallel()
 
-	const sourceID = "rtsp_65c31a0b"
-	stateTopic := discoveredSpeciesStateTopic(t, datastore.AudioSource{ID: sourceID, DisplayName: "Backyard Microphone"})
-	require.NotEqual(t, testMQTTTopic, stateTopic, "discovered sensor must not read the shared topic")
+	tests := []struct {
+		name      string
+		baseTopic string
+	}{
+		{name: "plain base topic", baseTopic: testMQTTTopic},
+		{name: "trailing slash base topic", baseTopic: "birdnet/"},
+	}
 
-	client := NewMockMQTTClient()
-	action := newSourceTopicTestAction(t, client, sourceID, true)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	require.NoError(t, action.Execute(t.Context(), nil))
+			const sourceID = "rtsp_65c31a0b"
+			stateTopic := discoveredSpeciesStateTopic(t, datastore.AudioSource{ID: sourceID, DisplayName: "Backyard Microphone"}, tt.baseTopic)
+			require.NotEqual(t, tt.baseTopic, stateTopic, "discovered sensor must not read the shared topic")
 
-	msgs := client.GetPublishedMessages()
-	require.Len(t, msgs, 2, "expected one shared and one per-source publish")
-	assert.Equal(t, testMQTTTopic, msgs[0].topic, "shared topic keeps receiving every detection")
-	assert.Equal(t, stateTopic, msgs[1].topic, "per-source publish must hit the discovered state topic")
-	assert.JSONEq(t, msgs[0].payload, msgs[1].payload, "per-source payload must match the shared one")
+			client := NewMockMQTTClient()
+			action := newSourceTopicTestAction(t, client, sourceID, true)
+			action.Settings.Realtime.MQTT.Topic = tt.baseTopic
 
-	var jsonMap map[string]any
-	require.NoError(t, json.Unmarshal([]byte(msgs[1].payload), &jsonMap))
-	assert.Equal(t, sourceID, jsonMap["sourceId"])
+			require.NoError(t, action.Execute(t.Context(), nil))
+
+			msgs := client.GetPublishedMessages()
+			require.Len(t, msgs, 2, "expected one shared and one per-source publish")
+			assert.Equal(t, tt.baseTopic, msgs[0].topic, "shared topic keeps receiving every detection")
+			assert.Equal(t, stateTopic, msgs[1].topic, "per-source publish must hit the discovered state topic")
+			assert.JSONEq(t, msgs[0].payload, msgs[1].payload, "per-source payload must match the shared one")
+
+			var jsonMap map[string]any
+			require.NoError(t, json.Unmarshal([]byte(msgs[1].payload), &jsonMap))
+			assert.Equal(t, sourceID, jsonMap["sourceId"])
+		})
+	}
 }
 
 // TestMqttAction_Execute_SourceTopicSkipped verifies the cases that publish
@@ -162,7 +178,9 @@ func TestMqttAction_Execute_SourceTopicSkippedWhenStepExpired(t *testing.T) {
 // per-source publish failure raises the same MQTT-publish-failed alert the
 // shared path raises, while a transient connection failure stays a warning only.
 // The shared publish succeeds here, so its own alert never fires; only the
-// per-source failure can raise one.
+// per-source failure can raise one. In every case the failed per-source publish
+// does not fail the action: the detection already reached the shared topic, and
+// failing would make a retry publish it there twice.
 func TestMqttAction_SourceTopicFailure_Alerting(t *testing.T) {
 	// Not parallel: SetGlobalBus mutates a package-global singleton.
 	const (
@@ -206,6 +224,11 @@ func TestMqttAction_SourceTopicFailure_Alerting(t *testing.T) {
 
 			require.NoError(t, action.Execute(t.Context(), nil))
 
+			assert.Equal(t, 2, client.GetPublishCalls(), "both publishes must be attempted")
+			msgs := client.GetPublishedMessages()
+			require.Len(t, msgs, 1, "only the shared publish is delivered")
+			assert.Equal(t, testMQTTTopic, msgs[0].topic)
+
 			// FIFO barrier: the bus delivers in order on a single worker, so once
 			// the sentinel arrives any alert Execute raised has already arrived.
 			bus.Publish(&alerting.AlertEvent{ObjectType: alerting.ObjectTypeIntegration, EventName: barrierEvent})
@@ -233,69 +256,4 @@ func TestMqttAction_SourceTopicFailure_Alerting(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestMqttAction_Execute_SourceTopicFailure_NonFatal verifies that a failed
-// per-source publish does not fail the action. The detection already reached
-// the shared topic; failing would make a retry publish it there twice.
-func TestMqttAction_Execute_SourceTopicFailure_NonFatal(t *testing.T) {
-	t.Parallel()
-
-	const sourceID = "rtsp_65c31a0b"
-	client := NewMockMQTTClient()
-	client.SetTopicError(mqtt.SourceDetectionTopic(testMQTTTopic, sourceID), errors.NewStd("broker rejected publish"))
-	action := newSourceTopicTestAction(t, client, sourceID, true)
-
-	require.NoError(t, action.Execute(t.Context(), nil))
-
-	assert.Equal(t, 2, client.GetPublishCalls(), "both publishes must be attempted")
-	msgs := client.GetPublishedMessages()
-	require.Len(t, msgs, 1)
-	assert.Equal(t, testMQTTTopic, msgs[0].topic)
-}
-
-// TestMqttAction_Execute_TrailingSlashBase_MatchesDiscoveredTopic verifies the
-// per-source detection publish hits exactly the discovered species state_topic
-// even when the base topic carries a trailing slash ("birdnet/"), so a
-// trailing-slash base never desynchronizes the publisher from discovery.
-func TestMqttAction_Execute_TrailingSlashBase_MatchesDiscoveredTopic(t *testing.T) {
-	t.Parallel()
-
-	const base = "birdnet/"
-	const sourceID = "rtsp_65c31a0b"
-	source := datastore.AudioSource{ID: sourceID, DisplayName: "Backyard Microphone"}
-
-	// Discover the species state topic for the trailing-slash base.
-	recorder := NewMockMQTTClient()
-	publisher := mqtt.NewDiscoveryPublisher(recorder, &mqtt.DiscoveryConfig{
-		DiscoveryPrefix: "homeassistant",
-		BaseTopic:       base,
-		DeviceName:      "BirdNET-Go",
-		NodeID:          "node",
-		Version:         "test",
-	})
-	require.NoError(t, publisher.PublishDiscovery(t.Context(), []datastore.AudioSource{source}, &conf.Settings{}))
-
-	var stateTopic string
-	for _, msg := range recorder.GetPublishedMessages() {
-		if !strings.HasSuffix(msg.topic, "_species/config") {
-			continue
-		}
-		var payload mqtt.DiscoveryPayload
-		require.NoError(t, json.Unmarshal([]byte(msg.payload), &payload))
-		stateTopic = payload.StateTopic
-	}
-	require.NotEmpty(t, stateTopic, "discovery must publish a species sensor")
-
-	// Run the action against the same trailing-slash base.
-	client := NewMockMQTTClient()
-	action := newSourceTopicTestAction(t, client, sourceID, true)
-	action.Settings.Realtime.MQTT.Topic = base
-
-	require.NoError(t, action.Execute(t.Context(), nil))
-
-	msgs := client.GetPublishedMessages()
-	require.Len(t, msgs, 2, "expected one shared and one per-source publish")
-	assert.Equal(t, stateTopic, msgs[1].topic,
-		"per-source publish must hit the discovered state topic for a trailing-slash base")
 }

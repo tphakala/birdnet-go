@@ -186,6 +186,12 @@ func TestMQTTAPIContract_NoteWithBirdImage_FieldNames(t *testing.T) {
 			"MQTT API CONTRACT VIOLATION: Time field must be PascalCase")
 		assert.Contains(t, jsonMap, mqttAPIContractFields.ClipName,
 			"MQTT API CONTRACT VIOLATION: ClipName field must be PascalCase")
+		assert.Contains(t, jsonMap, mqttAPIContractFields.Latitude,
+			"MQTT API CONTRACT VIOLATION: Latitude field must be PascalCase")
+		assert.Contains(t, jsonMap, mqttAPIContractFields.Longitude,
+			"MQTT API CONTRACT VIOLATION: Longitude field must be PascalCase")
+		assert.Contains(t, jsonMap, mqttAPIContractFields.ProcessingTime,
+			"MQTT API CONTRACT VIOLATION: ProcessingTime field must be PascalCase")
 	})
 
 	t.Run("DetectionID uses camelCase (for URL construction)", func(t *testing.T) {
@@ -241,6 +247,14 @@ func TestMQTTAPIContract_NoteWithBirdImage_FieldNames(t *testing.T) {
 			"MQTT API CONTRACT VIOLATION: BirdImage.AuthorName field must be PascalCase")
 		assert.Contains(t, birdImage, mqttAPIContractFields.BirdImageSourceProvider,
 			"MQTT API CONTRACT VIOLATION: BirdImage.SourceProvider field must be PascalCase")
+		assert.Contains(t, birdImage, mqttAPIContractFields.BirdImageScientificName,
+			"MQTT API CONTRACT VIOLATION: BirdImage.ScientificName field must be PascalCase")
+		assert.Contains(t, birdImage, mqttAPIContractFields.BirdImageLicenseURL,
+			"MQTT API CONTRACT VIOLATION: BirdImage.LicenseURL field must be PascalCase")
+		assert.Contains(t, birdImage, mqttAPIContractFields.BirdImageAuthorURL,
+			"MQTT API CONTRACT VIOLATION: BirdImage.AuthorURL field must be PascalCase")
+		assert.Contains(t, birdImage, mqttAPIContractFields.BirdImageCachedAt,
+			"MQTT API CONTRACT VIOLATION: BirdImage.CachedAt field must be PascalCase")
 
 		// Verify values
 		assert.Equal(t, "https://example.com/bird.jpg", birdImage[mqttAPIContractFields.BirdImageURL],
@@ -328,95 +342,6 @@ func TestMQTTAPIContract_OccurrenceOmittedWhenZero(t *testing.T) {
 	_, hasOccurrence := jsonMap["occurrence"]
 	assert.False(t, hasOccurrence,
 		"MQTT API CONTRACT: occurrence field should be omitted when value is zero (omitempty)")
-}
-
-// TestMQTTAPIContract_AllExpectedFieldsPresent is a comprehensive check that all
-// expected fields are present in the MQTT payload.
-func TestMQTTAPIContract_AllExpectedFieldsPresent(t *testing.T) {
-	t.Parallel()
-
-	note := NoteWithBirdImage{
-		Note: datastore.Note{
-			ID:             67890, // Database primary key
-			CommonName:     "House Sparrow",
-			ScientificName: "Passer domesticus",
-			Confidence:     0.87,
-			Date:           "2024-06-15",
-			Time:           "08:30:00",
-			Latitude:       34.0522,
-			Longitude:      -118.2437,
-			ClipName:       "detection_001.wav",
-			ProcessingTime: 125 * time.Millisecond,
-			Occurrence:     0.65,
-			Source:         testAudioSource(),
-		},
-		DetectionID: 67890, // Should match Note.ID for URL construction
-		SourceID:    "garden-mic",
-		BirdImage: imageprovider.BirdImage{
-			URL:            "https://example.com/sparrow.jpg",
-			ScientificName: "Passer domesticus",
-			LicenseName:    "CC BY-SA 4.0",
-			LicenseURL:     "https://creativecommons.org/licenses/by-sa/4.0/",
-			AuthorName:     "Bird Photographer",
-			AuthorURL:      "https://example.com/photographer",
-			CachedAt:       time.Now(),
-			SourceProvider: "flickr",
-		},
-	}
-
-	jsonData, err := json.Marshal(note)
-	require.NoError(t, err)
-
-	var jsonMap map[string]any
-	err = json.Unmarshal(jsonData, &jsonMap)
-	require.NoError(t, err)
-
-	// ==========================================================================
-	// EXPECTED ROOT-LEVEL FIELDS (FROZEN CONTRACT)
-	// ==========================================================================
-	expectedRootFields := []string{
-		"CommonName",     // PascalCase - from embedded Note
-		"ScientificName", // PascalCase - from embedded Note
-		"Confidence",     // PascalCase - from embedded Note
-		"Date",           // PascalCase - from embedded Note
-		"Time",           // PascalCase - from embedded Note
-		"Latitude",       // PascalCase - from embedded Note
-		"Longitude",      // PascalCase - from embedded Note
-		"ClipName",       // PascalCase - from embedded Note
-		"ProcessingTime", // PascalCase - from embedded Note
-		"occurrence",     // lowercase - from embedded Note (explicit tag)
-		"detectionId",    // camelCase - database ID for URL construction (issue #1748)
-		"sourceId",       // camelCase - new field for HA discovery
-		"BirdImage",      // PascalCase - FROZEN for backward compatibility
-		// New camelCase fields - always present (explicit null when no previous detections)
-		"speciesFirstDetectedAt",
-		"speciesLastDetectedAt",
-	}
-
-	for _, field := range expectedRootFields {
-		assert.Contains(t, jsonMap, field,
-			"MQTT API CONTRACT: Expected field '%s' not found in JSON payload", field)
-	}
-
-	// ==========================================================================
-	// EXPECTED BIRDIMAGE NESTED FIELDS (FROZEN CONTRACT)
-	// ==========================================================================
-	birdImage := jsonMap["BirdImage"].(map[string]any)
-	expectedBirdImageFields := []string{
-		"URL",            // PascalCase - Go default
-		"ScientificName", // PascalCase - Go default
-		"LicenseName",    // PascalCase - Go default
-		"LicenseURL",     // PascalCase - Go default
-		"AuthorName",     // PascalCase - Go default
-		"AuthorURL",      // PascalCase - Go default
-		"CachedAt",       // PascalCase - Go default
-		"SourceProvider", // PascalCase - Go default
-	}
-
-	for _, field := range expectedBirdImageFields {
-		assert.Contains(t, birdImage, field,
-			"MQTT API CONTRACT: Expected BirdImage.%s field not found", field)
-	}
 }
 
 // TestMQTTAPIContract_NoRedundantDuplicateFields verifies that the MQTT payload
