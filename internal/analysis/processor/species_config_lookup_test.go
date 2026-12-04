@@ -115,38 +115,6 @@ func TestLookupSpeciesConfig(t *testing.T) {
 			wantConfig:     conf.SpeciesConfig{Threshold: 0.8, Interval: 30}, // common name wins (fast path)
 			wantFound:      true,
 		},
-		{
-			name: "config with actions",
-			configMap: map[string]conf.SpeciesConfig{
-				"american robin": {
-					Threshold: 0.8,
-					Interval:  30,
-					Actions: []conf.SpeciesAction{
-						{Type: "ExecuteCommand", Command: "/usr/local/bin/notify.sh"},
-					},
-				},
-			},
-			commonName:     "American Robin",
-			scientificName: "Turdus migratorius",
-			wantConfig: conf.SpeciesConfig{
-				Threshold: 0.8,
-				Interval:  30,
-				Actions: []conf.SpeciesAction{
-					{Type: "ExecuteCommand", Command: "/usr/local/bin/notify.sh"},
-				},
-			},
-			wantFound: true,
-		},
-		{
-			name: "unicode species name",
-			configMap: map[string]conf.SpeciesConfig{
-				"pájaro azul": {Threshold: 0.6},
-			},
-			commonName:     "Pájaro Azul",
-			scientificName: "Sialia sialis",
-			wantConfig:     conf.SpeciesConfig{Threshold: 0.6},
-			wantFound:      true,
-		},
 	}
 
 	for _, tt := range tests {

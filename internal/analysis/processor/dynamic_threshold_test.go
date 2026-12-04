@@ -7,7 +7,6 @@
 package processor
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
@@ -357,30 +356,9 @@ func TestLearnFromApprovedDetectionRecordsBase(t *testing.T) {
 	}
 }
 
-// TestLevelMultiplier verifies the level-to-multiplier mapping is correct
-func TestLevelMultiplier(t *testing.T) {
-	tests := []struct {
-		level    int
-		expected float64
-	}{
-		{0, 1.0},
-		{1, thresholdLevel1Multiplier},
-		{2, thresholdLevel2Multiplier},
-		{3, thresholdLevel3Multiplier},
-		{4, 1.0},  // Unknown level defaults to 1.0
-		{-1, 1.0}, // Negative level defaults to 1.0
-	}
-
-	for _, tt := range tests {
-		t.Run(fmt.Sprintf("Level%d", tt.level), func(t *testing.T) {
-			t.Parallel()
-			assert.InDelta(t, tt.expected, levelMultiplier(tt.level), 0.001)
-		})
-	}
-}
-
 // TestEffectiveDynamicThreshold verifies the derived-value helper: base times the
-// level multiplier, clamped to the minimum.
+// level multiplier, clamped to the minimum. A level outside 1 to 3 applies no
+// reduction.
 func TestEffectiveDynamicThreshold(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -395,6 +373,8 @@ func TestEffectiveDynamicThreshold(t *testing.T) {
 		{"level 3 is 25% of base", 0.80, 3, 0.20, 0.20},
 		{"clamped to min", 0.80, 3, 0.30, 0.30},
 		{"per-model base", 0.40, 1, 0.20, 0.30},
+		{"level above 3 returns base", 0.80, 4, 0.20, 0.80},
+		{"negative level returns base", 0.80, -1, 0.20, 0.80},
 	}
 
 	for _, tt := range tests {
