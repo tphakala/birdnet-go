@@ -1845,6 +1845,11 @@ func TestModelManager_HuggingFaceEndpoint(t *testing.T) {
 			"conf.CurrentOrFallback must prefer the published snapshot")
 	})
 
+	t.Run("malformed settings field falls back to the default", func(t *testing.T) {
+		mm := newManager(t, "hf-mirror.com", "")
+		assert.Equal(t, conf.DefaultHuggingFaceEndpoint, mm.huggingFaceEndpoint())
+	})
+
 	t.Run("credential-bearing settings field falls back to the default", func(t *testing.T) {
 		mm := newManager(t, "https://user:hunter2@hf-mirror.com", "")
 		assert.Equal(t, conf.DefaultHuggingFaceEndpoint, mm.huggingFaceEndpoint(),
