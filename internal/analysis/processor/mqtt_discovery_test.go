@@ -48,18 +48,38 @@ func TestGetAudioSourcesForDiscovery_WithSources(t *testing.T) {
 	assert.Contains(t, sources[0].ID, "rtsp_")
 }
 
-func TestPublishDiscoveryIfReady_NilSettings(t *testing.T) {
-	t.Parallel()
-	p := &Processor{}
-	p.publishDiscoveryIfReady()
-}
+// TestPublishDiscoveryIfReady_SkipsWithoutEnabledMQTT verifies that a processor
+// with a connected client and a registered source publishes no discovery while
+// no settings are available, and while MQTT is disabled even though HA discovery
+// is enabled.
+//
+// It reads the live settings snapshot, so it must not run in parallel.
+func TestPublishDiscoveryIfReady_SkipsWithoutEnabledMQTT(t *testing.T) {
+	mqttDisabled := newLifecycleSettings(true)
+	mqttDisabled.Realtime.MQTT.Enabled = false
 
-func TestPublishDiscoveryIfReady_MQTTDisabled(t *testing.T) {
-	t.Parallel()
-	settings := &conf.Settings{}
-	settings.Realtime.MQTT.Enabled = false
-	p := &Processor{Settings: settings}
-	p.publishDiscoveryIfReady()
+	tests := []struct {
+		name string
+		// live is the settings snapshot published for the test; nil clears it, so
+		// the processor's own (also unset) Settings are all there is.
+		live *conf.Settings
+	}{
+		{name: "no settings", live: nil},
+		{name: "MQTT disabled", live: mqttDisabled},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useLiveSettings(t, tt.live)
+			p := newLifecycleProcessor(t, "Backyard")
+			client := NewMockMQTTClient()
+			p.SetMQTTClient(client)
+
+			p.publishDiscoveryIfReady()
+
+			assert.Empty(t, client.GetPublishedMessages(), "discovery must not publish")
+		})
+	}
 }
 
 // TestScheduleDiscoveryPublish_ResetsTimer pins the debounce: a second
