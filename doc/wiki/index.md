@@ -11,6 +11,7 @@ BirdNET-Go is an independent project and is not BirdNET. It is powered by [BirdN
 - [Frequently Asked Questions](faq.md) - Common questions, problems, and quick fixes
 - [BirdNET-Go Guide](guide.md) - Overview and basic concepts
 - [Installation Guide](installation.md) - Comprehensive installation instructions for all methods
+- [AI Models and Classifiers](models.md) - Guide to BirdNET+ v3.0, Google Perch v2, BirdNET v2.4, bat models, and hardware sizing
 - [Recommended Hardware](hardware.md) - Hardware recommendations for optimal performance
 - [Ultrasonic Microphones](ultrasonic-microphones.md) - USB and XLR ultrasonic microphone options and audio interfaces for bat detection
 - [Audio Formats](audio-formats.md) - Supported clip and input formats, recommendations, and ultrasonic bat settings

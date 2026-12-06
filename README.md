@@ -147,6 +147,7 @@ See the [hardware recommendations](https://github.com/tphakala/birdnet-go/wiki/h
 - [FAQ](https://github.com/tphakala/birdnet-go/wiki/FAQ) - common questions, issues, and workarounds
 - [User guide](https://github.com/tphakala/birdnet-go/wiki/BirdNET-Go-Guide)
 - [Installation](https://github.com/tphakala/birdnet-go/wiki/installation)
+- [AI models and classifiers](https://github.com/tphakala/birdnet-go/wiki/models)
 - [Hardware recommendations](https://github.com/tphakala/birdnet-go/wiki/hardware)
 - [Audio formats](https://github.com/tphakala/birdnet-go/wiki/audio-formats)
 - [ONNX Runtime installation](https://github.com/tphakala/birdnet-go/wiki/ONNX-Runtime-Installation)
