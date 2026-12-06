@@ -798,6 +798,7 @@
   {#if detection}
     <DetailNavBar
       speciesName={displayName}
+      scientificName={detection.scientificName}
       date={detection.date}
       time={detection.time}
       {neighbors}
