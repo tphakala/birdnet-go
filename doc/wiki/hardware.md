@@ -46,7 +46,7 @@ Different AI classifiers have different resource demands:
 
 - **Recommended:** Raspberry Pi OS Lite (64-bit) based on Debian Bookworm (Debian 12)
   - **Rationale:**
-    - 64-bit OS is **required** (not optional) because TensorFlow Lite and ONNX Runtime require a 64-bit system
+    - 64-bit OS is **required** (not optional) because the inference libraries require a 64-bit system
     - "Lite" version avoids unnecessary desktop components, saving resources
     - Bookworm provides current package support for dependencies
 

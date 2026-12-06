@@ -66,7 +66,7 @@ birdnet:
 
 Setting (**birdnet locale**) controls which translations are used for common names of birds in output. Valid locales are documented here [Supported Languages](guide.md#supported-languages-for-species-labels)
 
-Setting (**birdnet threads**) sets how many CPU threads the TensorFlow Lite runtime may use. With 0, BirdNET-Go picks the count itself: every available thread on most machines, or just the performance cores on CPUs that mix performance and efficiency cores. Otherwise use a value from 1 up to the number of CPU cores; anything higher is reduced to the core count.
+Setting (**birdnet threads**) sets how many CPU threads the inference runtime may use. With 0, BirdNET-Go picks the count itself: every available thread on most machines, or just the performance cores on CPUs that mix performance and efficiency cores. Otherwise use a value from 1 up to the number of CPU cores; anything higher is reduced to the core count.
 
 Setting (**birdnet sensitivity**) controls sigmoid sensitivity of prediction in BirdNET model, valid values are from 0.0 to 1.5, higher value makes model more sensitive.
 
