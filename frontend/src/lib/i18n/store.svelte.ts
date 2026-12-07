@@ -137,7 +137,9 @@ let loadSequence = 0;
 // In production, these files are copied to dist/messages by Vite.
 async function fetchMessages(locale: Locale): Promise<Record<string, string>> {
   const response = await fetch(
-    buildAppUrl(`/ui/assets/messages/${locale}.json?v=${I18N_CACHE_VERSION}`)
+    buildAppUrl(
+      ['', 'ui', 'assets', 'messages', `${locale}.json?v=${I18N_CACHE_VERSION}`].join('/')
+    )
   );
   if (!response.ok) {
     throw new Error(`Failed to fetch: ${response.status}`);
