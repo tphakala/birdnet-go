@@ -104,7 +104,7 @@
   </p>
 
   {#if bands.length === 0}
-    <p class="text-sm text-[var(--color-warning)]" role="status">
+    <p class="text-sm text-[var(--text-warning)]" role="status">
       {t('components.forms.rarityBands.emptyState')}
     </p>
   {/if}
@@ -140,7 +140,7 @@
       />
       <button
         type="button"
-        class="btn btn-ghost btn-sm btn-square md:mt-9 text-[var(--color-error)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+        class="btn btn-ghost btn-sm btn-square md:mt-9 text-[var(--text-error)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         aria-label={t('components.forms.rarityBands.removeBand', { number: row.index + 1 })}
         aria-disabled={isLastBand ? 'true' : undefined}
         aria-describedby={isLastBand ? removeHelpId : undefined}
