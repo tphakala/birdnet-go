@@ -24,6 +24,10 @@ vi.mock('$lib/utils/modelsApi', async () => {
 
 vi.mock('$lib/stores/models.svelte', () => ({
   invalidateModels: vi.fn(),
+  getAvailableModels: vi.fn(() => []),
+  modelsLoading: vi.fn(() => false),
+  refreshModels: vi.fn(),
+  watchModels: vi.fn(() => () => {}),
 }));
 
 vi.mock('$lib/desktop/features/settings/components/ModelRegionSelector.svelte');
@@ -51,7 +55,12 @@ vi.mock('$lib/stores/settings', async () => {
   });
   return {
     settingsStore,
-    settingsActions: { updateSection: vi.fn() },
+    settingsActions: {
+      updateSection: vi.fn(),
+      refreshKeepingEdits: vi.fn().mockResolvedValue(undefined),
+    },
+    settingsValidationErrors: writable<string[]>([]),
+    setValidationIssues: vi.fn(),
     hasUnsavedChanges: writable(false),
     birdnetSettings: writable({
       huggingFaceEndpoint: '',
@@ -62,6 +71,8 @@ vi.mock('$lib/stores/settings', async () => {
     }),
     dynamicThresholdSettings: writable({ enabled: false }),
     rarityFilterSettings: writable(rarityFilter),
+    birdNetPlusSettings: writable(undefined),
+    bsgBatSettings: writable(undefined),
     DEFAULT_RARITY_BANDS: [],
     realtimeSettings: writable({}),
     batSettings: writable({}),
@@ -108,9 +119,15 @@ beforeEach(() => {
   navigation.redirect('/ui/settings/analysis');
 });
 
+/** The rarity filter sits on the Filters tab. */
+async function openFiltersTab() {
+  await fireEvent.click(await screen.findByRole('tab', { name: /analysis\.tabs\.filters/ }));
+}
+
 describe('AnalysisSettingsPage rarity filter', () => {
   it('keeps the bands when the filter is disabled', async () => {
     render(AnalysisSettingsPage);
+    await openFiltersTab();
 
     await fireEvent.click(
       await screen.findByLabelText('settings.main.sections.rarityFilter.enable.label')
@@ -123,6 +140,7 @@ describe('AnalysisSettingsPage rarity filter', () => {
 
   it('writes an added band together with the enabled flag', async () => {
     render(AnalysisSettingsPage);
+    await openFiltersTab();
 
     await fireEvent.click(
       await screen.findByRole('button', { name: /components\.forms\.rarityBands\.addBand/ })

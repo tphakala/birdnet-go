@@ -1,15 +1,30 @@
 package processor
 
 import (
+	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/diskmanager"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 )
+
+// noLockedClipsDB is a diskmanager.Interface with no locked clips.
+type noLockedClipsDB struct{}
+
+func (noLockedClipsDB) GetLockedNotesClipPaths() ([]string, error)        { return nil, nil }
+func (noLockedClipsDB) ClearNoteClipPathsByNames([]string) (int64, error) { return 0, nil }
+func (noLockedClipsDB) RetainNoteSpectrogramsByClipNames([]string) (int64, error) {
+	return 0, nil
+}
 
 // newProcessorWithExportType returns a minimal Processor suitable for
 // exercising buildClipPath in isolation. Only the fields buildClipPath
@@ -45,29 +60,42 @@ func TestBuildClipPath_EmptyTypeFallsBackToWav(t *testing.T) {
 		"path must never end in a bare dot, got %q", got)
 }
 
-func TestBuildClipPath_NeverEndsInDot(t *testing.T) {
-	// Class-of-bug invariant: regardless of Type value, the returned path
-	// must not end in a bare dot.
+// TestBuildClipPath_ExtensionForUnusualExportTypes checks the extension of the
+// path for Export.Type values other than the plain format names: whitespace
+// falls back to wav, an unrecognized name is used as it is, and aac is stored
+// as m4a. The empty type is covered by TestBuildClipPath_EmptyTypeFallsBackToWav.
+func TestBuildClipPath_ExtensionForUnusualExportTypes(t *testing.T) {
 	resetBuildClipPathFallbackOnce()
 	t.Cleanup(resetBuildClipPathFallbackOnce)
 
-	inputs := []string{"", " ", "wav", "mp3", "aac", "opus", "flac", "garbage"}
+	tests := []struct {
+		name       string
+		exportType string
+		wantExt    string
+	}{
+		{"whitespace falls back to wav", " ", ".wav"},
+		{"unrecognized type is used as it is", "garbage", ".garbage"},
+		{"aac is stored as m4a", "aac", ".m4a"},
+	}
 	ts := time.Date(2026, 3, 14, 9, 37, 1, 0, time.UTC)
 
-	for _, in := range inputs {
-		t.Run("type="+in, func(t *testing.T) {
-			p := newProcessorWithExportType(t, in)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newProcessorWithExportType(t, tt.exportType)
 			got := p.buildClipPath(p.Settings, "Strix aluco", 0.94, 15, ts)
-			assert.False(t, strings.HasSuffix(got, "."),
-				"path must never end in bare dot (type=%q, got %q)", in, got)
-			ext := strings.TrimPrefix(strings.TrimSpace(path.Ext(got)), ".")
-			assert.NotEmpty(t, ext,
-				"path must have a non-empty, non-whitespace extension (type=%q, got %q)", in, got)
+			assert.Equal(t, tt.wantExt, path.Ext(got), "type=%q, got %q", tt.exportType, got)
 		})
 	}
 }
 
+// TestBuildClipPath_FallbackWarnsOnlyOnce pins the log, not a flag: ten
+// concurrent callers that all take the empty-extension fallback with the same
+// Export.Type must leave exactly one warning line, so a guard that lets every
+// caller through floods the log.
+//
+// It replaces the global logger, so it must not run in parallel.
 func TestBuildClipPath_FallbackWarnsOnlyOnce(t *testing.T) {
+	logs := logtest.CaptureBuffer(t)
 	resetBuildClipPathFallbackOnce()
 	t.Cleanup(resetBuildClipPathFallbackOnce)
 
@@ -82,8 +110,41 @@ func TestBuildClipPath_FallbackWarnsOnlyOnce(t *testing.T) {
 	}
 	wg.Wait()
 
-	// sync.Once guarantees at-most-one; the bool confirms it fired at least
-	// once under concurrent load. Exact-once is a stdlib invariant.
-	assert.True(t, buildClipPathFallbackWarned(),
-		"expected sync.Once to have fired after empty-Type calls")
+	assert.Equal(t, 1, countLines(t, logs.String(), "buildClipPath_fallback"),
+		"concurrent callers with the same bad Export.Type must produce one warning")
+}
+
+// TestBuildClipPath_PerchSoundClassRoundTrip proves that a clip path built for a
+// full Perch sound-class label (underscores and parentheses) is read back by the
+// diskmanager scanner with the same species stem, confidence and extension.
+func TestBuildClipPath_PerchSoundClassRoundTrip(t *testing.T) {
+	tests := []struct {
+		name  string
+		label string
+		want  string
+	}{
+		{"parentheses", "Bathtub_(filling_or_washing)", "bathtub_(filling_or_washing)"},
+		{"many underscores", "Domestic_sounds_and_home_sounds", "domestic_sounds_and_home_sounds"},
+		{"single underscore", "Power_tool", "power_tool"},
+	}
+	ts := time.Date(2026, 3, 14, 9, 37, 1, 0, time.UTC)
+	for _, tt := range tests {
+		for _, duration := range []int{0, 15} {
+			t.Run(fmt.Sprintf("%s/duration=%d", tt.name, duration), func(t *testing.T) {
+				p := newProcessorWithExportType(t, "wav")
+				rel := p.buildClipPath(p.Settings, tt.label, 0.94, duration, ts)
+
+				dir := t.TempDir()
+				full := filepath.Join(dir, filepath.FromSlash(rel))
+				require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
+				require.NoError(t, os.WriteFile(full, []byte("x"), 0o600))
+
+				files, err := diskmanager.GetAudioFiles(dir, []string{".wav"}, noLockedClipsDB{})
+				require.NoError(t, err)
+				require.Len(t, files, 1)
+				assert.Equal(t, tt.want, files[0].Species)
+				assert.Equal(t, 94, files[0].Confidence)
+			})
+		}
+	}
 }

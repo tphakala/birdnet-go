@@ -50,6 +50,11 @@ type InferenceStatusResponse struct {
 	// The empty string ("") is an API-only sentinel meaning "unavailable": no processor
 	// or orchestrator is wired yet, so the classifier has produced no verdict.
 	AcousticModelsState string `json:"acousticModelsState"`
+	// AnalysisCadence reports the planned analysis cadence: configured versus
+	// effective overlap and the confirmation counts they imply. Omitted when no
+	// cadence plan has been published (no orchestrator wired, or before the audio
+	// pipeline starts).
+	AnalysisCadence *AnalysisCadenceInfo `json:"analysisCadence,omitempty"`
 }
 
 // VADStatusInfo reports the privacy-filter Silero VAD speech gate for the
@@ -126,7 +131,7 @@ type HardwareInfo struct {
 	// can use them, so the UI can explain an unusable one instead of hiding it.
 	Accelerators []AcceleratorInfo `json:"accelerators,omitempty"`
 	// TotalRamBytes is the effective memory ceiling, host RAM clamped by any
-	// cgroup limit.
+	// cgroup limit. Omitted when the limit could not be determined exactly.
 	TotalRAMBytes int64 `json:"totalRamBytes,omitempty"`
 	// PhysicalCores is the physical core count.
 	PhysicalCores int `json:"physicalCores,omitempty"`
@@ -184,9 +189,47 @@ type BackendStatus struct {
 
 // OpenVINOBackendStatus extends BackendStatus with OpenVINO-specific device info.
 type OpenVINOBackendStatus struct {
-	Supported bool     `json:"supported"`
-	Active    bool     `json:"active"`
-	Devices   []string `json:"devices,omitempty"`
+	Supported bool `json:"supported"`
+	Active    bool `json:"active"`
+	// GPUFailed is true once the OpenVINO GPU fault latch has tripped in this
+	// process. Under an explicit selection models on the GPU then fail until the process restarts; under auto they are moved to the CPU unless the rebuild fails. Devices
+	// and GPUs stay probe facts and still list the GPU.
+	GPUFailed bool `json:"gpuFailed,omitempty"`
+	// Devices lists the device classes the host can target ("CPU", "GPU"); a host
+	// with several GPUs still reports the single class "GPU" here. The concrete
+	// adapters are in GPUs.
+	Devices []string `json:"devices,omitempty"`
+	// GPUs lists each GPU the last device probe enumerated, so a client can offer
+	// a concrete adapter. Empty (omitted) on a host without a GPU, before the
+	// probe has completed, and when it failed.
+	GPUs []OpenVINOGPUStatus `json:"gpus,omitempty"`
+}
+
+// OpenVINOGPUStatus describes one GPU the OpenVINO device probe enumerated.
+type OpenVINOGPUStatus struct {
+	// ID is the OpenVINO device name ("GPU" on a single-GPU host, "GPU.0",
+	// "GPU.1" with several). With several GPUs it is the value
+	// birdnet.openvinodevice stores to select this adapter; the lone "GPU" is
+	// selected with the keyword "gpu", since "GPU" itself is not a valid value.
+	ID string `json:"id"`
+	// Name is the adapter name (OpenVINO FULL_DEVICE_NAME), empty when the probe
+	// could not read it.
+	Name string `json:"name,omitempty"`
+	// Type is the OpenVINO DEVICE_TYPE, "integrated" or "discrete" for Intel
+	// GPUs; any other or empty value means the type is unknown.
+	Type string `json:"type,omitempty"`
+}
+
+// openVINOGPUStatuses maps the probe's GPU devices to the API shape.
+func openVINOGPUStatuses(devices []inference.OpenVINODevice) []OpenVINOGPUStatus {
+	if len(devices) == 0 {
+		return nil
+	}
+	gpus := make([]OpenVINOGPUStatus, 0, len(devices))
+	for _, d := range devices {
+		gpus = append(gpus, OpenVINOGPUStatus{ID: d.Name, Name: d.FullName, Type: d.Type})
+	}
+	return gpus
 }
 
 // InferenceModelStatus describes one loaded model and its runtime statistics.
@@ -199,8 +242,9 @@ type InferenceModelStatus struct {
 	Quantization     string `json:"quantization,omitempty"`
 	IsStock          bool   `json:"isStock"`
 	// Device is the compute device (execution provider) this model's inference
-	// runs on, resolved from the live runtime binding ("CPU", "GPU", or "Unknown"
-	// when the model is not loaded). Never inferred from the backend string.
+	// runs on, resolved from the live runtime binding ("CPU", "GPU", a concrete
+	// "GPU.<n>" when the user selected one, or "Unknown" when the model is not
+	// loaded). Never inferred from the backend string.
 	Device string `json:"device"`
 	// Paused is true when the model is currently prevented from running inference
 	// by a schedule (e.g. the bat model outside its nighttime window).
@@ -227,11 +271,12 @@ type InferenceModelStatus struct {
 
 // Model health states reported in ModelHealthInfo.State.
 const (
-	// modelHealthOK: the latest analysis windows succeed (or failed fewer than
-	// classifier.InferenceFailureNoticeThreshold times in a row).
+	// modelHealthOK: the latest analysis windows succeed (or failed fewer times in
+	// a row than the model's failure threshold).
 	modelHealthOK = "ok"
-	// modelHealthFailing: the model failed its last
-	// classifier.InferenceFailureNoticeThreshold or more windows in a row.
+	// modelHealthFailing: the model failed its last failure-threshold or more windows
+	// in a row: classifier.InferenceFailureNoticeThreshold, or one window when the
+	// latest failure is the OpenVINO GPU fault.
 	modelHealthFailing = "failing"
 	// modelHealthIdle: loaded, but no analysis window has run yet.
 	modelHealthIdle = "idle"
@@ -257,17 +302,18 @@ type ModelHealthInfo struct {
 	// none has.
 	LastSuccessAtUnix int64 `json:"lastSuccessAtUnix,omitempty"`
 	// ErrorClass is the class of the latest failure ("non_finite_output",
-	// "inference_error"), empty while no failure run is in progress.
+	// "inference_error", "gpu_device_fault"), empty while no failure run is in progress.
 	ErrorClass string `json:"errorClass,omitempty"`
 }
 
 // buildModelHealth maps the classifier's per-model inference health onto the
-// API payload. It is pure.
+// API payload. It is pure. The failure threshold is the model's own: 1 when its
+// latest failure is the OpenVINO GPU fault.
 func buildModelHealth(h *classifier.ModelInferenceHealth) *ModelHealthInfo {
 	info := &ModelHealthInfo{
 		State:               modelHealthOK,
 		ConsecutiveFailures: h.ConsecutiveFailures,
-		FailureThreshold:    classifier.InferenceFailureNoticeThreshold,
+		FailureThreshold:    int(h.FailureThreshold),
 		InferenceCount:      h.InferenceCount,
 		ErrorClass:          h.ErrorClass,
 	}
@@ -512,13 +558,20 @@ func applyRuntimeBackend(status *InferenceModelStatus, backend, precision string
 // models with per-model stats, memory and current inference health, source
 // attachment, and audio pipeline metrics. The snapshot is assembled from live
 // sources on every request so it reflects hot-reload changes without any
-// caching.
+// caching. backends.openvino.gpuFailed reports the OpenVINO GPU fault latch,
+// read right after snapshotAtUnix is stamped so the two describe one moment.
 func (c *Handler) GetInferenceStatus(ctx echo.Context) error {
 	settings := c.CurrentSettings()
 
+	// Stamp the snapshot and read the GPU fault latch right after it, before the
+	// probes below. Clients order overlapping answers by snapshotAtUnix, and the
+	// latch never clears while the process runs, so a stamp taken no later than its
+	// latch read means a status without the fault never carries a later stamp
+	// than one that reports it.
 	resp := InferenceStatusResponse{
 		SnapshotAtUnix: time.Now().Unix(),
 	}
+	gpuFailed, _ := inference.OpenVINOGPUFault()
 
 	// Backends: TFLite is always compiled in; ORT and OpenVINO are probed.
 	// Probed before hardware because the ORT result feeds capability derivation.
@@ -528,11 +581,13 @@ func (c *Handler) GetInferenceStatus(ctx echo.Context) error {
 	ov := inference.CheckOpenVINOAvailability()
 	resp.Backends.OpenVINO = OpenVINOBackendStatus{Supported: ov.Supported, Active: ov.Active}
 	if ov.Supported {
+		resp.Backends.OpenVINO.GPUFailed = gpuFailed
 		for _, d := range []string{deviceCPU, deviceGPU} {
 			if inference.OpenVINOHasDevice(d) {
 				resp.Backends.OpenVINO.Devices = append(resp.Backends.OpenVINO.Devices, d)
 			}
 		}
+		resp.Backends.OpenVINO.GPUs = openVINOGPUStatuses(inference.OpenVINOGPUs())
 	}
 
 	// Hardware. The backends probed just above are the authoritative ones: they
@@ -711,6 +766,10 @@ func (c *Handler) GetInferenceStatus(ctx echo.Context) error {
 			info.RecentHits = []VADHitInfo{}
 		}
 		resp.VAD = info
+	}
+
+	if orch != nil {
+		resp.AnalysisCadence = buildAnalysisCadence(orch.CadencePlan(), infos, settings)
 	}
 
 	resp.Models = make([]InferenceModelStatus, 0, len(infos))

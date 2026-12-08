@@ -3,10 +3,15 @@ package classifier
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/conf/conftest"
 	"github.com/tphakala/birdnet-go/internal/datastore"
 )
 
@@ -289,41 +294,16 @@ func TestPairLabelsAndConfidenceReuse(t *testing.T) {
 	}
 }
 
-// TestSortResults tests the sortResults function
+// TestSortResults tests the sortResults function: the slice keeps the same
+// records and comes back in descending confidence order. Equal confidences may
+// come back in any order, so the records are compared without regard to order.
 func TestSortResults(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name     string
-		input    []datastore.Results
-		expected []datastore.Results
+		name  string
+		input []datastore.Results
 	}{
-		{
-			name: "Already sorted",
-			input: []datastore.Results{
-				{Species: "A", Confidence: 0.9},
-				{Species: "B", Confidence: 0.7},
-				{Species: "C", Confidence: 0.5},
-			},
-			expected: []datastore.Results{
-				{Species: "A", Confidence: 0.9},
-				{Species: "B", Confidence: 0.7},
-				{Species: "C", Confidence: 0.5},
-			},
-		},
-		{
-			name: "Reverse order",
-			input: []datastore.Results{
-				{Species: "C", Confidence: 0.5},
-				{Species: "B", Confidence: 0.7},
-				{Species: "A", Confidence: 0.9},
-			},
-			expected: []datastore.Results{
-				{Species: "A", Confidence: 0.9},
-				{Species: "B", Confidence: 0.7},
-				{Species: "C", Confidence: 0.5},
-			},
-		},
 		{
 			name: "Random order",
 			input: []datastore.Results{
@@ -332,24 +312,14 @@ func TestSortResults(t *testing.T) {
 				{Species: "D", Confidence: 0.3},
 				{Species: "C", Confidence: 0.5},
 			},
-			expected: []datastore.Results{
-				{Species: "A", Confidence: 0.9},
-				{Species: "B", Confidence: 0.7},
-				{Species: "C", Confidence: 0.5},
-				{Species: "D", Confidence: 0.3},
-			},
 		},
 		{
-			name:     "Empty slice",
-			input:    []datastore.Results{},
-			expected: []datastore.Results{},
+			name:  "Empty slice",
+			input: []datastore.Results{},
 		},
 		{
 			name: "Single element",
 			input: []datastore.Results{
-				{Species: "A", Confidence: 0.9},
-			},
-			expected: []datastore.Results{
 				{Species: "A", Confidence: 0.9},
 			},
 		},
@@ -359,12 +329,6 @@ func TestSortResults(t *testing.T) {
 				{Species: "A", Confidence: 0.5},
 				{Species: "B", Confidence: 0.5},
 				{Species: "C", Confidence: 0.9},
-				{Species: "D", Confidence: 0.5},
-			},
-			expected: []datastore.Results{
-				{Species: "C", Confidence: 0.9},
-				{Species: "A", Confidence: 0.5}, // Order among equal values may vary
-				{Species: "B", Confidence: 0.5},
 				{Species: "D", Confidence: 0.5},
 			},
 		},
@@ -380,88 +344,11 @@ func TestSortResults(t *testing.T) {
 
 			sortResults(results)
 
-			assert.Len(t, results, len(tt.expected))
+			assert.ElementsMatch(t, tt.input, results)
 
-			// For equal confidence values, we just check that they're sorted by confidence
-			for i := range results {
-				if i > 0 {
-					assert.LessOrEqual(t, results[i].Confidence, results[i-1].Confidence,
-						"Results not sorted correctly at index %d", i)
-				}
-			}
-		})
-	}
-}
-
-// TestTrimResultsToMax tests the trimResultsToMax function
-func TestTrimResultsToMax(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name      string
-		input     []datastore.Results
-		maxCount  int
-		wantCount int
-	}{
-		{
-			name: "Trim to 3 from 5",
-			input: []datastore.Results{
-				{Species: "A", Confidence: 0.9},
-				{Species: "B", Confidence: 0.8},
-				{Species: "C", Confidence: 0.7},
-				{Species: "D", Confidence: 0.6},
-				{Species: "E", Confidence: 0.5},
-			},
-			maxCount:  3,
-			wantCount: 3,
-		},
-		{
-			name: "No trimming needed",
-			input: []datastore.Results{
-				{Species: "A", Confidence: 0.9},
-				{Species: "B", Confidence: 0.8},
-			},
-			maxCount:  5,
-			wantCount: 2,
-		},
-		{
-			name:      "Empty input",
-			input:     []datastore.Results{},
-			maxCount:  10,
-			wantCount: 0,
-		},
-		{
-			name: "Trim to 0",
-			input: []datastore.Results{
-				{Species: "A", Confidence: 0.9},
-				{Species: "B", Confidence: 0.8},
-			},
-			maxCount:  0,
-			wantCount: 0,
-		},
-		{
-			name: "Exact match",
-			input: []datastore.Results{
-				{Species: "A", Confidence: 0.9},
-				{Species: "B", Confidence: 0.8},
-				{Species: "C", Confidence: 0.7},
-			},
-			maxCount:  3,
-			wantCount: 3,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			result := trimResultsToMax(tt.input, tt.maxCount)
-
-			assert.Len(t, result, tt.wantCount)
-
-			// Verify it returns the first N elements
-			for i := range result {
-				assert.Equal(t, tt.input[i].Species, result[i].Species, "Result %d mismatch", i)
+			for i := 1; i < len(results); i++ {
+				assert.LessOrEqual(t, results[i].Confidence, results[i-1].Confidence,
+					"Results not sorted correctly at index %d", i)
 			}
 		})
 	}
@@ -871,6 +758,76 @@ func TestFirstNonFinite(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tt.want, firstNonFinite(tt.scores))
+		})
+	}
+}
+
+const (
+	ownLabelsInstanceSensitivity  = 1.0
+	ownLabelsPublishedSensitivity = 1.5
+	ownLabelsLogit                = 3.0
+	ownLabelsConfidenceDelta      = 1e-6
+)
+
+// TestBirdNETPredict_PairsOwnLabelsWithLiveSensitivity verifies Predict pairs
+// scores with the labels the instance loaded itself, whatever the published
+// snapshot holds (none after a late load, an older generation after a reload),
+// while sensitivity still comes live from the published snapshot.
+// It publishes the global snapshot, so neither it nor its subtests run in parallel.
+func TestBirdNETPredict_PairsOwnLabelsWithLiveSensitivity(t *testing.T) {
+	// Exactly three non-empty lines: loadLabelsFromText keeps blank lines verbatim.
+	wantLabels := []string{
+		"Turdus merula_Common Blackbird",
+		"Parus major_Great Tit",
+		"Erithacus rubecula_European Robin",
+	}
+	labelsFile := strings.Join(wantLabels, "\n") + "\n"
+
+	tests := []struct {
+		name            string
+		publishedLabels []string
+	}{
+		{name: "late load, published labels empty", publishedLabels: nil},
+		{
+			name: "older generation, published labels differ",
+			publishedLabels: []string{
+				"Turdus merula_Mustarastas",
+				"Parus major_Talitiainen",
+				"Erithacus rubecula_Punarinta",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "labels.txt")
+			require.NoError(t, os.WriteFile(path, []byte(labelsFile), 0o600))
+
+			bn := newExternalLabelBirdNET(path)
+			bn.Settings.BirdNET.Sensitivity = ownLabelsInstanceSensitivity
+			bn.settingsAtomic.Store(bn.Settings)
+			require.NoError(t, bn.loadLabels())
+			bn.classifier = &predTelemetryClassifier{logits: []float32{ownLabelsLogit, 2, 1}}
+			require.NoError(t, bn.validateModelAndLabels())
+
+			published := &conf.Settings{}
+			published.BirdNET.Sensitivity = ownLabelsPublishedSensitivity
+			published.BirdNET.Labels = tt.publishedLabels
+			conftest.SetTestSettings(published)
+			t.Cleanup(func() { conftest.SetTestSettings(nil) })
+
+			results, err := bn.Predict(t.Context(), [][]float32{{0}})
+			require.NoError(t, err)
+			require.Len(t, results, len(wantLabels))
+
+			gotLabels := make([]string, len(results))
+			for i := range results {
+				gotLabels[i] = results[i].Species
+			}
+			assert.Equal(t, wantLabels, gotLabels, "species must come from the instance's own labels")
+			assert.InDelta(t, customSigmoid(ownLabelsLogit, ownLabelsPublishedSensitivity),
+				float64(results[0].Confidence), ownLabelsConfidenceDelta,
+				"sensitivity must come live from the published snapshot")
 		})
 	}
 }

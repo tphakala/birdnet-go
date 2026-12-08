@@ -13,26 +13,110 @@ import (
 var (
 	ovInitMu      sync.Mutex
 	ovInitialized bool
-	// ovInitPath is the library path the loaded core came from, recorded by
-	// InitOpenVINO so EnsureOpenVINOProbe can probe the same library out of
-	// process. Guarded by ovInitMu.
+	// ovInitPath is the library path the loaded core really came from (the
+	// resolved path, or ov.DefaultLibraryName for a default-name load), recorded
+	// by InitOpenVINO so every probe describes the library this process loaded
+	// and the probe child never rediscovers one. Guarded by ovInitMu.
 	ovInitPath string
+)
+
+// Seams for the OpenVINO loader, replaced in tests.
+//
+//nolint:gochecknoglobals // test seams
+var (
+	ovInit             = ov.InitOV
+	ovLoadedLibrary    = ov.LoadedLibraryPath
+	ovLoadedConfigured = ov.LoadedLibraryConfigured
 )
 
 // ovActiveClassifiers counts OpenVINO classifiers currently serving inference.
 // It is NOT the same as ovInitialized: the device planner loads the OpenVINO core
 // (setting ovInitialized) merely to enumerate devices, even on a host that then
-// falls back to ORT. Diagnostics must report "OpenVINO active" only when a
+// does not use OpenVINO. Diagnostics must report "OpenVINO active" only when a
 // classifier is actually running on it, so they read this counter, not the
 // core-loaded flag.
 var ovActiveClassifiers atomic.Int64
 
 // OpenVINO device names accepted by OpenVINOClassifierOptions.Device. They are
-// the device strings the OpenVINO backend expects ("CPU", "GPU").
+// the device strings the OpenVINO backend expects ("CPU", "GPU"); a concrete
+// "GPU.<n>" name (see OpenVINOIsGPUDevice) is accepted as well.
 const (
 	OVDeviceCPU = ov.DeviceCPU
 	OVDeviceGPU = ov.DeviceGPU
 )
+
+// OpenVINOIsGPUDevice reports whether an enumerated OpenVINO device name is a GPU:
+// the bare "GPU" or a concrete "GPU.<n>".
+func OpenVINOIsGPUDevice(name string) bool { return ov.IsGPUDevice(name) }
+
+// OpenVINOGPUFault reports whether the process-wide OpenVINO GPU fault latch is
+// set and, if so, the error that tripped it. The latch is set by a fatal OpenCL
+// error or a streak of GPU inference failures, is never cleared, and makes every
+// call on a GPU classifier fail fast with an error wrapping ov.ErrGPUDeviceFault.
+// Only a process restart clears it. Without the openvino build tag it is always
+// false.
+func OpenVINOGPUFault() (faulted bool, cause error) { return ov.GPUFault() }
+
+// ErrOpenVINOGPUFault is the sentinel every error returned for a failed OpenVINO
+// GPU wraps: the fatal error that tripped the fault latch and every later call
+// that failed fast because of it. Match it with errors.Is.
+var ErrOpenVINOGPUFault = ov.ErrGPUDeviceFault
+
+// ovGPUFaultLogged makes the GPU fault ERROR log fire once per process.
+var ovGPUFaultLogged atomic.Bool
+
+// ovGPUFaultObserver is the registered fault observer, or nil.
+var ovGPUFaultObserver atomic.Pointer[func()]
+
+// RegisterOpenVINOGPUFaultObserver registers fn to be told that the OpenVINO GPU
+// fault latch tripped, and returns a function that unregisters it. The newest
+// registration wins; the returned function clears only its own registration, so
+// a stale unregister leaves a newer observer in place.
+//
+// fn is called at most once per process, from the goroutine whose call first
+// returned the fault, possibly while that goroutine holds inference or
+// orchestrator locks. It must not block: a leaf mutex held only for flag
+// updates is fine.
+func RegisterOpenVINOGPUFaultObserver(fn func()) (unregister func()) {
+	p := &fn
+	ovGPUFaultObserver.Store(p)
+	return func() { ovGPUFaultObserver.CompareAndSwap(p, nil) }
+}
+
+// logOVGPUFaultOnce logs one ERROR the first time an OpenVINO classifier call
+// returns an error wrapping ov.ErrGPUDeviceFault, tells the registered fault
+// observer (if any) once, and returns err unchanged.
+// Later failures of the models still on the GPU are reported by the existing
+// inference failure accounting, not logged again here.
+func logOVGPUFaultOnce(err error) error {
+	if err == nil || !errors.Is(err, ov.ErrGPUDeviceFault) {
+		return err
+	}
+	if !ovGPUFaultLogged.CompareAndSwap(false, true) {
+		return err
+	}
+	_, cause := ov.GPUFault()
+	logger.Global().Module("inference").Error(
+		"OpenVINO GPU failed; GPU inference is stopped until restart, and models on the OpenVINO GPU fail until BirdNET-Go restarts or the OpenVINO device is set to CPU, unless an auto selection moves them to the CPU",
+		logger.Error(cause))
+	if obs := ovGPUFaultObserver.Load(); obs != nil && *obs != nil {
+		(*obs)()
+	}
+	return err
+}
+
+// ovLargeAllocationsLogged makes the large allocations INFO log fire once per process.
+var ovLargeAllocationsLogged atomic.Bool
+
+// logOVLargeAllocationsUnsupportedOnce logs one INFO the first time it observes
+// that the bound OpenVINO library rejected GPU_ENABLE_LARGE_ALLOCATIONS.
+func logOVLargeAllocationsUnsupportedOnce() {
+	if !ov.GPULargeAllocationsUnsupported() || !ovLargeAllocationsLogged.CompareAndSwap(false, true) {
+		return
+	}
+	logger.Global().Module("inference").Info(
+		"OpenVINO library rejects GPU_ENABLE_LARGE_ALLOCATIONS; GPU models that request it compile without it")
+}
 
 // OVPrecisionF32 is the INFERENCE_PRECISION_HINT for full f32 inference, used to
 // override the f16 default where the GPU plugin miscompiles a model at f16.
@@ -43,8 +127,11 @@ type OpenVINOClassifierOptions struct {
 	Labels        []string // species labels; required (validated against model output)
 	Threads       int      // INFERENCE_NUM_THREADS; 0 = OpenVINO auto-tune (CPU only)
 	PrecisionHint string   // INFERENCE_PRECISION_HINT; "" defaults to f16
-	Device        string   // ov.DeviceCPU (default) or ov.DeviceGPU
+	Device        string   // ov.DeviceCPU (default), ov.DeviceGPU or a concrete "GPU.<n>"
 	OutputIndex   int      // logits output port index; 0 default, 3 for Perch v2
+	// LargeAllocations requests GPU_ENABLE_LARGE_ALLOCATIONS on a GPU device only;
+	// see ov.Options.LargeAllocations.
+	LargeAllocations bool
 }
 
 type openvinoClassifier struct {
@@ -55,7 +142,9 @@ type openvinoClassifier struct {
 // NewOpenVINOClassifier creates a Classifier backed by the native OpenVINO
 // backend. InitOpenVINO must be called first; if the OpenVINO core is not
 // initialized (or the backend is not compiled in), construction returns
-// ov.ErrOpenVINOUnavailable, which the caller treats as fall back to ORT.
+// ov.ErrOpenVINOUnavailable, which the caller turns into an ONNX Runtime fallback or a refusal.
+//
+//nolint:gocritic // hugeParam: options are built once per model load
 func NewOpenVINOClassifier(modelPath string, opts OpenVINOClassifierOptions) (Classifier, error) {
 	if len(opts.Labels) == 0 {
 		return nil, errors.Newf("OpenVINO classifier requires labels").Build()
@@ -66,18 +155,20 @@ func NewOpenVINOClassifier(modelPath string, opts OpenVINOClassifierOptions) (Cl
 	}
 	threads := max(opts.Threads, 0)
 	c, err := ov.NewClassifier(modelPath, ov.Options{
-		PrecisionHint: prec,
-		Threads:       threads,
-		Device:        opts.Device,
-		OutputIndex:   opts.OutputIndex,
+		PrecisionHint:    prec,
+		Threads:          threads,
+		Device:           opts.Device,
+		OutputIndex:      opts.OutputIndex,
+		LargeAllocations: opts.LargeAllocations,
 	})
+	logOVLargeAllocationsUnsupportedOnce()
 	if err != nil {
-		return nil, err
+		return nil, logOVGPUFaultOnce(err)
 	}
 	// Validate the model's real output dimension against the label count. The OV
 	// backend reports NumClasses from the compiled model (not the label list), so
 	// a mismatch is a genuine model/label inconsistency: reject it and let the
-	// caller fall back to ORT. (Issue #1112: when numSpecies was len(labels) this
+	// caller decide on ONNX Runtime. (Issue #1112: when numSpecies was len(labels) this
 	// check was tautological and could never catch a wrong model or label file.)
 	if n := c.NumClasses(); n != len(opts.Labels) {
 		_ = c.Close()
@@ -89,8 +180,11 @@ func NewOpenVINOClassifier(modelPath string, opts OpenVINOClassifierOptions) (Cl
 }
 
 // OpenVINOHasDevice reports whether the named OpenVINO device (e.g. ov.DeviceGPU)
-// is available. It returns false on any error (backend not compiled in, core not
-// initialized, or query failure), so callers can use it as a plain gate.
+// is available. A GPU request matches by class: any enumerated "GPU" or "GPU.<n>"
+// satisfies it, because a host with several GPUs lists only the indexed names.
+// Other names must match exactly. It returns false on any error (backend not
+// compiled in, core not initialized, or query failure), so callers can use it as
+// a plain gate.
 //
 // It never enumerates devices in-process: ov_core_get_available_devices walks
 // the vendor driver stack, and a fault there aborts the whole process (issue
@@ -104,16 +198,27 @@ func OpenVINOHasDevice(name string) bool {
 	if status != ovProbeCached {
 		return false
 	}
-	return err == nil && slices.Contains(devs, name)
+	if err != nil {
+		return false
+	}
+	if name == OVDeviceGPU {
+		return slices.ContainsFunc(devs, OpenVINOIsGPUDevice)
+	}
+	return slices.Contains(devs, name)
 }
 
 // EnsureOpenVINOProbe runs the out-of-process device probe for the library the
 // loaded OpenVINO core came from, unless a probe verdict for it is already
-// cached, so later OpenVINOHasDevice calls answer from the probe. It is a no-op
-// when this build has no OpenVINO backend or the core is not loaded (then no
-// device is available anyway). It blocks until the probe child finishes (bounded
-// by the probe timeout), so call it off request paths or where a one-time wait
-// is acceptable. A failed probe degrades to "no device", as in device planning.
+// cached or a probe of it timed out recently, so later OpenVINOHasDevice calls
+// answer from the probe. It is a no-op when this build has no OpenVINO backend or
+// the core is not loaded (then no device is available anyway). It blocks while a
+// probe child runs, at most the probe timeout plus a short wait for the child's
+// output pipes per child unless it cannot be killed, so call it off request paths.
+// A caller that joined a run which recorded neither a verdict nor a timeout goes
+// round again, with its own child or one another caller started, so with several
+// callers it can wait through several runs. The wait can also recur: after a
+// timeout the next call past the cooldown probes again, after any other unrecorded
+// failure the next call does. After a failed probe OpenVINOHasDevice answers "no device".
 func EnsureOpenVINOProbe() {
 	if !ov.Supported {
 		return
@@ -132,7 +237,7 @@ func EnsureOpenVINOProbe() {
 // ovProbeFailureWarned records the library paths whose probe failure has been
 // logged at WARN (value: struct{}), so a failing probe is diagnosable from the
 // log without a WARN line per call (a cached probe failure is returned to every
-// caller, and a timed-out probe is retried by later callers).
+// caller, and a timeout to every caller in its cooldown).
 //
 //nolint:gochecknoglobals // process-wide once-per-path log guard
 var ovProbeFailureWarned sync.Map
@@ -155,7 +260,8 @@ func (c *openvinoClassifier) Predict(samples []float32) ([]float32, error) {
 	if c.c == nil {
 		return nil, ov.ErrOpenVINOUnavailable
 	}
-	return c.c.PredictRaw(samples)
+	out, err := c.c.PredictRaw(samples)
+	return out, logOVGPUFaultOnce(err)
 }
 
 func (c *openvinoClassifier) NumSpecies() int { return c.numSpecies }
@@ -176,7 +282,7 @@ func (c *openvinoClassifier) Close() {
 type OpenVINOEmbeddingExtractorOptions struct {
 	Threads       int    // INFERENCE_NUM_THREADS; 0 = OpenVINO auto-tune (CPU only)
 	PrecisionHint string // INFERENCE_PRECISION_HINT; "" defaults to f16
-	Device        string // ov.DeviceCPU (default) or ov.DeviceGPU
+	Device        string // ov.DeviceCPU (default), ov.DeviceGPU or a concrete "GPU.<n>"
 	OutputIndex   int    // embedding output port index (e.g. 1 for birdnet-v24-embeddings)
 	ExpectedDim   int    // required embedding element count; validated against the model
 }
@@ -195,10 +301,10 @@ type openvinoEmbeddingExtractor struct {
 // OpenVINO backend that reads a model's embedding output port (opts.OutputIndex).
 // InitOpenVINO must be called first; if the OpenVINO core is not initialized (or the
 // backend is not compiled in), construction returns ov.ErrOpenVINOUnavailable, which
-// the caller treats as fall back to ORT. The compiled embedding port's element count
+// the caller turns into an ONNX Runtime fallback or a refusal. The compiled embedding port's element count
 // is validated against opts.ExpectedDim (the consumer's required embedding dimension):
 // a mismatch (a wrong OutputIndex or an unexpected model) is rejected so the caller
-// falls back to ORT rather than feeding a malformed embedding downstream.
+// decides on ONNX Runtime rather than feeding a malformed embedding downstream.
 func NewOpenVINOEmbeddingExtractor(modelPath string, opts OpenVINOEmbeddingExtractorOptions) (EmbeddingExtractor, error) {
 	if opts.ExpectedDim <= 0 {
 		return nil, errors.Newf("OpenVINO embedding extractor requires a positive ExpectedDim").
@@ -216,12 +322,12 @@ func NewOpenVINOEmbeddingExtractor(modelPath string, opts OpenVINOEmbeddingExtra
 		OutputIndex:   opts.OutputIndex,
 	})
 	if err != nil {
-		return nil, err
+		return nil, logOVGPUFaultOnce(err)
 	}
 	// Validate the compiled embedding port dimension against the consumer's expected
 	// embedding size (the bat classifier's input dim). The OV backend reports
 	// NumClasses from the selected output port of the compiled model, so a mismatch is
-	// a genuine model/port inconsistency: reject it and let the caller fall back to ORT.
+	// a genuine model/port inconsistency: reject it and let the caller decide on ONNX Runtime.
 	if n := c.NumClasses(); n != opts.ExpectedDim {
 		_ = c.Close()
 		return nil, errors.Newf("OpenVINO embedding output dimension %d does not match expected %d", n, opts.ExpectedDim).
@@ -252,7 +358,7 @@ func (e *openvinoEmbeddingExtractor) PredictWithEmbeddings(samples []float32) (l
 	}
 	emb, err := e.c.PredictRaw(samples)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, logOVGPUFaultOnce(err)
 	}
 	return nil, emb, nil
 }
@@ -274,20 +380,42 @@ func (e *openvinoEmbeddingExtractor) Close() {
 
 // InitOpenVINO initializes the OpenVINO runtime (loads libopenvino_c and the
 // process-global core). Safe to call repeatedly; retries after failure for
-// hot-reload recovery. Mirrors InitONNXRuntime. On success it records
-// libraryPath for EnsureOpenVINOProbe.
+// hot-reload recovery. Mirrors InitONNXRuntime. On success it records the
+// library path the loader actually used (which, with no configured path, may
+// have been discovered) for the probes, and logs it once together with whether
+// the bound library came from configuration.
 func InitOpenVINO(libraryPath string) error {
 	ovInitMu.Lock()
 	defer ovInitMu.Unlock()
 	if ovInitialized {
 		return nil
 	}
-	if err := ov.InitOV(libraryPath); err != nil {
+	if err := ovInit(libraryPath); err != nil {
 		return err
 	}
+	loaded, _ := ovLoadedLibrary()
+	if loaded == "" {
+		loaded = ov.DefaultLibraryName
+	}
 	ovInitialized = true
-	ovInitPath = libraryPath
+	ovInitializedSnap.Store(true)
+	ovInitPath = loaded
+	logger.Global().Module("inference").Info("OpenVINO runtime loaded",
+		logger.String("library_path", loaded),
+		logger.Bool("configured", ovLoadedConfigured()))
 	return nil
+}
+
+// OpenVINOLoadedLibraryPath returns the library path the OpenVINO core was
+// loaded from, or "" when no core is loaded. Probes must use it instead of the
+// configured path so they describe the library this process actually loaded.
+func OpenVINOLoadedLibraryPath() string {
+	ovInitMu.Lock()
+	defer ovInitMu.Unlock()
+	if !ovInitialized {
+		return ""
+	}
+	return ovInitPath
 }
 
 // DestroyOpenVINO tears down the OpenVINO core. Call only on shutdown.
@@ -301,6 +429,7 @@ func DestroyOpenVINO() error {
 		return err
 	}
 	ovInitialized = false
+	ovInitializedSnap.Store(false)
 	ovInitPath = ""
 	return nil
 }
@@ -323,8 +452,8 @@ type OpenVINOStatus struct {
 	Supported bool `json:"supported"`
 	// Active is true when at least one classifier is currently running on the
 	// OpenVINO backend. This is deliberately NOT "core loaded": the device planner
-	// loads the core just to enumerate devices even on hosts that then fall back to
-	// ORT, so the core-loaded flag would falsely report OpenVINO as in use.
+	// loads the core just to enumerate devices even on hosts that then do not use
+	// OpenVINO, so the core-loaded flag would falsely report OpenVINO as in use.
 	Active bool `json:"active"`
 }
 

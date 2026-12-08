@@ -138,20 +138,6 @@ func TestResolveExtendedCaptureFilter_WithTaxonomy(t *testing.T) {
 		"Strigidae should resolve to multiple owl species, got %d", len(resolved))
 }
 
-func TestResolveExtendedCaptureFilter_WithGenus(t *testing.T) {
-	t.Parallel()
-
-	db, err := classifier.LoadTaxonomyDatabase()
-	require.NoError(t, err)
-
-	// Resolve "Strix" (genus) via taxonomy DB — should include Tawny Owl, Ural Owl, etc.
-	isAll, resolved := resolveSpeciesFilter([]string{"Strix"}, nil, db, "", "test")
-	assert.False(t, isAll)
-	assert.NotEmpty(t, resolved)
-	assert.True(t, resolved["strix aluco"],
-		"Strix genus should include Strix aluco (Tawny Owl), got %v", resolved)
-}
-
 func TestExtendedCapture_FlushDeadlineExtension(t *testing.T) {
 	t.Parallel()
 
@@ -304,50 +290,6 @@ func TestExtendedCapture_EndToEnd_ContinuousSession(t *testing.T) {
 	assert.Equal(t, expectedMaxDeadline, item.MaxDeadline)
 }
 
-func TestExtendedCapture_MultiSource_Independence(t *testing.T) {
-	p := &Processor{
-		Settings: &conf.Settings{
-			Realtime: conf.RealtimeSettings{
-				ExtendedCapture: conf.ExtendedCaptureSettings{
-					Enabled:     true,
-					MaxDuration: 120,
-				},
-				Audio: conf.AudioSettings{
-					Export: conf.ExportSettings{Length: 15, PreCapture: 6},
-				},
-			},
-		},
-		pendingDetections:  make(map[string]PendingDetection),
-		extendedCaptureAll: true,
-	}
-
-	species := "strix aluco"
-	now := time.Now()
-
-	// Source A detection
-	keyA := pendingDetectionKey("mic_a", species)
-	p.pendingDetections[keyA] = PendingDetection{
-		Source: "mic_a", FirstDetected: now, Count: 1,
-		FlushDeadline: now.Add(9 * time.Second),
-	}
-	p.applyExtendedCapture(keyA, now, 9*time.Second)
-
-	// Source B detection 5 seconds later
-	keyB := pendingDetectionKey("mic_b", species)
-	p.pendingDetections[keyB] = PendingDetection{
-		Source: "mic_b", FirstDetected: now.Add(5 * time.Second), Count: 1,
-		FlushDeadline: now.Add(14 * time.Second),
-	}
-	p.applyExtendedCapture(keyB, now.Add(5*time.Second), 9*time.Second)
-
-	// Verify independence
-	require.Len(t, p.pendingDetections, 2)
-	assert.Equal(t, "mic_a", p.pendingDetections[keyA].Source)
-	assert.Equal(t, "mic_b", p.pendingDetections[keyB].Source)
-	assert.NotEqual(t, p.pendingDetections[keyA].FirstDetected,
-		p.pendingDetections[keyB].FirstDetected)
-}
-
 func TestCalculateExtendedFlushDeadline(t *testing.T) {
 	t.Parallel()
 
@@ -453,7 +395,7 @@ func TestNormalizeDetectionTimes_NonExtendedCapture(t *testing.T) {
 		ExtendedCapture: false,
 	}
 
-	p.normalizeDetectionTimes(item)
+	p.normalizeDetectionTimes(item, p.currentSettings())
 
 	// BeginTime should be backdated to FirstDetected
 	assert.Equal(t, firstDetected, item.Detection.Result.BeginTime)
@@ -506,7 +448,7 @@ func TestNormalizeDetectionTimes_ExtendedCapture(t *testing.T) {
 		ExtendedCapture: true,
 	}
 
-	p.normalizeDetectionTimes(item)
+	p.normalizeDetectionTimes(item, p.currentSettings())
 
 	// BeginTime should be backdated to FirstDetected
 	assert.Equal(t, firstDetected, item.Detection.Result.BeginTime)

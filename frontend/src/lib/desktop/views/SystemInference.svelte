@@ -31,6 +31,7 @@
   import Badge from '$lib/desktop/components/ui/Badge.svelte';
   import StatusPill from '$lib/desktop/components/ui/StatusPill.svelte';
   import Sparkline from '$lib/desktop/features/system/components/Sparkline.svelte';
+  import InferenceSkeleton from '$lib/desktop/features/system/components/InferenceSkeleton.svelte';
   import {
     Brain,
     Binary,
@@ -51,6 +52,7 @@
   } from '@lucide/svelte';
   import { isContainerEnvironment } from '$lib/desktop/features/system/environment';
   import {
+    ERROR_CLASS_GPU_FAULT,
     ERROR_CLASS_NON_FINITE,
     MODEL_HEALTH_FAILING,
   } from '$lib/desktop/features/system/inference.types';
@@ -68,6 +70,9 @@
 
   // Maximum number of sparkline data points to retain per series.
   const MAX_HISTORY_POINTS = 60;
+
+  /** The OpenVINO GPU device class as the status API lists it in backends.openvino.devices. */
+  const OPENVINO_GPU_DEVICE = 'GPU';
 
   // Polling fallback interval in milliseconds (used when SSE is unavailable).
   const POLLING_INTERVAL_MS = 5000;
@@ -251,7 +256,7 @@
     if (!keys) return;
 
     metricsSSE = new ReconnectingEventSource(
-      `/api/v2/system/metrics/stream?metrics=${encodeURIComponent(keys)}`,
+      buildAppUrl(`/api/v2/system/metrics/stream?metrics=${encodeURIComponent(keys)}`),
       { max_retry_time: 30000 }
     );
 
@@ -446,6 +451,10 @@
    * backend error class) and what to try next.
    */
   function modelFailingHelp(model: InferenceModel): string {
+    // The GPU fault has its own full text: the generic help would send the user to the model.
+    if (model.health?.errorClass === ERROR_CLASS_GPU_FAULT) {
+      return t('system.inference.modelFailingGPUFault');
+    }
     const reason =
       model.health?.errorClass === ERROR_CLASS_NON_FINITE
         ? t('system.inference.modelFailingReasonNonFinite')
@@ -541,22 +550,9 @@
 
 <div class="space-y-4">
   {#if loading}
-    <div
-      class="flex items-center gap-3 p-4 text-sm text-base-content/70"
-      role="status"
-      aria-live="polite"
-    >
-      <span
-        class="animate-spin motion-reduce:animate-none h-5 w-5 border-2 border-blue-500 border-t-transparent rounded-full"
-        aria-hidden="true"
-      ></span>
-      <span>{t('system.inference.loading')}</span>
-    </div>
+    <InferenceSkeleton />
   {:else if error && !snapshot}
-    <div
-      role="alert"
-      class="p-4 rounded-lg bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
-    >
+    <div role="alert" class="p-4 rounded-lg bg-red-100 dark:bg-red-900/30 text-[var(--text-error)]">
       {error}
     </div>
   {:else if snapshot}
@@ -618,9 +614,9 @@
             </dt>
             <dd class="flex items-center gap-3 min-w-0">
               {#if snapshot.hardware.board.model}
-                <span class="text-sm truncate min-w-0" title={snapshot.hardware.board.model}
-                  >{snapshot.hardware.board.model}</span
-                >
+                <span class="text-sm truncate min-w-0" title={snapshot.hardware.board.model}>
+                  {snapshot.hardware.board.model}
+                </span>
               {/if}
               {#if snapshot.hardware.board.soc}
                 <span class="text-xs text-muted font-mono shrink-0">
@@ -699,8 +695,9 @@
                   <span
                     class="text-sm truncate min-w-0"
                     title={accelerator.name ?? accelerator.vendor}
-                    >{accelerator.name ?? accelerator.vendor}</span
                   >
+                    {accelerator.name ?? accelerator.vendor}
+                  </span>
                   {#if accelerator.accessible}
                     <StatusPill
                       variant="success"
@@ -747,9 +744,9 @@
               >
                 {t('system.inference.capabilities')}
               </span>
-              <span id={HARDWARE_CAPABILITIES_HELP_ID} class="sr-only"
-                >{t('system.inference.capabilitiesHelp')}</span
-              >
+              <span id={HARDWARE_CAPABILITIES_HELP_ID} class="sr-only">
+                {t('system.inference.capabilitiesHelp')}
+              </span>
               <div class="flex flex-wrap items-center gap-2">
                 {#each snapshot.hardware.capabilities as capability}
                   <Badge variant="neutral" size="sm" text={capability} />
@@ -804,7 +801,12 @@
               {#if openvino.supported && openvino.devices && openvino.devices.length > 0}
                 <span class="text-xs text-muted">{t('system.inference.devices')}:</span>
                 {#each openvino.devices as device}
-                  <Badge variant="neutral" size="sm" text={device} />
+                  {@const failed = openvino.gpuFailed && device === OPENVINO_GPU_DEVICE}
+                  <Badge
+                    variant={failed ? 'error' : 'neutral'}
+                    size="sm"
+                    text={failed ? t('system.inference.deviceFailed', { device }) : device}
+                  />
                 {/each}
               {/if}
             </div>
@@ -878,18 +880,21 @@
                 <Minus class="w-3 h-3 shrink-0 text-base-content/30" aria-hidden="true" />
                 <span class="text-xs text-muted">{t('system.inference.vad.disabled')}</span>
               {:else if !vad.available}
-                <TriangleAlert class="w-3 h-3 shrink-0 text-amber-500" aria-hidden="true" />
-                <span class="text-xs text-amber-700 dark:text-amber-400"
-                  >{t('system.inference.vad.unavailable')}</span
-                >
-              {:else if vad.loaded}
-                <Activity
-                  class="w-3 h-3 shrink-0 text-green-500 animate-pulse motion-reduce:animate-none"
+                <TriangleAlert
+                  class="w-3 h-3 shrink-0 text-[var(--text-warning)]"
                   aria-hidden="true"
                 />
-                <span class="text-xs text-green-600 dark:text-green-400"
-                  >{t('system.inference.vad.active')}</span
-                >
+                <span class="text-xs text-[var(--text-warning)]">
+                  {t('system.inference.vad.unavailable')}
+                </span>
+              {:else if vad.loaded}
+                <Activity
+                  class="w-3 h-3 shrink-0 text-[var(--text-success)] animate-pulse motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                <span class="text-xs text-[var(--text-success)]">
+                  {t('system.inference.vad.active')}
+                </span>
               {:else}
                 <Minus class="w-3 h-3 shrink-0 text-base-content/30" aria-hidden="true" />
                 <span class="text-xs text-muted">{t('system.inference.vad.idle')}</span>
@@ -916,9 +921,9 @@
             </span>
             <span class="text-muted">
               {t('system.inference.vad.threshold')}:
-              <span class="font-mono tabular-nums text-base-content"
-                >{vad.threshold.toFixed(2)}</span
-              >
+              <span class="font-mono tabular-nums text-base-content">
+                {vad.threshold.toFixed(2)}
+              </span>
             </span>
           </div>
 
@@ -927,9 +932,9 @@
           <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
             <span class="text-muted">
               {t('system.inference.invocations')}:
-              <span class="font-mono tabular-nums text-base-content"
-                >{formatNumber(vad.stats.invocations)}</span
-              >
+              <span class="font-mono tabular-nums text-base-content">
+                {formatNumber(vad.stats.invocations)}
+              </span>
             </span>
             <span class="text-muted">
               {t('system.inference.avgLatency')}:
@@ -949,9 +954,9 @@
             </span>
             <span class="text-muted">
               {t('system.inference.vad.speechHits')}:
-              <span class="font-mono tabular-nums text-base-content"
-                >{formatNumber(vad.stats.speechHits)}</span
-              >
+              <span class="font-mono tabular-nums text-base-content">
+                {formatNumber(vad.stats.speechHits)}
+              </span>
             </span>
           </div>
 
@@ -964,15 +969,15 @@
               <table class="w-full text-xs table-fixed">
                 <thead class="text-muted">
                   <tr>
-                    <th class="text-left font-normal py-0.5 w-16 whitespace-nowrap"
-                      >{t('system.inference.vad.colWhen')}</th
-                    >
-                    <th class="text-left font-normal py-0.5 w-20 whitespace-nowrap"
-                      >{t('system.inference.vad.colProbability')}</th
-                    >
-                    <th class="text-left font-normal py-0.5"
-                      >{t('system.inference.vad.colSource')}</th
-                    >
+                    <th scope="col" class="text-left font-normal py-0.5 w-16 whitespace-nowrap">
+                      {t('system.inference.vad.colWhen')}
+                    </th>
+                    <th scope="col" class="text-left font-normal py-0.5 w-20 whitespace-nowrap">
+                      {t('system.inference.vad.colProbability')}
+                    </th>
+                    <th scope="col" class="text-left font-normal py-0.5">
+                      {t('system.inference.vad.colSource')}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1068,8 +1073,11 @@
                     role="status"
                     title={t('system.inference.sourcesDegradedTooltip')}
                   >
-                    <TriangleAlert class="w-3 h-3 shrink-0 text-amber-500" aria-hidden="true" />
-                    <span class="text-xs font-medium text-amber-700 dark:text-amber-400">
+                    <TriangleAlert
+                      class="w-3 h-3 shrink-0 text-[var(--text-warning)]"
+                      aria-hidden="true"
+                    />
+                    <span class="text-xs font-medium text-[var(--text-warning)]">
                       {t('system.inference.sourcesDegraded', {
                         count: downCount,
                         total: model.sources.length,
@@ -1089,10 +1097,10 @@
                     title={failingHelp}
                     aria-describedby={`model-failing-help-${model.id}`}
                   >
-                    <CircleX class="w-3 h-3 shrink-0 text-red-500" aria-hidden="true" />
-                    <span class="text-xs font-medium text-red-600 dark:text-red-400"
-                      >{t('system.inference.modelFailing')}</span
-                    >
+                    <CircleX class="w-3 h-3 shrink-0 text-[var(--text-error)]" aria-hidden="true" />
+                    <span class="text-xs font-medium text-[var(--text-error)]">
+                      {t('system.inference.modelFailing')}
+                    </span>
                   </span>
                 {:else if model.paused}
                   <!-- Schedule-gated model that is currently off-schedule: explain the
@@ -1103,11 +1111,13 @@
                     aria-label={t('system.inference.activityPaused')}
                     title={t('system.inference.pausedScheduleHelp')}
                   >
-                    <Pause class="w-3 h-3 shrink-0 text-amber-500" aria-hidden="true" />
-                    <span class="text-xs text-amber-700 dark:text-amber-400">
+                    <Pause class="w-3 h-3 shrink-0 text-[var(--text-warning)]" aria-hidden="true" />
+                    <span class="text-xs text-[var(--text-warning)]">
                       {t('system.inference.paused')}{#if model.scheduleLabel}<span
-                          class="text-muted">&nbsp;({model.scheduleLabel})</span
-                        >{/if}
+                          class="text-muted"
+                        >
+                          &nbsp;({model.scheduleLabel})
+                        </span>{/if}
                     </span>
                   </span>
                 {:else if allSourcesDown && !isActive}
@@ -1125,10 +1135,13 @@
                     aria-label={t('system.inference.modelNotAnalyzingTooltip')}
                     title={t('system.inference.modelNotAnalyzingTooltip')}
                   >
-                    <TriangleAlert class="w-3 h-3 shrink-0 text-red-500" aria-hidden="true" />
-                    <span class="text-xs font-medium text-red-600 dark:text-red-400"
-                      >{t('system.inference.sourceNotRunning')}</span
-                    >
+                    <TriangleAlert
+                      class="w-3 h-3 shrink-0 text-[var(--text-error)]"
+                      aria-hidden="true"
+                    />
+                    <span class="text-xs font-medium text-[var(--text-error)]">
+                      {t('system.inference.sourceNotRunning')}
+                    </span>
                   </span>
                 {:else}
                   <span
@@ -1143,12 +1156,12 @@
                   >
                     {#if isActive}
                       <Activity
-                        class="w-3 h-3 shrink-0 text-green-500 animate-pulse motion-reduce:animate-none"
+                        class="w-3 h-3 shrink-0 text-[var(--text-success)] animate-pulse motion-reduce:animate-none"
                         aria-hidden="true"
                       />
-                      <span class="text-xs text-green-600 dark:text-green-400"
-                        >{t('system.inference.active')}</span
-                      >
+                      <span class="text-xs text-[var(--text-success)]">
+                        {t('system.inference.active')}
+                      </span>
                     {:else}
                       <Minus class="w-3 h-3 shrink-0 text-base-content/30" aria-hidden="true" />
                       <span class="text-xs text-muted">{t('system.inference.activityIdle')}</span>
@@ -1162,7 +1175,7 @@
                      a touch device, so the reason and the next step are spelled out. -->
                 <p
                   id={`model-failing-help-${model.id}`}
-                  class="text-xs text-red-600 dark:text-red-400"
+                  class="text-xs text-[var(--text-error)]"
                   data-testid="model-failing-help"
                 >
                   {failingHelp}
@@ -1217,8 +1230,10 @@
                   {t('system.inference.rtf')}:
                   <span
                     class="font-mono tabular-nums text-base-content"
-                    aria-describedby={`rtf-help-${model.id}`}>{rtfDisplay(model)}</span
+                    aria-describedby={`rtf-help-${model.id}`}
                   >
+                    {rtfDisplay(model)}
+                  </span>
                   <span id={`rtf-help-${model.id}`} class="sr-only">
                     {t('system.inference.rtfHelp')}
                   </span>
@@ -1299,20 +1314,22 @@
                   <table class="w-full text-xs table-fixed">
                     <thead class="text-muted">
                       <tr>
-                        <th class="text-left font-normal py-0.5 pr-2">
+                        <th scope="col" class="text-left font-normal py-0.5 pr-2">
                           {t('system.inference.species')}
                         </th>
                         <th
+                          scope="col"
                           class="text-left font-normal py-0.5 w-12 whitespace-nowrap"
                           title={t('common.labels.confidence')}
                           aria-label={t('common.labels.confidence')}
                         >
                           {t('system.inference.confidenceColumn')}
                         </th>
-                        <th class="text-left font-normal py-0.5 w-16 whitespace-nowrap">
+                        <th scope="col" class="text-left font-normal py-0.5 w-16 whitespace-nowrap">
                           {t('system.inference.heardWhen')}
                         </th>
                         <th
+                          scope="col"
                           class="text-left font-normal py-0.5 pl-2 w-20 whitespace-nowrap"
                           title={t('system.inference.coDetectedHelp', {
                             seconds: CO_DETECTION_TOLERANCE_SEC,
@@ -1440,11 +1457,11 @@
                         aria-describedby={source.notRunning ? notAnalyzingHelpId : undefined}
                       >
                         {source.name}{#if source.type}
-                          <span class={source.notRunning ? 'ml-1' : 'text-muted ml-1'}
-                            >({source.type})</span
-                          >
+                          <span class={source.notRunning ? 'ml-1' : 'text-muted ml-1'}>
+                            ({source.type})
+                          </span>
                         {/if}{#if source.fallback}
-                          <span class="text-muted ml-1">
+                          <span class={source.notRunning ? 'ml-1' : 'text-muted ml-1'}>
                             - {t('system.inference.primaryFallback')}
                           </span>
                         {/if}{#if source.notRunning}
@@ -1466,7 +1483,7 @@
                   {#if anySourceDown}
                     <p
                       id={notAnalyzingHelpId}
-                      class="text-xs text-red-600 dark:text-red-400 mt-1.5 leading-snug"
+                      class="text-xs text-[var(--text-error)] mt-1.5 leading-snug"
                     >
                       {t('system.inference.sourceNotRunningTooltip')}
                     </p>

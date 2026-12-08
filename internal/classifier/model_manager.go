@@ -43,11 +43,14 @@ const (
 	StatusLoading     = "loading"
 	StatusComplete    = "complete"
 	StatusFailed      = "failed"
-	StatusRemoved     = "removed"
+	// StatusCancelled marks a download the user cancelled. It is terminal and, unlike
+	// StatusFailed, carries no error: the previous state of the model is unchanged.
+	StatusCancelled = "cancelled"
+	StatusRemoved   = "removed"
 )
 
-// failedStateRetention is how long a failed download state is kept in the
-// downloading map so SSE pollers can observe the failure before cleanup.
+// failedStateRetention is how long a failed or cancelled download state is kept in
+// the downloading map so SSE pollers can observe the outcome before cleanup.
 const failedStateRetention = 30 * time.Second
 
 // diskSpaceMarginBytes is the free-space headroom required beyond a download's
@@ -56,30 +59,42 @@ const failedStateRetention = 30 * time.Second
 // 38 MB (int8-arm v2.4) to 557 MB (global v3.0 fp32) against Pi storage.
 const diskSpaceMarginBytes int64 = 64 << 20 // 64 MiB
 
-// settingsWriteMu serializes clone-mutate-publish cycles on the global conf
-// settings across the whole classifier package. Every writer reads
-// conf.GetSettings(), mutates a clone, and publishes it with conf.StoreSettings.
-// Without one shared lock two such cycles interleave and the second clobbers the
-// first's write. It is package-level rather than a ModelManager field because
-// the Orchestrator's stale-path repair (applyPathCorrection) is a writer too and
-// must serialize against ModelManager's install/uninstall config writers.
-var settingsWriteMu sync.Mutex
-
 // ModelManager handles the lifecycle of downloadable models.
 type ModelManager struct {
 	modelsDir    string
 	orchestrator *Orchestrator
+
+	// documents serves verified licence and policy text and keeps the recorded
+	// agreements. Set once by NewModelManager; never touched by the install paths.
+	documents *ModelDocuments
 
 	// unloadFn, when non-nil, replaces the direct orchestrator UnloadModel call so
 	// tests can force the unload-failure rollback branches of Uninstall and
 	// Reinstall. Those branches are reachable in production only via a
 	// concurrent unload/delete racing the loaded-check, so restoring their coverage
 	// needs an injected failure. Nil in production; same test-seam shape as freeSpaceFn.
-	unloadFn    func(registryID string) error
+	unloadFn func(registryID string) error
+
+	// reloadRangeFilterFn, when non-nil, replaces the orchestrator ReloadRangeFilter
+	// call so tests can observe when a range-filter reload runs and force its failure.
+	// There is otherwise no seam: the orchestrator's reload is a nil-safe no-op without
+	// a range filter service. Nil in production; same test-seam shape as unloadFn.
+	reloadRangeFilterFn func() error
+
 	settings    *conf.Settings // nil sentinel: non-nil means config sync is enabled
 	mu          sync.RWMutex
 	installed   map[string]InstalledModel
 	downloading map[string]*DownloadState
+
+	// opMu guards activeOp. It is separate from mu so the slot stays readable while
+	// an operation (Uninstall) holds mu, and a request made meanwhile is refused at
+	// once instead of waiting on mu. Lock order: mu before opMu when both are held.
+	opMu sync.Mutex
+	// activeOp is the single model operation slot: the lease of the install, swap,
+	// reinstall or uninstall in flight, or nil. Guarded by opMu. It is in-memory only
+	// and never taken by ScanInstalled, so a restart always starts with a free slot
+	// and startup is never refused.
+	activeOp *OperationLease
 
 	// freeSpaceFn reports the bytes available on the filesystem holding a given
 	// path. It is a field so tests can force the insufficient-space branch of the
@@ -144,11 +159,11 @@ type DownloadState struct {
 }
 
 // IsActive reports whether this download state means the model is genuinely
-// mid-acquisition (downloading, verifying, or loading). A FAILED state is retained
-// for failedStateRetention so SSE pollers can still observe the failure, but during
-// that window the model is NOT analyzing, so callers deciding whether to suppress a
-// "not analyzing" alarm must treat failed (and the terminal complete/removed) as
-// inactive rather than as an in-progress download.
+// mid-acquisition (downloading, verifying, or loading). A FAILED or CANCELLED state
+// is retained for failedStateRetention so SSE pollers can still observe the outcome,
+// but during that window the model is NOT analyzing, so callers deciding whether to
+// suppress a "not analyzing" alarm must treat failed and cancelled (and the terminal
+// complete/removed) as inactive rather than as an in-progress download.
 func (s *DownloadState) IsActive() bool {
 	if s == nil {
 		return false
@@ -170,7 +185,7 @@ func NewModelManager(modelsDir string, orchestrator *Orchestrator, settings *con
 	if orchestrator != nil {
 		orchestrator.SetModelsDir(modelsDir)
 	}
-	return &ModelManager{
+	mm := &ModelManager{
 		modelsDir:    modelsDir,
 		orchestrator: orchestrator,
 		settings:     settings,
@@ -178,7 +193,16 @@ func NewModelManager(modelsDir string, orchestrator *Orchestrator, settings *con
 		downloading:  make(map[string]*DownloadState),
 		freeSpaceFn:  diskmanager.GetAvailableSpace,
 	}
+	mm.documents = newModelDocuments(
+		func() []string { return mm.orderedDownloadEndpoints(mm.configuredHuggingFaceEndpoint()) },
+		mm.noteWorkingEndpoint,
+	)
+	return mm
 }
+
+// Documents returns the service that serves verified licence and policy text and
+// records agreements. It is never nil.
+func (mm *ModelManager) Documents() *ModelDocuments { return mm.documents }
 
 // ModelInfos returns ModelInfo for all currently loaded models.
 func (mm *ModelManager) ModelInfos() []ModelInfo {
@@ -224,7 +248,11 @@ func (mm *ModelManager) notifyTopologyChanged() {
 // ScanInstalled scans modelsDir for subdirectories matching catalog IDs. For
 // each matching subdirectory, it checks whether the ONNX model file (the
 // CatalogFile with Role "model") exists on disk. If found, the model is
-// recorded as installed.
+// recorded as installed. It never takes the operation slot, so startup is never
+// refused, and it keeps in-flight entries as described below. Once the scan is done
+// it evaluates the "no acoustic model" and "BirdNET Geomodel missing" bell notices,
+// the OpenVINO refusal notices and the inference notices (a model failing every
+// window, the OpenVINO GPU fault).
 func (mm *ModelManager) ScanInstalled() {
 	log := GetLogger()
 
@@ -340,15 +368,20 @@ func (mm *ModelManager) ScanInstalled() {
 		// After loading models, check if any installed model has geomodel
 		// companion files on disk. If so, ensure the range filter config is
 		// up to date and reload the filter, unless the range filter is custom
-		// (see rangeFilterGalleryManaged). This handles the upgrade case
+		// (see rangeFilterReplaceableByGeomodel). This handles the upgrade case
 		// where a new binary adds geomodel support to existing models.
 		mm.ensureGeomodelConfig(log, installedIDs)
 
 		// Startup loading is complete and the notification service is up by now, so evaluate
-		// the persistent "no acoustic model" notice. NewOrchestrator's earlier sync latched
-		// nothing if the notification service was not yet initialized at construction.
+		// the persistent "no acoustic model", "BirdNET Geomodel missing" and OpenVINO refusal
+		// notices.
+		// NewOrchestrator's earlier syncs latched nothing if the notification service was not
+		// yet initialized at construction.
 		if mm.orchestrator != nil {
 			mm.orchestrator.SyncAcousticModelsNotice()
+			mm.orchestrator.SyncGeomodelNotice()
+			mm.orchestrator.SyncInferenceNotices()
+			mm.orchestrator.SyncOpenVINORefusalNotices()
 		}
 	}
 }
@@ -358,62 +391,60 @@ func (mm *ModelManager) ScanInstalled() {
 // auto-enabled every installed gallery model on each scan; models.enabled is now authoritative,
 // so this reproduces that behavior a single time, gated on the AutoEnableMigrated companion
 // marker. It is NOT gated on ConfigVersion: this runs after conf.Load(), where Part A
-// (MigrateModelsEnabledAuthoritative) already stamped ConfigVersion=2, so a ConfigVersion gate
+// (MigrateModelsEnabledAuthoritative) already raised ConfigVersion past 1, so a ConfigVersion gate
 // would be a permanent no-op. After the capture, a downloaded-but-disabled model is no longer
 // auto-loaded (loadInstalledModels honors the enabled set). On a read-only config the marker
 // never persists, so the capture re-runs in memory each start, reproducing the pre-Phase-4
 // behavior. installedIDs must be sorted so the appended aliases are deterministic.
 func (mm *ModelManager) captureLegacyAutoEnableOnce(log logger.Logger, installedIDs []string) {
-	settingsWriteMu.Lock()
-	defer settingsWriteMu.Unlock()
+	// A missing snapshot should not happen at startup (ScanInstalled runs after conf.Load
+	// publishes the global snapshot); UpdateSettings reports it and this degrades to a no-op
+	// instead of panicking.
+	_, _, err := conf.UpdateSettings(func(_, updated *conf.Settings) error {
+		if updated.Models.AutoEnableMigrated {
+			return conf.ErrSettingsUnchanged
+		}
 
-	updated := conf.CloneSettings(conf.GetSettings())
-	if updated == nil {
-		// No published settings snapshot yet. This should not happen at startup (ScanInstalled
-		// runs after conf.Load publishes the global snapshot), but guard against a nil deref so a
-		// caller without published settings degrades to a no-op instead of panicking.
-		return
-	}
-	if updated.Models.AutoEnableMigrated {
-		return
-	}
-
-	if !slices.ContainsFunc(updated.Models.Enabled, func(id string) bool {
-		return strings.EqualFold(id, conf.ModelIDBirdNET)
-	}) {
-		updated.Models.Enabled = append([]string{conf.ModelIDBirdNET}, updated.Models.Enabled...)
-	}
-	addIfMissing := func(alias string) {
-		if alias != "" && !slices.ContainsFunc(updated.Models.Enabled, func(id string) bool {
-			return strings.EqualFold(id, alias)
+		if !slices.ContainsFunc(updated.Models.Enabled, func(id string) bool {
+			return strings.EqualFold(id, conf.ModelIDBirdNET)
 		}) {
-			updated.Models.Enabled = append(updated.Models.Enabled, alias)
+			updated.Models.Enabled = append([]string{conf.ModelIDBirdNET}, updated.Models.Enabled...)
 		}
-	}
-
-	for _, catalogID := range installedIDs {
-		entry, found := GetCatalogEntry(catalogID)
-		if !found {
-			continue
+		addIfMissing := func(alias string) {
+			if alias != "" && !slices.ContainsFunc(updated.Models.Enabled, func(id string) bool {
+				return strings.EqualFold(id, alias)
+			}) {
+				updated.Models.Enabled = append(updated.Models.Enabled, alias)
+			}
 		}
-		addIfMissing(ConfigAliasForRegistry(entry.RegistryID))
-	}
 
-	if updated.Bat.ClassifierModel != "" {
-		addIfMissing(conf.ModelIDBat)
-	}
-	if updated.Perch.ModelPath != "" {
-		addIfMissing(conf.ModelIDPerchV2)
-	}
-	if updated.BSG.ModelPath != "" {
-		addIfMissing(conf.ModelIDBSG)
-	}
+		for _, catalogID := range installedIDs {
+			entry, found := GetCatalogEntry(catalogID)
+			if !found {
+				continue
+			}
+			addIfMissing(ConfigAliasForRegistry(entry.RegistryID))
+		}
 
-	// Record that the capture has run so it never re-runs on a writable config. The marker
-	// change is itself a change, so this always persists. On a read-only config SaveSettings
-	// fails and the capture re-runs in memory on the next start.
-	updated.Models.AutoEnableMigrated = true
-	conf.StoreSettings(updated)
+		if updated.Bat.ClassifierModel != "" {
+			addIfMissing(conf.ModelIDBat)
+		}
+		if updated.Perch.ModelPath != "" {
+			addIfMissing(conf.ModelIDPerchV2)
+		}
+		if updated.BSG.ModelPath != "" {
+			addIfMissing(conf.ModelIDBSG)
+		}
+
+		// Record that the capture has run so it never re-runs on a writable config. The marker
+		// change is itself a change, so this always persists. On a read-only config SaveSettings
+		// fails and the capture re-runs in memory on the next start.
+		updated.Models.AutoEnableMigrated = true
+		return nil
+	})
+	if err != nil {
+		return
+	}
 	if err := conf.SaveSettings(); err != nil {
 		log.Warn("Failed to persist the one-shot models.enabled auto-enable capture; it will re-run in memory next start",
 			logger.Error(err))
@@ -441,8 +472,8 @@ func modelAndLabelsFiles(files []CatalogFile) (modelFile, labelsFile string) {
 // variant whose model file matches it is preferred, so an ambiguous on-disk state
 // (e.g. both files present after a crashed replace) resolves to the variant the
 // loader will actually open. It then falls back to the default variant, then the
-// remaining variants in catalog order. ok is false when no variant's model file
-// is present on disk.
+// remaining live variants in catalog order, then the Legacy ones. ok is false
+// when no variant's model file is present on disk.
 func scanVariantEntry(entry *CatalogEntry, subdir, modelBasenameHint string) (InstalledModel, bool) {
 	// Permanent entry with a BuiltIn baseline (BirdNET v2.4): the model is ALWAYS
 	// installed, but which variant is active is decided by the settings hint alone,
@@ -485,8 +516,8 @@ func scanVariantEntry(entry *CatalogEntry, subdir, modelBasenameHint string) (In
 			return im, true
 		}
 	}
-	for i := range entry.Variants {
-		v := &entry.Variants[i]
+	// The remaining variants, live ones first (see liveFirstVariants).
+	for v := range liveFirstVariants(entry.Variants) {
 		if def != nil && v.ID == def.ID {
 			continue
 		}
@@ -538,6 +569,8 @@ type familyFieldSet struct {
 // into s so callers can read or write a family's fields without naming the conf
 // struct; a nil pointer means the family has no such field and it must NOT be
 // written. ok is false for a nil settings pointer or an unknown registry ID.
+// The BirdNET v3.0 preview and BirdNET+ v3.0 map to separate settings sections, so
+// one family never rewrites the other's paths or threshold.
 //
 // The primary's Labels pointer is &s.BirdNET.LabelPath like every other family:
 // the "a variant swap must not disturb a user-configured label path" rule lives in
@@ -573,11 +606,25 @@ func familyFields(s *conf.Settings, registryID string) (familyFieldSet, bool) {
 			OverrideThreshold: &s.BirdNETV3.OverrideThreshold,
 			Locale:            &s.BirdNETV3.Locale,
 		}, true
+	case RegistryIDBirdNETPlusV3:
+		return familyFieldSet{
+			Model:             &s.BirdNETPlus.ModelPath,
+			Labels:            &s.BirdNETPlus.LabelPath,
+			Threshold:         &s.BirdNETPlus.Threshold,
+			OverrideThreshold: &s.BirdNETPlus.OverrideThreshold,
+			Locale:            &s.BirdNETPlus.Locale,
+		}, true
 	case RegistryIDBSG:
 		return familyFieldSet{
 			Model:  &s.BSG.ModelPath,
 			Labels: &s.BSG.LabelPath,
 			Locale: &s.BSG.Locale,
+		}, true
+	case RegistryIDBSGBat:
+		return familyFieldSet{
+			Model:     &s.BSGBat.ModelPath,
+			Labels:    &s.BSGBat.LabelPath,
+			Threshold: &s.BSGBat.Threshold,
 		}, true
 	case RegistryIDBat:
 		return familyFieldSet{
@@ -626,8 +673,9 @@ func installedModelBasenameHint(settings *conf.Settings, registryID string, load
 }
 
 // installedFromVariant builds the InstalledModel for a specific variant if its
-// model file exists on disk under subdir. ok is false when the variant carries
-// no model role or its model file is absent.
+// model file exists on disk under subdir; its Version is the variant's release
+// (variantVersion). ok is false when the variant carries no model role or its
+// model file is absent.
 func installedFromVariant(entry *CatalogEntry, v *CatalogVariant, subdir string) (InstalledModel, bool) {
 	modelFile, labelsFile := modelAndLabelsFiles(v.Files)
 	if modelFile == "" {
@@ -647,7 +695,7 @@ func installedFromVariant(entry *CatalogEntry, v *CatalogVariant, subdir string)
 		ModelPath:   modelPath,
 		LabelsPath:  labelsPath,
 		InstalledAt: fileModTime(modelPath),
-		Version:     entry.Version,
+		Version:     variantRelease(entry, v),
 	}, true
 }
 
@@ -698,8 +746,8 @@ func decideGeomodelOrphanAction(rf *conf.RangeFilterSettings, expectedModelPath,
 
 // ensureGeomodelConfig checks if any installed model has geomodel companion
 // files on disk and, if the range filter config doesn't already reflect them,
-// updates the config and reloads the range filter; a custom range filter (see
-// rangeFilterGalleryManaged) is left as it is, without a reload. When NO installed
+// updates the config and reloads the range filter, unless
+// rangeFilterReplaceableByGeomodel keeps the range filter as it is (no reload then). When NO installed
 // geomodel-capable model is matched, it runs the orphan self-heal so a persisted
 // config that references the gallery shared geomodel paths stays consistent with
 // reality (promote when the shared files exist, clear when they are absent).
@@ -744,7 +792,7 @@ func (mm *ModelManager) ensureGeomodelConfig(log logger.Logger, installedIDs []s
 // applyInstalledGeomodelConfig promotes the range filter config to match an
 // installed geomodel-capable model whose shared files are present on disk. It is
 // a no-op when the config already matches the expected paths and version, and for
-// a custom range filter (see rangeFilterGalleryManaged).
+// a range filter that rangeFilterReplaceableByGeomodel keeps.
 func (mm *ModelManager) applyInstalledGeomodelConfig(log logger.Logger, entry *CatalogEntry, catalogID string) {
 	// Build expected paths from catalog entry.
 	expectedModelPath := ""
@@ -758,45 +806,48 @@ func (mm *ModelManager) applyInstalledGeomodelConfig(log logger.Logger, entry *C
 		}
 	}
 
-	// Decide and write under settingsWriteMu so the already-matches check and the
-	// store operate on one consistent snapshot. Reading outside the lock would
-	// let a concurrent install/uninstall publish a newer config between the
+	// Decide and write inside conf.UpdateSettings so the already-matches check and the
+	// store operate on one consistent snapshot. Reading outside it would let a
+	// concurrent install/uninstall or settings save publish a newer config between the
 	// check and the store, overwriting it with stale data.
-	settingsWriteMu.Lock()
-	current := conf.GetSettings()
-	rf := current.RangeFilterConfig()
-	if !mm.rangeFilterGalleryManaged(rf) {
-		// A custom range filter is the user's choice; never replace it.
-		settingsWriteMu.Unlock()
-		log.Debug("Keeping custom range filter model path",
-			logger.String("catalog_id", catalogID))
+	customRangeFilter := false
+	_, _, err := conf.UpdateSettings(func(_, updated *conf.Settings) error {
+		urf := updated.RangeFilterConfig()
+		if !mm.rangeFilterReplaceableByGeomodel(urf) {
+			// A custom range filter is the user's choice; never replace it.
+			customRangeFilter = true
+			return conf.ErrSettingsUnchanged
+		}
+		if urf.Model == entry.GeomodelVersion &&
+			urf.ModelPath == expectedModelPath &&
+			urf.LabelsPath == expectedLabelsPath {
+			// Config already set; initializeMetaModel handled it at startup.
+			return conf.ErrSettingsUnchanged
+		}
+
+		// Config is stale or missing; update it.
+		log.Info("Applying geomodel config for installed model",
+			logger.String("catalog_id", catalogID),
+			logger.String("geomodel_version", entry.GeomodelVersion),
+			logger.String("previous_model_path", urf.ModelPath))
+
+		urf.Model = entry.GeomodelVersion
+		urf.ModelPath = expectedModelPath
+		urf.LabelsPath = expectedLabelsPath
+		return nil
+	})
+	if err != nil {
+		if customRangeFilter {
+			log.Debug("Keeping custom range filter model path",
+				logger.String("catalog_id", catalogID))
+		}
 		return
 	}
-	if rf.Model == entry.GeomodelVersion &&
-		rf.ModelPath == expectedModelPath &&
-		rf.LabelsPath == expectedLabelsPath {
-		// Config already set; initializeMetaModel handled it at startup.
-		settingsWriteMu.Unlock()
-		return
-	}
-
-	// Config is stale or missing; update it.
-	log.Info("Applying geomodel config for installed model",
-		logger.String("catalog_id", catalogID),
-		logger.String("geomodel_version", entry.GeomodelVersion))
-
-	updated := conf.CloneSettings(current)
-	urf := updated.RangeFilterConfig()
-	urf.Model = entry.GeomodelVersion
-	urf.ModelPath = expectedModelPath
-	urf.LabelsPath = expectedLabelsPath
-	conf.StoreSettings(updated)
 	if err := conf.SaveSettings(); err != nil {
 		log.Warn("Failed to persist geomodel config",
 			logger.String("catalog_id", catalogID),
 			logger.Error(err))
 	}
-	settingsWriteMu.Unlock()
 
 	if err := mm.orchestrator.ReloadRangeFilter(); err != nil {
 		log.Warn("Failed to reload range filter after geomodel config update",
@@ -830,41 +881,36 @@ func (mm *ModelManager) healOrphanGeomodelConfig(log logger.Logger) {
 		}
 	}
 
-	// Decide and write under settingsWriteMu so the decision and the store operate on
-	// one consistent snapshot. Reading the config outside the lock would let a
+	// Decide and write inside conf.UpdateSettings so the decision and the store operate on
+	// one consistent snapshot. Reading the config outside it would let a
 	// concurrent install publish a valid geomodel config between the decision
 	// and the store, after which a stale "clear" would wipe it. The filesystem
-	// check above is independent of settings, so it stays outside the lock.
-	settingsWriteMu.Lock()
-	current := conf.GetSettings()
-	rf := current.RangeFilterConfig()
-	action := decideGeomodelOrphanAction(rf, expectedModelPath, expectedLabelsPath, filesPresent)
-	if action == geomodelOrphanNone {
-		settingsWriteMu.Unlock()
+	// check above is independent of settings, so it stays outside.
+	_, _, err := conf.UpdateSettings(func(_, updated *conf.Settings) error {
+		urf := updated.RangeFilterConfig()
+		action := decideGeomodelOrphanAction(urf, expectedModelPath, expectedLabelsPath, filesPresent)
+		switch action {
+		case geomodelOrphanPromote:
+			log.Info("Promoting orphaned geomodel range filter config to v3 (shared files present)")
+			urf.Model = geomodelRangeFilterVersion
+		case geomodelOrphanClear:
+			log.Info("Clearing orphaned geomodel range filter config (shared files absent)")
+			urf.Model = ""
+			urf.ModelPath = ""
+			urf.LabelsPath = ""
+			urf.PassUnmappedSpecies = false
+		case geomodelOrphanNone:
+			return conf.ErrSettingsUnchanged
+		}
+		return nil
+	})
+	if err != nil {
 		return
 	}
-
-	updated := conf.CloneSettings(current)
-	urf := updated.RangeFilterConfig()
-	switch action {
-	case geomodelOrphanPromote:
-		log.Info("Promoting orphaned geomodel range filter config to v3 (shared files present)")
-		urf.Model = geomodelRangeFilterVersion
-	case geomodelOrphanClear:
-		log.Info("Clearing orphaned geomodel range filter config (shared files absent)")
-		urf.Model = ""
-		urf.ModelPath = ""
-		urf.LabelsPath = ""
-		urf.PassUnmappedSpecies = false
-	case geomodelOrphanNone:
-		// Unreachable: handled by the early return above.
-	}
-	conf.StoreSettings(updated)
 	if err := conf.SaveSettings(); err != nil {
 		log.Warn("Failed to persist orphan geomodel config self-heal",
 			logger.Error(err))
 	}
-	settingsWriteMu.Unlock()
 
 	if err := mm.orchestrator.ReloadRangeFilter(); err != nil {
 		log.Warn("Failed to reload range filter after orphan geomodel self-heal",
@@ -940,40 +986,18 @@ func (mm *ModelManager) InstalledVariantID(catalogID string) (variantID string, 
 }
 
 // scanSharedOnlyEntry checks whether a catalog entry whose files all live in
-// models/shared/ (e.g. geomodels) is installed. If all shared files exist on
+// models/shared/ (e.g. geomodels, a taxonomy component) is installed. If all shared files exist on
 // disk, it registers the entry in mm.installed and returns true. The caller
 // must hold mm.mu.
 func (mm *ModelManager) scanSharedOnlyEntry(log logger.Logger, entry *CatalogEntry) bool {
-	if !IsSharedOnly(entry) {
+	rec, ok := sharedOnlyRecord(entry, filepath.Join(mm.modelsDir, sharedDirName))
+	if !ok {
 		return false
 	}
-	sharedDir := filepath.Join(mm.modelsDir, sharedDirName)
-	var modelPath, labelsPath string
-	for _, f := range entry.Files {
-		p := filepath.Join(sharedDir, f.LocalName)
-		if _, err := os.Stat(p); err != nil {
-			return false
-		}
-		switch f.Role {
-		case RoleGeomodelModel:
-			modelPath = p
-		case RoleGeomodelLabels:
-			labelsPath = p
-		}
-	}
-	if modelPath == "" {
-		return false
-	}
-	mm.installed[entry.ID] = InstalledModel{
-		CatalogID:   entry.ID,
-		ModelPath:   modelPath,
-		LabelsPath:  labelsPath,
-		InstalledAt: fileModTime(modelPath),
-		Version:     entry.Version,
-	}
+	mm.installed[entry.ID] = rec
 	log.Debug("Found installed shared-only model",
 		logger.String("catalog_id", entry.ID),
-		logger.String("path", modelPath))
+		logger.String("path", rec.ModelPath))
 	return true
 }
 
@@ -993,12 +1017,17 @@ func (mm *ModelManager) ListInstalled() []InstalledModel {
 func (mm *ModelManager) GetDownloadState(catalogID string) *DownloadState {
 	mm.mu.RLock()
 	defer mm.mu.RUnlock()
+	return mm.downloadStateLocked(catalogID)
+}
 
+// downloadStateLocked returns a copy of the entry's download state, nil when there
+// is none. The copy keeps callers from racing on the shared state. The caller must
+// hold mm.mu.
+func (mm *ModelManager) downloadStateLocked(catalogID string) *DownloadState {
 	state, ok := mm.downloading[catalogID]
 	if !ok {
 		return nil
 	}
-	// Return a copy to avoid races on the caller side.
 	cp := *state
 	return &cp
 }
@@ -1015,10 +1044,34 @@ func (mm *ModelManager) unloadModel(registryID string) error {
 	return mm.orchestrator.UnloadModel(registryID)
 }
 
-// Uninstall removes a downloaded model from disk and the installed map.
-// It refuses to uninstall the permanent built-in model (BirdNET v2.4).
-// Label files are retained on disk; shared embeddings files are only deleted
-// when no other bat models remain installed.
+// reloadRangeFilter reloads the range filter after a geomodel config change. It
+// runs the test seam when set, returns nil without an orchestrator (nothing to
+// reload), and otherwise delegates to the orchestrator. The caller holds no
+// settings lock.
+func (mm *ModelManager) reloadRangeFilter() error {
+	if mm.reloadRangeFilterFn != nil {
+		return mm.reloadRangeFilterFn()
+	}
+	if mm.orchestrator == nil {
+		return nil
+	}
+	return mm.orchestrator.ReloadRangeFilter()
+}
+
+// Uninstall removes a downloaded model from disk and the installed map. It is
+// refused while a download or variant switch for the entry is active; a retained
+// failed or cancelled download state does not block it.
+// It refuses to uninstall the permanent built-in model (BirdNET v2.4), and returns a
+// *DependentsError, changing nothing, while another installed or actively downloading
+// model depends on the entry (see CatalogEntry.DependsOn). Label files are retained on
+// disk. Shared files (embeddings, geomodel, taxonomy) are deleted per file, and only
+// when no other installed or actively downloading model reaches that file; a hidden
+// Component dependency that nothing needs any more is removed with its last dependent.
+// It holds the operation slot for its whole body and returns an
+// *OperationInProgressError, changing nothing, while another model operation runs,
+// and any other operation requested during an uninstall is refused the same way.
+// After it returns it re-evaluates the OpenVINO refusal notices, since the model
+// leaves models.enabled and its refusal, if any, must stop being reported.
 func (mm *ModelManager) Uninstall(catalogID string) error {
 	log := GetLogger()
 
@@ -1045,10 +1098,27 @@ func (mm *ModelManager) Uninstall(catalogID string) error {
 	// topologyChanged is set when a model is unloaded below. The deferred notify
 	// is registered BEFORE the unlock defer so it runs AFTER the lock is released
 	// (deferred calls run LIFO), keeping notifyTopologyChanged outside the lock.
+	// Take the operation slot before any state decision. The release is registered
+	// before the unlock defer, so it runs after mm.mu is released (Release takes mu).
+	lease, err := mm.BeginOperation(OperationUninstall, catalogID)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+
 	topologyChanged := false
 	defer func() {
 		if topologyChanged {
 			mm.notifyTopologyChanged()
+		}
+	}()
+	// An uninstalled model leaves models.enabled, so a refusal notice that named it
+	// must go. A refused model is never loaded, so topologyChanged stays false for it
+	// and this sync cannot depend on it. Registered before the unlock defer, so it
+	// runs after mm.mu is released.
+	defer func() {
+		if mm.orchestrator != nil {
+			mm.orchestrator.SyncOpenVINORefusalNotices()
 		}
 	}()
 
@@ -1068,12 +1138,18 @@ func (mm *ModelManager) Uninstall(catalogID string) error {
 	// concurrent replaceVariant swaps mm.installed and writes files after its own
 	// unlock; uninstalling in that window would delete the old files and clear
 	// config only for the switch to resurrect the entry as a zombie install.
-	if _, downloading := mm.downloading[catalogID]; downloading {
+	if mm.downloading[catalogID].IsActive() {
 		return errors.Newf("model %s is being downloaded; cannot uninstall", catalogID).
 			Component("classifier.model_manager").
 			Category(errors.CategoryValidation).
 			Context("catalog_id", catalogID).
 			Build()
+	}
+
+	// Refuse while another model needs this one: removing it would leave that model
+	// without files it was installed with. Nothing has changed at this point.
+	if err := mm.dependentsError(&entry); err != nil {
+		return err
 	}
 
 	// Unload from orchestrator BEFORE deleting files to avoid crashes.
@@ -1153,8 +1229,8 @@ func (mm *ModelManager) Uninstall(catalogID string) error {
 	// kept custom filter), then delete files.
 	// Skip geomodel file deletion if reload fails (session may still hold handles).
 	geomodelReloadOK := true
-	if mm.orchestrator != nil && HasGeomodelFiles(&entry) {
-		if err := mm.orchestrator.ReloadRangeFilter(); err != nil {
+	if HasGeomodelFiles(&entry) {
+		if err := mm.reloadRangeFilter(); err != nil {
 			geomodelReloadOK = false
 			log.Warn("Range filter reload failed after geomodel uninstall, retaining geomodel files",
 				logger.String("catalog_id", catalogID),
@@ -1162,12 +1238,10 @@ func (mm *ModelManager) Uninstall(catalogID string) error {
 		}
 	}
 
-	// Clean up shared embeddings, geomodel, and taxonomy files if no other dependent models remain.
-	mm.cleanupSharedFiles(log, catalogID, &entry, HasEmbeddingsFiles, isEmbeddingsRole, "embeddings")
-	if geomodelReloadOK {
-		mm.cleanupSharedFiles(log, catalogID, &entry, HasGeomodelFiles, isGeomodelRole, "geomodel")
-	}
-	mm.cleanupSharedFiles(log, catalogID, &entry, HasTaxonomyFiles, isTaxonomyRole, "taxonomy")
+	// Clean up shared embeddings, geomodel, and taxonomy files that no other model
+	// reaches, then remove any hidden component this uninstall leaves unused.
+	mm.cleanupSharedFilesLocked(log, &entry, im.VariantID, !geomodelReloadOK)
+	mm.autoremoveComponentsLocked(log, &entry, !geomodelReloadOK)
 
 	// Remove the per-model subdirectory if it is now empty (labels are retained,
 	// so Remove will fail with ENOTEMPTY if any remain, which is the desired behavior).
@@ -1199,62 +1273,30 @@ func (mm *ModelManager) Uninstall(catalogID string) error {
 	return nil
 }
 
-// cleanupSharedFiles removes shared files of a given kind when uninstalling
-// a model, but only if no other installed or currently-downloading model
-// depends on the same files.
-// hasFiles checks whether a catalog entry depends on this kind of shared file.
-// matchRole checks whether a CatalogFile belongs to this kind.
-// The caller must hold mm.mu.
-func (mm *ModelManager) cleanupSharedFiles(log logger.Logger, catalogID string, entry *CatalogEntry, hasFiles func(*CatalogEntry) bool, matchRole func(string) bool, label string) {
-	if !hasFiles(entry) {
-		return
-	}
-	for id := range mm.installed {
-		if id == catalogID {
-			continue
-		}
-		other, found := GetCatalogEntry(id)
-		if found && hasFiles(&other) {
-			log.Debug("Retaining shared "+label+" files; other dependent models still installed",
-				logger.String("catalog_id", catalogID))
-			return
-		}
-	}
-	for id := range mm.downloading {
-		if id == catalogID {
-			continue
-		}
-		other, found := GetCatalogEntry(id)
-		if found && hasFiles(&other) {
-			log.Debug("Retaining shared "+label+" files; another model is downloading",
-				logger.String("catalog_id", catalogID),
-				logger.String("downloading_id", id))
-			return
-		}
-	}
-	for _, f := range entry.Files {
-		if matchRole(f.Role) {
-			path := filepath.Join(mm.modelsDir, sharedDirName, f.LocalName)
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				log.Warn("Failed to remove "+label+" file",
-					logger.String("path", path),
-					logger.Error(err))
-			} else if err == nil {
-				log.Info("Removed shared "+label+" file",
-					logger.String("path", path))
-			}
-		}
-	}
-}
-
 // Install downloads the selected variant's files for a catalog entry and records
 // it as installed. variantID selects the hardware variant to install; an empty
 // string installs the entry's default variant, and an unknown variant id is
 // rejected before any download starts. The baseURL parameter overrides the
 // HuggingFace URL for testing; pass an empty string to use the default
 // HuggingFace URL constructed from the entry's repo. Progress is reported via the
-// channel if non-nil.
+// channel if non-nil. It holds the operation slot for the whole install and
+// returns an *OperationInProgressError, changing nothing, while another model
+// operation runs. The install runs under a context CancelOperation can cancel once
+// its download is registered, until activation starts; a cancelled install returns
+// an error that Is ErrOperationCancelled and leaves nothing behind.
 func (mm *ModelManager) Install(ctx context.Context, entry *CatalogEntry, variantID, baseURL string, progress chan<- DownloadState) error {
+	lease, err := mm.BeginOperation(OperationInstall, entry.ID)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+	ctx, cancel := lease.cancellableContext(ctx)
+	defer cancel(nil)
+	return mm.install(ctx, entry, variantID, baseURL, progress)
+}
+
+// install is Install's body, run under the caller's operation slot.
+func (mm *ModelManager) install(ctx context.Context, entry *CatalogEntry, variantID, baseURL string, progress chan<- DownloadState) error {
 	// Reject an unknown variant selection before taking any lock or registering a
 	// download, so a bad selection cannot leave a lingering in-progress state.
 	if _, ok := variantFilesByID(entry, variantID); !ok {
@@ -1268,6 +1310,7 @@ func (mm *ModelManager) Install(ctx context.Context, entry *CatalogEntry, varian
 
 	// Check if already installed or already downloading.
 	mm.mu.Lock()
+	mm.dropRetainedStateLocked(entry.ID)
 	if _, ok := mm.installed[entry.ID]; ok {
 		mm.mu.Unlock()
 		return errors.Newf("model %s is already installed", entry.ID).
@@ -1276,7 +1319,7 @@ func (mm *ModelManager) Install(ctx context.Context, entry *CatalogEntry, varian
 			Context("catalog_id", entry.ID).
 			Build()
 	}
-	if _, downloading := mm.downloading[entry.ID]; downloading {
+	if mm.downloading[entry.ID].IsActive() {
 		mm.mu.Unlock()
 		return errors.Newf("model %s is already being downloaded", entry.ID).
 			Component("classifier.model_manager").
@@ -1290,13 +1333,11 @@ func (mm *ModelManager) Install(ctx context.Context, entry *CatalogEntry, varian
 		CatalogID: entry.ID,
 		Status:    StatusDownloading,
 	}
+	mm.markCancellable(entry.ID) // opMu is taken after mu, the order releaseLocked uses
 	mm.mu.Unlock()
 
 	if err := mm.downloadModelFiles(ctx, entry, variantID, baseURL, progress, true); err != nil {
-		// Keep failed state briefly for SSE pollers, then clean up.
-		time.AfterFunc(failedStateRetention, func() {
-			mm.removeDownloading(entry.ID)
-		})
+		mm.retainTerminalState(entry.ID)
 		return err
 	}
 
@@ -1306,10 +1347,23 @@ func (mm *ModelManager) Install(ctx context.Context, entry *CatalogEntry, varian
 // Reinstall re-downloads missing or corrupt files for an already-installed model.
 // Files that pass SHA256 validation are skipped. The baseURL parameter overrides
 // the HuggingFace URL for testing; pass an empty string to use the default.
-// Progress is reported via the channel if non-nil.
+// Progress is reported via the channel if non-nil. It holds the operation slot for
+// the whole reinstall and returns an *OperationInProgressError, changing nothing,
+// while another model operation runs.
 func (mm *ModelManager) Reinstall(ctx context.Context, entry *CatalogEntry, baseURL string, progress chan<- DownloadState) error {
+	lease, err := mm.BeginOperation(OperationReinstall, entry.ID)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+	return mm.reinstall(ctx, entry, baseURL, progress)
+}
+
+// reinstall is Reinstall's body, run under the caller's operation slot.
+func (mm *ModelManager) reinstall(ctx context.Context, entry *CatalogEntry, baseURL string, progress chan<- DownloadState) error {
 	// Check that the model IS installed (opposite of Install's guard).
 	mm.mu.Lock()
+	mm.dropRetainedStateLocked(entry.ID)
 	im, ok := mm.installed[entry.ID]
 	if !ok {
 		mm.mu.Unlock()
@@ -1319,7 +1373,7 @@ func (mm *ModelManager) Reinstall(ctx context.Context, entry *CatalogEntry, base
 			Context("catalog_id", entry.ID).
 			Build()
 	}
-	if _, downloading := mm.downloading[entry.ID]; downloading {
+	if mm.downloading[entry.ID].IsActive() {
 		mm.mu.Unlock()
 		return errors.Newf("model %s is already being downloaded", entry.ID).
 			Component("classifier.model_manager").
@@ -1334,20 +1388,21 @@ func (mm *ModelManager) Reinstall(ctx context.Context, entry *CatalogEntry, base
 	// would strand the running model unloaded until a restart.
 	reinstallVariantID := im.VariantID
 	if _, resolvable := variantFilesByID(entry, reinstallVariantID); !resolvable {
-		mm.mu.Unlock()
-		return errors.Newf("cannot reinstall %s: installed variant %q is no longer in the catalog", entry.ID, reinstallVariantID).
+		err := errors.Newf("cannot reinstall %s: installed variant %q is no longer in the catalog", entry.ID, reinstallVariantID).
 			Component("classifier.model_manager").
 			Category(errors.CategoryValidation).
 			Context("catalog_id", entry.ID).
 			Context("variant_id", reinstallVariantID).
 			Build()
+		mm.recordEarlyFailureLocked(entry.ID, err)
+		mm.mu.Unlock()
+		return err
 	}
 
 	// Unload from orchestrator BEFORE overwriting files to avoid crashes.
 	unloaded := false
 	if mm.orchestrator != nil && entry.RegistryID != "" && mm.orchestrator.IsModelLoaded(entry.RegistryID) {
 		if err := mm.unloadModel(entry.RegistryID); err != nil {
-			mm.mu.Unlock()
 			// Reinstall runs asynchronously, so the HTTP caller cannot surface
 			// this. Log at the always-on manager logger; the API logger that the
 			// handler uses may be disabled, which would otherwise leave a refused
@@ -1356,13 +1411,16 @@ func (mm *ModelManager) Reinstall(ctx context.Context, entry *CatalogEntry, base
 				logger.String("catalog_id", entry.ID),
 				logger.String("registry_id", entry.RegistryID),
 				logger.Error(err))
-			return errors.Newf("cannot reinstall %s: model still in use", entry.ID).
+			inUseErr := errors.Newf("cannot reinstall %s: model still in use", entry.ID).
 				Component("classifier.model_manager").
 				Category(errors.CategorySystem).
 				Context("catalog_id", entry.ID).
 				Context("registry_id", entry.RegistryID).
 				Context("unload_error", err.Error()).
 				Build()
+			mm.recordEarlyFailureLocked(entry.ID, inUseErr)
+			mm.mu.Unlock()
+			return inUseErr
 		}
 		unloaded = true
 	}
@@ -1380,10 +1438,7 @@ func (mm *ModelManager) Reinstall(ctx context.Context, entry *CatalogEntry, base
 	}
 
 	if err := mm.downloadModelFiles(ctx, entry, reinstallVariantID, baseURL, progress, false); err != nil {
-		// Keep failed state briefly for SSE pollers, then clean up.
-		time.AfterFunc(failedStateRetention, func() {
-			mm.removeDownloading(entry.ID)
-		})
+		mm.retainTerminalState(entry.ID)
 		return err
 	}
 
@@ -1397,8 +1452,25 @@ func (mm *ModelManager) Reinstall(ctx context.Context, entry *CatalogEntry, base
 // (which refuses while a download is in progress) cannot race between the check
 // and the act. An empty variantID selects the entry's default variant; an unknown
 // variant id is rejected. Re-selecting the already-installed variant is a no-op.
-// The baseURL parameter overrides the HuggingFace URL for testing.
+// The baseURL parameter overrides the HuggingFace URL for testing. It holds the
+// operation slot for the whole call, the same-variant no-op included, and returns
+// an *OperationInProgressError, changing nothing, while another model operation
+// runs. Like Install it is cancellable (CancelOperation) from the registration of
+// its download until activation starts; a cancelled swap leaves the previous variant
+// installed and loaded.
 func (mm *ModelManager) InstallOrReplace(ctx context.Context, entry *CatalogEntry, variantID, baseURL string, progress chan<- DownloadState) error {
+	lease, err := mm.BeginOperation(OperationInstall, entry.ID)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+	ctx, cancel := lease.cancellableContext(ctx)
+	defer cancel(nil)
+	return mm.installOrReplace(ctx, entry, variantID, baseURL, progress)
+}
+
+// installOrReplace is InstallOrReplace's body, run under the caller's operation slot.
+func (mm *ModelManager) installOrReplace(ctx context.Context, entry *CatalogEntry, variantID, baseURL string, progress chan<- DownloadState) error {
 	// Reject an unknown variant selection before any lock or state change.
 	if _, ok := variantFilesByID(entry, variantID); !ok {
 		return errors.Newf("unknown variant %q for model %s", variantID, entry.ID).
@@ -1419,7 +1491,7 @@ func (mm *ModelManager) InstallOrReplace(ctx context.Context, entry *CatalogEntr
 	}
 
 	mm.mu.Lock()
-	if _, downloading := mm.downloading[entry.ID]; downloading {
+	if mm.downloading[entry.ID].IsActive() {
 		mm.mu.Unlock()
 		return errors.Newf("model %s is already being downloaded", entry.ID).
 			Component("classifier.model_manager").
@@ -1427,6 +1499,7 @@ func (mm *ModelManager) InstallOrReplace(ctx context.Context, entry *CatalogEntr
 			Context("catalog_id", entry.ID).
 			Build()
 	}
+	mm.dropRetainedStateLocked(entry.ID)
 	current, installed := mm.installed[entry.ID]
 
 	// Permanent primary model (BirdNET v2.4): always "installed". Its variant swap runs
@@ -1449,6 +1522,7 @@ func (mm *ModelManager) InstallOrReplace(ctx context.Context, entry *CatalogEntr
 			CatalogID: entry.ID,
 			Status:    StatusDownloading,
 		}
+		mm.markCancellable(entry.ID) // opMu is taken after mu, the order releaseLocked uses
 		mm.mu.Unlock()
 		return mm.replaceVariant(ctx, entry, &current, target, baseURL, progress)
 	}
@@ -1459,11 +1533,11 @@ func (mm *ModelManager) InstallOrReplace(ctx context.Context, entry *CatalogEntr
 		return nil
 	}
 	if !installed {
-		// Fresh install: delegate to Install, which registers the download and owns
-		// its failure cleanup. There is no installed entry for a concurrent Uninstall
-		// to race, so releasing the lock before Install re-acquires it is safe.
+		// Fresh install: delegate to install, which registers the download and owns
+		// its failure cleanup. The caller's operation slot is already held, so this
+		// calls the unexported body rather than Install, which would refuse itself.
 		mm.mu.Unlock()
-		return mm.Install(ctx, entry, variantID, baseURL, progress)
+		return mm.install(ctx, entry, variantID, baseURL, progress)
 	}
 	// Variant switch: register the switch atomically with the installed-state
 	// decision, so a concurrent Uninstall (which refuses while downloading) cannot
@@ -1472,6 +1546,7 @@ func (mm *ModelManager) InstallOrReplace(ctx context.Context, entry *CatalogEntr
 		CatalogID: entry.ID,
 		Status:    StatusDownloading,
 	}
+	mm.markCancellable(entry.ID) // opMu is taken after mu, the order releaseLocked uses
 	mm.mu.Unlock()
 
 	return mm.replaceVariant(ctx, entry, &current, target, baseURL, progress)
@@ -1479,8 +1554,8 @@ func (mm *ModelManager) InstallOrReplace(ctx context.Context, entry *CatalogEntr
 
 // replaceVariant switches an installed model to newVariantID using a
 // download-before-delete strategy: the new variant's files are downloaded and
-// verified first (the old model keeps running), the install record and config are
-// swapped, and the new variant is activated. A LOADED family activates GAPLESSLY via
+// verified first (the old model keeps running), the install record (the new
+// variant and its release) and config are swapped, and the new variant is activated. A LOADED family activates GAPLESSLY via
 // reloadEntry (the old instance keeps serving until the new one is built and swapped
 // in under entry.mu, then closed); a not-loaded family is fresh-loaded via
 // hotLoadAfterInstall. Only after a successful activation are the old variant's
@@ -1489,32 +1564,42 @@ func (mm *ModelManager) InstallOrReplace(ctx context.Context, entry *CatalogEntr
 // caller must have registered entry.ID in mm.downloading; replaceVariant keeps it
 // registered until the superseded files are gone (so a concurrent ScanInstalled
 // treats the switch as in-flight) and clears it (or schedules cleanup on failure)
-// before returning.
+// before returning. A user cancel (ErrOperationCancelled as the context's cause)
+// ends the call before the swap, with the state cancelled and the old variant
+// untouched.
 func (mm *ModelManager) replaceVariant(ctx context.Context, entry *CatalogEntry, old *InstalledModel, newVariantID, baseURL string, progress chan<- DownloadState) error {
 	log := GetLogger()
 
-	// 1. Acquire the new variant's files unless the target is the embedded BuiltIn
-	//    baseline (only the permanent BirdNET v2.4 entry has one; every other family's
-	//    variants are downloaded). The BuiltIn baseline is embedded, so there is nothing
-	//    to fetch and no per-model directory to create. A downloaded target's files
-	//    coexist with the old on disk (a family's variants use distinct model LocalNames),
-	//    and the old variant keeps serving during the download.
+	// 1. Acquire the new variant's files: its own plus its dependencies' (EffectiveFiles).
+	//    The embedded BuiltIn baseline (only the permanent BirdNET v2.4 entry has one)
+	//    owns no files, so nothing is fetched for it unless it declares dependencies, and
+	//    its model and labels paths stay empty (the embedded model is loaded). A downloaded
+	//    target's files coexist with the old on disk (a family's variants use distinct
+	//    model LocalNames), and the old variant keeps serving during the download.
 	targetIsBuiltIn := false
 	if v := resolveVariant(entry, newVariantID); v != nil {
 		targetIsBuiltIn = v.BuiltIn
 	}
 	var modelPath, labelsPath, embeddingsPath string
-	if !targetIsBuiltIn {
+	if effective, _ := EffectiveFiles(entry, newVariantID); len(effective) > 0 {
 		_, mp, lp, ep, err := mm.downloadVariantFiles(ctx, entry, newVariantID, baseURL, progress, true)
 		if err != nil {
-			// downloadVariantFiles already marked the state failed; retain it briefly
-			// for SSE pollers, then clear. The old variant is untouched and loaded.
-			time.AfterFunc(failedStateRetention, func() {
-				mm.removeDownloading(entry.ID)
-			})
+			// downloadVariantFiles already marked the state failed or cancelled; retain
+			// it briefly for SSE pollers, then clear. The old variant is untouched and
+			// loaded.
+			mm.retainTerminalState(entry.ID)
 			return err
 		}
-		modelPath, labelsPath, embeddingsPath = mp, lp, ep
+		if !targetIsBuiltIn {
+			modelPath, labelsPath, embeddingsPath = mp, lp, ep
+		}
+	} else if err := mm.enterActivation(ctx, entry.ID); err != nil {
+		// No files to download (the BuiltIn baseline), so activation starts here. The
+		// record is untouched; end the operation cancelled instead of leaving the
+		// still-active state for releaseLocked to report as ended unexpectedly.
+		mm.markCancelled(entry.ID, progress)
+		mm.retainTerminalState(entry.ID)
+		return err
 	}
 
 	// 2. Swap the install record to the new variant. entry.ID stays in mm.downloading
@@ -1527,8 +1612,9 @@ func (mm *ModelManager) replaceVariant(ctx context.Context, entry *CatalogEntry,
 		ModelPath:   modelPath,
 		LabelsPath:  labelsPath,
 		InstalledAt: time.Now(),
-		Version:     entry.Version,
+		Version:     variantVersion(entry, newVariantID),
 	}
+	mm.recordDependenciesLocked(entry)
 	mm.mu.Unlock()
 
 	// 3. Persist the new variant's paths BEFORE activating, so the family builder resolves
@@ -1537,8 +1623,10 @@ func (mm *ModelManager) replaceVariant(ctx context.Context, entry *CatalogEntry,
 	//    resolves the new variant. Config writers stay per family: the permanent v2.4 entry
 	//    writes only its model field (a variant swap must never touch a user's custom
 	//    LabelPath, and its label set is embedded), while every other family writes
-	//    model/labels/embeddings, re-points a gallery-managed geomodel range-filter config
-	//    (a custom one is kept), and re-appends the Models.Enabled alias.
+	//    model/labels/embeddings, re-points the range-filter config at the geomodel (see
+	//    rangeFilterReplaceableByGeomodel), and re-appends the Models.Enabled alias. A downloaded
+	//    variant's geomodel dependency also re-points the range filter, for the permanent
+	//    entry too.
 	mm.persistVariantConfig(entry, modelPath, labelsPath, embeddingsPath)
 
 	// 4. Activate the new variant.
@@ -1550,13 +1638,13 @@ func (mm *ModelManager) replaceVariant(ctx context.Context, entry *CatalogEntry,
 		if reloadErr := mm.orchestrator.ReloadForVariantSwap(entry.RegistryID); reloadErr != nil {
 			return mm.rollbackVariant(log, entry, old, newVariantID, reloadErr, false, progress)
 		}
-		// A geomodel-carrying family (Perch, BirdNET v3.0) re-points a gallery-managed range
-		// filter (a custom one is kept) and reloads it, exactly as hotLoadAfterInstall does
-		// after an install. The v2.4 anchor
-		// reloads its own range filter inside reloadEntry, and its entry carries no geomodel
-		// files, so it is not double-reloaded here.
-		if HasGeomodelFiles(entry) {
-			if rfErr := mm.orchestrator.ReloadRangeFilter(); rfErr != nil {
+		// A target that brings a geomodel (through its birdnet-geomodel-v3 dependency, or inline
+		// in a hand-edited catalog) had its range filter re-pointed in step 3 (see
+		// rangeFilterReplaceableByGeomodel); reload it, exactly as hotLoadAfterInstall does after an install. The v2.4
+		// anchor reloads its own range filter inside reloadEntry; that is separate from the
+		// geomodel reload here, which only runs for a target that supplies a geomodel.
+		if ProvidesGeomodel(entry, newVariantID) {
+			if rfErr := mm.reloadRangeFilter(); rfErr != nil {
 				log.Warn("Failed to hot-reload range filter after geomodel variant swap",
 					logger.String("catalog_id", entry.ID),
 					logger.Error(rfErr))
@@ -1569,7 +1657,7 @@ func (mm *ModelManager) replaceVariant(ctx context.Context, entry *CatalogEntry,
 		// an orchestrator or RegistryID, so the rollback fires only when the new variant was
 		// actually attempted and did not load, extending download-before-delete to a LOAD
 		// failure. The load error becomes the rollback's activation cause.
-		if loadErr := mm.hotLoadAfterInstall(log, entry); loadErr != nil {
+		if loadErr := mm.hotLoadAfterInstall(log, entry, newVariantID); loadErr != nil {
 			return mm.rollbackVariant(log, entry, old, newVariantID, loadErr, true, progress)
 		}
 	}
@@ -1639,7 +1727,7 @@ func (mm *ModelManager) rollbackVariant(log logger.Logger, entry *CatalogEntry, 
 	// returned error alone may only reach a disabled API logger) and report it honestly below.
 	var restoreErr error
 	if reload {
-		if restoreErr = mm.hotLoadAfterInstall(log, entry); restoreErr != nil {
+		if restoreErr = mm.hotLoadAfterInstall(log, entry, old.VariantID); restoreErr != nil {
 			log.Warn("Previous variant failed to reload after a failed swap; model is unloaded until restart",
 				logger.String("catalog_id", entry.ID),
 				logger.String("failed_variant", newVariantID),
@@ -1682,9 +1770,7 @@ func (mm *ModelManager) rollbackVariant(log logger.Logger, entry *CatalogEntry, 
 	}
 	switchErr := eb.Build()
 	mm.markFailed(entry.ID, switchErr, progress)
-	time.AfterFunc(failedStateRetention, func() {
-		mm.removeDownloading(entry.ID)
-	})
+	mm.retainTerminalState(entry.ID)
 	return switchErr
 }
 
@@ -1692,12 +1778,18 @@ func (mm *ModelManager) rollbackVariant(log logger.Logger, entry *CatalogEntry, 
 // writer by family: the permanent BirdNET v2.4 entry writes ONLY its model field (and
 // clears it for the embedded baseline), because a variant swap must never touch a user's
 // custom LabelPath and its label set is embedded; every other family writes
-// model/labels/embeddings, re-points a gallery-managed geomodel range-filter config (a
-// custom one is kept), and re-appends the Models.Enabled alias. Shared by the swap and both rollback paths so config is persisted
-// and restored identically.
+// model/labels/embeddings, re-points the range-filter config at the geomodel (see
+// rangeFilterReplaceableByGeomodel), and re-appends the Models.Enabled alias. A
+// downloaded variant's geomodel dependency re-points the range filter in both branches.
+// Shared by the swap and both rollback paths so config is persisted and restored
+// identically.
 func (mm *ModelManager) persistVariantConfig(entry *CatalogEntry, modelPath, labelsPath, embeddingsPath string) {
 	if IsPermanentEntry(entry) {
-		mm.applyConfigForVariantSwap(RegistryIDBirdNETV24, modelPath)
+		var rangeFilter *CatalogEntry
+		if dep, ok := geomodelDependency(entry); ok {
+			rangeFilter = dep
+		}
+		mm.applyConfigForVariantSwap(RegistryIDBirdNETV24, modelPath, rangeFilter)
 		return
 	}
 	mm.applyConfigForInstall(entry, modelPath, labelsPath, embeddingsPath)
@@ -1719,14 +1811,6 @@ func (mm *ModelManager) variantEmbeddingsPath(entry *CatalogEntry, variantID str
 	return ""
 }
 
-// applyConfigForVariantSwap persists the selected model file for a within-family
-// variant swap. It writes ONLY the family's model field: a family's label set is
-// identical across its variants (embedded for BirdNET v2.4), so a swap must never
-// disturb a user-configured label path. An empty modelPath reverts to the family's
-// built-in/default source (for the primary, the embedded BuiltIn baseline). Uses
-// clone-mutate-publish + SaveSettings so the change survives restarts and is visible
-// to concurrent readers. A nil settings receiver or an unknown registry ID is a
-// no-op (nothing stored, nothing saved).
 // ensureModelEnabled adds registryID's config alias to s.Models.Enabled when it is not
 // already present (case-insensitive), so an installed or variant-swapped model is loaded on
 // the next reload. Returns true when it added the alias. Shared by applyConfigForInstall and
@@ -1745,26 +1829,40 @@ func ensureModelEnabled(s *conf.Settings, registryID string) bool {
 	return true
 }
 
-func (mm *ModelManager) applyConfigForVariantSwap(registryID, modelPath string) {
+// applyConfigForVariantSwap persists the selected model file for a within-family
+// variant swap. It writes ONLY the family's model field: a family's label set is
+// identical across its variants (embedded for BirdNET v2.4), so a swap must never
+// disturb a user-configured label path. An empty modelPath reverts to the family's
+// built-in/default source (for BirdNET v2.4, the embedded BuiltIn baseline). When
+// rangeFilter is non-nil (the geomodel dependency of the new variant) the range-filter
+// config is re-pointed at its files in the same clone and save, as
+// rangeFilterReplaceableByGeomodel allows. It publishes through conf.UpdateSettings,
+// then saves. A nil settings receiver or an unknown registry ID is a no-op (nothing
+// stored, nothing saved).
+func (mm *ModelManager) applyConfigForVariantSwap(registryID, modelPath string, rangeFilter *CatalogEntry) {
 	if mm.settings == nil {
 		return
 	}
-	settingsWriteMu.Lock()
-	defer settingsWriteMu.Unlock()
-
-	updated := conf.CloneSettings(conf.GetSettings())
-	fs, ok := familyFields(updated, registryID)
-	if !ok {
+	_, _, err := conf.UpdateSettings(func(_, updated *conf.Settings) error {
+		fs, ok := familyFields(updated, registryID)
+		if !ok {
+			return conf.ErrSettingsUnchanged
+		}
+		*fs.Model = modelPath
+		if rangeFilter != nil {
+			mm.applyRangeFilterConfigForInstall(updated, rangeFilter)
+		}
+		// Since models.enabled became authoritative (Phase 4), a variant install on an instance
+		// where the model is not enabled (reachable at N=0) must persist the enable, or the
+		// freshly installed variant would not load. This also runs on the rollback path
+		// (persistVariantConfig), which is intended: a rollback restores the model the user asked
+		// for, so it must stay enabled.
+		ensureModelEnabled(updated, registryID)
+		return nil
+	})
+	if err != nil {
 		return
 	}
-	*fs.Model = modelPath
-	// Since models.enabled became authoritative (Phase 4), a variant install on an instance
-	// where the model is not enabled (reachable at N=0) must persist the enable, or the
-	// freshly installed variant would not load. This also runs on the rollback path
-	// (persistVariantConfig), which is intended: a rollback restores the model the user asked
-	// for, so it must stay enabled.
-	ensureModelEnabled(updated, registryID)
-	conf.StoreSettings(updated)
 	if err := conf.SaveSettings(); err != nil {
 		GetLogger().Warn("Failed to persist settings after variant swap",
 			logger.String("registry_id", registryID),
@@ -1848,25 +1946,78 @@ func (mm *ModelManager) preflightDiskSpace(entry *CatalogEntry, filesToDownload 
 		Build()
 }
 
+// downloadedFile is one file a downloadVariantFiles call wrote, kept so a failed
+// call can remove what it downloaded.
+type downloadedFile struct {
+	path, localName string
+	shared          bool
+}
+
+// removeFailedDownloadFiles removes the files a failed download of entry wrote. A
+// shared file that another installed or actively downloading entry still reaches is
+// kept: a dependency recorded installed (or another install that adopted the file
+// meanwhile) must not lose a file because this call failed after refetching it. So
+// is a shared file the entry's own current install still reaches, since a failed
+// variant swap leaves the previous variant installed. It takes mm.mu, so the caller
+// must not hold it.
+func (mm *ModelManager) removeFailedDownloadFiles(log logger.Logger, entry *CatalogEntry, files []downloadedFile) {
+	mm.mu.Lock()
+	defer mm.mu.Unlock()
+	for _, d := range files {
+		if d.shared && (mm.sharedFileInUseLocked(entry.ID, d.localName) || mm.installedRecordUsesSharedFileLocked(entry, d.localName)) {
+			log.Debug("Keeping shared file after failed download; an installed or downloading model still needs it",
+				logger.String("catalog_id", entry.ID),
+				logger.String("file", d.localName))
+			continue
+		}
+		_ = os.Remove(d.path)
+	}
+}
+
 // downloadVariantFiles downloads and verifies the files for the selected variant
 // of entry into the models directory, reporting progress and returning the
 // resolved model, labels, and embeddings paths. variantID selects the variant
-// (empty = the entry's default). It deliberately does NOT record the install,
-// apply config, hot-load, or clear mm.downloading; the caller owns that lifecycle
+// (empty = the entry's default). The files are the variant's own plus those of the
+// entry's dependencies (EffectiveFiles), so progress, the SHA-256 pre-pass, the
+// disk-space preflight and the failure cleanup all cover the dependencies too. It
+// deliberately does NOT record the install, apply config, hot-load, or clear
+// mm.downloading; the caller owns that lifecycle
 // so both the install path (downloadModelFiles) and the variant-replace path
 // (replaceVariant) can share the download while differing in how they activate
-// the result. The caller must have registered the entry in mm.downloading. On
-// failure it calls markFailed, and when cleanupOnFailure is true it removes the
-// files it downloaded this call (Install); when false, partial progress is kept
-// (Reinstall).
+// the result. The caller must have registered the entry in mm.downloading and must
+// not hold mm.mu. On failure it marks the state failed, or cancelled when the user
+// cancelled the operation (ErrOperationCancelled as the context's cause, in which case
+// it returns an error wrapping that cause). When every file is on disk it calls
+// enterActivation, the last point at which a cancel can still end the operation, and
+// marks the state loading. When cleanupOnFailure is true
+// it removes the files it downloaded this call (Install, variant swap) through
+// removeFailedDownloadFiles, which keeps a shared file another installed or actively
+// downloading entry, or the entry's own current install, still reaches; when false,
+// partial progress is kept (Reinstall).
 func (mm *ModelManager) downloadVariantFiles(ctx context.Context, entry *CatalogEntry, variantID, baseURL string, progress chan<- DownloadState, cleanupOnFailure bool) (files []CatalogFile, modelPath, labelsPath, embeddingsPath string, err error) {
 	log := GetLogger()
 
-	// Resolve the files for the requested variant (empty selection = default).
-	// An unknown variant should already have been rejected by the caller; treat
-	// it as a failure here too, as a backstop, rather than silently installing the
-	// default variant's files.
-	files, okVariant := variantFilesByID(entry, variantID)
+	// Resolve the files for the requested variant (empty selection = default),
+	// including its dependencies' files. An unknown variant should already have been
+	// rejected by the caller; treat it as a failure here too, as a backstop, rather
+	// than silently installing the default variant's files.
+	files, okVariant := EffectiveFiles(entry, variantID)
+
+	// Track files we downloaded so we can clean up on failure.
+	var downloadedFiles []downloadedFile
+
+	cleanup := func() { mm.removeFailedDownloadFiles(log, entry, downloadedFiles) }
+
+	// fail ends the attempt: it removes what this call wrote (when asked to), then
+	// settles the state, cancelled when the user cancelled and failed otherwise.
+	// Cleanup comes first so a reader that sees the terminal state sees no leftovers.
+	fail := func(failure error) error {
+		if cleanupOnFailure {
+			cleanup()
+		}
+		return mm.settleDownloadFailure(ctx, entry.ID, failure, progress)
+	}
+
 	if !okVariant {
 		vErr := errors.Newf("unknown variant %q for model %s", variantID, entry.ID).
 			Component("classifier.model_manager").
@@ -1874,8 +2025,7 @@ func (mm *ModelManager) downloadVariantFiles(ctx context.Context, entry *Catalog
 			Context("catalog_id", entry.ID).
 			Context("variant_id", variantID).
 			Build()
-		mm.markFailed(entry.ID, vErr, progress)
-		return nil, "", "", "", vErr
+		return nil, "", "", "", fail(vErr)
 	}
 
 	// Create model subdirectory only if the entry has non-shared files.
@@ -1889,17 +2039,7 @@ func (mm *ModelManager) downloadVariantFiles(ctx context.Context, entry *Catalog
 				Context("catalog_id", entry.ID).
 				Context("directory", subdir).
 				Build()
-			mm.markFailed(entry.ID, mkdirErr, progress)
-			return nil, "", "", "", mkdirErr
-		}
-	}
-
-	// Track files we downloaded so we can clean up on failure.
-	var downloadedFiles []string
-
-	cleanup := func() {
-		for _, f := range downloadedFiles {
-			_ = os.Remove(f)
+			return nil, "", "", "", fail(mkdirErr)
 		}
 	}
 
@@ -1938,8 +2078,7 @@ func (mm *ModelManager) downloadVariantFiles(ctx context.Context, entry *Catalog
 	// downloaded yet (the subdirectory may already exist), so no cleanup is needed
 	// on the reject path.
 	if pfErr := mm.preflightDiskSpace(entry, filesToDownload, totalAllBytes); pfErr != nil {
-		mm.markFailed(entry.ID, pfErr, progress)
-		return nil, "", "", "", pfErr
+		return nil, "", "", "", fail(pfErr)
 	}
 
 	// Resolve the endpoint override once per install, for logging and for the
@@ -2009,20 +2148,22 @@ func (mm *ModelManager) downloadVariantFiles(ctx context.Context, entry *Catalog
 			dlErr = mm.downloadModelFile(ctx, entry.ID, repo, f.RemotePath, destPath, f.SHA256, completedBytes, configured)
 		}
 		if dlErr != nil {
-			log.Error("Failed to download file",
-				logger.String("catalog_id", entry.ID),
-				logger.String("repo", repo),
-				logger.String("remote_path", f.RemotePath),
-				logger.Error(dlErr))
-			mm.markFailed(entry.ID, dlErr, progress)
-			if cleanupOnFailure {
-				cleanup()
+			if errors.Is(context.Cause(ctx), ErrOperationCancelled) {
+				log.Info("Model download cancelled",
+					logger.String("catalog_id", entry.ID),
+					logger.String("remote_path", f.RemotePath))
+			} else {
+				log.Error("Failed to download file",
+					logger.String("catalog_id", entry.ID),
+					logger.String("repo", repo),
+					logger.String("remote_path", f.RemotePath),
+					logger.Error(dlErr))
 			}
-			return nil, "", "", "", dlErr
+			return nil, "", "", "", fail(dlErr)
 		}
 
 		completedBytes += f.SizeBytes
-		downloadedFiles = append(downloadedFiles, destPath)
+		downloadedFiles = append(downloadedFiles, downloadedFile{path: destPath, localName: f.LocalName, shared: isSharedRole(f.Role)})
 
 		if f.Role == RoleModel {
 			modelPath = destPath
@@ -2030,6 +2171,13 @@ func (mm *ModelManager) downloadVariantFiles(ctx context.Context, entry *Catalog
 		if f.Role == RoleLabels {
 			labelsPath = destPath
 		}
+	}
+
+	// Every file is on disk: activation starts here, the point of no return of a
+	// cancel. A cancel that arrived before it ends the operation cancelled and
+	// removes what this call wrote.
+	if actErr := mm.enterActivation(ctx, entry.ID); actErr != nil {
+		return nil, "", "", "", fail(actErr)
 	}
 
 	// For shared-only entries (e.g. geomodels), derive paths from shared files.
@@ -2048,7 +2196,7 @@ func (mm *ModelManager) downloadVariantFiles(ctx context.Context, entry *Catalog
 
 // downloadModelFiles installs a catalog entry's selected variant: it delegates
 // the file download and verification to downloadVariantFiles, then records the
-// install, applies config, and hot-loads the model. It is the install/reinstall
+// install (the variant and its release), applies config, and hot-loads the model. It is the install/reinstall
 // entry point; the variant-switch path (replaceVariant) uses downloadVariantFiles
 // directly so it can interpose an unload between download and load. The caller
 // must have registered the entry in mm.downloading. cleanupOnFailure is passed
@@ -2080,8 +2228,9 @@ func (mm *ModelManager) downloadModelFiles(ctx context.Context, entry *CatalogEn
 		ModelPath:   modelPath,
 		LabelsPath:  labelsPath,
 		InstalledAt: time.Now(),
-		Version:     entry.Version,
+		Version:     variantVersion(entry, recordedVariant),
 	}
+	mm.recordDependenciesLocked(entry)
 	delete(mm.downloading, entry.ID)
 	mm.mu.Unlock()
 
@@ -2089,7 +2238,7 @@ func (mm *ModelManager) downloadModelFiles(ctx context.Context, entry *CatalogEn
 
 	// A failed hot-load is not an install failure: the files are on disk and load on the next
 	// restart, so report the install complete and only warn about the deferred load.
-	if loadErr := mm.hotLoadAfterInstall(log, entry); loadErr != nil {
+	if loadErr := mm.hotLoadAfterInstall(log, entry, recordedVariant); loadErr != nil {
 		log.Warn("Model installed but hot-load failed; a restart will retry loading it",
 			logger.String("catalog_id", entry.ID),
 			logger.String("registry_id", entry.RegistryID),
@@ -2104,18 +2253,16 @@ func (mm *ModelManager) downloadModelFiles(ctx context.Context, entry *CatalogEn
 	return nil
 }
 
-// hotLoadAfterInstall hot-loads the classifier model and, if the entry includes geomodel
-// companion files, reloads the range filter. It returns the LoadModel error (nil on success,
-// or when there is no orchestrator or RegistryID) so callers decide how to react: an install
-// treats a failed hot-load as non-fatal (the files are on disk and load after a restart),
-// while a variant swap rolls back. The range-filter reload failure stays a non-fatal warning
-// and never affects the returned error.
-func (mm *ModelManager) hotLoadAfterInstall(log logger.Logger, entry *CatalogEntry) error {
-	if mm.orchestrator == nil {
-		return nil
-	}
+// hotLoadAfterInstall hot-loads the classifier model and, if installing variantID
+// brings geomodel files (inline or through a dependency), reloads the range filter. It
+// returns the LoadModel error (nil on success, or when there is no orchestrator or
+// RegistryID) so callers decide how to react: an install treats a failed hot-load as
+// non-fatal (the files are on disk and load after a restart), while a variant swap rolls
+// back. The range-filter reload failure stays a non-fatal warning and never affects the
+// returned error.
+func (mm *ModelManager) hotLoadAfterInstall(log logger.Logger, entry *CatalogEntry, variantID string) error {
 	var loadErr error
-	if entry.RegistryID != "" {
+	if mm.orchestrator != nil && entry.RegistryID != "" {
 		if err := mm.orchestrator.LoadModel(entry.RegistryID); err != nil {
 			// Let the caller decide whether this is fatal, and log accordingly, rather than
 			// emit a fixed "available after restart" line that is untrue on the rollback path
@@ -2126,8 +2273,8 @@ func (mm *ModelManager) hotLoadAfterInstall(log logger.Logger, entry *CatalogEnt
 			mm.notifyTopologyChanged()
 		}
 	}
-	if HasGeomodelFiles(entry) {
-		if err := mm.orchestrator.ReloadRangeFilter(); err != nil {
+	if ProvidesGeomodel(entry, variantID) {
+		if err := mm.reloadRangeFilter(); err != nil {
 			log.Warn("Failed to hot-reload range filter after geomodel install",
 				logger.String("catalog_id", entry.ID),
 				logger.Error(err))
@@ -2137,7 +2284,9 @@ func (mm *ModelManager) hotLoadAfterInstall(log logger.Logger, entry *CatalogEnt
 }
 
 // resolveSharedPaths fills in modelPath and labelsPath for shared-only entries
-// (e.g. geomodels) that have no RoleModel or RoleLabels files. It takes the
+// (e.g. geomodels, taxonomy) that have no RoleModel or RoleLabels files: the
+// geomodel paths when present, else, when every file is shared, the first file's path
+// as the model path (the same rule as sharedOnlyRecord, so the record matches a rescan). It takes the
 // resolved variant file list rather than the entry so no default-variant Files
 // reference leaks into the download path.
 func resolveSharedPaths(files []CatalogFile, modelPath, labelsPath string, destPath func(CatalogFile) string) (resolvedModel, resolvedLabels string) {
@@ -2151,6 +2300,9 @@ func resolveSharedPaths(files []CatalogFile, modelPath, labelsPath string, destP
 		case RoleGeomodelLabels:
 			labelsPath = destPath(f)
 		}
+	}
+	if modelPath == "" && len(files) > 0 && !slices.ContainsFunc(files, func(f CatalogFile) bool { return !isSharedRole(f.Role) }) {
+		modelPath = destPath(files[0])
 	}
 	return modelPath, labelsPath
 }
@@ -2172,22 +2324,106 @@ func sendProgress(progress chan<- DownloadState, catalogID, status string) {
 // markFailed sets the download state to StatusFailed so SSE pollers can
 // observe the failure before the entry is cleaned up.
 func (mm *ModelManager) markFailed(catalogID string, err error, progress chan<- DownloadState) {
+	mm.markTerminal(catalogID, StatusFailed, err.Error(), progress)
+}
+
+// markTerminal sets the entry's download state to a terminal status with its
+// error text and sends the same state to progress without blocking.
+func (mm *ModelManager) markTerminal(catalogID, status, errText string, progress chan<- DownloadState) {
 	mm.mu.Lock()
 	if state, ok := mm.downloading[catalogID]; ok {
-		state.Status = StatusFailed
-		state.Error = err.Error()
+		state.Status = status
+		state.Error = errText
 	}
 	mm.mu.Unlock()
 
 	if progress != nil {
 		select {
-		case progress <- DownloadState{
-			CatalogID: catalogID,
-			Status:    StatusFailed,
-			Error:     err.Error(),
-		}:
+		case progress <- DownloadState{CatalogID: catalogID, Status: status, Error: errText}:
 		default:
 		}
+	}
+}
+
+// markCancelled sets the download state to StatusCancelled, the terminal state of
+// a user cancel, so SSE pollers can observe it. It carries no error: a cancel is
+// not a failure.
+func (mm *ModelManager) markCancelled(catalogID string, progress chan<- DownloadState) {
+	mm.markTerminal(catalogID, StatusCancelled, "", progress)
+}
+
+// settleDownloadFailure ends a download attempt that returned err: it marks the
+// entry's state cancelled and returns the cancellation error when the user
+// cancelled the operation (whatever the failure looked like, a cancel racing
+// another failure still reads as a cancel), else marks it failed and returns err.
+// It also closes the lease's cancel window, so a cancel arriving once the outcome is
+// failed is refused.
+func (mm *ModelManager) settleDownloadFailure(ctx context.Context, catalogID string, err error, progress chan<- DownloadState) error {
+	// Decide and close the cancel window in one step under opMu: a cancel accepted
+	// before this point ends the operation cancelled, and one that arrives after it
+	// is refused instead of being answered 202 for an operation that ends failed.
+	mm.opMu.Lock()
+	cancelled := errors.Is(context.Cause(ctx), ErrOperationCancelled)
+	if l := mm.activeOp; !cancelled && l != nil && l.catalogID == catalogID {
+		l.cancellable = false
+	}
+	mm.opMu.Unlock()
+
+	if cancelled {
+		mm.markCancelled(catalogID, progress)
+		return newCancelledError(catalogID)
+	}
+	mm.markFailed(catalogID, err, progress)
+	return err
+}
+
+// dropRetainedStateLocked removes a terminal (failed or cancelled) download state an
+// earlier attempt left for the entry, when a new attempt begins. Without it an
+// attempt that ends before writing a state of its own, a same-variant no-op or an
+// early refusal, would have the old outcome replayed to its progress stream. The
+// caller must hold mm.mu.
+func (mm *ModelManager) dropRetainedStateLocked(catalogID string) {
+	if state := mm.downloading[catalogID]; state != nil && !state.IsActive() {
+		delete(mm.downloading, catalogID)
+	}
+}
+
+// recordEarlyFailureLocked records a failed download state for an operation that
+// gave up before it registered one, so its progress stream reports the failure,
+// and retains it like any failed state. The caller must hold mm.mu.
+func (mm *ModelManager) recordEarlyFailureLocked(catalogID string, err error) {
+	mm.downloading[catalogID] = &DownloadState{CatalogID: catalogID, Status: StatusFailed, Error: err.Error()}
+	mm.retainTerminalStateLocked(catalogID)
+}
+
+// retainTerminalState keeps the entry's terminal (failed or cancelled) download
+// state in the map for failedStateRetention so SSE pollers can observe it, then
+// removes it. The removal only runs if the map still holds that same state, so it
+// never deletes the state of an operation started in the meantime.
+func (mm *ModelManager) retainTerminalState(catalogID string) {
+	mm.mu.Lock()
+	defer mm.mu.Unlock()
+	mm.retainTerminalStateLocked(catalogID)
+}
+
+// retainTerminalStateLocked is retainTerminalState for a caller holding mm.mu.
+func (mm *ModelManager) retainTerminalStateLocked(catalogID string) {
+	state := mm.downloading[catalogID]
+	if state == nil {
+		return
+	}
+	time.AfterFunc(failedStateRetention, func() {
+		mm.expireDownloadState(catalogID, state)
+	})
+}
+
+// expireDownloadState removes the download state of catalogID when it is still
+// state, and leaves a newer state alone.
+func (mm *ModelManager) expireDownloadState(catalogID string, state *DownloadState) {
+	mm.mu.Lock()
+	defer mm.mu.Unlock()
+	if mm.downloading[catalogID] == state {
+		delete(mm.downloading, catalogID)
 	}
 }
 
@@ -2202,9 +2438,9 @@ func (mm *ModelManager) removeDownloading(catalogID string) {
 // the gallery, so install, startup promote and uninstall may rewrite it: an empty
 // path, or a geomodel file name of the active catalog in a "shared" directory under a
 // directory named like the models directory (the same layout test, and rationale, as
-// Orchestrator.isGalleryManagedPath). Install, startup promote and uninstall leave
-// any other path untouched as a custom range filter. Reads only the catalog snapshot,
-// so it is safe under settingsWriteMu and mm.mu.
+// Orchestrator.isGalleryManagedPath). Uninstall leaves any other path untouched.
+// Reads only the catalog snapshot, so it is safe inside a conf.UpdateSettings mutate
+// function and under mm.mu.
 func (mm *ModelManager) rangeFilterGalleryManaged(rf *conf.RangeFilterSettings) bool {
 	if rf.ModelPath == "" {
 		return true
@@ -2226,6 +2462,17 @@ func (mm *ModelManager) rangeFilterGalleryManaged(rf *conf.RangeFilterSettings) 
 	return isCatalogGeomodelName(filepath.Base(rf.ModelPath))
 }
 
+// rangeFilterReplaceableByGeomodel reports whether installing or promoting a geomodel
+// may rewrite the range filter config: a gallery-managed path (rangeFilterGalleryManaged)
+// or a stock MData model in any directory (isStockMDataRangeFilterPath), so an installed
+// geomodel always takes precedence over stock MData. It ignores rf.Model, so a legacy pin
+// is replaced too. Uninstall keeps the strict rangeFilterGalleryManaged test, so it never
+// clears a stock MData path it cannot replace. Safe inside a conf.UpdateSettings mutate
+// function and under mm.mu.
+func (mm *ModelManager) rangeFilterReplaceableByGeomodel(rf *conf.RangeFilterSettings) bool {
+	return mm.rangeFilterGalleryManaged(rf) || isStockMDataRangeFilterPath(rf.ModelPath)
+}
+
 // isCatalogGeomodelName reports whether name is the LocalName of a geomodel-role
 // file in any entry or variant of the active catalog.
 func isCatalogGeomodelName(name string) bool {
@@ -2244,8 +2491,8 @@ func isCatalogGeomodelName(name string) bool {
 // applyRangeFilterConfigForInstall points the range filter at entry's geomodel
 // companion files under {modelsDir}/shared when the entry carries them. It writes
 // into updated (a settings clone); the caller stores and saves. A no-op for an
-// entry without geomodel files and for a custom range filter (see
-// rangeFilterGalleryManaged). Both role paths are cleared before the entry's
+// entry without geomodel files and for a range filter that
+// rangeFilterReplaceableByGeomodel keeps. Both role paths are cleared before the entry's
 // files are written, so a half-tuple entry (only one geomodel role) leaves the
 // omitted role's path empty rather than at a stale earlier value.
 func (mm *ModelManager) applyRangeFilterConfigForInstall(updated *conf.Settings, entry *CatalogEntry) {
@@ -2253,7 +2500,7 @@ func (mm *ModelManager) applyRangeFilterConfigForInstall(updated *conf.Settings,
 		return
 	}
 	rf := updated.RangeFilterConfig()
-	if !mm.rangeFilterGalleryManaged(rf) {
+	if !mm.rangeFilterReplaceableByGeomodel(rf) {
 		return
 	}
 	rf.Model = entry.GeomodelVersion
@@ -2277,9 +2524,9 @@ func (mm *ModelManager) applyRangeFilterConfigForInstall(updated *conf.Settings,
 // applyRangeFilterConfigForUninstall keeps the shared geomodel range-filter config
 // pointing at files that exist after an uninstall. When another installed entry still
 // carries a full geomodel tuple it re-points the config at that survivor's files (via
-// applyRangeFilterConfigForInstall); otherwise it clears the config. A custom range
-// filter (see rangeFilterGalleryManaged) is neither re-pointed nor cleared, matching
-// applyRangeFilterConfigForInstall on the install side. mm.installed must no longer
+// applyRangeFilterConfigForInstall); otherwise it clears the config. A range filter
+// that is not gallery-managed (see rangeFilterGalleryManaged), custom or stock MData,
+// is neither re-pointed nor cleared. mm.installed must no longer
 // contain the uninstalled entry; caller holds mm.mu. It writes into updated (a settings
 // clone), and is a no-op for an entry without geomodel files.
 func (mm *ModelManager) applyRangeFilterConfigForUninstall(updated *conf.Settings, entry *CatalogEntry) {
@@ -2332,49 +2579,52 @@ func (mm *ModelManager) survivingGeomodelEntry() (CatalogEntry, bool) {
 
 // applyConfigForInstall updates settings to reflect a newly installed model.
 // Only fields with non-empty paths are set. The caller must hold no locks
-// other than settingsWriteMu (acquired internally).
-// Uses clone-mutate-publish so the shared settings snapshot is never mutated
-// in place. Settings are persisted to disk via conf.SaveSettings so changes
-// survive restarts and are visible to concurrent readers through conf.Setting().
+// (the settings writer lock is acquired inside conf.UpdateSettings).
+// It publishes through conf.UpdateSettings, then saves.
 func (mm *ModelManager) applyConfigForInstall(entry *CatalogEntry, modelPath, labelsPath, embeddingsPath string) {
 	if mm.settings == nil {
 		return
 	}
 
-	settingsWriteMu.Lock()
-	defer settingsWriteMu.Unlock()
+	_, _, err := conf.UpdateSettings(func(_, updated *conf.Settings) error {
+		// Set only the non-empty paths, and only fields the family actually carries
+		// (familyFields yields a nil pointer for a family's absent labels/embeddings). The
+		// primary reaches this path only via Reinstall; InstallOrReplace routes its variant
+		// swap to replaceVariant, which writes the primary's config via applyConfigForVariantSwap
+		// (model-only) instead. The primary's label set is embedded, so a
+		// primary variant never ships a labels file (labelsPath is always "" for it), but
+		// familyFields now exposes the primary's Labels pointer, so guard the Labels write
+		// on RegistryIDBirdNETV24 as well to keep a user's custom BirdNET.LabelPath
+		// structurally protected even if that ever changes.
+		if fs, ok := familyFields(updated, entry.RegistryID); ok {
+			if modelPath != "" {
+				*fs.Model = modelPath
+			}
+			if fs.Labels != nil && labelsPath != "" && entry.RegistryID != RegistryIDBirdNETV24 {
+				*fs.Labels = labelsPath
+			}
+			if fs.Embeddings != nil && embeddingsPath != "" {
+				*fs.Embeddings = embeddingsPath
+			}
+		}
 
-	updated := conf.CloneSettings(conf.GetSettings())
+		// Apply geomodel range filter config if this entry includes geomodel files and
+		// rangeFilterReplaceableByGeomodel allows it. An entry without inline geomodel files takes it from
+		// its geomodel dependency, if the installed variant has one.
+		mm.applyRangeFilterConfigForInstall(updated, entry)
+		if !hasGeomodelTuple(entry) {
+			if dep, ok := geomodelDependency(entry); ok {
+				mm.applyRangeFilterConfigForInstall(updated, dep)
+			}
+		}
 
-	// Set only the non-empty paths, and only fields the family actually carries
-	// (familyFields yields a nil pointer for a family's absent labels/embeddings). The
-	// primary reaches this path only via Reinstall; InstallOrReplace routes its variant
-	// swap to replaceVariant, which writes the primary's config via applyConfigForVariantSwap
-	// (model-only) instead. The primary's label set is embedded, so a
-	// primary variant never ships a labels file (labelsPath is always "" for it), but
-	// familyFields now exposes the primary's Labels pointer, so guard the Labels write
-	// on RegistryIDBirdNETV24 as well to keep a user's custom BirdNET.LabelPath
-	// structurally protected even if that ever changes.
-	if fs, ok := familyFields(updated, entry.RegistryID); ok {
-		if modelPath != "" {
-			*fs.Model = modelPath
-		}
-		if fs.Labels != nil && labelsPath != "" && entry.RegistryID != RegistryIDBirdNETV24 {
-			*fs.Labels = labelsPath
-		}
-		if fs.Embeddings != nil && embeddingsPath != "" {
-			*fs.Embeddings = embeddingsPath
-		}
+		// Add the config alias to Models.Enabled so the installed model is loaded.
+		ensureModelEnabled(updated, entry.RegistryID)
+		return nil
+	})
+	if err != nil {
+		return
 	}
-
-	// Apply geomodel range filter config if this entry includes geomodel files and the
-	// range filter is not custom.
-	mm.applyRangeFilterConfigForInstall(updated, entry)
-
-	// Add the config alias to Models.Enabled so the installed model is loaded.
-	ensureModelEnabled(updated, entry.RegistryID)
-
-	conf.StoreSettings(updated)
 	if err := conf.SaveSettings(); err != nil {
 		GetLogger().Warn("Failed to persist settings after model install",
 			logger.String("catalog_id", entry.ID),
@@ -2419,85 +2669,86 @@ func (mm *ModelManager) sharedFilePathForRole(entry *CatalogEntry, role string) 
 // For bat models, Enabled is only set to false when no other bat models
 // remain installed; if another bat model exists, config is re-pointed to it.
 // The caller must hold mm.mu for writing; the uninstalled entry must already
-// be deleted from mm.installed so the geomodel and bat searches skip it.
-// Uses clone-mutate-publish so the shared settings snapshot is never mutated
-// in place. Settings are persisted to disk via conf.SaveSettings so changes
-// survive restarts and are visible to concurrent readers through conf.Setting().
+// be deleted from mm.installed so the geomodel and bat searches skip it. That is
+// the permitted lock order: mm.mu is taken before the settings writer lock that
+// conf.UpdateSettings acquires, and the mutate function reads mm.installed
+// without locking because the caller already holds mm.mu.
+// It publishes through conf.UpdateSettings, then saves.
 func (mm *ModelManager) applyConfigForUninstall(entry *CatalogEntry) {
 	if mm.settings == nil {
 		return
 	}
 
-	settingsWriteMu.Lock()
-	defer settingsWriteMu.Unlock()
+	_, _, err := conf.UpdateSettings(func(_, updated *conf.Settings) error {
+		retainAlias := false
 
-	updated := conf.CloneSettings(conf.GetSettings())
-	retainAlias := false
-
-	// Re-point or clear the uninstalled family's settings. familyFields is the
-	// single family-to-settings-field mapping. When another installed catalog entry
-	// writes the SAME family (same RegistryID) it takes over the paths and the config
-	// alias is retained; otherwise the family's fields are cleared. Keying on
-	// RegistryID (not Category) is required: birdnet-v3.0 and perch-v2 are both
-	// CategoryWildlife but write different families, so a category-keyed rule would
-	// re-point one family's config onto the other. Today the only multi-entry family
-	// is bat, so for every other family this degenerates to "clear". The primary is
-	// never uninstalled (Uninstall refuses RegistryIDBirdNETV24) and an unknown
-	// registry ID yields ok=false, so both are safe no-ops here.
-	if fs, ok := familyFields(updated, entry.RegistryID); ok {
-		if repl, replEntry, found := mm.replacementInstall(entry); found {
-			retainAlias = true
-			*fs.Model = repl.ModelPath
-			if fs.Labels != nil {
-				*fs.Labels = repl.LabelsPath
-			}
-			if fs.Embeddings != nil {
-				*fs.Embeddings = mm.sharedFilePathForRole(&replEntry, RoleEmbeddings)
-			}
-		} else {
-			*fs.Model = ""
-			if fs.Labels != nil {
-				*fs.Labels = ""
-			}
-			if fs.Embeddings != nil {
-				*fs.Embeddings = ""
+		// Re-point or clear the uninstalled family's settings. familyFields is the
+		// single family-to-settings-field mapping. When another installed catalog entry
+		// writes the SAME family (same RegistryID) it takes over the paths and the config
+		// alias is retained; otherwise the family's fields are cleared. Keying on
+		// RegistryID (not Category) is required: birdnet-v3.0 and perch-v2 are both
+		// CategoryWildlife but write different families, so a category-keyed rule would
+		// re-point one family's config onto the other. Today the only multi-entry family
+		// is bat, so for every other family this degenerates to "clear". The primary is
+		// never uninstalled (Uninstall refuses RegistryIDBirdNETV24) and an unknown
+		// registry ID yields ok=false, so both are safe no-ops here.
+		if fs, ok := familyFields(updated, entry.RegistryID); ok {
+			if repl, replEntry, found := mm.replacementInstall(entry); found {
+				retainAlias = true
+				*fs.Model = repl.ModelPath
+				if fs.Labels != nil {
+					*fs.Labels = repl.LabelsPath
+				}
+				if fs.Embeddings != nil {
+					*fs.Embeddings = mm.sharedFilePathForRole(&replEntry, RoleEmbeddings)
+				}
+			} else {
+				*fs.Model = ""
+				if fs.Labels != nil {
+					*fs.Labels = ""
+				}
+				if fs.Embeddings != nil {
+					*fs.Embeddings = ""
+				}
 			}
 		}
-	}
 
-	// Re-point or reset a gallery-managed geomodel range filter config (a custom one is
-	// kept); it is reset only when no other geomodel-dependent model remains.
-	// mm.installed no longer contains the uninstalled entry (deleted by caller).
-	mm.applyRangeFilterConfigForUninstall(updated, entry)
+		// Re-point or reset a gallery-managed geomodel range filter config (a custom or stock
+		// MData one is kept); it is reset only when no other geomodel-dependent model remains.
+		// mm.installed no longer contains the uninstalled entry (deleted by caller).
+		mm.applyRangeFilterConfigForUninstall(updated, entry)
 
-	// Remove the config alias from Models.Enabled and from every source and stream
-	// that names it, but only when no replacement model of the same category exists. A
-	// list left empty by this removal means the orchestrator's default targets
-	// (DefaultTargets); it is not re-pinned to birdnet (model de-privilege epic, Phase 4).
-	alias := ConfigAliasForRegistry(entry.RegistryID)
-	if alias != "" && !retainAlias {
-		updated.Models.Enabled = slices.DeleteFunc(updated.Models.Enabled, func(id string) bool {
-			return strings.EqualFold(id, alias)
-		})
-
-		// Remove from sound card sources. An emptied list means the default targets.
-		for i := range updated.Realtime.Audio.Sources {
-			src := &updated.Realtime.Audio.Sources[i]
-			src.Models = slices.DeleteFunc(src.Models, func(id string) bool {
+		// Remove the config alias from Models.Enabled and from every source and stream
+		// that names it, but only when no replacement model of the same category exists. A
+		// list left empty by this removal means the orchestrator's default targets
+		// (DefaultTargets); it is not re-pinned to birdnet (model de-privilege epic, Phase 4).
+		alias := ConfigAliasForRegistry(entry.RegistryID)
+		if alias != "" && !retainAlias {
+			updated.Models.Enabled = slices.DeleteFunc(updated.Models.Enabled, func(id string) bool {
 				return strings.EqualFold(id, alias)
 			})
-		}
 
-		// Remove from RTSP/stream sources. An emptied list means the default targets.
-		for i := range updated.Realtime.RTSP.Streams {
-			stream := &updated.Realtime.RTSP.Streams[i]
-			stream.Models = slices.DeleteFunc(stream.Models, func(id string) bool {
-				return strings.EqualFold(id, alias)
-			})
+			// Remove from sound card sources. An emptied list means the default targets.
+			for i := range updated.Realtime.Audio.Sources {
+				src := &updated.Realtime.Audio.Sources[i]
+				src.Models = slices.DeleteFunc(src.Models, func(id string) bool {
+					return strings.EqualFold(id, alias)
+				})
+			}
+
+			// Remove from RTSP/stream sources. An emptied list means the default targets.
+			for i := range updated.Realtime.RTSP.Streams {
+				stream := &updated.Realtime.RTSP.Streams[i]
+				stream.Models = slices.DeleteFunc(stream.Models, func(id string) bool {
+					return strings.EqualFold(id, alias)
+				})
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		return
 	}
-
-	conf.StoreSettings(updated)
 	if err := conf.SaveSettings(); err != nil {
 		GetLogger().Warn("Failed to persist settings after model uninstall",
 			logger.String("catalog_id", entry.ID),
@@ -2575,7 +2826,8 @@ func shouldFailover(err error) bool {
 //
 // The endpoint chain is resolved per file, not once per install, so a file that
 // established the mirror as sticky lets every subsequent file start there
-// instead of re-paying the blocked host's connect timeout.
+// instead of re-paying the blocked host's connect timeout. A cancelled context (a user
+// cancel or shutdown) never fails over, whatever the error looked like.
 func (mm *ModelManager) downloadModelFile(ctx context.Context, catalogID, repo, remotePath, destPath, expectedSHA256 string, completedBytes int64, configured string) error {
 	endpoints := mm.orderedDownloadEndpoints(configured)
 	for i, endpoint := range endpoints {
@@ -2587,7 +2839,9 @@ func (mm *ModelManager) downloadModelFile(ctx context.Context, catalogID, repo, 
 		}
 		// Surface the error (no failover) on the last endpoint or when the
 		// failure is not a reachability problem another host could avoid.
-		if i == len(endpoints)-1 || !shouldFailover(err) {
+		// A cancelled context (a user cancel, shutdown) never fails over, even when the
+		// error looks retryable (a 503 or a dropped connection racing the cancel).
+		if i == len(endpoints)-1 || !shouldFailover(err) || contextCancelled(ctx) {
 			return err
 		}
 		GetLogger().Warn("HuggingFace host unreachable, trying next endpoint",
@@ -2604,11 +2858,107 @@ func (mm *ModelManager) downloadModelFile(ctx context.Context, catalogID, repo, 
 		Build()
 }
 
+// downloadInterrupted reports whether err came from the download's own context
+// ending (a user cancel or shutdown) rather than from the host.
+func downloadInterrupted(ctx context.Context, err error) bool {
+	return contextCancelled(ctx) || errors.Is(err, context.Canceled)
+}
+
+// contextCancelled reports whether ctx ended by cancellation (a user cancel or
+// shutdown). A deadline that ended it, such as the per-attempt timeout of a
+// document fetch, is not a cancellation: the host stalled, so another endpoint
+// may still serve the file.
+func contextCancelled(ctx context.Context) bool {
+	return errors.Is(ctx.Err(), context.Canceled)
+}
+
+// newDownloadInterruptedError builds the error for a download whose context ended.
+// It wraps the context's cause (a %w chain, so errors.Is still finds the cancel)
+// and carries CategorySystem, so telemetry suppresses it as an expected
+// interruption: every EnhancedError is reported when built, and a network-category
+// error would reach Sentry. It names no network failure, so the frontend shows no
+// mirror hint.
+func newDownloadInterruptedError(ctx context.Context, err error, url string) error {
+	cause := context.Cause(ctx)
+	if cause == nil {
+		cause = err
+	}
+	return errors.Newf("download of %s interrupted: %w", url, cause).
+		Component("classifier.model_manager").
+		Category(errors.CategorySystem).
+		Context("operation", "model_download_interrupted").
+		Context("url", url).
+		Build()
+}
+
+// getHuggingFace issues a GET for url and returns the response when the host
+// answers 200; the caller closes the body. A transport failure and a non-200
+// status come back as an endpointAttemptError that records whether another
+// endpoint might serve the file, so downloadFile and the document fetch fail
+// over the same way. The "HTTP request failed for" and "HTTP <status> for"
+// texts are matched by the frontend and must not change. When ctx was cancelled (a user
+// cancel or shutdown), whether the failure is a transport error or a status that arrived
+// with the cancel, the error is a non-retryable system-category interruption that
+// wraps the context's cause instead, so it is neither retried on a mirror nor
+// reported to telemetry.
+func getHuggingFace(ctx context.Context, client *http.Client, url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	if err != nil {
+		return nil, errors.Newf("failed to create request for %s: %v", url, err).
+			Component("classifier.model_manager").
+			Category(errors.CategoryValidation).
+			Context("operation", "build_huggingface_request").
+			Context("url", url).
+			Build()
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if downloadInterrupted(ctx, err) {
+			return nil, &endpointAttemptError{err: newDownloadInterruptedError(ctx, err, url)}
+		}
+		// A transport failure (unreachable host, reset, timeout) is retryable on
+		// the next endpoint; a cancelled context is not (IsUnreachable handles the
+		// distinction).
+		return nil, &endpointAttemptError{
+			retryable: conf.IsUnreachable(err),
+			err: errors.Newf("HTTP request failed for %s: %v", url, err).
+				Component("classifier.model_manager").
+				Category(errors.CategoryNetwork).
+				Context("operation", "huggingface_request").
+				Context("url", url).
+				Build(),
+		}
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		// A status that arrives with a cancel is part of the interruption: building
+		// the network error below would report it, and a gateway status would fail over.
+		if contextCancelled(ctx) {
+			return nil, &endpointAttemptError{err: newDownloadInterruptedError(ctx, nil, url)}
+		}
+		// A gateway status (502/503/504) means the origin is down and a mirror
+		// may still serve the file, so it is retryable; any other status (404,
+		// 403, 500, ...) means the host answered and failover would mask it.
+		return nil, &endpointAttemptError{
+			retryable: conf.IsGatewayStatus(resp.StatusCode),
+			err: errors.Newf("HTTP %d for %s", resp.StatusCode, url).
+				Component("classifier.model_manager").
+				Category(errors.CategoryNetwork).
+				Context("operation", "huggingface_status").
+				Context("url", url).
+				Context("status", fmt.Sprintf("%d", resp.StatusCode)).
+				Build(),
+		}
+	}
+	return resp, nil
+}
+
 // downloadFile downloads a file from url to destPath, verifying the SHA256
 // checksum. The catalogID is used to update shared download state for SSE
 // polling. completedBytes is the cumulative size of previously downloaded
 // files, used so progress reflects total download, not just the current file.
-// On failure, any temporary file is cleaned up.
+// On failure, any temporary file is cleaned up. A read interrupted by ctx ending
+// returns the same non-retryable interruption error as getHuggingFace.
 func (mm *ModelManager) downloadFile(ctx context.Context, catalogID, url, destPath, expectedSHA256 string, completedBytes int64) error {
 	// Ensure parent directory exists.
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
@@ -2640,44 +2990,11 @@ func (mm *ModelManager) downloadFile(ctx context.Context, catalogID, url, destPa
 		}
 	}()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	resp, err := getHuggingFace(ctx, downloadHTTPClient, url)
 	if err != nil {
-		return errors.Newf("failed to create request for %s: %v", url, err).
-			Component("classifier.model_manager").
-			Category(errors.CategoryValidation).
-			Context("url", url).
-			Build()
-	}
-	resp, err := downloadHTTPClient.Do(req)
-	if err != nil {
-		// A transport failure (unreachable host, reset, timeout) is retryable on
-		// the next endpoint; a cancelled context is not (IsUnreachable handles the
-		// distinction).
-		return &endpointAttemptError{
-			retryable: conf.IsUnreachable(err),
-			err: errors.Newf("HTTP request failed for %s: %v", url, err).
-				Component("classifier.model_manager").
-				Category(errors.CategoryNetwork).
-				Context("url", url).
-				Build(),
-		}
+		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		// A gateway status (502/503/504) means the origin is down and a mirror
-		// may still serve the file, so it is retryable; any other status (404,
-		// 403, 500, ...) means the host answered and failover would mask it.
-		return &endpointAttemptError{
-			retryable: conf.IsGatewayStatus(resp.StatusCode),
-			err: errors.Newf("HTTP %d for %s", resp.StatusCode, url).
-				Component("classifier.model_manager").
-				Category(errors.CategoryNetwork).
-				Context("url", url).
-				Context("status", fmt.Sprintf("%d", resp.StatusCode)).
-				Build(),
-		}
-	}
 
 	var hasher hash.Hash
 	var reader io.Reader
@@ -2721,6 +3038,9 @@ func (mm *ModelManager) downloadFile(ctx context.Context, catalogID, url, destPa
 			break
 		}
 		if readErr != nil {
+			if downloadInterrupted(ctx, readErr) {
+				return &endpointAttemptError{err: newDownloadInterruptedError(ctx, readErr, url)}
+			}
 			// A connection dropped mid-stream (a common Great-Firewall symptom) is
 			// retryable on the next endpoint.
 			return &endpointAttemptError{
@@ -2770,15 +3090,24 @@ func (mm *ModelManager) downloadFile(ctx context.Context, catalogID, url, destPa
 	return nil
 }
 
-// huggingFaceResolveMainPath is the HuggingFace file-resolve path segment for a
-// repository's main revision, sitting between the repo id and the file path.
-const huggingFaceResolveMainPath = "/resolve/main/"
+// huggingFaceResolvePath is the HuggingFace file-resolve path segment between the
+// repo id and the revision.
+const huggingFaceResolvePath = "/resolve/"
+
+// huggingFaceMainRevision is the revision model files are downloaded from.
+const huggingFaceMainRevision = "main"
 
 // buildHuggingFaceURL constructs the download URL for a file in a HuggingFace
 // repo. The endpoint is one host from the resolved download chain (see
 // orderedDownloadEndpoints / downloadModelFile) and must not end in a slash.
 func buildHuggingFaceURL(endpoint, repo, filePath string) string {
-	return endpoint + "/" + repo + huggingFaceResolveMainPath + filePath
+	return buildHuggingFaceRevisionURL(endpoint, repo, huggingFaceMainRevision, filePath)
+}
+
+// buildHuggingFaceRevisionURL constructs the URL of a file in a HuggingFace repo
+// at a pinned revision (a commit hash), for content that must not move with main.
+func buildHuggingFaceRevisionURL(endpoint, repo, revision, filePath string) string {
+	return endpoint + "/" + repo + huggingFaceResolvePath + revision + "/" + filePath
 }
 
 // huggingFaceEndpoint resolves the single primary HuggingFace host from the

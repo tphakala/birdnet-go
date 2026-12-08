@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/tphakala/birdnet-go/internal/analysis/processor"
 	"github.com/tphakala/birdnet-go/internal/analysis/species"
 	apiv2 "github.com/tphakala/birdnet-go/internal/api/v2"
+	apicontrol "github.com/tphakala/birdnet-go/internal/api/v2/control"
 	"github.com/tphakala/birdnet-go/internal/audiocore"
 	"github.com/tphakala/birdnet-go/internal/audiocore/engine"
 	"github.com/tphakala/birdnet-go/internal/audiocore/schedule"
@@ -25,9 +27,14 @@ import (
 	"github.com/tphakala/birdnet-go/internal/mqtt"
 	"github.com/tphakala/birdnet-go/internal/notification"
 	"github.com/tphakala/birdnet-go/internal/observability"
+	"github.com/tphakala/birdnet-go/internal/telemetry"
 )
 
 const (
+	// signalRestartAudioCapture tears down and rebuilds the whole audio capture.
+	// The control API's restart_analysis signal runs the same restart.
+	signalRestartAudioCapture = "restart_audio_capture"
+
 	signalReconfigureLogDeduplication = "reconfigure_log_deduplication"
 	signalReconfigureRTSPHealth       = "reconfigure_rtsp_health"
 	signalReconfigureMonitoring       = "reconfigure_monitoring"
@@ -57,6 +64,20 @@ type ControlMonitor struct {
 	// from current settings. It is provided by AudioPipelineService to avoid
 	// duplicating source setup logic.
 	reconfigureSourcesFn func()
+
+	// updateSourceGainsFn applies the configured gain of every running source to
+	// its live routes without a reconfigure or a stream probe. Set by
+	// AudioPipelineService after construction; nil skips it.
+	updateSourceGainsFn func()
+
+	// replanCadenceFn re-plans the analysis cadence without probing or diffing
+	// sources. Set by AudioPipelineService after construction; nil skips it.
+	replanCadenceFn func()
+
+	// retryFailedLoadsFn overrides the retry of failed model loads after a
+	// BirdNET settings reload (default: Orchestrator.RetryFailedLoadsForBackendChange).
+	// It returns the registry IDs that loaded. Tests only.
+	retryFailedLoadsFn func() []string
 
 	// reconfigureSoundLevelFn reconciles the sound level DSP pipeline (router
 	// routes, per-source Processor, bridge goroutines) with the current
@@ -293,6 +314,8 @@ func (cm *ControlMonitor) handleControlSignal(signal string) {
 		cm.handleReconfigureSoundLevel()
 	case "reconfigure_telemetry":
 		cm.handleReconfigureTelemetry()
+	case telemetry.SignalReconfigureSentry:
+		cm.handleReconfigureSentry()
 	case "reconfigure_species_tracking":
 		cm.handleReconfigureSpeciesTracking()
 	case "reconfigure_push_notifications":
@@ -301,7 +324,9 @@ func (cm *ControlMonitor) handleControlSignal(signal string) {
 		cm.handleRebuildExtendedCapture()
 	case "reconfigure_audio_sources":
 		cm.handleReconfigureAudioSources()
-	case "restart_audio_capture":
+	case "update_source_gains":
+		cm.handleUpdateSourceGains()
+	case signalRestartAudioCapture, apicontrol.SignalRestartAnalysis:
 		cm.handleRestartAudioCapture()
 	case "reconfigure_dynamic_thresholds":
 		cm.handleReconfigureDynamicThresholds()
@@ -323,6 +348,19 @@ func (cm *ControlMonitor) handleControlSignal(signal string) {
 	default:
 		GetLogger().Warn("Received unknown control signal", logger.String("signal", signal))
 	}
+}
+
+// handleUpdateSourceGains applies changed sound card and stream gains to the
+// running sources' live routes. Unlike handleReconfigureAudioSources it does not
+// diff or probe sources, restart anything, or rebuild the routes of a healthy
+// source; it only re-wires a source whose analysis route failed on the previous
+// pass, as every reconfigure does.
+func (cm *ControlMonitor) handleUpdateSourceGains() {
+	if cm.updateSourceGainsFn == nil {
+		return
+	}
+	cm.updateSourceGainsFn()
+	emitHotReload("source_gain")
 }
 
 // handleReconfigureLogDeduplication reinitializes the log deduplicator from current settings.
@@ -390,6 +428,9 @@ func (cm *ControlMonitor) handleReloadBirdnet() {
 		GetLogger().Warn("Cannot reload BirdNET model: orchestrator not initialized")
 		return
 	}
+	// The loaded set before any reload, to tell afterwards whether it changed.
+	loadedBefore := cm.loadedModelIDs()
+
 	// Since Phase 4, BirdNET v2.4 may not be loaded (a Perch-only or N=0 runtime). ReloadModel
 	// reloads the v2.4 primary and errors when it is absent, so only reload it when it is
 	// actually loaded. The range-filter rebuild and secondary reload below still run, so a
@@ -397,17 +438,59 @@ func (cm *ControlMonitor) handleReloadBirdnet() {
 	// instance instead of failing with a "model not loaded" toast.
 	if cm.bn.IsModelLoaded(classifier.RegistryIDBirdNETV24) {
 		if err := cm.bn.ReloadModel(); err != nil {
-			GetLogger().Error("Failed to reload BirdNET model", logger.Error(err))
-			cm.notifyError("Failed to reload BirdNET model", err)
-			return
+			// An OpenVINO refusal (explicit selection that OpenVINO cannot run) has
+			// already unloaded the model, unless a newer instance replaced it, and
+			// raised its bell notice, so it is logged as a warning without an error toast.
+			if _, refused := errors.AsType[*classifier.OpenVINORefusalError](err); refused {
+				GetLogger().Warn("BirdNET model refused: OpenVINO cannot run it with the selected backend and device", logger.Error(err))
+			} else {
+				GetLogger().Error("Failed to reload BirdNET model", logger.Error(err))
+				cm.notifyError("Failed to reload BirdNET model", err)
+			}
+			// Do not stop here: the other models and the retry of failed loads below
+			// do not depend on the v2.4 reload, and a settings change that broke v2.4
+			// may be exactly the one that lets another model load.
+		} else {
+			GetLogger().Info("BirdNET model reloaded successfully")
+			cm.notifySuccess("BirdNET model reloaded successfully")
 		}
-		GetLogger().Info("BirdNET model reloaded successfully")
-		cm.notifySuccess("BirdNET model reloaded successfully")
 	} else {
 		GetLogger().Info("BirdNET v2.4 not loaded; skipping primary model reload")
 	}
 
-	// Rebuild range filter after model reload
+	// The species-name index is orchestrator-owned since Phase 2a: ReloadModel above
+	// already republished it, and BuildRangeFilter (below) re-localizes the OpenFauna
+	// resolver for the new locale and republishes it again. The datastore and the
+	// api/v2 facade read that same shared snapshot, so there is nothing to
+	// re-localize here.
+
+	// Reload OV-capable secondary models (e.g. Perch) so a backend/OpenVINO-device
+	// change moves them onto the new device without a restart. No-ops when the
+	// backend/device is unchanged. A secondary failure is surfaced but does not fail
+	// the overall reload.
+	if err := cm.bn.ReloadSecondaryModels(); err != nil {
+		GetLogger().Error("Failed to reload secondary models", logger.Error(err))
+		cm.notifyError("Failed to reload secondary models", err)
+	}
+
+	// Retry models whose load failed under other inference settings (a wrong
+	// backend or OpenVINO device, for example), so the correction takes effect
+	// without a restart. Library path edits are restart-only and never reach
+	// this handler on their own.
+	retried := cm.retryFailedLoads()
+	if len(retried) > 0 {
+		GetLogger().Info("Loaded models that failed earlier under other inference settings",
+			logger.Any("models", retried))
+	}
+
+	// A settings change can leave a model on a failed OpenVINO GPU (a switch from an
+	// explicit selection back to auto), and it changes which GPU notice is true: in
+	// auto mode move any such model off the GPU, and re-evaluate the notice. The move
+	// runs on its own goroutine and re-plans the cadence when it is done.
+	cm.bn.ReconcileGPUFaultAfterSettingsReload()
+
+	// Rebuild range filter after the model reloads and retries, so a model loaded by
+	// the retry is covered.
 	if err := classifier.BuildRangeFilter(cm.bn); err != nil {
 		GetLogger().Error("Failed to rebuild range filter after model reload", logger.Error(err))
 		cm.notifyError("Failed to rebuild range filter", err)
@@ -416,26 +499,46 @@ func (cm *ControlMonitor) handleReloadBirdnet() {
 		cm.notifySuccess("Range filter rebuilt successfully")
 	}
 
-	// The species-name index is orchestrator-owned since Phase 2a: ReloadModel above
-	// already republished it, and BuildRangeFilter re-localized the OpenFauna resolver
-	// for the new locale and republished it again. The datastore and the api/v2 facade
-	// read that same shared snapshot, so there is nothing to re-localize here.
-
-	// Reload OV-capable secondary models (e.g. Perch) so a backend/OpenVINO-device
-	// change moves them onto the new device without a restart. No-ops when the
-	// backend/device is unchanged. The primary already reloaded above, so a
-	// secondary failure is surfaced but does not fail the overall reload.
-	if err := cm.bn.ReloadSecondaryModels(); err != nil {
-		GetLogger().Error("Failed to reload secondary models", logger.Error(err))
-		cm.notifyError("Failed to reload secondary models", err)
+	// A thread or backend change reloads the models and re-probes their latency,
+	// so re-plan the analysis cadence (restarts capture only if the step changes).
+	// The sources did not change, so no stream is probed or reconfigured.
+	if cm.replanCadenceFn != nil {
+		cm.replanCadenceFn()
 	}
 
 	emitHotReload("birdnet_model")
+	if cm.apiController == nil {
+		return
+	}
+	if len(retried) > 0 || !slices.Equal(loadedBefore, cm.loadedModelIDs()) {
+		// The loaded set changed: refresh the AI Models page and reconcile per-source
+		// model registration so a newly loaded model starts receiving audio.
+		cm.apiController.OnModelTopologyChanged()
+		return
+	}
 	// Signal the metrics SSE stream that the inference topology changed so the
 	// AI Models page re-fetches its snapshot.
-	if cm.apiController != nil {
-		cm.apiController.BroadcastInferenceTopologyChanged()
+	cm.apiController.BroadcastInferenceTopologyChanged()
+}
+
+// retryFailedLoads retries failed model loads through the orchestrator, or the
+// retryFailedLoadsFn override when set (tests).
+func (cm *ControlMonitor) retryFailedLoads() []string {
+	if cm.retryFailedLoadsFn != nil {
+		return cm.retryFailedLoadsFn()
 	}
+	return cm.bn.RetryFailedLoadsForBackendChange()
+}
+
+// loadedModelIDs returns the registry IDs of the loaded models in the
+// deterministic order Orchestrator.ModelInfos reports them.
+func (cm *ControlMonitor) loadedModelIDs() []string {
+	infos := cm.bn.ModelInfos()
+	ids := make([]string, 0, len(infos))
+	for i := range infos {
+		ids = append(ids, infos[i].ID)
+	}
+	return ids
 }
 
 // handleReconcileModels loads or unloads acoustic models to match models.enabled after a
@@ -443,7 +546,8 @@ func (cm *ControlMonitor) handleReloadBirdnet() {
 // valid). LoadModel/UnloadModel each rebuild the range filter and sync the acoustic-model
 // notice, so on any actual topology change this only needs to run the same SSE broadcast and
 // debounced audio-source reconfigure a gallery install does, so the newly loaded models start
-// receiving audio without a restart.
+// receiving audio without a restart. When nothing changed because every change failed, it
+// only broadcasts the SSE event, so model lists show the failed state.
 func (cm *ControlMonitor) handleReconcileModels() {
 	if cm.bn == nil {
 		GetLogger().Warn("Cannot reconcile enabled models: orchestrator not initialized")
@@ -458,6 +562,13 @@ func (cm *ControlMonitor) handleReconcileModels() {
 	if len(loaded) == 0 && len(unloaded) == 0 {
 		if err == nil {
 			GetLogger().Info("Enabled models already match the loaded set; nothing to reconcile")
+			return
+		}
+		// Nothing loaded or unloaded and at least one change failed. A failed load still
+		// changes what the model list reports (pending becomes failed), so tell open lists;
+		// no audio reconfigure is needed because the loaded set is unchanged.
+		if cm.apiController != nil {
+			cm.apiController.BroadcastInferenceTopologyChanged()
 		}
 		return
 	}
@@ -1071,18 +1182,31 @@ func (cm *ControlMonitor) handleReconfigureQuietHours() {
 	}
 }
 
-// handleRestartAudioCapture signals a full audio-capture restart. Used for a
-// setting that changes the analysis-buffer dimensions but is not a per-source
-// audio property (e.g. birdnet.overlap): the diff-based reconfigure cannot see
-// it, so the capture is torn down and rebuilt, which re-applies the primary
-// model dimensions and reallocates every analysis buffer with the new values.
+// handleReconfigureSentry applies a changed Error Tracking opt-in by starting or
+// closing the Sentry client.
+func (cm *ControlMonitor) handleReconfigureSentry() {
+	GetLogger().Info("Reconfiguring Sentry error tracking")
+	if err := telemetry.ReconfigureSentry(); err != nil {
+		GetLogger().Error("failed to reconfigure Sentry", logger.Error(err))
+		cm.notifyError("Failed to reconfigure error tracking", err)
+		return
+	}
+	emitHotReload("sentry")
+}
+
+// handleRestartAudioCapture signals a full audio-capture restart. Used for the
+// restart_audio_capture signal, sent for a setting that changes the
+// analysis-buffer dimensions but is not a per-source audio property (e.g.
+// birdnet.overlap), and for the restart_analysis control API signal. The
+// diff-based reconfigure cannot see such a setting, so the capture is torn down
+// and rebuilt, which re-applies the primary model dimensions and reallocates
+// every analysis buffer with the new values.
 func (cm *ControlMonitor) handleRestartAudioCapture() {
-	GetLogger().Info("Restarting audio capture to apply analysis buffer changes")
+	GetLogger().Info("Restarting audio capture")
 	ResetOverrunTrackers()
-	select {
-	case cm.restartChan <- struct{}{}:
+	if trySignalCaptureRestart(cm.restartChan) {
 		GetLogger().Info("audio capture restart signal sent")
-	default:
+	} else {
 		GetLogger().Warn("restart channel full, could not signal audio capture restart")
 	}
 }
@@ -1093,10 +1217,9 @@ func (cm *ControlMonitor) handleQuietHoursStopSoundCard() {
 
 	// Signal the audio capture goroutine to restart - when it restarts,
 	// CaptureAudio will check IsSoundCardInQuietHours() and skip the sound card.
-	select {
-	case cm.restartChan <- struct{}{}:
+	if trySignalCaptureRestart(cm.restartChan) {
 		GetLogger().Info("Quiet hours: sound card stop signal sent")
-	default:
+	} else {
 		GetLogger().Warn("Quiet hours: restart channel full, could not signal sound card stop")
 	}
 }
@@ -1107,10 +1230,9 @@ func (cm *ControlMonitor) handleQuietHoursStartSoundCard() {
 
 	// Signal the audio capture goroutine to restart - when it restarts,
 	// CaptureAudio will check IsSoundCardInQuietHours() and start the sound card normally.
-	select {
-	case cm.restartChan <- struct{}{}:
+	if trySignalCaptureRestart(cm.restartChan) {
 		GetLogger().Info("Quiet hours: sound card restart signal sent")
-	default:
+	} else {
 		GetLogger().Warn("Quiet hours: restart channel full, could not signal sound card restart")
 	}
 }

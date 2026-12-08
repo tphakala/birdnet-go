@@ -3,6 +3,7 @@ package processor
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,6 +66,10 @@ func TestRarityMinDetections(t *testing.T) {
 func TestEffectiveMinDetections(t *testing.T) {
 	t.Parallel()
 
+	overlapOf := func(s *conf.Settings) time.Duration {
+		return time.Duration(s.BirdNET.Overlap * float64(time.Second))
+	}
+
 	newItem := func(modelID string, occurrence float64, valid bool) *PendingDetection {
 		return &PendingDetection{
 			BestModelID: modelID,
@@ -79,32 +84,32 @@ func TestEffectiveMinDetections(t *testing.T) {
 	// rarity band (at least 1) that exceeds it is observable.
 	settings := &conf.Settings{}
 	settings.Realtime.RarityFilter = conf.RarityFilterSettings{Enabled: true, Bands: defaultRarityBands()}
-	birdBase := calculateMinDetectionsForModel(settings, classifier.RegistryIDBirdNETV24)
-	batBase := calculateMinDetectionsForModel(settings, classifier.RegistryIDBat)
+	birdBase := MinDetectionsForModel(settings, classifier.RegistryIDBirdNETV24, overlapOf(settings))
+	batBase := MinDetectionsForModel(settings, classifier.RegistryIDBat, overlapOf(settings))
 	require.Less(t, birdBase, conf.DefaultRarityRareMinDetections,
 		"test precondition: the rare band must exceed the false positive count")
 
 	t.Run("rare bird raises the count", func(t *testing.T) {
 		t.Parallel()
-		got := effectiveMinDetections(settings, newItem(classifier.RegistryIDBirdNETV24, 0.05, true))
+		got := effectiveMinDetections(settings, newItem(classifier.RegistryIDBirdNETV24, 0.05, true), overlapOf(settings))
 		assert.Equal(t, minDetectionRequirement{count: conf.DefaultRarityRareMinDetections, rarityApplied: true}, got)
 	})
 
 	t.Run("common bird keeps the false positive filter count", func(t *testing.T) {
 		t.Parallel()
-		got := effectiveMinDetections(settings, newItem(classifier.RegistryIDBirdNETV24, 0.95, true))
+		got := effectiveMinDetections(settings, newItem(classifier.RegistryIDBirdNETV24, 0.95, true), overlapOf(settings))
 		assert.Equal(t, minDetectionRequirement{count: birdBase}, got)
 	})
 
 	t.Run("invalid occurrence keeps the false positive filter count", func(t *testing.T) {
 		t.Parallel()
-		got := effectiveMinDetections(settings, newItem(classifier.RegistryIDBirdNETV24, 0, false))
+		got := effectiveMinDetections(settings, newItem(classifier.RegistryIDBirdNETV24, 0, false), overlapOf(settings))
 		assert.Equal(t, minDetectionRequirement{count: birdBase}, got)
 	})
 
 	t.Run("bat model is never raised", func(t *testing.T) {
 		t.Parallel()
-		got := effectiveMinDetections(settings, newItem(classifier.RegistryIDBat, 0.05, true))
+		got := effectiveMinDetections(settings, newItem(classifier.RegistryIDBat, 0.05, true), overlapOf(settings))
 		assert.Equal(t, minDetectionRequirement{count: batBase}, got)
 	})
 
@@ -113,11 +118,11 @@ func TestEffectiveMinDetections(t *testing.T) {
 		strict := conf.CloneSettings(settings)
 		strict.Realtime.FalsePositiveFilter.Level = 5
 		strict.BirdNET.Overlap = 2.4
-		strictBase := calculateMinDetectionsForModel(strict, classifier.RegistryIDBirdNETV24)
+		strictBase := MinDetectionsForModel(strict, classifier.RegistryIDBirdNETV24, overlapOf(strict))
 		require.Greater(t, strictBase, conf.DefaultRarityRareMinDetections,
 			"test precondition: level 5 must exceed the rare band")
 
-		got := effectiveMinDetections(strict, newItem(classifier.RegistryIDBirdNETV24, 0.05, true))
+		got := effectiveMinDetections(strict, newItem(classifier.RegistryIDBirdNETV24, 0.05, true), overlapOf(strict))
 		assert.Equal(t, minDetectionRequirement{count: strictBase}, got)
 	})
 }
@@ -141,10 +146,10 @@ func TestShouldDiscardDetection_RarityReason(t *testing.T) {
 		Species: detection.Species{CommonName: "Rare Bird"},
 	}}}
 
-	discard, reason := p.shouldDiscardDetection(item, p.Settings, minDetectionRequirement{count: 3, rarityApplied: true})
+	discard, reason := p.shouldDiscardDetection(item, p.Settings, minDetectionRequirement{count: 3, rarityApplied: true}, &privacyCheck{}, nil)
 	assert.True(t, discard)
 	assert.Equal(t, "rarity filter, matched 2/3 times", reason)
 
-	discard, _ = p.shouldDiscardDetection(item, p.Settings, minDetectionRequirement{count: 2, rarityApplied: true})
+	discard, _ = p.shouldDiscardDetection(item, p.Settings, minDetectionRequirement{count: 2, rarityApplied: true}, &privacyCheck{}, nil)
 	assert.False(t, discard, "a detection that reaches the raised count is kept")
 }

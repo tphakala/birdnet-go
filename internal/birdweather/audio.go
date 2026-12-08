@@ -21,7 +21,7 @@ const (
 
 // saveBufferToFile writes a bytes.Buffer containing audio data to a file, along with
 // timestamp and format information for debugging purposes.
-func saveBufferToFile(buffer *bytes.Buffer, filename string, startTime, endTime time.Time) error {
+func saveBufferToFile(buffer *bytes.Buffer, filename string, startTime, endTime time.Time, sampleRate int) error {
 	log := GetLogger()
 
 	// Validate input parameters
@@ -103,13 +103,13 @@ func saveBufferToFile(buffer *bytes.Buffer, filename string, startTime, endTime 
 	fileExt := filepath.Ext(filename)
 	metaInfo := fmt.Sprintf("File: %s\n", filepath.Base(filename))
 	metaInfo += fmt.Sprintf("Format: %s\n", fileExt)
-	metaInfo += fmt.Sprintf("Start Time: %s\n", startTime.Format(time.RFC3339))
-	metaInfo += fmt.Sprintf("End Time: %s\n", endTime.Format(time.RFC3339))
+	metaInfo += fmt.Sprintf("Start Time: %s\n", startTime.Format(time.RFC3339Nano))
+	metaInfo += fmt.Sprintf("End Time: %s\n", endTime.Format(time.RFC3339Nano))
 	metaInfo += fmt.Sprintf("Duration: %s\n", endTime.Sub(startTime))
 	metaInfo += fmt.Sprintf("File Size: %d bytes\n", actualFileSize)
 	metaInfo += fmt.Sprintf("Buffer Size: %d bytes\n", bufferSize)
 
-	metaInfo += "Sample Rate: 48000 Hz\n"
+	metaInfo += fmt.Sprintf("Sample Rate: %d Hz\n", sampleRate)
 	metaInfo += "Bits Per Sample: 16\n"
 	metaInfo += "Channels: 1\n"
 

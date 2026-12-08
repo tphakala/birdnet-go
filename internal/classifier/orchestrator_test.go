@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -147,6 +149,35 @@ func TestOrchestrator_DefaultTargets(t *testing.T) {
 			}
 			assert.Equal(t, tt.want, gotIDs)
 		})
+	}
+}
+
+// TestOrchestrator_ModelInfos_Order pins the stable order ModelInfos returns: the
+// BirdNET v2.4 entry first, then registry-ID byte order. The models live in a map,
+// whose iteration order is randomized, so an unsorted implementation fails with
+// near certainty over repeated calls.
+func TestOrchestrator_ModelInfos_Order(t *testing.T) {
+	t.Parallel()
+
+	ids := []string{RegistryIDPerchV2, RegistryIDBSG, RegistryIDBirdNETV3, RegistryIDBirdNETV24, RegistryIDBat}
+	mocks := make([]*mockModelInstance, 0, len(ids))
+	for _, id := range ids {
+		mocks = append(mocks, &mockModelInstance{
+			id:   id,
+			spec: ModelSpec{SampleRate: 48000, ClipLength: 3 * time.Second},
+		})
+	}
+	o := newTestOrchestrator(t, mocks...)
+
+	want := []string{RegistryIDBirdNETV24, RegistryIDBSG, RegistryIDBat, RegistryIDBirdNETV3, RegistryIDPerchV2}
+	const calls = 20
+	for range calls {
+		infos := o.ModelInfos()
+		got := make([]string, len(infos))
+		for i := range infos {
+			got[i] = infos[i].ID
+		}
+		require.Equal(t, want, got)
 	}
 }
 
@@ -445,27 +476,6 @@ func TestOrchestrator_PredictModel_SerializedInference(t *testing.T) {
 	assert.Equal(t, "fast-end", events[3])
 }
 
-func TestOrchestrator_ModelInfos(t *testing.T) {
-	t.Parallel()
-
-	o := &Orchestrator{
-		models: map[string]*modelEntry{
-			"BirdNET_V2.4": {instance: &mockModelInstance{id: "BirdNET_V2.4"}},
-			"Perch_V2":     {instance: &mockModelInstance{id: "Perch_V2"}},
-		},
-	}
-
-	infos := o.ModelInfos()
-
-	assert.Len(t, infos, 2)
-	ids := make(map[string]bool)
-	for _, info := range infos {
-		ids[info.ID] = true
-	}
-	assert.True(t, ids["BirdNET_V2.4"])
-	assert.True(t, ids["Perch_V2"])
-}
-
 func TestOrchestrator_LoadAdditionalModels_UnknownModelSkipped(t *testing.T) {
 	t.Parallel()
 
@@ -720,33 +730,40 @@ func TestOrchestrator_ModelInfos_SkipsNilInstances(t *testing.T) {
 	assert.Equal(t, "BirdNET_V2.4", infos[0].ID)
 }
 
-func TestUnionLabels_DedupesAcrossModelsPreservingOrder(t *testing.T) {
+func TestUnionLabels(t *testing.T) {
 	t.Parallel()
 
-	primary := []string{"Turdus merula_Common Blackbird", "Parus major_Great Tit"}
-	bat := []string{"Barbastella barbastellus", "Turdus merula_Common Blackbird"}
-
-	got := unionLabels(primary, bat)
-
-	assert.Equal(t, []string{
-		"Turdus merula_Common Blackbird",
-		"Parus major_Great Tit",
-		"Barbastella barbastellus",
-	}, got)
+	tests := []struct {
+		name string
+		sets [][]string
+		want []string
+	}{
+		{
+			name: "dedupes across models preserving first-seen order",
+			sets: [][]string{
+				{"Turdus merula_Common Blackbird", "Parus major_Great Tit"},
+				{"Barbastella barbastellus", "Turdus merula_Common Blackbird"},
+			},
+			want: []string{
+				"Turdus merula_Common Blackbird",
+				"Parus major_Great Tit",
+				"Barbastella barbastellus",
+			},
+		},
+		{
+			name: "skips empty entries",
+			sets: [][]string{{"", "Parus major_Great Tit", ""}},
+			want: []string{"Parus major_Great Tit"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, unionLabels(tt.sets...))
+		})
+	}
 }
 
-func TestUnionLabels_SkipsEmptyEntries(t *testing.T) {
-	t.Parallel()
-
-	got := unionLabels([]string{"", "Parus major_Great Tit", ""})
-	assert.Equal(t, []string{"Parus major_Great Tit"}, got)
-}
-
-// TestModelInfos_LivePrimaryInfo verifies that ModelInfos returns the live
-// ModelInfo (from the instance's liveModelInfoProvider) for the v2.4 entry rather
-// than the static registry template. This matters for the arm64 ONNX default, where
-// the live info carries Backend=ONNX and Quantization=INT8 while the registry
-// template has Backend=TFLite and Quantization=FP32.
 // liveInfoMock is a mock instance that also reports a live ModelInfo, so it exercises
 // the liveModelInfoProvider capability branch in ModelInfos (the branch that reports
 // the actually-loaded Backend/Quantization/CustomPath instead of the static registry
@@ -761,39 +778,14 @@ func (m *liveInfoMock) LiveModelInfo() ModelInfo { return m.live }
 // *BirdNET must satisfy the capability so ModelInfos reports its live identity.
 var _ liveModelInfoProvider = (*BirdNET)(nil)
 
-func TestModelInfos_LivePrimaryInfo(t *testing.T) {
-	t.Parallel()
-
-	primaryInfo := stockBirdNETV24ONNXVariant("/models/BirdNET_INT8_ARM.onnx", QuantizationINT8)
-
-	// A liveModelInfoProvider instance reports the live identity; ModelInfos must prefer
-	// it over the static registry template for that ID.
-	inst := &liveInfoMock{mockModelInstance: &mockModelInstance{id: primaryInfo.ID}, live: primaryInfo}
-	o := &Orchestrator{
-		models: map[string]*modelEntry{
-			primaryInfo.ID: {instance: inst},
-		},
-	}
-
-	infos := o.ModelInfos()
-
-	require.Len(t, infos, 1)
-	got := infos[0]
-	assert.Equal(t, BackendONNX, got.Backend, "live backend must be ONNX, not the TFLite template")
-	assert.Equal(t, QuantizationINT8, got.Quantization, "live quantization must be INT8")
-	assert.True(t, got.IsStock, "IsStock must carry through from live info")
-	assert.Equal(t, "/models/BirdNET_INT8_ARM.onnx", got.CustomPath)
-
-	// Confirm ToDetectionModelInfo keeps attribution correct: IsStock keeps Variant "default".
-	det := got.ToDetectionModelInfo()
-	assert.Equal(t, "default", det.Variant, "IsStock stock model must attribute as default")
-}
-
 // TestModelInfos_LiveInfoCapability pins the capability dispatch generically: a
 // liveModelInfoProvider instance reports its live identity, while a plain instance
 // (no capability) falls through to the static registry template. This is the seam
 // that lets Phase 3 de-privilege the v2.4 slot without changing what ModelInfos
-// reports for it.
+// reports for it. The live identity carries Backend, Quantization, IsStock and
+// CustomPath (on the arm64 ONNX default Backend=ONNX and Quantization=INT8, while
+// the registry template says TFLite and FP32), and IsStock keeps the detection
+// variant "default".
 func TestModelInfos_LiveInfoCapability(t *testing.T) {
 	t.Parallel()
 
@@ -819,8 +811,12 @@ func TestModelInfos_LiveInfoCapability(t *testing.T) {
 	}
 
 	require.Contains(t, byID, live.ID)
-	assert.Equal(t, BackendONNX, byID[live.ID].Backend, "capability instance reports live backend")
-	assert.Equal(t, QuantizationINT8, byID[live.ID].Quantization)
+	liveInfo := byID[live.ID]
+	assert.Equal(t, BackendONNX, liveInfo.Backend, "capability instance reports live backend")
+	assert.Equal(t, QuantizationINT8, liveInfo.Quantization)
+	assert.True(t, liveInfo.IsStock, "IsStock must carry through from live info")
+	assert.Equal(t, "/models/BirdNET_INT8_ARM.onnx", liveInfo.CustomPath)
+	assert.Equal(t, "default", liveInfo.ToDetectionModelInfo().Variant, "a stock model must attribute as default")
 
 	require.Contains(t, byID, plainID)
 	assert.Equal(t, ModelRegistry[plainID].Backend, byID[plainID].Backend,
@@ -1190,4 +1186,196 @@ func TestOrchestrator_SuccessfulReload_ClearsStaleFailureError(t *testing.T) {
 	assert.Contains(t, err.Error(), notLoadedReasonUnloaded)
 	assert.NotContains(t, err.Error(), "failed to load",
 		"a model that recovered from an earlier failure and was then unloaded must report unloaded, not the stale failure")
+}
+
+// predictTimingHold is how long the lock-wait test holds inferenceMu. That test
+// asserts lower bounds only so it stays stable under -race and loaded CI
+// machines.
+const predictTimingHold = 50 * time.Millisecond
+
+// TestOrchestrator_PredictModelTimed_ReportsLockWaitSeparately verifies that time
+// spent waiting for the shared inference lock lands in LockWait and not in Predict.
+func TestOrchestrator_PredictModelTimed_ReportsLockWaitSeparately(t *testing.T) {
+	// Not parallel: it holds this orchestrator's inferenceMu for a real-time
+	// interval. The stack probe matches only the predicting goroutine, so other
+	// tests blocked on a mutex cannot satisfy it.
+
+	o := newTestOrchestrator(t, &mockModelInstance{id: "m1"})
+	o.inferenceMu.Lock()
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			o.inferenceMu.Unlock() // lets the goroutine below finish if the probe fails
+		}
+	})
+
+	type outcome struct {
+		timing PredictTiming
+		err    error
+	}
+	done := make(chan outcome, 1)
+	gid := make(chan string, 1)
+	go func() {
+		gid <- currentGoroutineHeader()
+		_, timing, err := o.PredictModelTimed(t.Context(), "m1", [][]float32{{0.1}})
+		done <- outcome{timing, err}
+	}()
+
+	waitUntilBlockedInPredictModelTimed(t, <-gid)
+	time.Sleep(predictTimingHold)
+	released = true
+	o.inferenceMu.Unlock()
+
+	got := <-done
+	require.NoError(t, got.err)
+	assert.GreaterOrEqual(t, got.timing.LockWait, predictTimingHold)
+	assert.Less(t, got.timing.Predict, got.timing.LockWait)
+}
+
+// TestOrchestrator_PredictModelTimed_ClosedWhileWaitingIsNotReported verifies that
+// a call whose model is closed while it waits for the inference lock fails with
+// ErrModelClosed and reports nothing, while the next call reports ErrModelNotLoaded.
+func TestOrchestrator_PredictModelTimed_ClosedWhileWaitingIsNotReported(t *testing.T) {
+	tests := []struct {
+		name       string
+		closeModel func(t *testing.T, o *Orchestrator)
+	}{
+		{"unload", func(t *testing.T, o *Orchestrator) {
+			t.Helper()
+			require.NoError(t, o.UnloadModel("m1"))
+		}},
+		{"shutdown", func(t *testing.T, o *Orchestrator) {
+			t.Helper()
+			o.Delete()
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Not parallel: captureReports uses package state.
+			take := captureReports(t)
+			o := newTestOrchestrator(t, &mockModelInstance{id: "m1"})
+			o.inferenceMu.Lock()
+			release := sync.OnceFunc(o.inferenceMu.Unlock)
+			t.Cleanup(release) // lets the goroutine below finish if the probe fails
+
+			type outcome struct {
+				timing PredictTiming
+				err    error
+			}
+			done := make(chan outcome, 1)
+			gid := make(chan string, 1)
+			go func() {
+				gid <- currentGoroutineHeader()
+				_, timing, err := o.PredictModelTimed(t.Context(), "m1", [][]float32{{0.1}})
+				done <- outcome{timing, err}
+			}()
+
+			waitUntilBlockedInPredictModelTimed(t, <-gid)
+			tt.closeModel(t, o)
+			release()
+
+			got := <-done
+			require.ErrorIs(t, got.err, ErrModelClosed)
+			require.EqualError(t, got.err, "model m1 has been closed")
+			assert.Positive(t, got.timing.LockWait, "the wait is recorded even though the model was closed")
+			assert.Empty(t, take(), "a model closed while the call waited is not a failure to report")
+
+			// The close also removed the entry, so the next call is reported as before.
+			_, err := o.PredictModel(t.Context(), "m1", [][]float32{{0.1}})
+			require.ErrorIs(t, err, ErrModelNotLoaded)
+			assert.Len(t, take(), 1)
+		})
+	}
+}
+
+// currentGoroutineHeader returns the "goroutine N " prefix that starts the
+// calling goroutine's block in a runtime.Stack dump. Only the id is kept: with
+// GOTRACEBACK=system or crash the rest of the header line names the goroutine's
+// current M, which differs once it is parked.
+func currentGoroutineHeader() string {
+	const (
+		goroutinePrefix = "goroutine "
+		// headerBufBytes holds "goroutine " plus any goroutine id and the rest
+		// of the first header line; only the id is kept.
+		headerBufBytes = 64
+	)
+	buf := make([]byte, headerBufBytes)
+	rest := strings.TrimPrefix(string(buf[:runtime.Stack(buf, false)]), goroutinePrefix)
+	id, _, _ := strings.Cut(rest, " ")
+	return goroutinePrefix + id + " "
+}
+
+// waitUntilBlockedInPredictModelTimed returns once the goroutine whose stack
+// block starts with header is parked on a mutex inside PredictModelTimed, so a
+// hold measured from here is a lower bound of that call's lock wait whatever
+// the scheduler does.
+func waitUntilBlockedInPredictModelTimed(t *testing.T, header string) {
+	t.Helper()
+	const (
+		stackBufBytes = 1 << 20
+		probeInterval = time.Millisecond
+		probeTimeout  = 10 * time.Second
+	)
+	deadline := time.Now().Add(probeTimeout)
+	buf := make([]byte, stackBufBytes)
+	for time.Now().Before(deadline) {
+		stacks := string(buf[:runtime.Stack(buf, true)])
+		for g := range strings.SplitSeq(stacks, "\n\n") {
+			if strings.HasPrefix(g, header) && strings.Contains(g, "PredictModelTimed") && strings.Contains(g, "sync.(*Mutex).Lock") {
+				return
+			}
+		}
+		time.Sleep(probeInterval)
+	}
+	t.Fatal("the predicting goroutine never blocked on the inference lock inside PredictModelTimed")
+}
+
+// TestOrchestrator_PredictModelTimed_PredictMatchesModelTime verifies that Predict
+// reports the model's own inference time. It runs on synctest's fake clock, so
+// the model's time is exact.
+func TestOrchestrator_PredictModelTimed_PredictMatchesModelTime(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const modelTime = 30 * time.Millisecond
+		o := newTestOrchestrator(t, &mockModelInstance{
+			id: "m1",
+			predict: func(_ context.Context, _ [][]float32) ([]datastore.Results, error) {
+				time.Sleep(modelTime)
+				return []datastore.Results{{Species: "Turdus merula", Confidence: 0.9}}, nil
+			},
+		})
+
+		results, timing, err := o.PredictModelTimed(t.Context(), "m1", [][]float32{{0.1}})
+		require.NoError(t, err)
+		require.Len(t, results, 1)
+		assert.Equal(t, modelTime, timing.Predict)
+		assert.Zero(t, timing.LockWait)
+	})
+}
+
+// TestOrchestrator_PredictModelTimed_NotLoadedHasZeroTiming verifies the not-loaded
+// early return reports a zero timing.
+func TestOrchestrator_PredictModelTimed_NotLoadedHasZeroTiming(t *testing.T) {
+	t.Parallel()
+
+	o := newTestOrchestrator(t)
+	results, timing, err := o.PredictModelTimed(t.Context(), "nonexistent", [][]float32{{0.1}})
+	require.ErrorIs(t, err, ErrModelNotLoaded)
+	assert.Nil(t, results)
+	assert.Equal(t, PredictTiming{}, timing)
+}
+
+// TestOrchestrator_PredictModelTimed_ClosedModelHasZeroPredict verifies a closed
+// model fails and reports no inference time.
+func TestOrchestrator_PredictModelTimed_ClosedModelHasZeroPredict(t *testing.T) {
+	t.Parallel()
+
+	o := newTestOrchestrator(t, &mockModelInstance{id: "m1"})
+	o.models["m1"].instance = nil
+
+	results, timing, err := o.PredictModelTimed(t.Context(), "m1", [][]float32{{0.1}})
+	require.Error(t, err)
+	assert.Nil(t, results)
+	assert.Zero(t, timing.Predict)
 }

@@ -230,17 +230,15 @@ func (c *Handler) RegisterRoutes(g *echo.Group) {
 	// (Sentry flagged this on PR #2775).
 	rateLimiterConfig := middleware.RateLimiterConfig{
 		Skipper: middleware.DefaultSkipper,
-		Store: middleware.NewRateLimiterMemoryStoreWithConfig(
+		Store: apicore.NewRateLimiterStore(
 			middleware.RateLimiterMemoryStoreConfig{
 				Rate:      rate.Limit(float64(rateLimitRequestsPerWindow) / rateLimitWindow.Seconds()),
 				Burst:     rateLimitBurst,  // Rate limit burst
 				ExpiresIn: rateLimitWindow, // Rate limit window
 			},
 		),
-		IdentifierExtractor: func(ctx echo.Context) (string, error) {
-			// Use client IP as identifier
-			return ctx.RealIP(), nil
-		},
+		// One bucket per client address (per /64 for IPv6)
+		IdentifierExtractor: c.RateLimitKey,
 		ErrorHandler: func(context echo.Context, err error) error {
 			return c.HandleErrorWithKey(context, err, "Too many notification stream connection attempts, please wait before trying again", http.StatusTooManyRequests, notification.MsgErrNotifRateLimit, nil)
 		},
@@ -602,6 +600,13 @@ func (c *Handler) runNotificationEventLoop(ctx echo.Context, client *Notificatio
 			if notif == nil {
 				// Channel closed, service is shutting down
 				return nil
+			}
+
+			// Service.CreateWithMetadata broadcasts push-only notifications for
+			// the push dispatcher but does not store them; shown here one would
+			// be a bell entry that is gone after a reload.
+			if notif.DeliveryTarget == notification.DeliveryTargetPush {
+				continue
 			}
 
 			// Guest hardening: unauthenticated SSE subscribers only receive

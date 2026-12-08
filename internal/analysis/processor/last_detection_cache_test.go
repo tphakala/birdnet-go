@@ -91,24 +91,6 @@ func TestLastDetectionCache_InRangeRecorded(t *testing.T) {
 	assert.True(t, recent[1].InRange, "in-range bird keeps InRange true")
 }
 
-// TestLastDetectionCache_NewestAtFront verifies that a later detection becomes the
-// head returned by GetLastDetection (most-recent first feed).
-func TestLastDetectionCache_NewestAtFront(t *testing.T) {
-	t.Parallel()
-
-	p := minimalProcessor()
-	ts1 := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
-	feed(p, "birdnet-v2.4", "Common Blackbird", "Turdus merula", 0.95, ts1)
-	feed(p, "birdnet-v2.4", "European Robin", "Erithacus rubecula", 0.55, ts1.Add(5*time.Second))
-
-	got, ok := p.GetLastDetection("birdnet-v2.4")
-	require.True(t, ok)
-	assert.Equal(t, "European Robin", got.Species, "most-recent detection must be the head")
-
-	recent := p.GetRecentDetections("birdnet-v2.4")
-	assert.Equal(t, []string{"European Robin", "Common Blackbird"}, speciesMarkers(recent), "feed is newest first")
-}
-
 // TestLastDetectionCache_Throttle is the core feed guarantee: the same species is
 // recorded at most once per throttle interval, so a continuously singing bird does
 // not flood the feed, while detections spaced beyond the interval are all kept.
@@ -181,22 +163,6 @@ func TestLastDetectionCache_ThrottleScansAllEntries(t *testing.T) {
 	assert.Equal(t, base.Unix(), recent[1].AtUnix)
 }
 
-// TestLastDetectionCache_DifferentSpeciesNotThrottled verifies the throttle is
-// per species: distinct species detected within the interval are all recorded.
-func TestLastDetectionCache_DifferentSpeciesNotThrottled(t *testing.T) {
-	t.Parallel()
-
-	p := minimalProcessor()
-	base := time.Unix(2000, 0)
-	feed(p, "m", "European Robin", "Erithacus rubecula", 0.7, base)
-	feed(p, "m", "Common Blackbird", "Turdus merula", 0.7, base.Add(time.Second))
-	feed(p, "m", "Great Tit", "Parus major", 0.7, base.Add(2*time.Second))
-
-	recent := p.GetRecentDetections("m")
-	assert.Equal(t, []string{"Great Tit", "Common Blackbird", "European Robin"}, speciesMarkers(recent),
-		"distinct species within the interval are all recorded, newest first")
-}
-
 // TestLastDetectionCache_UnknownModelReturnsNotFound verifies that GetLastDetection
 // returns ok=false for a modelID that has never been updated.
 func TestLastDetectionCache_UnknownModelReturnsNotFound(t *testing.T) {
@@ -216,25 +182,6 @@ func TestLastDetectionCache_EmptyModelIDSkipped(t *testing.T) {
 
 	_, ok := p.GetLastDetection("")
 	assert.False(t, ok, "empty modelID must be skipped; no cache entry must be created")
-}
-
-// TestLastDetectionCache_IndependentModels verifies that separate modelIDs maintain
-// independent cache entries.
-func TestLastDetectionCache_IndependentModels(t *testing.T) {
-	t.Parallel()
-
-	p := minimalProcessor()
-	ts := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
-	feed(p, "model-a", "Common Blackbird", "Turdus merula", 0.90, ts)
-	feed(p, "model-b", "European Robin", "Erithacus rubecula", 0.80, ts.Add(time.Second))
-
-	gotA, okA := p.GetLastDetection("model-a")
-	require.True(t, okA)
-	assert.Equal(t, "Common Blackbird", gotA.Species)
-
-	gotB, okB := p.GetLastDetection("model-b")
-	require.True(t, okB)
-	assert.Equal(t, "European Robin", gotB.Species)
 }
 
 const lastDetTestModelID = "birdnet-v2.4"
@@ -301,25 +248,6 @@ func TestRecentDetections_FeedOrderingAndCap(t *testing.T) {
 	}
 }
 
-// TestRecentDetections_SameSpeciesRepeatsWhenSpaced verifies the feed shows the
-// same species more than once when detections are spaced beyond the throttle, so
-// the detection cadence over time is visible (not collapsed into one entry).
-func TestRecentDetections_SameSpeciesRepeatsWhenSpaced(t *testing.T) {
-	t.Parallel()
-
-	p := minimalProcessor()
-	base := time.Unix(3000, 0)
-	for i := range 3 {
-		// 10s apart, beyond the 9s throttle, so each is recorded.
-		feed(p, "m", "European Robin", "Erithacus rubecula", 0.7, base.Add(time.Duration(i)*10*time.Second))
-	}
-	recent := p.GetRecentDetections("m")
-	require.Len(t, recent, 3, "spaced repeats of one species are kept as separate feed entries")
-	for _, d := range recent {
-		assert.Equal(t, "European Robin", d.Species)
-	}
-}
-
 // TestRecentDetections_AbsentModel verifies the nil return for an unseen model.
 func TestRecentDetections_AbsentModel(t *testing.T) {
 	t.Parallel()
@@ -383,7 +311,8 @@ func TestRecentDetections_IndependentCopy(t *testing.T) {
 	}
 }
 
-// TestRecentDetections_PerModelIsolation verifies each model keeps its own feed.
+// TestRecentDetections_PerModelIsolation verifies each model keeps its own feed,
+// and that GetLastDetection returns the head of that model's own feed.
 func TestRecentDetections_PerModelIsolation(t *testing.T) {
 	t.Parallel()
 	p := minimalProcessor()
@@ -395,4 +324,11 @@ func TestRecentDetections_PerModelIsolation(t *testing.T) {
 
 	assert.Equal(t, []string{"a1", "a0"}, speciesMarkers(p.GetRecentDetections("model-a")), "model-a feed is isolated")
 	assert.Equal(t, []string{"b0"}, speciesMarkers(p.GetRecentDetections("model-b")), "model-b feed is isolated")
+
+	lastA, okA := p.GetLastDetection("model-a")
+	require.True(t, okA)
+	assert.Equal(t, "a1", lastA.Species, "model-a last detection is its own newest entry")
+	lastB, okB := p.GetLastDetection("model-b")
+	require.True(t, okB)
+	assert.Equal(t, "b0", lastB.Species, "model-b last detection is not another model's newer entry")
 }

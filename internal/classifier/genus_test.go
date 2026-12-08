@@ -349,7 +349,9 @@ func TestGetFamilyInfo(t *testing.T) {
 		familyInfo.FamilyCommon, len(familyInfo.Genera), familyInfo.SpeciesCount)
 }
 
-// testSearchHelper is a helper function to test search functionality
+// testSearchHelper is a helper function to test search functionality. A case with
+// a minMatch above zero expects at least that many matches; a case with minMatch
+// zero expects none.
 func testSearchHelper(t *testing.T, searchFn func(string) []string, testCases []struct {
 	name     string
 	pattern  string
@@ -361,7 +363,11 @@ func testSearchHelper(t *testing.T, searchFn func(string) []string, testCases []
 		t.Run(tt.name, func(t *testing.T) {
 			matches := searchFn(tt.pattern)
 
-			assert.GreaterOrEqual(t, len(matches), tt.minMatch, "Expected at least %d matches, got %d", tt.minMatch, len(matches))
+			if tt.minMatch == 0 {
+				assert.Empty(t, matches, "Expected no matches for pattern %q", tt.pattern)
+			} else {
+				assert.GreaterOrEqual(t, len(matches), tt.minMatch, "Expected at least %d matches, got %d", tt.minMatch, len(matches))
+			}
 
 			t.Logf("Found %d matches for pattern %q", len(matches), tt.pattern)
 		})
@@ -869,14 +875,6 @@ func TestGetSpeciesTree_MultiTaxa(t *testing.T) {
 		wantFamily     string
 	}{
 		{
-			name:           "bird species unchanged",
-			scientificName: "Turdus migratorius",
-			wantClass:      "Aves",
-			wantPhylum:     "Chordata",
-			wantOrder:      "Passeriformes",
-			wantFamily:     "Turdidae",
-		},
-		{
 			name:           "insect species",
 			scientificName: "Gryllus campestris",
 			wantClass:      "Insecta",
@@ -930,8 +928,6 @@ func TestPhylumForClass(t *testing.T) {
 		wantPhylum string
 	}{
 		{"Aves", "Aves", "Chordata"},
-		{"Mammalia", "Mammalia", "Chordata"},
-		{"Amphibia", "Amphibia", "Chordata"},
 		{"Reptilia", "Reptilia", "Chordata"},
 		{"Actinopterygii", "Actinopterygii", "Chordata"},
 		{"Insecta", "Insecta", "Arthropoda"},

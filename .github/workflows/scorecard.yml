@@ -7,20 +7,15 @@ name: OpenSSF Scorecard
 # publish_results is enabled, to the public Scorecard API that backs the
 # Scorecard badge and deps.dev.
 on:
-  # Weekly re-score so drift (a new dependency, a relaxed setting) surfaces
-  # without waiting for the next push.
+  # Weekly re-score; the badge does not need a fresh score after every merge.
+  # Scorecard analyzes only the default branch.
   schedule:
     - cron: '27 6 * * 1'
-  # Re-score on every push to the default branch so changes are reflected
-  # promptly. Scorecard analyzes only the default branch.
-  push:
-    branches:
-      - main
   # Needed for the Branch-Protection check to read the ruleset via the token
   # granted on this event.
   branch_protection_rule:
 
-# Cancel an in-flight run when a newer commit lands on main.
+# Cancel an in-flight run when a newer one starts.
 concurrency:
   group: scorecard-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -45,7 +40,7 @@ jobs:
           persist-credentials: false
 
       - name: Run analysis
-        uses: ossf/scorecard-action@2d1146689b8cda280b9bc96326124645441f03bc # v2.4.4
+        uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e # v2.5.0
         with:
           results_file: results.sarif
           results_format: sarif
@@ -63,6 +58,6 @@ jobs:
 
       # Surface the findings in the Security > Code scanning tab.
       - name: Upload to code-scanning
-        uses: github/codeql-action/upload-sarif@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4.38.1
+        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           sarif_file: results.sarif

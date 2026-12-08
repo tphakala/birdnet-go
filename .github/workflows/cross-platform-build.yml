@@ -5,7 +5,8 @@ name: cross-platform-build
 # every package including *_test.go files via `go vet`, for the platforms that
 # can be CGO-cross-compiled from Linux (windows/amd64 via mingw, linux/arm64).
 # darwin/arm64 cannot CGO-cross-compile from Linux without an osxcross
-# toolchain; its compile coverage comes from the native macos-test workflow.
+# toolchain; its compile coverage comes from the native macos-test workflow,
+# which runs weekly and on PRs labelled `full-ci`.
 
 on:
   workflow_dispatch:
@@ -31,11 +32,35 @@ on:
 permissions:
   contents: read
 
+# Only superseded pull request runs are cancelled. A run on main or a manual run
+# gets its own group per commit, so a burst of merges cannot cancel the run that
+# is the authoritative check of main.
 concurrency:
-  group: cross-platform-build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: cross-platform-build-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The openvino tag only changes the code in the classifier and inference
+  # packages, so a pull request builds it only when those, the dependencies or
+  # the toolchain change. Pushes to main and manual runs always build it, and the
+  # `run-full-ci` label forces it on a PR (it takes effect on the next push).
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    outputs:
+      openvino: ${{ steps.openvino.outputs.matched }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The PR merge commit and its first parent (the base tip).
+          fetch-depth: 2
+      - id: openvino
+        uses: ./.github/actions/changed-paths
+        with:
+          name: openvino-build
+          labels: run-full-ci
+          pattern: '^(internal/(inference|classifier)/|\.github/actions/)|^(go\.mod|go\.sum|Taskfile\.yml|\.github/workflows/cross-platform-build\.yml)$'
+
   cross-build:
     name: cross-build (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ubuntu-24.04
@@ -55,31 +80,20 @@ jobs:
             tflite_asset: linux_arm64.tar.gz
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: 'go.mod'
-          cache: true
+      - uses: ./.github/actions/setup-go
       - run: go version
 
       - name: Install cross toolchains
-        # Route through the shared composite for the continue-on-error +
-        # outcome-checked reinstall fallback, so a corrupt apt cache (tar exit 2)
-        # cannot hard-fail this build. execute-install-scripts: 'false' preserves
-        # the prior behavior; the mingw symlink step and the setup-tflite-cross
-        # step below recreate the symlinks the skipped post-install would manage.
         uses: ./.github/actions/setup-apt-packages
         with:
           packages: build-essential pkg-config gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64
-          cache-version: '1.0'
-          execute-install-scripts: 'false'
 
       - name: Fix mingw cross-compiler symlinks
         if: matrix.goos == 'windows'
         run: |
-          # cache-apt-pkgs-action restores debs but skips post-install triggers,
-          # so create the mingw symlinks update-alternatives would normally
-          # manage. The aarch64 cross gcc symlink is handled by the
-          # setup-tflite-cross step below via fix-arm64-cc-symlink.
+          # Select the posix threading variant of the mingw compilers explicitly
+          # rather than relying on the update-alternatives default, which is
+          # the win32 variant.
           sudo ln -sf /usr/bin/x86_64-w64-mingw32-gcc-posix /usr/bin/x86_64-w64-mingw32-gcc
           sudo ln -sf /usr/bin/x86_64-w64-mingw32-g++-posix /usr/bin/x86_64-w64-mingw32-g++
 
@@ -88,7 +102,6 @@ jobs:
         with:
           tflite-asset: ${{ matrix.tflite_asset }}
           libdir: ${{ matrix.libdir }}
-          fix-arm64-cc-symlink: ${{ matrix.goarch == 'arm64' }}
 
       - name: Build smoke (cross-compile, non-test code)
         run: |
@@ -96,7 +109,7 @@ jobs:
           # skipfrontend skip model/frontend embedding, so no dist/models are
           # required and the frontend build is not pulled in. This smoke build is
           # NOT the release configuration (releases embed models and add openvino
-          # on linux), but it compiles the same go-aac SIMD kernels the release
+          # on linux and windows/amd64), but it compiles the same go-aac SIMD kernels the release
           # artifacts ship: those are enabled by default upstream, so no build tag
           # is needed to include them.
           GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} \
@@ -122,31 +135,38 @@ jobs:
   # per-arch compile+vet gate for the openvino-tagged code: it runs on every PR and
   # catches a compile error (including an arch-specific one) in the openvino-tagged
   # backend or its tests before the heavier Docker image build (which now compiles
-  # the tag and bundles the OpenVINO runtime) runs. The backend is linux-only, so
-  # this covers linux/amd64 (native) and linux/arm64 (cross).
+  # the tag and bundles the OpenVINO runtime) runs. It covers linux/amd64 (native),
+  # linux/arm64 (cross) and windows/amd64 (mingw cross).
   openvino-build:
-    name: openvino-build (linux/${{ matrix.goarch }})
+    name: openvino-build (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: changes
+    if: needs.changes.outputs.openvino == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         include:
-          - goarch: amd64
+          - goos: linux
+            goarch: amd64
             cc: gcc
             libdir: /usr/lib/x86_64-linux-gnu
             tflite_asset: linux_amd64.tar.gz
             apt_packages: build-essential pkg-config
-          - goarch: arm64
+          - goos: linux
+            goarch: arm64
             cc: aarch64-linux-gnu-gcc
             libdir: /usr/aarch64-linux-gnu/lib
             tflite_asset: linux_arm64.tar.gz
             apt_packages: build-essential pkg-config gcc-aarch64-linux-gnu
+          - goos: windows
+            goarch: amd64
+            cc: x86_64-w64-mingw32-gcc
+            libdir: /usr/x86_64-w64-mingw32/lib
+            tflite_asset: windows_amd64.zip
+            apt_packages: build-essential pkg-config gcc-mingw-w64-x86-64
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: 'go.mod'
-          cache: true
+      - uses: ./.github/actions/setup-go
       - run: go version
 
       - name: Install Task
@@ -159,8 +179,6 @@ jobs:
         uses: ./.github/actions/setup-apt-packages
         with:
           packages: ${{ matrix.apt_packages }}
-          cache-version: '1.0'
-          execute-install-scripts: 'false'
 
       - name: Cache OpenVINO C API headers
         uses: actions/cache@v6
@@ -178,20 +196,27 @@ jobs:
           # a no-op when the cache above already holds the matching build).
           task check-openvino OPENVINO=true
 
+      - name: Fix mingw cross-compiler symlinks
+        if: matrix.goos == 'windows'
+        run: |
+          # Same as the cross-build job: select the posix threading variant
+          # explicitly rather than the win32 default.
+          sudo ln -sf /usr/bin/x86_64-w64-mingw32-gcc-posix /usr/bin/x86_64-w64-mingw32-gcc
+          sudo ln -sf /usr/bin/x86_64-w64-mingw32-g++-posix /usr/bin/x86_64-w64-mingw32-g++
+
       - name: Provision TensorFlow Lite (headers + cross lib)
         uses: ./.github/actions/setup-tflite-cross
         with:
           tflite-asset: ${{ matrix.tflite_asset }}
           libdir: ${{ matrix.libdir }}
-          fix-arm64-cc-symlink: ${{ matrix.goarch == 'arm64' }}
 
       - name: Build smoke (openvino tag, non-test code)
         run: |
-          # The openvino backend dlopens libopenvino_c at runtime (no link-time
+          # The openvino backend loads libopenvino_c at runtime (no link-time
           # -lopenvino_c), but its cgo preamble #includes <openvino/c/...> at
           # compile time, so the OpenVINO C API headers (provisioned above) are on
           # CGO_CFLAGS alongside the TFLite headers; the TFLite C lib is linked.
-          GOOS=linux GOARCH=${{ matrix.goarch }} \
+          GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} \
           CGO_ENABLED=1 CC=${{ matrix.cc }} \
           CGO_CFLAGS="-I${{ github.workspace }}/.cache/tensorflow -I${{ github.workspace }}/.cache/openvino/include" \
           CGO_LDFLAGS="-L${{ matrix.libdir }} -ltensorflowlite_c" \
@@ -201,7 +226,7 @@ jobs:
         run: |
           # Compiles the openvino-tagged *_test.go files (which `go build` skips)
           # for the target GOOS without linking or running.
-          GOOS=linux GOARCH=${{ matrix.goarch }} \
+          GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} \
           CGO_ENABLED=1 CC=${{ matrix.cc }} \
           CGO_CFLAGS="-I${{ github.workspace }}/.cache/tensorflow -I${{ github.workspace }}/.cache/openvino/include" \
           CGO_LDFLAGS="-L${{ matrix.libdir }} -ltensorflowlite_c" \

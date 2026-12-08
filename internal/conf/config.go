@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"iter"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,7 +34,7 @@ type EqualizerFilter struct {
 	Q         float64 `yaml:"q" json:"q"`
 	Gain      float64 `yaml:"gain" json:"gain"`     // Only used for certain filter types like Peaking
 	Width     float64 `yaml:"width" json:"width"`   // Only used for certain filter types like BandPass and BandReject
-	Passes    int     `yaml:"passes" json:"passes"` // Filter passes for added attenuation or gain
+	Passes    int     `yaml:"passes" json:"passes"` // Cascaded filter sections: 0 turns the filter off, and so does a config.yaml entry with no passes key; 1 or more applies it that many times (at most 16); each pass adds 12 dB/oct for LowPass and HighPass
 }
 
 // EqualizerSettings is a struct for audio EQ settings
@@ -54,12 +55,21 @@ type ExportSettings struct {
 	PreCapture     int                   `yaml:"precapture" json:"preCapture" mapstructure:"preCapture"`             // pre-capture in seconds
 	Gain           float64               `yaml:"gain" json:"gain" mapstructure:"gain"`                               // gain in dB for audio capture
 	Normalization  NormalizationSettings `yaml:"normalization" json:"normalization" mapstructure:"normalization"`    // audio normalization settings (EBU R128)
+	Denoise        DenoiseSettings       `yaml:"denoise" json:"denoise" mapstructure:"denoise"`                      // denoise the captured audio before it is saved
+}
+
+// DenoiseSettings is a denoise on/off switch with a strength preset. The tags
+// carry no omitempty on purpose: an Off value must stay visible in the settings
+// API so a client never reads a missing object as a different state.
+type DenoiseSettings struct {
+	Enabled  bool   `yaml:"enabled" json:"enabled" mapstructure:"enabled"`    // true to apply the denoise
+	Strength string `yaml:"strength" json:"strength" mapstructure:"strength"` // preset name, see the DenoisePreset constants
 }
 
 // NormalizationSettings contains audio normalization configuration based on EBU R128 standard.
 //
 // Clip normalization applies a single linear gain to reach TargetLUFS without
-// exceeding TruePeak (internal/audiocore/audionorm). There is no dynamic-range
+// exceeding TruePeak (go-audio-dsp loudnorm). There is no dynamic-range
 // stage, so LoudnessRange is accepted and validated but never applied; it is
 // retained only so existing config.yaml files keep loading unchanged.
 type NormalizationSettings struct {
@@ -108,8 +118,6 @@ type AudioSettings struct {
 	FfmpegVersion   string              `yaml:"-" json:"ffmpegVersion,omitempty"`                               // ffmpeg version string, runtime value
 	FfmpegMajor     int                 `yaml:"-" json:"ffmpegMajor,omitempty"`                                 // ffmpeg major version number, runtime value
 	FfmpegMinor     int                 `yaml:"-" json:"ffmpegMinor,omitempty"`                                 // ffmpeg minor version number, runtime value
-	SoxPath         string              `yaml:"soxpath" mapstructure:"soxpath" json:"soxPath"`                  // path to sox, runtime value
-	SoxAudioTypes   []string            `yaml:"-" json:"-"`                                                     // supported audio types of sox, runtime value
 	FfprobePath     string              `yaml:"-" json:"-"`                                                     // path to ffprobe, derived from ffmpeg path at runtime
 	StreamTransport string              `yaml:"streamtransport" json:"streamTransport"`                         // preferred transport for audio streaming: "auto", "sse", or "ws"
 	Export          ExportSettings      `yaml:"export" json:"export"`                                           // export settings
@@ -141,15 +149,6 @@ func (a *AudioSettings) FindSourceByID(sourceID string) *AudioSourceConfig {
 		}
 	}
 	return nil
-}
-
-// NeedsFfprobeWorkaround returns true if the current FFmpeg version requires
-// using ffprobe to get audio file length for spectrograms (FFmpeg 5.x bug).
-// FFmpeg 7.x and later have this issue fixed.
-func (a *AudioSettings) NeedsFfprobeWorkaround() bool {
-	// FFmpeg 5.x has a bug that requires using ffprobe for audio duration
-	// FFmpeg 7.x and later have this fixed
-	return a.FfmpegMajor == 5
 }
 
 // HasFfmpegVersion returns true if FFmpeg version information has been detected and populated.
@@ -188,8 +187,17 @@ type Dashboard struct {
 	CustomColors     *CustomColors        `yaml:"customcolors,omitempty" json:"customColors,omitempty"` // custom scheme colors (used when colorScheme is "custom")
 	LogoStyle        string               `yaml:"logostyle,omitempty" json:"logoStyle,omitempty"`       // logo display style: "gradient" or "solid"
 	Layout           DashboardLayout      `yaml:"layout" json:"layout"`                                 // configurable dashboard element layout
-	DefaultAudioGain float64              `yaml:"defaultaudiogain" json:"defaultAudioGain"`             // Default playback gain in dB (0-24)
+	DefaultAudioGain float64              `yaml:"defaultaudiogain" json:"defaultAudioGain"`             // Default playback gain in dB (-12 to 24)
 	LiveSpectrogram  bool                 `yaml:"livespectrogram" json:"liveSpectrogram"`               // auto-start live spectrogram on dashboard
+	PlaybackDenoise  DenoiseSettings      `yaml:"playbackdenoise" json:"playbackDenoise"`               // denoise clips when they are played or downloaded; stored clips stay unchanged
+	Playback         PlaybackDefaults     `yaml:"playback" json:"playback"`                             // further playback defaults
+}
+
+// PlaybackDefaults holds the values a clip player starts with. The two older
+// defaults, Dashboard.DefaultAudioGain and Dashboard.PlaybackDenoise, stay
+// where they are; new playback defaults are added here.
+type PlaybackDefaults struct {
+	HighPassHz int `yaml:"highpasshz" json:"highPassHz"` // high-pass cutoff in Hz applied in the browser while a clip plays; 0 is off
 }
 
 // DashboardLayout defines the ordered list of elements displayed on the dashboard.
@@ -256,13 +264,13 @@ const (
 	SpectrogramStyleScientific       = "scientific"
 )
 
-// Spectrogram dynamic range preset constants (dB values for Sox -z parameter).
+// Spectrogram dynamic range preset constants (dynamic range in dB).
 // Lower values increase contrast, making weak signals stand out better.
 // Higher values show more detail but with lower contrast.
 const (
 	SpectrogramDynamicRangeHighContrast = "80"  // High contrast - weak signals visible
 	SpectrogramDynamicRangeStandard     = "100" // Standard - balanced (default)
-	SpectrogramDynamicRangeExtended     = "120" // Extended - more detail, Sox default
+	SpectrogramDynamicRangeExtended     = "120" // Extended - more detail
 )
 
 // SpectrogramPreRender contains settings for spectrogram generation modes.
@@ -527,7 +535,7 @@ type PrivacyFilterSettings struct {
 // inactive without one.
 type VADSettings struct {
 	Enabled   bool    `yaml:"enabled" json:"enabled"`     // true to enable the VAD speech gate (opt-in, default false)
-	Threshold float64 `yaml:"threshold" json:"threshold"` // speech-probability gate in (0,1]; default 0.35
+	Threshold float64 `yaml:"threshold" json:"threshold"` // speech-probability gate in (0,1]; default 0.6
 	ModelPath string  `yaml:"modelpath" json:"modelPath"` // optional override for the embedded silero .onnx; must be a sequence-export model (inputs input/h/c), not the stock upstream frame model; empty uses the embedded model
 }
 
@@ -548,6 +556,36 @@ type DaylightFilterSettings struct {
 	Offset  int      `yaml:"offset" json:"offset"`   // hours to adjust daylight window; positive = shrink (lenient), negative = expand (strict)
 	Species []string `yaml:"species" json:"species"` // species, families, orders, or genera to filter during daylight
 }
+
+// ModelConsensusRule is one model consensus rule. A rule with no models behaves as
+// the original all-model filter for the species it covers: the detection is
+// discarded unless MinModels distinct models (or every eligible model, with
+// AllEligible) detected it. A rule that names models discards a detection that only
+// the listed models heard, and only when an eligible model outside the list exists:
+// the rule needs a second model from outside the list. MinModels and AllEligible
+// apply only to a rule with no models.
+type ModelConsensusRule struct {
+	Species     []string `yaml:"species" json:"species"`         // species the rule covers, scientific names keep working after a locale change; empty covers every species
+	Models      []string `yaml:"models" json:"models"`           // config model IDs as in models.enabled; empty means any model
+	MinModels   int      `yaml:"minmodels" json:"minModels"`     // agreeing models required, 2 to 4, for a rule with no models; 0 for a rule that names models
+	AllEligible bool     `yaml:"alleligible" json:"allEligible"` // true to require every eligible model instead of minmodels, for a rule with no models
+}
+
+// ModelConsensusSettings configures the model consensus false positive filter as a
+// list of rules. A detection is checked against every rule that covers its species
+// and is discarded when any of them fails. Only models that scored the audio of the
+// detection's hits, can classify the species and pass the range filter for it are
+// eligible, and a detection is compared only with models of its taxon group (bird
+// or bat). A rule that cannot be satisfied because too few eligible models exist,
+// for example after a model is removed, disabled or unloaded, lets the detection
+// pass. Model names in rules are config IDs, as in models.enabled.
+type ModelConsensusSettings struct {
+	Rules []ModelConsensusRule `yaml:"rules" json:"rules"` // consensus rules; each has species (empty: every species), models (config IDs as in models.enabled; empty: any model, needing minmodels agreeing models or every eligible one with alleligible; non-empty: a detection heard only by these models needs a second model outside the list), and minmodels (2 to 4) and alleligible, which apply only when models is empty
+	Debug bool                 `yaml:"debug" json:"debug"` // true to log each consensus discard at info level, with the failed rule and the agreeing and eligible models
+}
+
+// Enabled reports whether the filter is switched on, which it is when any rule exists.
+func (m *ModelConsensusSettings) Enabled() bool { return len(m.Rules) > 0 }
 
 // RTSPHealthSettings contains settings for RTSP stream health monitoring.
 type RTSPHealthSettings struct {
@@ -688,9 +726,9 @@ func (s *StreamConfig) IsEnabled() bool {
 // RTSPSettings contains settings for audio streaming (supports multiple protocols).
 // Note: Struct name kept for backward compatibility with existing code.
 type RTSPSettings struct {
-	Streams          []StreamConfig     `yaml:"streams" json:"streams" mapstructure:"streams"`                            // Stream configurations
-	URLs             []string           `yaml:"urls,omitempty" json:"urls,omitempty" mapstructure:"urls"`                 // Legacy: accepts old format, migrated on load
-	Transport        string             `yaml:"transport,omitempty" json:"transport,omitempty" mapstructure:"transport"`  // Legacy: global default, migrated on load
+	Streams          []StreamConfig     `yaml:"streams" json:"streams" mapstructure:"streams"`                            // Streams to analyze. Each entry has name (required, unique), url (required), enabled, type (rtsp, http, hls, rtmp or udp), transport (tcp or udp, RTSP and RTMP only; empty uses the global transport), mediaMode (auto, audio-only or full-stream, RTSP only; default full-stream), channelMode (downmix, left or right; default downmix) and gain (dB)
+	URLs             []string           `yaml:"urls,omitempty" json:"urls,omitempty" mapstructure:"urls"`                 // Legacy: a urls list in an older config is converted to streams on startup and saved; not read once streams has entries
+	Transport        string             `yaml:"transport,omitempty" json:"transport,omitempty" mapstructure:"transport"`  // Global default transport (tcp or udp): read as the engine-wide default and copied into streams that set none; kept after the urls migration
 	Health           RTSPHealthSettings `yaml:"health" json:"health" mapstructure:"health"`                               // Health monitoring settings
 	FFmpegParameters []string           `yaml:"ffmpegParameters" json:"ffmpegParameters" mapstructure:"ffmpegParameters"` // Custom FFmpeg parameters
 }
@@ -935,6 +973,7 @@ type RealtimeSettings struct {
 	PrivacyFilter    PrivacyFilterSettings    `yaml:"privacyfilter" json:"privacyFilter"`       // Privacy filter settings
 	DogBarkFilter    DogBarkFilterSettings    `yaml:"dogbarkfilter" json:"dogBarkFilter"`       // Dog bark filter settings
 	DaylightFilter   DaylightFilterSettings   `yaml:"daylightfilter" json:"daylightFilter"`     // Daylight filter settings
+	ModelConsensus   ModelConsensusSettings   `yaml:"modelconsensus" json:"modelConsensus"`     // Model consensus false positive filter settings
 	RTSP             RTSPSettings             `yaml:"rtsp" json:"rtsp"`                         // RTSP settings
 	MQTT             MQTTSettings             `yaml:"mqtt" json:"mqtt"`                         // MQTT settings
 	Telemetry        TelemetrySettings        `yaml:"telemetry" json:"telemetry"`               // Telemetry settings
@@ -1348,11 +1387,19 @@ type BirdNETConfig struct {
 	Labels              []string            `yaml:"-" json:"-"`                                                         // list of available species labels, runtime value
 	UseXNNPACK          bool                `yaml:"usexnnpack" json:"useXnnpack"`                                       // true to use XNNPACK delegate for inference acceleration
 	ONNXRuntimePath     string              `yaml:"onnxruntimepath,omitempty" json:"onnxRuntimePath,omitempty"`         // path to ONNX Runtime shared library (required for ONNX models)
-	OpenVINOPath        string              `yaml:"openvinopath,omitempty" json:"openVinoPath,omitempty"`               // path to libopenvino_c shared library (OpenVINO image variants only)
+	OpenVINOPath        string              `yaml:"openvinopath,omitempty" json:"openVinoPath,omitempty"`               // path to the OpenVINO C runtime (libopenvino_c.so, or openvino_c.dll on Windows); empty uses the default library name, and on Windows first searches the known install locations
 	Backend             string              `yaml:"backend,omitempty" json:"backend,omitempty"`                         // inference backend preference: "auto" (default), "onnx", or "openvino"
-	OpenVINODevice      string              `yaml:"openvinodevice,omitempty" json:"openVinoDevice,omitempty"`           // OpenVINO device preference: "auto" (default), "cpu", or "gpu"
+	OpenVINODevice      string              `yaml:"openvinodevice,omitempty" json:"openVinoDevice,omitempty"`           // OpenVINO device preference: "auto" (default), "cpu", "gpu", or a concrete GPU such as "GPU.1" on a host with several GPUs
 	HuggingFaceEndpoint string              `yaml:"huggingfaceendpoint,omitempty" json:"huggingFaceEndpoint,omitempty"` // model download host, e.g. "https://hf-mirror.com" where huggingface.co is blocked; empty falls back to $HF_ENDPOINT then https://huggingface.co
 	ModelRegion         string              `yaml:"modelregion,omitempty" json:"modelRegion,omitempty"`                 // regional model preference: "auto" (resolve from coordinates, default), "global" (always global models), or a region slug pin (e.g. "iberia"); empty is treated as "auto"
+
+	// AlternateMinConfidence is the lowest confidence, on the 0 to 1 scale, at which
+	// an alternate prediction of a detection is stored. Alternates below it are
+	// dropped when the detection is saved; the detected species itself is never
+	// affected. 0 stores every alternate. Rows already in the database are not
+	// changed. Not shown in the web UI. Defaults to 0.1. Hot-reloadable through the
+	// settings API; a config file edit applies at the next start.
+	AlternateMinConfidence float64 `yaml:"alternateminconfidence" json:"alternateMinConfidence"`
 }
 
 // Inference backend preferences for BirdNET.Backend.
@@ -1363,13 +1410,38 @@ const (
 )
 
 // OpenVINO device preferences for BirdNET.OpenVINODevice. "auto" picks the GPU
-// (Intel iGPU) when present for eligible models, else the f16 CPU path; "cpu"
-// and "gpu" force a device. An empty string is treated as "auto".
+// (Intel iGPU) when present for eligible models. Besides these three keywords
+// the setting accepts a concrete OpenVINO GPU name "GPU.<n>" (see
+// IsOVGPUDeviceName), which selects that adapter by its index on a host with
+// several GPUs; "gpu" keeps meaning OpenVINO's own GPU alias, the first GPU. On arm64 the auto backend keeps
+// models on ONNX Runtime unless birdnet.backend is openvino (or, for BirdNET
+// v2.4, ONNX Runtime is unavailable), and then uses the CPU device on an
+// ARMv8.2+ CPU with native f16 (the precision is per model; see
+// classifier.openVINOPrecisionFor); "cpu", "gpu" and "GPU.<n>" force a device, and "cpu" is
+// also an opt-in to the OpenVINO CPU on arm64 under the auto backend. "cpu", "gpu" and
+// "GPU.<n>" are an explicit selection unless birdnet.backend is "onnx", which disables
+// OpenVINO: a model OpenVINO cannot run is not loaded
+// instead of falling back to ONNX Runtime, and INT8 or unrecognized BirdNET v2.4
+// weights run on OpenVINO at f32. An empty string is treated as "auto".
 const (
 	OVDeviceAuto = "auto"
 	OVDeviceCPU  = "cpu"
 	OVDeviceGPU  = "gpu"
 )
+
+// ovGPUDevicePattern matches a concrete OpenVINO GPU device name: "GPU." and a
+// decimal index, case-sensitive like the names OpenVINO enumerates. It mirrors
+// the indexed form accepted by the inference package's OpenVINOIsGPUDevice,
+// kept as an independent pattern so this foundational config package stays free
+// of an inference dependency; a drift-guard test in the classifier package
+// asserts the two agree.
+var ovGPUDevicePattern = regexp.MustCompile(`^GPU\.\d+$`)
+
+// IsOVGPUDeviceName reports whether s is a concrete OpenVINO GPU device name
+// ("GPU.0", "GPU.12"), the form BirdNET.OpenVINODevice accepts to select one
+// adapter on a host with several GPUs. The bare "GPU" is the OVDeviceGPU keyword
+// ("gpu") in its OpenVINO spelling and is not matched.
+func IsOVGPUDeviceName(s string) bool { return ovGPUDevicePattern.MatchString(s) }
 
 // Model region preferences for BirdNET.ModelRegion. "auto" resolves the regional
 // model from the configured coordinates and falls back to the global model when
@@ -1393,7 +1465,7 @@ var ModelRegionSlugPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 // RangeFilterSettings contains settings for the range filter
 type RangeFilterSettings struct {
 	Debug                   bool                `yaml:"debug" json:"debug"`                               // true to enable debug mode
-	Model                   string              `yaml:"model" json:"model"`                               // range filter model version: "legacy" for v1, "v3" for geomodel v3.0, or empty/default for v2
+	Model                   string              `yaml:"model" json:"model"`                               // range filter model version: "legacy" for v1, "v3" for geomodel v3.0, or empty/default for v2; an installed geomodel replaces the stock v1 and v2 models
 	ModelPath               string              `yaml:"modelpath" json:"modelPath"`                       // path to external meta model file (empty for embedded)
 	LabelsPath              string              `yaml:"labelspath,omitempty" json:"labelsPath,omitempty"` // path to geomodel labels file (required when geomodel differs from classifier labels)
 	Threshold               float32             `yaml:"threshold" json:"threshold"`                       // rangefilter species occurrence threshold
@@ -1421,6 +1493,15 @@ type BirdNETV3Config struct {
 	Locale            string  `yaml:"locale,omitempty" json:"locale,omitempty"`       // locale for species label translation
 }
 
+// BirdNETPlusConfig holds configuration for the BirdNET+ v3.0 acoustic classifier.
+type BirdNETPlusConfig struct {
+	ModelPath         string  `yaml:"modelpath,omitempty" json:"modelPath,omitempty"` // path to BirdNET+ v3.0 ONNX model file
+	LabelPath         string  `yaml:"labelpath,omitempty" json:"labelPath,omitempty"` // path to BirdNET+ v3.0 label file
+	OverrideThreshold bool    `yaml:"overridethreshold" json:"overrideThreshold"`     // when true, gate BirdNET+ v3.0 detections on Threshold instead of following BirdNET.Threshold
+	Threshold         float64 `yaml:"threshold" json:"threshold"`                     // confidence threshold for detections (applied only when OverrideThreshold is true)
+	Locale            string  `yaml:"locale,omitempty" json:"locale,omitempty"`       // locale for species label translation
+}
+
 // BatConfig holds configuration for bat detection using BirdNET v2.4 embeddings.
 type BatConfig struct {
 	EmbeddingModel      string                      `yaml:"embeddingmodel,omitempty" json:"embeddingModel,omitempty"`   // path to BirdNET v2.4 embeddings ONNX model
@@ -1434,15 +1515,84 @@ type BatConfig struct {
 }
 
 // UltrasonicFilterConfig controls the post-detection ultrasonic validation filter for bat detections.
-// The filter measures temporal variability of ultrasonic energy (US frame CV) in the source audio.
+// The filter measures temporal variability of ultrasonic energy (US frame CV) in the audio window it is given, at the model's analysis rate.
 // Real bat echolocation produces bursts of ultrasonic energy (high CV), while false positives
 // from audible-range sounds show flat ultrasonic energy at the noise floor (low CV).
+// A window that passes the CV check is then examined in shorter sub-frames. Sub-frames where the band
+// from 0.6 to 0.8 of FrequencySplitHz jumps together with the ultrasonic band (clicks, rustling) do not count toward the CV,
+// and neither do sub-frames where every band of a twentieth of FrequencySplitHz, from 0.7 to 1.2 of it, is raised together
+// with the ultrasonic band (rain). The second check is skipped when FFTSize is so small that such a band is narrower than
+// one sub-frame bin.
 type UltrasonicFilterConfig struct {
 	Enabled          bool    `yaml:"enabled" json:"enabled"`                   // enable ultrasonic validation filter
+	DiscardUnlikely  bool    `yaml:"discardunlikely" json:"discardUnlikely"`   // discard detections tagged unlikely instead of saving them; applies only while enabled
 	CVThreshold      float64 `yaml:"cvthreshold" json:"cvThreshold"`           // detections with US frame CV below this are tagged unlikely
-	FFTSize          int     `yaml:"fftsize" json:"fftSize"`                   // FFT window size in samples (must be power of 2)
-	HopSize          int     `yaml:"hopsize" json:"hopSize"`                   // STFT hop size in samples
+	FFTSize          int     `yaml:"fftsize" json:"fftSize"`                   // FFT window size in samples (a power of 2, at least 2)
+	HopSize          int     `yaml:"hopsize" json:"hopSize"`                   // STFT hop size in samples, 1 to fftsize
 	FrequencySplitHz int     `yaml:"frequencysplithz" json:"frequencySplitHz"` // boundary between audible and ultrasonic bands in Hz
+}
+
+// ValidateSTFT checks the STFT fields of the filter: FFTSize a power of two of
+// at least 2, HopSize from 1 to FFTSize, and FrequencySplitHz positive. It
+// is the one rule set shared by settings validation, the load-time repair and
+// the filter itself; the filter computes nothing for a configuration it rejects.
+// Messages name the YAML keys so an operator can find the field.
+func (c UltrasonicFilterConfig) ValidateSTFT() error {
+	if err := c.validateFrame(); err != nil {
+		return err
+	}
+	return c.validateSplit()
+}
+
+// validateFrame checks the (FFTSize, HopSize) pair.
+func (c UltrasonicFilterConfig) validateFrame() error {
+	if c.FFTSize < minUltrasonicFFTSize || c.FFTSize&(c.FFTSize-1) != 0 {
+		return errors.Newf("bat.ultrasonicfilter.fftsize must be a power of two of at least %d, got %d",
+			minUltrasonicFFTSize, c.FFTSize).
+			Component("config").
+			Category(errors.CategoryValidation).
+			Context("operation", "validate_ultrasonic_filter").
+			Context("validation_type", "ultrasonic-filter").
+			Build()
+	}
+	if c.HopSize < 1 || c.HopSize > c.FFTSize {
+		return errors.Newf("bat.ultrasonicfilter.hopsize must be between 1 and bat.ultrasonicfilter.fftsize (%d), got %d",
+			c.FFTSize, c.HopSize).
+			Component("config").
+			Category(errors.CategoryValidation).
+			Context("operation", "validate_ultrasonic_filter").
+			Context("validation_type", "ultrasonic-filter").
+			Build()
+	}
+	return nil
+}
+
+// validateSplit checks FrequencySplitHz.
+func (c UltrasonicFilterConfig) validateSplit() error {
+	if c.FrequencySplitHz < 1 {
+		return errors.Newf("bat.ultrasonicfilter.frequencysplithz must be greater than 0, got %d", c.FrequencySplitHz).
+			Component("config").
+			Category(errors.CategoryValidation).
+			Context("operation", "validate_ultrasonic_filter").
+			Context("validation_type", "ultrasonic-filter").
+			Build()
+	}
+	return nil
+}
+
+// BSGBatConfig holds configuration for the BSG-BAT bat classifier. The schedule,
+// false positive filter and ultrasonic filter are shared with the bat section
+// (BatConfig); only the model files, the confidence threshold and the analysis
+// step are its own.
+type BSGBatConfig struct {
+	ModelPath string  `yaml:"modelpath,omitempty" json:"modelPath,omitempty"` // path to BSG-BAT ONNX model file
+	LabelPath string  `yaml:"labelpath,omitempty" json:"labelPath,omitempty"` // path to BSG-BAT label file
+	Threshold float64 `yaml:"threshold" json:"threshold"`                     // confidence threshold for BSG-BAT detections
+	// StepFrames is the analysis step between successive BSG-BAT windows, in mel
+	// frames of 768 samples (2 ms at 384 kHz). Accepted values are 100 to 512; 0
+	// uses the default of 250. The bat false positive filter count follows it as
+	// ceil(6 / step seconds * level fraction). A change restarts audio capture.
+	StepFrames int `yaml:"stepframes" json:"stepFrames"`
 }
 
 // BSGConfig holds configuration for BSG regional bird models.
@@ -1458,7 +1608,7 @@ type ModelsConfig struct {
 	Directory string   `yaml:"directory,omitempty" json:"directory,omitempty"` // base directory for downloaded model files
 	// AutoEnableMigrated is an internal marker recording that the classifier's one-shot legacy
 	// model auto-enable has run for this config file, so it never re-runs. Do not edit by hand;
-	// a managed read-only config may set it true (with configversion: 2) to keep an explicit
+	// a managed read-only config may set it true (with configversion: 3) to keep an explicit
 	// models.enabled from being re-seeded. Set by the classifier; hidden from the JSON API; the
 	// companion-marker rationale (why not ConfigVersion) lives in internal/conf/migrations.go.
 	AutoEnableMigrated bool `yaml:"autoenablemigrated,omitempty" json:"-"`
@@ -1506,7 +1656,7 @@ type BasicAuth struct {
 	ClientSecret   string        `yaml:"clientsecret" json:"clientSecret"`     // client secret for OAuth2
 	RedirectURI    string        `yaml:"redirecturi" json:"redirectUri"`       // redirect uri for OAuth2
 	AuthCodeExp    time.Duration `yaml:"authcodeexp" json:"authCodeExp"`       // duration for authorization code
-	AccessTokenExp time.Duration `yaml:"accesstokenexp" json:"accessTokenExp"` // duration for access token
+	AccessTokenExp time.Duration `yaml:"accesstokenexp" json:"accessTokenExp"` // no longer sets how long a browser stays signed in
 }
 
 // SocialProvider holds settings for an OAuth2 identity provider
@@ -1545,6 +1695,10 @@ type OAuthProviderConfig struct {
 	UserID       string   `yaml:"userId,omitempty" json:"userId"`           // Allowed user ID/email for this provider
 	IssuerURL    string   `yaml:"issuerUrl,omitempty" json:"issuerUrl"`     // OIDC issuer/discovery URL (required when provider is "oidc")
 	Scopes       []string `yaml:"scopes,omitempty" json:"scopes,omitempty"` // Custom OAuth scopes (OIDC default: openid, profile, email)
+
+	// PostLogoutRedirect sends the browser back to the instance after sign-out at
+	// the identity provider. OIDC only. The return URL must be registered there.
+	PostLogoutRedirect bool `yaml:"postLogoutRedirect,omitempty" json:"postLogoutRedirect,omitempty"`
 }
 
 // TLSMode represents the TLS certificate management mode.
@@ -1609,9 +1763,66 @@ type Security struct {
 	// immediate peer is not trusted, forwarded headers are ignored and the real
 	// connection address is used, preventing source-IP spoofing on a directly
 	// exposed instance. The reserved value "cloudflare" (TrustedProxyCloudflarePreset)
-	// expands to Cloudflare's published edge ranges. Hot-reloadable.
+	// expands to Cloudflare's published edge ranges. The same trust decides whether
+	// X-Forwarded-Proto (and X-Forwarded-Ssl, X-Forwarded-Protocol, X-Url-Scheme)
+	// is honored when deciding whether to send the HSTS header, so a proxy on a
+	// public or 100.64.0.0/10 (CGNAT, Tailscale IPv4) address must be listed here
+	// for HSTS to be sent. Other HTTPS checks, such as the COOP header and the
+	// CSRF cookie Secure flag, do not consult this list. The subnet bypass
+	// (AllowSubnetBypass) is stricter: it honors a forwarded client address only
+	// from a proxy listed here, even one on a private or loopback address, and a
+	// request that carries any client-IP header (CF-Connecting-IP, X-Forwarded-For, X-Real-IP, True-Client-IP or Forwarded) from any other peer gets no bypass.
+	// For the bypass, list each proxy's own address rather than a range that also
+	// holds clients: a client inside a listed range is trusted as a proxy, so its
+	// own forwarded headers can name any address. Have the proxy append X-Forwarded-For or overwrite
+	// X-Real-IP; the client-IP headers it forwards must all name the same client,
+	// and a Forwarded header is not accepted. The API rate limiters follow the
+	// same rule: listing a proxy by its own address gives each verified client its
+	// own limits, while all requests of a listed proxy whose headers do not verify
+	// share one bucket. On the login and import elevation routes, which also
+	// limit the connection peer as a whole, a proxy listed by its own address (a
+	// bare IP, a /32 or a /128, not inside a wider listed range) is exempt from
+	// that shared peer limit for the clients it verifies, unless a Cloudflare edge
+	// address is in the request's chain; the clients a listed range or a listed
+	// proxy behind a Cloudflare edge verifies, and the visitors an unlisted proxy
+	// names, keep it. A request that arrives directly has no shared peer limit
+	// and keeps its own per-address count. A proxy behind Cloudflare whose
+	// headers name a Cloudflare edge hop verifies only when the "cloudflare"
+	// preset is listed as well. An unlisted proxy on a loopback, link-local or
+	// private address gets per-client limits only while the headers it forwards
+	// agree on one client; a host that can reach that proxy directly can still
+	// name any of its clients, and an unlisted local host can name any client
+	// under its own address. An unlisted proxy on a public or 100.64.0.0/10
+	// (CGNAT, Tailscale IPv4) address is treated as the client and its headers
+	// are ignored, so list it.
+	// The client address that logs and the tunnel label record comes from the same
+	// resolution as the rate limiters. Forwarded headers that disagree, or that a
+	// listed proxy cannot verify, are not recorded: the peer's own address is
+	// logged instead. A client that an unlisted loopback, link-local or private
+	// host names consistently is recorded as named, so such a host can choose the
+	// address that appears in logs. Hot-reloadable.
 	TrustedProxies []string     `yaml:"trustedproxies" json:"trustedProxies"`
 	PublicAccess   PublicAccess `yaml:"publicaccess" json:"publicAccess"` // features accessible without authentication
+
+	// PlainHTTPSessionClients lists the IP addresses of clients that reach the
+	// app directly over plain HTTP, for example another container calling
+	// http://birdnet-go:8080 while browsers use an HTTPS reverse proxy. Session
+	// cookies issued to these clients omit the Secure attribute so the clients can
+	// send them back; every other client keeps Secure whenever HTTPS is
+	// configured. Only exact addresses are accepted, not ranges. The match uses
+	// the connection's peer address, never forwarded headers, and applies only to
+	// requests that arrive without TLS and without reverse-proxy headers. Never
+	// list the address a reverse proxy or tunnel (such as cloudflared) connects
+	// from. With host networking or a native install, a proxy on the same host
+	// connects from loopback (127.0.0.1, ::1) or the host's own address, so do
+	// not list those when one runs there; with bridge networking and the proxy
+	// on the host, do not list the container network gateway. Give listed
+	// clients a fixed address so it cannot be reassigned: browser sessions
+	// through a proxy that terminates TLS without sending forwarding headers
+	// would otherwise lose Secure. Not shown in the web UI. Empty by default.
+	// Hot-reloadable.
+	PlainHTTPSessionClients []string `yaml:"plainhttpsessionclients" json:"plainHttpSessionClients"`
+
 	// PrivateMode, when true, requires the user to authenticate before any
 	// UI data is shown. Enforcement lives at the v2 API data layer, which
 	// returns 401 to unauthenticated requests; the public SPA shell is still
@@ -1635,7 +1846,7 @@ type Security struct {
 	MicrosoftAuth SocialProvider `yaml:"microsoftAuth,omitempty" json:"microsoftAuth,omitempty"` //nolint:modernize // Deprecated: use OAuthProviders, yaml.v3 doesn't support omitzero
 
 	SessionSecret   string        `yaml:"sessionsecret" json:"sessionSecret"`     // secret for session cookie
-	SessionDuration time.Duration `yaml:"sessionduration" json:"sessionDuration"` // duration for browser session cookies
+	SessionDuration time.Duration `yaml:"sessionduration" json:"sessionDuration"` // lifetime of the OAuth handshake cookie; no longer sets how long a browser stays signed in
 }
 
 type WebServerSettings struct {
@@ -1910,12 +2121,14 @@ type Settings struct {
 		TimeAs24h bool   `yaml:"timeas24h" json:"timeAs24h"` // true 24-hour time format, false 12-hour time format
 	} `yaml:"main" json:"main"`
 
-	BirdNET   BirdNETConfig   `yaml:"birdnet" json:"birdnet"`     // BirdNET configuration
-	Perch     PerchConfig     `yaml:"perch" json:"perch"`         // Perch v2 model configuration
-	BirdNETV3 BirdNETV3Config `yaml:"birdnetv3" json:"birdnetv3"` // BirdNET v3.0 acoustic classifier configuration
-	Bat       BatConfig       `yaml:"bat" json:"bat"`             // Bat detection configuration
-	BSG       BSGConfig       `yaml:"bsg" json:"bsg"`             // BSG regional bird model configuration
-	Models    ModelsConfig    `yaml:"models" json:"models"`       // Global model enablement and management
+	BirdNET     BirdNETConfig     `yaml:"birdnet" json:"birdnet"`         // BirdNET configuration
+	Perch       PerchConfig       `yaml:"perch" json:"perch"`             // Perch v2 model configuration
+	BirdNETV3   BirdNETV3Config   `yaml:"birdnetv3" json:"birdnetv3"`     // BirdNET v3.0 acoustic classifier configuration
+	BirdNETPlus BirdNETPlusConfig `yaml:"birdnetplus" json:"birdnetplus"` // BirdNET+ v3.0 acoustic classifier configuration
+	Bat         BatConfig         `yaml:"bat" json:"bat"`                 // Bat detection configuration
+	BSGBat      BSGBatConfig      `yaml:"bsgbat" json:"bsgbat"`           // BSG-BAT bat classifier configuration
+	BSG         BSGConfig         `yaml:"bsg" json:"bsg"`                 // BSG regional bird model configuration
+	Models      ModelsConfig      `yaml:"models" json:"models"`           // Global model enablement and management
 
 	LowMemory LowMemoryConfig `yaml:"lowmemory" json:"lowMemory" mapstructure:"lowmemory"` // Low-memory mode override (auto/on/off) for constrained systems
 
@@ -1959,7 +2172,41 @@ type Settings struct {
 	Notification NotificationConfig `yaml:"notification" json:"notification"` // Configuration for push notifications
 
 	Alerting AlertSettings `yaml:"alerting" json:"alerting"` // Alerting rules engine settings
+
+	// revision labels the client-writable state of this snapshot within one
+	// process. Unexported, so JSON, YAML, mapstructure and the schema generator
+	// ignore it, and CloneSettings copies it with the rest of the struct. It is
+	// stamped by UpdateSettings and CompareAndStoreSettings and is zero for a
+	// snapshot published by Load or StoreSettings. Read it through Revision.
+	revision uint64
 }
+
+// EffectivePlaybackDenoise returns the denoise preset the UI applies to clip
+// playback and downloads by default, or "" when none applies. The playback
+// default is off while export-stage denoise is on: the saved clips are already
+// denoised, and denoising them again when played would do it twice.
+func (s *Settings) EffectivePlaybackDenoise() string {
+	if s.Realtime.Audio.Export.Denoise.Enabled {
+		return ""
+	}
+	playback := s.Realtime.Dashboard.PlaybackDenoise
+	if !playback.Enabled || !IsValidDenoisePresetName(playback.Strength) {
+		return ""
+	}
+	return playback.Strength
+}
+
+// Revision identifies the client-writable state of this snapshot within one
+// process. It changes on every publish except the runtime-only range filter
+// writers (UpdateIncludedSpecies, ShouldUpdateRangeFilterToday and
+// ResetRangeFilterUpdateFlag), and a value handed out by a writer is never reused
+// by a later publish, so two snapshots published by a settings writer with the
+// same revision hold the same client-writable content. The range filter species
+// list and its update stamp are served to clients but cannot be written by them,
+// so they can differ between two snapshots that share a revision. Load and
+// StoreSettings do not stamp: a snapshot they publish keeps whatever revision it
+// carries (0 for a new one), so the guarantee above does not cover them.
+func (s *Settings) Revision() uint64 { return s.revision }
 
 // RangeFilterConfig returns a pointer to the range filter settings block. The block
 // is stored under birdnet.rangefilter for historical reasons; callers use this
@@ -2020,8 +2267,112 @@ type AlertSettings struct {
 	HistoryRetentionDays int `json:"historyRetentionDays" yaml:"history_retention_days" mapstructure:"history_retention_days"` // Days to retain alert history (0 = unlimited)
 }
 
-// GetOAuthProvider returns the OAuth provider configuration for the given provider ID.
-// Returns nil if the provider is not configured.
+// Canonical OAuth provider IDs, as stored in security.oauthProviders[].provider
+// and sent by the settings UI. internal/security dispatches on the same values
+// (its Config* constants derive from these), and it imports conf, so the list
+// lives here.
+const (
+	OAuthProviderGoogle    = "google"
+	OAuthProviderGitHub    = "github"
+	OAuthProviderMicrosoft = "microsoft"
+	OAuthProviderLine      = "line"
+	OAuthProviderKakao     = "kakao"
+	OAuthProviderOIDC      = "oidc"
+)
+
+// knownOAuthProviderIDs is the sorted list of every canonical provider ID.
+var knownOAuthProviderIDs = []string{
+	OAuthProviderGitHub,
+	OAuthProviderGoogle,
+	OAuthProviderKakao,
+	OAuthProviderLine,
+	OAuthProviderMicrosoft,
+	OAuthProviderOIDC,
+}
+
+// IsKnownOAuthProviderID reports whether id is a supported provider ID. It
+// expects the canonical form; run NormalizeOAuthProviderID first.
+func IsKnownOAuthProviderID(id string) bool {
+	return slices.Contains(knownOAuthProviderIDs, id)
+}
+
+// KnownOAuthProviderIDs returns a sorted copy of the supported provider IDs.
+func KnownOAuthProviderIDs() []string {
+	return slices.Clone(knownOAuthProviderIDs)
+}
+
+// NormalizeOAuthProviderID returns the canonical form of an OAuth provider ID:
+// trimmed and lower case. Provider IDs are compared exactly throughout the
+// settings code, so every ingestion point stores them in this form.
+func NormalizeOAuthProviderID(id string) string {
+	return strings.ToLower(strings.TrimSpace(id))
+}
+
+// NormalizeOAuthProviderIDs rewrites every Security.OAuthProviders[i].Provider
+// to its canonical form. It is idempotent and never drops or disables an entry.
+func (s *Settings) NormalizeOAuthProviderIDs() {
+	for i := range s.Security.OAuthProviders {
+		s.Security.OAuthProviders[i].Provider = NormalizeOAuthProviderID(s.Security.OAuthProviders[i].Provider)
+	}
+}
+
+// ReconcileOAuthProviderDuplicates collapses entries that share a canonical
+// provider ID into one: the first enabled entry that has credentials, else the
+// first entry that has credentials, else the first enabled entry, else the first
+// entry. Preferring credentials keeps a working or disabled-but-complete entry from
+// losing to an unfinished one that incomplete-feature normalisation would disable
+// afterwards. The others are dropped and one warning per dropped
+// entry names its index, provider ID and enabled state (never a secret). It
+// expects IDs already canonical (see NormalizeOAuthProviderIDs), and runs on
+// config load so that a hand-edited file with duplicates still starts. The settings
+// API rejects such duplicates instead (see validateOAuthProviderDuplicates).
+func (s *Settings) ReconcileOAuthProviderDuplicates() {
+	providers := s.Security.OAuthProviders
+	// Preference of an entry when several share a provider ID, highest first.
+	const (
+		rankOther = iota
+		rankEnabled
+		rankComplete
+		rankEnabledComplete
+	)
+	rank := func(p *OAuthProviderConfig) int {
+		complete := p.ClientID != "" && p.ClientSecret != ""
+		switch {
+		case p.Enabled && complete:
+			return rankEnabledComplete
+		case complete:
+			return rankComplete
+		case p.Enabled:
+			return rankEnabled
+		default:
+			return rankOther
+		}
+	}
+	keep := make(map[string]int, len(providers))
+	for i := range providers {
+		kept, seen := keep[providers[i].Provider]
+		if !seen || rank(&providers[i]) > rank(&providers[kept]) {
+			keep[providers[i].Provider] = i
+		}
+	}
+
+	reconciled := make([]OAuthProviderConfig, 0, len(keep))
+	for i := range providers {
+		if keep[providers[i].Provider] == i {
+			reconciled = append(reconciled, providers[i])
+			continue
+		}
+		GetLogger().Warn("Dropped duplicate OAuth provider entry; keeping the best entry for this provider ID",
+			logger.Int("index", i),
+			logger.String("provider", providers[i].Provider),
+			logger.Bool("enabled", providers[i].Enabled))
+	}
+	s.Security.OAuthProviders = reconciled
+}
+
+// GetOAuthProvider returns the OAuth provider configuration for the given provider
+// ID, or nil if the provider is not configured. Provider IDs are unique after load
+// and save.
 func (s *Settings) GetOAuthProvider(providerID string) *OAuthProviderConfig {
 	for i := range s.Security.OAuthProviders {
 		if s.Security.OAuthProviders[i].Provider == providerID {
@@ -2062,16 +2413,19 @@ func (s *Settings) IsAuthProviderConfigured() bool {
 	return s.Security.BasicAuth.Enabled || len(s.GetEnabledOAuthProviders()) > 0
 }
 
+// randomSecretBytes is the number of random bytes in a GenerateRandomSecret
+// secret: 256 bits, which encode to 43 base64url characters.
+const randomSecretBytes = 32
+
 // GenerateRandomSecret generates a URL-safe base64 encoded random string
 // suitable for use as a client secret. The output is 43 characters long,
-// providing 256 bits of entropy. Returns an error if the system's
-// cryptographic random number generator fails.
-func GenerateRandomSecret() (string, error) {
-	bytes := make([]byte, 32)
-	if _, err := rand.Read(bytes); err != nil {
-		return "", fmt.Errorf("failed to generate random secret: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(bytes), nil
+// providing 256 bits of entropy. It cannot fail: crypto/rand.Read never
+// returns an error and crashes the program if the system's random source is
+// unavailable.
+func GenerateRandomSecret() string {
+	bytes := make([]byte, randomSecretBytes)
+	rand.Read(bytes)
+	return base64.RawURLEncoding.EncodeToString(bytes)
 }
 
 // GetWeatherProvider returns the configured provider and its settings as any.

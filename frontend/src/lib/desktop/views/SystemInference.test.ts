@@ -3,6 +3,7 @@ import { t } from '$lib/i18n';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { waitFor, cleanup } from '@testing-library/svelte';
 import { createComponentTestFactory } from '../../../test/render-helpers';
+import { resetBasePath, setBasePath } from '$lib/utils/urlHelpers';
 import SystemInference from './SystemInference.svelte';
 import type {
   InferenceStatusResponse,
@@ -36,9 +37,14 @@ vi.mock('$lib/utils/api', () => ({
 // the registered listeners so tests can fire SSE events (e.g. a topology change)
 // without opening a real EventSource.
 const sseListeners = new Map<string, (event: Event) => void>();
+// The URL of each stream the view opened, to check the reverse proxy prefix.
+const streamUrls: string[] = [];
 
 vi.mock('$lib/utils/ReconnectingEventSource', () => ({
   ReconnectingEventSource: class ReconnectingEventSource {
+    constructor(url: string) {
+      streamUrls.push(url);
+    }
     addEventListener(type: string, listener: (event: Event) => void): void {
       sseListeners.set(type, listener);
     }
@@ -146,24 +152,53 @@ describe('SystemInference', () => {
     vi.clearAllMocks();
     // Reset captured SSE listeners so each test starts from a clean slate.
     sseListeners.clear();
+    streamUrls.length = 0;
   });
 
   afterEach(() => {
     cleanup();
+    resetBasePath();
   });
 
-  it('shows a loading indicator while the snapshot request is pending', async () => {
+  it('opens the live metrics stream under the reverse proxy prefix', async () => {
+    // BirdNET-Go served by a proxy at /birdnet, which does not rewrite response bodies.
+    setBasePath('/birdnet');
+    // The view connects the stream once the history request succeeds; it polls when there
+    // are no models or the request fails.
+    installApi(makeSnapshot([makeModel({ id: 'model-1', name: 'BirdNET GLOBAL 6K' })]), {
+      metrics: {
+        'inference.model-1.avg_ms': [{ timestamp: '2026-06-18T00:00:00Z', value: 47.2 }],
+      },
+    });
+
+    inferenceTest.render({});
+
+    await waitFor(() => expect(streamUrls).toHaveLength(1));
+    expect(streamUrls[0]).toMatch(/^\/birdnet\/api\/v2\/system\/metrics\/stream\?metrics=/);
+  });
+
+  it('shows a card skeleton, not a spinner, while the snapshot request is pending', async () => {
     // Never-resolving snapshot request keeps the view in its loading state.
     apiGet.mockImplementation(() => new Promise(() => {}));
 
     const { container } = inferenceTest.render({});
 
-    await waitFor(() => {
-      const status = container.querySelector('[role="status"]');
-      expect(status).not.toBeNull();
-    });
+    const skeleton = container.querySelector<HTMLElement>('[data-testid="inference-skeleton"]');
+    expect(skeleton).not.toBeNull();
+    expect(container.querySelector('.animate-spin')).toBeNull();
+
+    // Exactly one polite status region, and it is the visible label, not screen reader only.
     // The mocked i18n returns the key when no translation is registered.
-    expect(container.textContent).toContain('system.inference.loading');
+    const statuses = skeleton?.querySelectorAll('[role="status"]') ?? [];
+    expect(statuses).toHaveLength(1);
+    const label = statuses[0];
+    expect(label.textContent).toBe('system.inference.loading');
+    expect(label.closest('.sr-only')).toBeNull();
+    expect(label.closest('[aria-hidden="true"]')).toBeNull();
+
+    // The placeholder bars are the shared primitive, which hides them from assistive technology
+    expect(skeleton?.querySelectorAll('[data-skeleton]').length).toBeGreaterThan(0);
+    expect(skeleton?.querySelectorAll('[data-skeleton]:not([aria-hidden="true"])')).toHaveLength(0);
   });
 
   it('renders the empty state when the snapshot has no models', async () => {
@@ -173,6 +208,7 @@ describe('SystemInference', () => {
 
     await waitFor(() => {
       expect(container.textContent).toContain('system.inference.noModels');
+      expect(container.querySelector('[data-testid="inference-skeleton"]')).toBeNull();
     });
     // No model cards: the empty-state message stands alone.
     expect(container.textContent).not.toContain('system.inference.invocations');
@@ -307,6 +343,32 @@ describe('SystemInference', () => {
       expect(badge.className).toContain('text-[var(--color-error-content)]');
       expect(badge.className).not.toContain('bg-transparent');
       expect(badge.getAttribute('title')).toBe('system.inference.sourceNotRunningTooltip');
+    });
+
+    it('keeps muted text out of the filled error badge of a not-running fallback source', async () => {
+      const model = makeModel({
+        sources: [
+          { id: 'mic1', name: 'Front Yard', type: 'soundcard', fallback: true, notRunning: true },
+          { id: 'mic2', name: 'Back Yard', type: 'rtsp', fallback: true },
+        ],
+      });
+      installApi(makeSnapshot([model]));
+
+      const { container } = inferenceTest.render({});
+
+      await waitFor(() => {
+        expect(container.textContent).toContain('Back Yard');
+      });
+
+      const [errorBadge] = notRunningBadges(container);
+      expect(errorBadge.textContent).toContain('system.inference.primaryFallback');
+      expect(errorBadge.querySelector('.text-muted')).toBeNull();
+
+      // The same fallback label stays muted on the ghost badge.
+      const ghostBadge = [...container.querySelectorAll('span')].find(
+        el => el.textContent.includes('Back Yard') && !el.className.includes('--color-error')
+      );
+      expect(ghostBadge?.querySelector('.text-muted')).not.toBeNull();
     });
 
     it('omits the not-analyzing label and error styling when notRunning is ABSENT (omitempty contract)', async () => {
@@ -775,9 +837,9 @@ describe('SystemInference', () => {
     // Topology event name must match the backend constant and the component.
     const TOPOLOGY_EVENT = 'system.inference_topology_changed';
 
-    // Start with a single model. A non-empty history seed makes the component
-    // connect the SSE stream (and register the topology listener), rather than
-    // falling back to polling.
+    // Start with a single model. A successful history request makes the component
+    // connect the SSE stream (and register the topology listener); it falls back
+    // to polling when there are no models or that request fails.
     const firstModel = makeModel({ id: 'model-1', name: 'BirdNET GLOBAL 6K' });
     const firstHistory = {
       metrics: {
@@ -1253,6 +1315,49 @@ describe('SystemInference', () => {
     expect(t).not.toHaveBeenCalledWith('system.inference.modelFailingHelp', {
       reason: 'system.inference.modelFailingReasonNonFinite',
     });
+  });
+
+  it('gives a model that failed with the GPU fault its own help text', async () => {
+    const model = makeModel({
+      health: {
+        state: 'failing',
+        consecutiveFailures: 1,
+        failureThreshold: 1,
+        inferenceCount: 1,
+        errorClass: 'gpu_device_fault',
+      },
+    });
+    installApi(makeSnapshot([model]));
+
+    const { container } = inferenceTest.render({});
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="model-failing-help"]')).not.toBeNull();
+    });
+    expect(container.querySelector('[data-testid="model-failing-help"]')?.textContent).toContain(
+      'system.inference.modelFailingGPUFault'
+    );
+    expect(t).not.toHaveBeenCalledWith('system.inference.modelFailingHelp', expect.anything());
+  });
+
+  it('marks the OpenVINO GPU device as failed once the GPU fault latch tripped', async () => {
+    const snapshot = makeSnapshot([makeModel()]);
+    snapshot.backends.openvino = {
+      supported: true,
+      active: true,
+      devices: ['CPU', 'GPU'],
+      gpuFailed: true,
+    };
+    installApi(snapshot);
+
+    const { container } = inferenceTest.render({});
+
+    await waitFor(() => {
+      expect(container.textContent).toContain('system.inference.deviceFailed');
+    });
+    expect(t).toHaveBeenCalledWith('system.inference.deviceFailed', { device: 'GPU' });
+    // The CPU device keeps its plain badge.
+    expect(t).not.toHaveBeenCalledWith('system.inference.deviceFailed', { device: 'CPU' });
   });
 
   it('shows the date and time of the last success once a model has succeeded', async () => {

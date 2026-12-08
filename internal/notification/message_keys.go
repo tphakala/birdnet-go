@@ -41,8 +41,8 @@ const (
 	MsgSettingsReconfiguringSpeciesTracking   = "notifications.content.settings.reconfiguringSpeciesTracking"
 	MsgSettingsReconfiguringPushNotifications = "notifications.content.settings.reconfiguringPushNotifications"
 	MsgSettingsReconfiguringDynamicThresholds = "notifications.content.settings.reconfiguringDynamicThresholds"
+	MsgSettingsReconfiguringOauthProviders    = "notifications.content.settings.reconfiguringOauthProviders"
 	MsgSettingsWebserverRestart               = "notifications.content.settings.webserverRestartRequired"
-	MsgSettingsOauthRestart                   = "notifications.content.settings.oauthRestartRequired"
 	MsgSettingsDatabaseRestart                = "notifications.content.settings.databaseRestartRequired"
 	MsgSettingsLoggingRestart                 = "notifications.content.settings.loggingRestartRequired"
 
@@ -53,6 +53,7 @@ const (
 	MsgSettingsExtendedCaptureRestart    = "notifications.content.settings.extendedCaptureRestartRequired"
 	MsgSettingsEqualizerFailed           = "notifications.content.settings.equalizerUpdateFailed"
 	MsgSettingsEqualizerUpdated          = "notifications.content.settings.equalizerUpdated"
+	MsgSettingsEqualizerFiltersSkipped   = "notifications.content.settings.equalizerFiltersSkipped"
 
 	// Database migration notifications
 	MsgMigrationStartedTitle     = "notifications.content.migration.startedTitle"
@@ -65,6 +66,20 @@ const (
 	MsgMigrationCompletedMessage = "notifications.content.migration.completedMessage"
 	MsgMigrationErrorTitle       = "notifications.content.migration.errorTitle"
 	MsgMigrationErrorMessage     = "notifications.content.migration.errorMessage"
+
+	// Legacy database schema notices
+	MsgMigrationLegacyNotStartedTitle        = "notifications.content.migration.legacyNotStartedTitle"
+	MsgMigrationLegacyNotStartedMessage      = "notifications.content.migration.legacyNotStartedMessage"
+	MsgMigrationLegacyInProgressTitle        = "notifications.content.migration.legacyInProgressTitle"
+	MsgMigrationLegacyInProgressMessage      = "notifications.content.migration.legacyInProgressMessage"
+	MsgMigrationLegacyNeedsAttentionTitle    = "notifications.content.migration.legacyNeedsAttentionTitle"
+	MsgMigrationLegacyNeedsAttentionMessage  = "notifications.content.migration.legacyNeedsAttentionMessage"
+	MsgMigrationLegacyRestartRequiredTitle   = "notifications.content.migration.legacyRestartRequiredTitle"
+	MsgMigrationLegacyRestartRequiredMessage = "notifications.content.migration.legacyRestartRequiredMessage"
+
+	// Database server notice (unsupported release or non-utf8mb4 character set)
+	MsgDatabaseServerAttentionTitle   = "notifications.content.database.serverAttentionTitle"
+	MsgDatabaseServerAttentionMessage = "notifications.content.database.serverAttentionMessage"
 
 	// Legacy database cleanup notifications
 	MsgCleanupCompleteTitle   = "notifications.content.cleanup.completeTitle"
@@ -97,6 +112,13 @@ const (
 	MsgErrAlertInvalidEscalation = "errors.alert.invalidEscalation"
 	MsgErrAlertEngineUnavailable = "errors.alert.engineUnavailable"
 
+	// Insights errors
+	MsgErrInsightsV2Required = "errors.insights.v2Required"
+
+	// Privacy filter errors. No locale entry exists yet because no UI calls the
+	// privacy filter endpoints.
+	MsgErrPrivacyFilterV2Required = "errors.privacyFilter.v2Required"
+
 	// Detection errors
 	MsgErrDetectionInvalidDate = "errors.detection.invalidDate"
 
@@ -116,13 +138,14 @@ const (
 	MsgErrBackupV2NotInit         = "errors.backup.v2NotInitialized"
 
 	// Migration errors
-	MsgErrMigrationNotConfigured = "errors.migration.notConfigured"
-	MsgErrMigrationPreFlight     = "errors.migration.preFlightFailed"
-	MsgErrMigrationInvalidBody   = "errors.migration.invalidBody"
-	MsgErrMigrationRecordCount   = "errors.migration.recordCountFailed"
-	MsgErrMigrationStartFailed   = "errors.migration.startFailed"
-	MsgErrMigrationInitFailed    = "errors.migration.initFailed"
-	MsgErrMigrationResumeFailed  = "errors.migration.resumeFailed"
+	MsgErrMigrationNotConfigured  = "errors.migration.notConfigured"
+	MsgErrMigrationPreFlight      = "errors.migration.preFlightFailed"
+	MsgErrMigrationInvalidBody    = "errors.migration.invalidBody"
+	MsgErrMigrationPrereqNotReady = "errors.migration.prerequisitesNotReady"
+	MsgErrMigrationRecordCount    = "errors.migration.recordCountFailed"
+	MsgErrMigrationStartFailed    = "errors.migration.startFailed"
+	MsgErrMigrationInitFailed     = "errors.migration.initFailed"
+	MsgErrMigrationResumeFailed   = "errors.migration.resumeFailed"
 
 	// Legacy cleanup errors
 	MsgErrCleanupNoLegacyDB      = "errors.cleanup.noLegacyDB"
@@ -225,13 +248,70 @@ const (
 	MsgAcousticModelsLoadFailedTitle   = "notifications.content.acousticModels.loadFailedTitle"
 	MsgAcousticModelsLoadFailedMessage = "notifications.content.acousticModels.loadFailedMessage"
 
+	// BirdNET Geomodel notifications (Perch v2, BirdNET v3.0 or BirdNET+ v3.0 is loaded
+	// but the BirdNET Geomodel v3.0 does not filter it by location). The two states carry
+	// different remedies: not_installed asks to install the geomodel from the model
+	// gallery, load_failed asks to check the log and install or reinstall it.
+	MsgGeomodelNotInstalledTitle   = "notifications.content.geomodel.notInstalledTitle"
+	MsgGeomodelNotInstalledMessage = "notifications.content.geomodel.notInstalledMessage"
+	MsgGeomodelLoadFailedTitle     = "notifications.content.geomodel.loadFailedTitle"
+	MsgGeomodelLoadFailedMessage   = "notifications.content.geomodel.loadFailedMessage"
+
 	// Model optimize notifications (an installed model has a better build for this
 	// host in the model gallery; recommend-only, never swaps a model by itself)
 	MsgModelOptimizeTitle   = "notifications.content.modelOptimize.title"
 	MsgModelOptimizeMessage = "notifications.content.modelOptimize.message"
 
+	// Model superseded notifications (an installed model has a successor in the
+	// model gallery; recommend-only, never swaps a model by itself)
+	MsgModelSupersededTitle   = "notifications.content.modelSuperseded.title"
+	MsgModelSupersededMessage = "notifications.content.modelSuperseded.message"
+
+	// Model update notifications (an installed build of a model has a newer release
+	// or build in the model gallery; recommend-only, never swaps a model by itself)
+	MsgModelUpdateTitle   = "notifications.content.modelUpdate.title"
+	MsgModelUpdateMessage = "notifications.content.modelUpdate.message"
+
 	// Inference failure notice: a loaded model failed its last analyses in a row.
 	MsgInferenceFailingTitle            = "notifications.content.inferenceFailing.title"
 	MsgInferenceFailingMessage          = "notifications.content.inferenceFailing.message"
 	MsgInferenceFailingNonFiniteMessage = "notifications.content.inferenceFailing.nonFiniteMessage"
+
+	// OpenVINO GPU notice: the GPU fault latch tripped and GPU inference is stopped
+	// until the next restart.
+	MsgOpenVINOGPUStoppedTitle   = "notifications.content.openvinoGpu.stoppedTitle"
+	MsgOpenVINOGPUStoppedMessage = "notifications.content.openvinoGpu.stoppedMessage"
+
+	// OpenVINO GPU recovery notices (backend and OpenVINO device on auto): the models that
+	// ran on the failed GPU were rebuilt on the CPU, or only some of them could be.
+	MsgOpenVINOGPUMovedTitle          = "notifications.content.openvinoGpu.movedTitle"
+	MsgOpenVINOGPUMovedMessage        = "notifications.content.openvinoGpu.movedMessage"
+	MsgOpenVINOGPUMovedPartialMessage = "notifications.content.openvinoGpu.movedPartialMessage"
+
+	// OpenVINO refusal notices: models set to run on OpenVINO (an explicit selection) that
+	// OpenVINO cannot run are not loaded and never fall back to ONNX Runtime. One notice
+	// per group of reasons that share a fix.
+	MsgOpenVINORefusedTitle                    = "notifications.content.openvinoRefused.title"
+	MsgOpenVINORefusedNotBuiltMessage          = "notifications.content.openvinoRefused.notBuiltMessage"
+	MsgOpenVINORefusedDeviceMissingMessage     = "notifications.content.openvinoRefused.deviceMissingMessage"
+	MsgOpenVINORefusedNoDeviceMessage          = "notifications.content.openvinoRefused.noDeviceMessage"
+	MsgOpenVINORefusedModelUnsupportedMessage  = "notifications.content.openvinoRefused.modelUnsupportedMessage"
+	MsgOpenVINORefusedLoadFailedMessage        = "notifications.content.openvinoRefused.loadFailedMessage"
+	MsgOpenVINORefusedDeviceCheckFailedMessage = "notifications.content.openvinoRefused.deviceCheckFailedMessage"
+
+	// Analysis cadence notices: the first cadence plan of the process limits the
+	// analysis overlap to what the hardware sustains (capped), or even zero overlap
+	// exceeds it (overloaded).
+	MsgCadenceCappedTitle       = "notifications.content.analysis.cadenceCappedTitle"
+	MsgCadenceCappedMessage     = "notifications.content.analysis.cadenceCappedMessage"
+	MsgCadenceOverloadedTitle   = "notifications.content.analysis.cadenceOverloadedTitle"
+	MsgCadenceOverloadedMessage = "notifications.content.analysis.cadenceOverloadedMessage"
+
+	// Storage notices: key paths sit on a container's own layer or a memory
+	// filesystem (lost when the container is recreated), or in an anonymous volume
+	// (data that can seem lost after a fresh container start).
+	MsgStorageNotPersistentTitle     = "notifications.content.storage.notPersistentTitle"
+	MsgStorageNotPersistentMessage   = "notifications.content.storage.notPersistentMessage"
+	MsgStorageAnonymousVolumeTitle   = "notifications.content.storage.anonymousVolumeTitle"
+	MsgStorageAnonymousVolumeMessage = "notifications.content.storage.anonymousVolumeMessage"
 )

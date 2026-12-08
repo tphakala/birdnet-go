@@ -73,19 +73,12 @@ func migrateStreamEnabledDefaults() bool {
 // configs that predate the field so session signing remains stable across
 // restarts. Unlike the security package's temporary runtime fallback, this
 // updates the loaded settings and best-effort saves the generated secret.
-func ensureSessionSecret(settings *Settings) error {
+func ensureSessionSecret(settings *Settings) {
 	if settings.Security.SessionSecret != "" {
-		return nil
+		return
 	}
 
-	sessionSecret, err := GenerateRandomSecret()
-	if err != nil {
-		return errors.New(err).
-			Component("conf").
-			Category(errors.CategoryConfiguration).
-			Context("operation", "generate_session_secret").
-			Build()
-	}
+	sessionSecret := GenerateRandomSecret()
 
 	settings.Security.SessionSecret = sessionSecret
 
@@ -99,21 +92,19 @@ func ensureSessionSecret(settings *Settings) error {
 	// This ensures the secret remains the same across restarts
 	configFile := viper.ConfigFileUsed()
 	if configFile == "" {
-		return nil
+		return
 	}
 
 	if err := SaveYAMLConfig(configFile, settings); err != nil {
 		// Log the error but don't fail - the generated secret will work for this session
 		GetLogger().Warn("Failed to save generated SessionSecret to config file", logger.Error(err))
-		return nil
+		return
 	}
 
 	// Set secure file permissions after saving
 	if err := os.Chmod(configFile, 0o600); err != nil {
 		GetLogger().Warn("Failed to set secure permissions on config file", logger.Error(err))
 	}
-
-	return nil
 }
 
 // EnsureProfilingToken mints diagnostics.profiling.token when the pprof
@@ -137,31 +128,22 @@ func ensureSessionSecret(settings *Settings) error {
 //
 // The caller owns persistence, and is told whether anything changed so it can
 // decide whether a write is needed.
-func EnsureProfilingToken(settings *Settings) (bool, error) {
+func EnsureProfilingToken(settings *Settings) bool {
 	if settings == nil {
-		return false, nil
+		return false
 	}
 
 	profiling := &settings.Diagnostics.Profiling
 	if !profiling.Enabled || profiling.Token != "" || settings.IsAuthProviderConfigured() {
-		return false, nil
+		return false
 	}
 
-	token, err := GenerateRandomSecret()
-	if err != nil {
-		return false, errors.New(err).
-			Component("conf").
-			Category(errors.CategoryConfiguration).
-			Context("operation", "generate_profiling_token").
-			Build()
-	}
-
-	profiling.Token = token
+	profiling.Token = GenerateRandomSecret()
 
 	// The value itself is never logged.
 	GetLogger().Info("Generated profiling token; no authentication provider is configured, so /debug/pprof/ requires the token from diagnostics.profiling.token")
 
-	return true, nil
+	return true
 }
 
 // migrateLegacyProvider converts a legacy SocialProvider to the new OAuthProviderConfig format.
@@ -215,9 +197,9 @@ func (s *Settings) MigrateOAuthConfig() bool {
 		name   string
 		config SocialProvider
 	}{
-		{"google", s.Security.GoogleAuth},
-		{"github", s.Security.GithubAuth},
-		{"microsoft", s.Security.MicrosoftAuth},
+		{OAuthProviderGoogle, s.Security.GoogleAuth},
+		{OAuthProviderGitHub, s.Security.GithubAuth},
+		{OAuthProviderMicrosoft, s.Security.MicrosoftAuth},
 	}
 
 	var migrated bool
@@ -390,7 +372,7 @@ func (s *Settings) MigrateSourceModels() bool {
 // build's one-shot migrations never rewrite a file it just created.
 //
 // A migration step that runs OUTSIDE conf.Load() must NEVER gate on ConfigVersion: Part A
-// of the models-enabled-authoritative migration stamps ConfigVersion=2 inside Load(), so a
+// of the models-enabled-authoritative migration raises ConfigVersion to at least 2 inside Load(), so a
 // later step (e.g. the classifier's one-shot auto-enable capture in ScanInstalled) that
 // gated on ConfigVersion<2 would be silently disabled by that stamp. Such steps use an
 // independent companion marker instead (see ModelsConfig.AutoEnableMigrated).
@@ -408,8 +390,20 @@ const (
 	// install keeps loading the same models in the same order.
 	configVersionModelsEnabledAuthoritative = 2
 
+	// configVersionLogDeduplicationDefaults: builds from 2025-08-15 to 2026-02-19 had no viper
+	// default for realtime.logdeduplication, so a save wrote the Go zero value (enabled false,
+	// interval 0) to disk, where it beats the defaults that exist now;
+	// MigrateLogDeduplicationDefaults restores the defaults once.
+	configVersionLogDeduplicationDefaults = 3
+
+	// configVersionModelConsensusRules: realtime.modelconsensus changed from the allspecies,
+	// listedspecies, species, minmodels and alleligible switch to a list of rules;
+	// migrateModelConsensusRules turns those keys into one rule once so no install changes
+	// which detections the filter discards.
+	configVersionModelConsensusRules = 4
+
 	// currentConfigVersion is the newest config version this build applies.
-	currentConfigVersion = configVersionModelsEnabledAuthoritative
+	currentConfigVersion = configVersionModelConsensusRules
 )
 
 // MigrateSourceTargetDefaults writes ["birdnet"] into every source and stream whose
@@ -473,6 +467,103 @@ func (s *Settings) MigrateModelsEnabledAuthoritative() bool {
 	return true
 }
 
+// MigrateLogDeduplicationDefaults restores the log deduplication defaults over the
+// exact zero pair (enabled false, health check interval 0) that builds without viper
+// defaults for the section wrote to disk, exactly once per config file, then stamps
+// ConfigVersion. Any other combination is a user choice and is kept: a disabled
+// section keeps a nonzero interval, and an enabled one with interval 0 already uses
+// the runtime fallback. Returns true when the section or the stamp changed, so
+// persistMigration writes the file.
+func (s *Settings) MigrateLogDeduplicationDefaults() bool {
+	if s.ConfigVersion >= configVersionLogDeduplicationDefaults {
+		return false
+	}
+	if dedup := &s.Realtime.LogDeduplication; !dedup.Enabled && dedup.HealthCheckIntervalSeconds == 0 {
+		dedup.Enabled = true
+		dedup.HealthCheckIntervalSeconds = DefaultLogDeduplicationHealthCheckSeconds
+		GetLogger().Info("Restored log deduplication defaults over a zeroed config section",
+			logger.Bool("enabled", dedup.Enabled),
+			logger.Int("health_check_interval_seconds", dedup.HealthCheckIntervalSeconds))
+	}
+	s.ConfigVersion = configVersionLogDeduplicationDefaults
+	return true
+}
+
+// legacyModelConsensus holds the realtime.modelconsensus keys that version 4 removed.
+// The field names match the old keys case-insensitively, which is how viper decodes
+// them.
+type legacyModelConsensus struct {
+	AllSpecies, ListedSpecies bool
+	Species                   []string
+	MinModels                 int
+	AllEligible               bool
+}
+
+// readLegacyModelConsensus decodes the removed realtime.modelconsensus keys from viper
+// with the decode hook Load uses, so they decode exactly as the build that wrote them
+// decoded them.
+func readLegacyModelConsensus() (legacyModelConsensus, error) {
+	var l legacyModelConsensus
+	err := viper.UnmarshalKey("realtime.modelconsensus", &l, viper.DecodeHook(configDecodeHook()))
+	return l, err
+}
+
+// migrateModelConsensusRules converts the removed allspecies, listedspecies, species,
+// minmodels and alleligible keys into at most one rule, appended after any rules
+// already present, exactly once per config file, then stamps ConfigVersion. allspecies
+// makes an every-species rule, otherwise listedspecies with at least one non-blank
+// species makes a rule for those species; nothing else makes a rule. An unusable
+// minmodels becomes the default, as normalization did before. read supplies the old
+// keys. A read error aborts the conversion: it is recorded as a warning, no rule is
+// created and the version is not stamped, so this step persists nothing and the next
+// start retries. Any later write of the config (another migration in the same Load or
+// a settings save) still drops the old keys, after which the retry finds none and
+// makes no rule. Load carries on with the filter off, since a removed setting must
+// not stop the station from starting. A config the previous release could load
+// decodes these keys without error, so the error path needs a hand edit. Returns
+// true when the version was stamped.
+func (s *Settings) migrateModelConsensusRules(read func() (legacyModelConsensus, error)) bool {
+	if s.ConfigVersion >= configVersionModelConsensusRules {
+		return false
+	}
+	legacy, err := read()
+	if err != nil {
+		s.recordValidationWarning(warnComponentRealtime,
+			"the old model consensus settings could not be read; no consensus rule was created: %v", err)
+		return false
+	}
+	if rule, ok := legacy.rule(); ok {
+		m := &s.Realtime.ModelConsensus
+		m.Rules = append(m.Rules, rule)
+		GetLogger().Info("Converted the old model consensus settings to a rule",
+			logger.Int("species_count", len(rule.Species)),
+			logger.Int("min_models", rule.MinModels),
+			logger.Bool("all_eligible", rule.AllEligible))
+	}
+	s.ConfigVersion = configVersionModelConsensusRules
+	return true
+}
+
+// rule returns the rule the old settings stood for, and false when they stood for none.
+func (l legacyModelConsensus) rule() (ModelConsensusRule, bool) {
+	minModels := l.MinModels
+	if !validModelConsensusMinModels(minModels) {
+		minModels = DefaultModelConsensusMinModels
+	}
+	switch {
+	case l.AllSpecies:
+		return ModelConsensusRule{MinModels: minModels, AllEligible: l.AllEligible}, true
+	case l.ListedSpecies:
+		// Entries are kept as written so matching is unchanged; blank ones never matched.
+		kept := dropBlankEntries(l.Species)
+		if len(kept) == 0 {
+			return ModelConsensusRule{}, false
+		}
+		return ModelConsensusRule{Species: kept, MinModels: minModels, AllEligible: l.AllEligible}, true
+	}
+	return ModelConsensusRule{}, false
+}
+
 // isBirdNETV24ConfigID reports whether a models.enabled entry names the BirdNET v2.4 family
 // under either config spelling, case-insensitively. MigrateModelIDAliases runs later in
 // Load, so the catalog spelling ("birdnet-v2.4") can still be present here; matching it
@@ -527,10 +618,12 @@ func normalizeRTSPStreamEnabledDefaults(rawStreams any) ([]any, bool) {
 // many regional catalog IDs mapping to one registry entry, so there is no
 // single canonical spelling to normalize toward.
 var catalogModelIDAliases = map[string]string{
-	ModelIDBirdNETCatalog:   ModelIDBirdNET,
-	ModelIDBirdNETV3Catalog: ModelIDBirdNETV3,
-	ModelIDPerchV2Catalog:   ModelIDPerchV2,
-	ModelIDBSGCatalog:       ModelIDBSG,
+	ModelIDBirdNETCatalog:       ModelIDBirdNET,
+	ModelIDBirdNETV3Catalog:     ModelIDBirdNETV3,
+	ModelIDBirdNETPlusV3Catalog: ModelIDBirdNETPlusV3,
+	ModelIDPerchV2Catalog:       ModelIDPerchV2,
+	ModelIDBSGCatalog:           ModelIDBSG,
+	ModelIDBSGBatCatalog:        ModelIDBSGBat,
 }
 
 // canonicalizeModelID returns the canonical config ID for a catalog-style
@@ -604,6 +697,14 @@ func (s *Settings) MigrateModelIDAliases() bool {
 		stream := &s.Realtime.RTSP.Streams[i]
 		if normalized, did := normalizeModelIDList(stream.Models); did {
 			stream.Models = normalized
+			changed = true
+		}
+	}
+
+	for i := range s.Realtime.ModelConsensus.Rules {
+		rule := &s.Realtime.ModelConsensus.Rules[i]
+		if normalized, did := normalizeModelIDList(rule.Models); did {
+			rule.Models = normalized
 			changed = true
 		}
 	}
@@ -685,8 +786,11 @@ func (s *Settings) ValidateModelConfig(knownIDs map[string]bool, checkSourceRefs
 
 	// During early config loading, models.enabled is not yet synchronized
 	// with gallery-installed models (ScanInstalled runs later), so these
-	// checks produce false positives. The orchestrator re-validates with
-	// the authoritative model list after startup sync is complete.
+	// checks produce false positives. The only production caller passes
+	// false, and nothing re-runs this check with source references turned
+	// on, so a source or stream that lists a model missing from
+	// models.enabled is not rejected here; the analysis pipeline skips such
+	// aliases at runtime.
 	if checkSourceRefs {
 		enabledSet := make(map[string]bool, len(s.Models.Enabled))
 		for _, id := range s.Models.Enabled {
@@ -717,14 +821,14 @@ func (s *Settings) ValidateModelConfig(knownIDs map[string]bool, checkSourceRefs
 // errors are collected and returned together so the user can fix them in
 // one pass.
 func (s *Settings) applyModelValidation() error {
-	// Fallback known-ID set used during config loading before the classifier
-	// package is available; the orchestrator re-validates with the authoritative
-	// classifier.KnownConfigIDs() later. Reuse ValidAudioModels (the same
-	// canonical + catalog-alias set, kept in lockstep with the registry by
-	// TestKnownConfigIDs_MatchesConfValidAudioModels) rather than hand-maintaining
-	// a third copy that could drift. The extra "" default key is harmless here
-	// because models.enabled never contains an empty entry. ValidateModelConfig
-	// only reads the map.
+	// Known-ID set used during config loading, before the classifier package
+	// is available; classifier.KnownConfigIDs() is not consulted here. Reuse
+	// ValidAudioModels (the same canonical + catalog-alias set, kept in
+	// lockstep with the registry by
+	// TestKnownConfigIDs_MatchesConfValidAudioModels) rather than
+	// hand-maintaining a third copy that could drift. The extra "" default key
+	// is harmless here because models.enabled never contains an empty entry.
+	// ValidateModelConfig only reads the map.
 	modelIssues := s.ValidateModelConfig(ValidAudioModels, false)
 	var fatalErrors []string
 	for _, issue := range modelIssues {

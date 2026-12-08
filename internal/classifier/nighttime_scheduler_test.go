@@ -2,10 +2,13 @@ package classifier
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/conf/conftest"
 	"github.com/tphakala/birdnet-go/internal/suncalc"
 )
 
@@ -70,21 +73,50 @@ func TestIsNighttime(t *testing.T) {
 	}
 }
 
+// setSchedulerTestLocation configures a location in the global settings, so refresh
+// passes its location check and the branch under test is the only thing that can
+// decide the state. The previous snapshot, nil or not, is restored in cleanup. Tests
+// that call it must not run in parallel.
+func setSchedulerTestLocation(t *testing.T) {
+	t.Helper()
+	prev := conf.GetSettings()
+	settings := conftest.GetTestSettings()
+	settings.BirdNET.LocationConfigured = true
+	conftest.SetTestSettings(settings)
+	t.Cleanup(func() { conftest.SetTestSettings(prev) })
+}
+
 func TestNighttimeScheduler_NilSunCalc(t *testing.T) {
-	t.Parallel()
+	setSchedulerTestLocation(t)
 
 	s := newNighttimeScheduler(nil)
+	// The constructor starts active, so force the opposite state before refresh
+	// to see refresh itself set it.
+	s.active.Store(false)
+
 	// Nil suncalc: fail open, bat should be active
-	assert.True(t, s.isActive())
+	require.NotPanics(t, func() { s.refresh(true) })
+	assert.True(t, s.isActive(), "refresh with no sun calculator must fail open")
 }
 
 func TestNighttimeScheduler_DisabledSetting(t *testing.T) {
-	t.Parallel()
+	setSchedulerTestLocation(t)
 
-	sc := suncalc.NewSunCalc(60.17, 24.94)
-	s := newNighttimeScheduler(sc)
+	// Inside a synctest bubble time.Now is fixed at 2000-01-01 00:00 UTC, so the
+	// calculator below is in daytime for the whole test: it is early afternoon in
+	// Auckland then. Without the setting-off branch refresh would fall through to
+	// the daytime result and deactivate the scheduler.
+	synctest.Test(t, func(t *testing.T) {
+		sc := suncalc.NewSunCalc(-36.85, 174.76) // Auckland
+		require.False(t, isNighttime(sc, time.Now()), "fixture location must be in daytime")
 
-	// When nighttimeOnly is false, model should always be active
-	s.refresh(false)
-	assert.True(t, s.isActive())
+		s := newNighttimeScheduler(sc)
+		// The constructor starts active, so force the opposite state before
+		// refresh to see refresh itself set it.
+		s.active.Store(false)
+
+		// When nighttimeOnly is false, model should always be active
+		s.refresh(false)
+		assert.True(t, s.isActive(), "refresh with the setting off must activate the scheduler")
+	})
 }

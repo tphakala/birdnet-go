@@ -17,6 +17,7 @@ import (
 	onnx "github.com/tphakala/birdnet-go/internal/inference/onnx"
 	"github.com/tphakala/birdnet-go/internal/logger"
 	"github.com/tphakala/birdnet-go/internal/openfauna"
+	"github.com/tphakala/birdnet-go/internal/wallclock"
 )
 
 const syntheticOverrideScore = 1.0
@@ -104,11 +105,11 @@ func writeIncludedSpeciesDebug(includedSpecies []string) {
 // BuildRangeFilter updates the range filter with current probable species.
 // If the active range filter implements UniversalSpeciesPredictor, the
 // species list is derived directly from the geomodel's own labels
-// (typically ~12K species). Otherwise it falls back to GetProbableSpecies,
+// (typically ~12K species). Otherwise it falls back to probableSpeciesExcluding,
 // which is limited to the BirdNET classifier's label set.
 func BuildRangeFilter(o *Orchestrator) error {
 	start := time.Now()
-	today := conf.LocalNoon(start)
+	today := wallclock.Noon(start)
 	// Read settings via the atomic-safe accessor: o.Settings is reassigned at
 	// runtime by Orchestrator.ReloadModel (under o.mu), so a raw field read here
 	// would race with concurrent reloads.
@@ -119,7 +120,8 @@ func BuildRangeFilter(o *Orchestrator) error {
 	// Build the exclude matcher once for the whole rebuild: it reverse-resolves localized
 	// common-name exclude entries through OpenFauna a single time, so the per-score
 	// matches() in scoreProbableSpecies and the participant backfill below stay off the
-	// dataset scan. Every branch (universal, fail-open, legacy) shares it.
+	// dataset scan. Every branch (universal, fail-open, legacy) shares it, including the
+	// default branch's probableSpeciesExcluding call.
 	excluder := newExcludeMatcher(settings.Realtime.Species.Exclude, settings.BirdNET.Locale)
 
 	// The range-filter service is created once at construction and never reassigned, so
@@ -186,10 +188,12 @@ func BuildRangeFilter(o *Orchestrator) error {
 
 	default:
 		// Legacy classifier path, or the synthetic-zero fail-open list for a not-loaded
-		// backend or unconfigured location. GetProbableSpecies shares the scoring tail
-		// with the read path and, on the fail-open branch, returns failOpenScores over
-		// the covered labels.
-		speciesScores, err := o.GetProbableSpecies(today, 0.0)
+		// backend or unconfigured location. probableSpeciesExcluding shares the scoring
+		// tail with the read path and, on the fail-open branch, returns failOpenScores
+		// over the covered labels. It scores against this rebuild's settings snapshot
+		// and the matcher built from it above, instead of re-reading settings through
+		// o.GetProbableSpecies, which would build a second matcher.
+		speciesScores, _, _, _, err := rfs.probableSpeciesExcluding(today, 0.0, settings, excluder)
 		if err != nil {
 			return errors.New(err).
 				Category(errors.CategoryValidation).
@@ -345,29 +349,21 @@ func overrideSpeciesNames(settings *conf.Settings) []string {
 	return names
 }
 
-// resolveOverrideLabels canonicalizes the user's force-include overrides (the
-// realtime.species.include entries and .config keys) into concrete model labels,
-// shared by both inclusion-set appenders. Each entry resolves, in order, to its
-// matching geomodel labels, the active classifier's localized labels, or - for a
-// species a non-primary model emits as a scientific-only label, named by its
-// localized common name (e.g. the Finnish bat/mammal "kettu"/"ilves") - the
-// scientific name(s) reverse-resolved from OpenFauna. The forward,
-// scientific-keyed label matching cannot reverse those, since the localized name
-// lives only in OpenFauna. Entries that resolve to nothing are kept verbatim, so the
-// name resolver legitimately reports a genuinely unresolvable entry. Reverse
-// resolution for every otherwise-unresolved entry is batched into one dataset scan,
-// keeping the cost off the per-entry path on the (cold) range-filter rebuild.
-func resolveOverrideLabels(settings *conf.Settings, geoLabels []string) []string {
-	labels, _ := resolveOverrideLabelsWithSource(settings, geoLabels)
-	return labels
-}
-
-// resolveOverrideLabelsWithSource is resolveOverrideLabels plus provenance: it
-// additionally reports, per resolved label, whether the label was reached from
+// resolveOverrideLabelsWithSource canonicalizes the user's force-include overrides
+// (the realtime.species.include entries and .config keys) into concrete model
+// labels, for addUserOverrideSpeciesScores. Each entry resolves, in order, to its
+// matching geomodel labels, the active classifier's localized labels, or, for a
+// species another model emits as a scientific-only label named by its localized
+// common name (e.g. the Finnish bat/mammal "kettu"/"ilves"), the scientific
+// name(s) reverse-resolved from OpenFauna. The forward, scientific-keyed label
+// matching cannot reverse those, since the localized name lives only in OpenFauna.
+// Entries that resolve to nothing are kept verbatim, so the name resolver
+// legitimately reports a genuinely unresolvable entry. Reverse resolution for every
+// otherwise-unresolved entry is batched into one dataset scan, keeping the cost off
+// the per-entry path on the (cold) range-filter rebuild.
+//
+// It additionally reports, per resolved label, whether the label was reached from
 // realtime.species.include, from a realtime.species.config key, or from both.
-// Resolution is otherwise identical, so the returned label slice matches
-// resolveOverrideLabels exactly, order included, and the OpenFauna reverse lookup
-// stays batched into the single dataset scan shared by both lists.
 func resolveOverrideLabelsWithSource(settings *conf.Settings, geoLabels []string) (labels []string, sources map[string]overrideSource) {
 	entries := overrideSpeciesEntries(settings)
 	labels = make([]string, 0, len(entries))
@@ -641,16 +637,19 @@ func zeroScoresForAllLabels(labels []string, excl excludeMatcher) []SpeciesScore
 // score 0, minus excludes, plus the user include-overrides. Applying overrides here
 // (they were previously only applied on the scored paths) keeps a force-included
 // species that is not a classifier label admitted even when there is no backend, and
-// keeps the inclusion list non-empty over the loaded participant union so a
-// Perch-only or v3.0-only install with a location set does not drop every detection.
+// keeps the inclusion list non-empty over the loaded participant union so an install
+// running Perch v2, BirdNET v3.0 or BirdNET+ v3.0 without BirdNET v2.4 loaded, with a
+// location set but no backend, does not drop every detection. That combination is a
+// flawed state, not a supported mode; failing open is its degraded path.
 func failOpenScores(coveredLabels []string, excluder excludeMatcher, settings *conf.Settings, debug debugFunc) []SpeciesScore {
 	scores := zeroScoresForAllLabels(coveredLabels, excluder)
 	// Resolve overrides against coveredLabels (the participant classifier label space this
 	// fail-open list is built over), NOT nil. canonicalOverrideLabels' classifier fallback
-	// is settings.BirdNET.Labels, which is empty on a Perch-only or v3.0-only install, so
-	// passing nil would leave an override for a participant species unresolved; if that
-	// species is also excluded, zeroScoresForAllLabels dropped its canonical label and the
-	// override must restore it as the canonical covered label rather than the raw entry.
+	// is settings.BirdNET.Labels, which is empty on an install running Perch v2, BirdNET
+	// v3.0 or BirdNET+ v3.0 without BirdNET v2.4 loaded, so passing nil would leave an
+	// override for a participant species unresolved; if that species is also excluded,
+	// zeroScoresForAllLabels dropped its canonical label and the override must restore it
+	// as the canonical covered label rather than the raw entry.
 	// There is no loaded geomodel on the fail-open path, so coveredLabels is the right
 	// preferred match source here.
 	addUserOverrideSpeciesScores(debug, &scores, settings, coveredLabels)

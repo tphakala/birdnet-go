@@ -7,9 +7,10 @@ import (
 )
 
 // Classifier runs bird species classification inference on audio segments.
-// It is safe for concurrent use from multiple goroutines.
+// It is safe for concurrent use from multiple goroutines, and Close may run
+// concurrently with predictions.
 type Classifier struct {
-	session     *ort.DynamicAdvancedSession
+	session     guardedSession
 	config      ModelConfig
 	labels      []string
 	topK        int
@@ -63,23 +64,24 @@ func WithMinConfidence(threshold float32) ClassifierOption {
 	return func(c *classifierConfig) { c.minConf = threshold }
 }
 
-// WithSkipLabelValidation disables the label-count-vs-model-output check.
-// Use when the model is loaded only for embedding extraction and the caller's
-// label list may not match the model's logits output dimension.
+// WithSkipLabelValidation disables the label-presence and label-count-vs-model-output
+// checks. Use when the model is loaded only for embedding extraction and the caller
+// has no label list or its label list does not match the model's logits output dimension.
 func WithSkipLabelValidation() ClassifierOption {
 	return func(c *classifierConfig) { c.skipLabelValidation = true }
 }
 
 // WithSessionOptions provides a callback to configure the ONNX Runtime session options.
-// The callback receives the options after defaults (IntraOpNumThreads=1, InterOpNumThreads=1)
-// have been set, allowing the caller to override or add execution providers.
+// The callback receives the options after defaults (IntraOpNumThreads=1, InterOpNumThreads=1,
+// thread-pool spinning disabled) have been set, allowing the caller to override or add
+// execution providers.
 func WithSessionOptions(fn func(*ort.SessionOptions)) ClassifierOption {
 	return func(c *classifierConfig) { c.sessionOptsFn = fn }
 }
 
 // NewClassifier creates a new Classifier from an ONNX model file.
 // Model type is auto-detected from tensor shapes unless overridden with WithModelType.
-// Labels must be provided via WithLabels or WithLabelsPath.
+// Labels must be provided via WithLabels or WithLabelsPath unless WithSkipLabelValidation is set.
 func NewClassifier(modelPath string, opts ...ClassifierOption) (*Classifier, error) {
 	if modelPath == "" {
 		return nil, ErrModelPathRequired
@@ -127,7 +129,7 @@ func NewClassifier(modelPath string, opts ...ClassifierOption) (*Classifier, err
 	}
 
 	return &Classifier{
-		session:     session,
+		session:     guardedSession{s: session},
 		config:      modelCfg,
 		labels:      labels,
 		topK:        cfg.topK,
@@ -205,6 +207,49 @@ func validateLabelCount(modelCfg *ModelConfig, outputInfos []ort.InputOutputInfo
 	return nil
 }
 
+// sessionOptionSetter is the subset of *ort.SessionOptions that
+// applySessionDefaults configures, so the defaults can be tested without
+// loading the ONNX Runtime library.
+type sessionOptionSetter interface {
+	SetIntraOpNumThreads(n int) error
+	SetInterOpNumThreads(n int) error
+	AddSessionConfigEntry(key, value string) error
+}
+
+// ONNX Runtime session config keys (onnxruntime_session_options_config_keys.h)
+// that control whether idle thread-pool workers spin-wait for work or block.
+const (
+	ortConfigAllowIntraOpSpinning = "session.intra_op.allow_spinning"
+	ortConfigAllowInterOpSpinning = "session.inter_op.allow_spinning"
+	ortConfigValueDisabled        = "0"
+)
+
+// applySessionDefaults sets the session options every classifier session
+// starts from, before the caller's WithSessionOptions callback runs.
+//
+// Thread-pool spinning is disabled: ONNX Runtime spins by default, which keeps
+// every pool worker busy-waiting between ops and after each run. Real-time
+// analysis runs one short inference every second or so, so spinning burns
+// several times the CPU of the inference itself for little or no latency gain.
+// The entries have no effect at the single-thread default set here; they matter
+// because WithSessionOptions callbacks raise the thread count afterwards
+// (NewONNXClassifier uses runtime.NumCPU), and config entries survive that.
+func applySessionDefaults(so sessionOptionSetter) error {
+	if err := so.SetIntraOpNumThreads(1); err != nil {
+		return fmt.Errorf("birdnet: failed to set intra-op threads: %w", err)
+	}
+	if err := so.SetInterOpNumThreads(1); err != nil {
+		return fmt.Errorf("birdnet: failed to set inter-op threads: %w", err)
+	}
+	if err := so.AddSessionConfigEntry(ortConfigAllowIntraOpSpinning, ortConfigValueDisabled); err != nil {
+		return fmt.Errorf("birdnet: failed to disable intra-op spinning: %w", err)
+	}
+	if err := so.AddSessionConfigEntry(ortConfigAllowInterOpSpinning, ortConfigValueDisabled); err != nil {
+		return fmt.Errorf("birdnet: failed to disable inter-op spinning: %w", err)
+	}
+	return nil
+}
+
 // createSession builds an ONNX Runtime session with default options.
 func createSession(modelPath string, inputNames, outputNames []string, sessionOptsFn func(*ort.SessionOptions)) (*ort.DynamicAdvancedSession, error) {
 	sessOpts, err := ort.NewSessionOptions()
@@ -213,11 +258,8 @@ func createSession(modelPath string, inputNames, outputNames []string, sessionOp
 	}
 	defer func() { _ = sessOpts.Destroy() }()
 
-	if err := sessOpts.SetIntraOpNumThreads(1); err != nil {
-		return nil, fmt.Errorf("birdnet: failed to set intra-op threads: %w", err)
-	}
-	if err := sessOpts.SetInterOpNumThreads(1); err != nil {
-		return nil, fmt.Errorf("birdnet: failed to set inter-op threads: %w", err)
+	if err := applySessionDefaults(sessOpts); err != nil {
+		return nil, err
 	}
 
 	if sessionOptsFn != nil {
@@ -237,6 +279,9 @@ func resolveLabels(cfg *classifierConfig) ([]string, error) {
 	}
 	if cfg.labelsPath != "" {
 		return LoadLabels(cfg.labelsPath)
+	}
+	if cfg.skipLabelValidation {
+		return nil, nil
 	}
 	return nil, ErrLabelsRequired
 }
@@ -266,7 +311,7 @@ func (c *Classifier) PredictRaw(audio []float32) ([]float32, error) {
 // PredictRawWithEmbeddings runs inference and returns both raw logits and embedding vector.
 // Returns nil embeddings if the model does not produce embeddings.
 func (c *Classifier) PredictRawWithEmbeddings(audio []float32) (logits, embeddings []float32, err error) {
-	if c.session == nil {
+	if c.session.isClosed() {
 		return nil, nil, ErrSessionClosed
 	}
 	if len(audio) != c.config.SampleCount {
@@ -286,7 +331,7 @@ func (c *Classifier) PredictRawWithEmbeddings(audio []float32) (logits, embeddin
 	}
 	defer destroyTensors(outputs)
 
-	err = c.session.Run([]ort.Value{inputTensor}, outputs)
+	err = c.session.run([]ort.Value{inputTensor}, outputs)
 	if err != nil {
 		return nil, nil, fmt.Errorf("birdnet: inference failed: %w", err)
 	}
@@ -330,7 +375,7 @@ func (c *Classifier) PredictRawWithEmbeddings(audio []float32) (logits, embeddin
 // The audio slice must contain exactly Config().SampleCount float32 samples
 // (mono, at the model's sample rate, normalized to [-1.0, 1.0]).
 func (c *Classifier) Predict(audio []float32) (*Result, error) {
-	if c.session == nil {
+	if c.session.isClosed() {
 		return nil, ErrSessionClosed
 	}
 	if len(audio) != c.config.SampleCount {
@@ -355,7 +400,7 @@ func (c *Classifier) Predict(audio []float32) (*Result, error) {
 	defer destroyTensors(outputs)
 
 	// Run inference
-	err = c.session.Run(
+	err = c.session.run(
 		[]ort.Value{inputTensor},
 		outputs,
 	)
@@ -370,7 +415,7 @@ func (c *Classifier) Predict(audio []float32) (*Result, error) {
 // PredictBatch runs inference on multiple audio segments in a single batch.
 // Each segment must contain exactly Config().SampleCount samples.
 func (c *Classifier) PredictBatch(segments [][]float32) ([]*Result, error) {
-	if c.session == nil {
+	if c.session.isClosed() {
 		return nil, ErrSessionClosed
 	}
 	if len(segments) == 0 {
@@ -410,7 +455,7 @@ func (c *Classifier) PredictBatch(segments [][]float32) ([]*Result, error) {
 	defer destroyTensors(outputs)
 
 	// Run inference
-	err = c.session.Run(
+	err = c.session.run(
 		[]ort.Value{inputTensor},
 		outputs,
 	)
@@ -429,14 +474,11 @@ func (c *Classifier) PredictBatch(segments [][]float32) ([]*Result, error) {
 	return results, nil
 }
 
-// Close releases the ONNX session and associated resources.
+// Close releases the ONNX session. It waits for in-flight inference runs to
+// finish, is safe to call more than once and concurrently with Predict, and
+// every later Predict call returns ErrSessionClosed.
 func (c *Classifier) Close() error {
-	if c.session != nil {
-		err := c.session.Destroy()
-		c.session = nil
-		return err
-	}
-	return nil
+	return c.session.close()
 }
 
 // makeBatchInputShape replaces the batch dimension (first element) in the input shape.

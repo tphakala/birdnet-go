@@ -10,29 +10,57 @@ import (
 	"github.com/tphakala/birdnet-go/internal/conf/conftest"
 )
 
+// forwardOnlyExcludeMatcher builds an excludeMatcher from a struct literal that sets
+// only entries. Such a matcher matches forward only (scientific or common name equality
+// against an entry) and never runs the embedded OpenFauna dataset pass that
+// newExcludeMatcher makes to reverse-resolve localized entries. Tests whose assertion
+// is plain forward matching use it; a test that needs an entry resolved through the
+// dataset must call newExcludeMatcher.
+func forwardOnlyExcludeMatcher(entries ...string) excludeMatcher {
+	return excludeMatcher{entries: entries}
+}
+
 // TestExcludeMatcher_ForwardMatch characterizes the forward matching (scientific or
 // common name equality) that the matcher preserves from the old
 // isSpeciesExcluded/matchesSpecies path.
 func TestExcludeMatcher_ForwardMatch(t *testing.T) {
 	t.Parallel()
-	m := newExcludeMatcher([]string{"Turdus merula", "Great Tit"}, "en")
+	m := forwardOnlyExcludeMatcher("Turdus merula", "Great Tit")
 	assert.True(t, m.matches("Turdus merula_Common Blackbird"), "scientific-name forward match")
 	assert.True(t, m.matches("Parus major_Great Tit"), "common-name forward match")
 	assert.False(t, m.matches("Corvus corax_Northern Raven"), "unrelated species not excluded")
 }
 
-// TestExcludeMatcher_LocalizedCommonName_ReverseResolves is the core gap this fixes:
-// a non-primary model emits a scientific-only label ("Vulpes vulpes"), whose parsed
-// common name falls back to the scientific name, so a localized exclude entry (the
-// Finnish "Kettu") cannot forward-match. The localized name lives only in OpenFauna, so
-// the matcher must reverse-resolve "Kettu" -> "Vulpes vulpes" to exclude the label.
-func TestExcludeMatcher_LocalizedCommonName_ReverseResolves(t *testing.T) {
+// TestExcludeMatcher_ReverseResolution is the core gap the reverse lookup fixes: a
+// non-primary model emits a scientific-only label ("Vulpes vulpes"), whose parsed common
+// name falls back to the scientific name, so a localized exclude entry (the Finnish
+// "kettu") cannot forward-match. The localized name lives only in OpenFauna, so the
+// matcher must reverse-resolve "kettu" -> "Vulpes vulpes" to exclude the label. The
+// lower-cased entry and the upper-cased label also prove the reverse match is
+// case-insensitive on both sides. "Great Tit" is an entry that both forward-matches a
+// localized "Scientific_Common" label and reverse-resolves to a scientific name, so the
+// two paths coexist and the same entry drops the scientific-only "Parus major" too.
+// Every row shares one matcher because building it is the one dataset pass.
+func TestExcludeMatcher_ReverseResolution(t *testing.T) {
 	t.Parallel()
-	m := newExcludeMatcher([]string{"Kettu"}, "fi")
-	assert.True(t, m.matches("Vulpes vulpes"),
-		"a localized common-name exclude must reverse-resolve to the scientific-only label")
-	assert.False(t, m.matches("Turdus merula_Common Blackbird"),
-		"reverse resolution must not over-exclude an unrelated species")
+	m := newExcludeMatcher([]string{"kettu", "Great Tit"}, "fi")
+
+	tests := []struct {
+		name  string
+		label string
+		want  bool
+	}{
+		{"localized entry reverse-resolves to the scientific-only label", "Vulpes vulpes", true},
+		{"reverse match is case-insensitive on entry and label", "VULPES VULPES", true},
+		{"entry that also forward-matches the localized label", "Parus major_Great Tit", true},
+		{"the same entry also drops the scientific-only label", "Parus major", true},
+		{"reverse resolution does not over-exclude an unrelated species", "Turdus merula_Common Blackbird", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, m.matches(tt.label))
+		})
+	}
 }
 
 // TestExcludeMatcher_Empty verifies a zero/empty exclude list yields a cheap no-op
@@ -44,47 +72,26 @@ func TestExcludeMatcher_Empty(t *testing.T) {
 	assert.False(t, m.matches("Vulpes vulpes"))
 }
 
-// TestExcludeMatcher_NoReverseResolution_LeavesReverseSciNil verifies that when a
-// non-empty exclude list reverse-resolves to nothing (e.g. a scientific-name-only
-// entry that is not a localized common name), reverseSci stays nil. This preserves
-// the matches() nil-guard fast path so it skips the per-label ToLower + map lookup on
-// the hot rebuild loop instead of probing an empty map for every label.
-func TestExcludeMatcher_NoReverseResolution_LeavesReverseSciNil(t *testing.T) {
+// TestExcludeMatcher_UnresolvableEntryMatchesNothing verifies that a non-empty exclude
+// list whose entry reverse-resolves to nothing (a scientific-name-only entry that is not
+// a localized common name) excludes no unrelated label. It keeps its own matcher: in the
+// shared matcher of TestExcludeMatcher_ReverseResolution the other entries resolve, so
+// the path where nothing resolves would not run.
+func TestExcludeMatcher_UnresolvableEntryMatchesNothing(t *testing.T) {
 	t.Parallel()
 	m := newExcludeMatcher([]string{"Zzz Notaspecies"}, "fi")
-	assert.Nil(t, m.reverseSci, "reverseSci must stay nil when nothing reverse-resolves")
-	// The forward path is unaffected: the unresolved entry simply never matches.
 	assert.False(t, m.matches("Turdus merula_Common Blackbird"))
+	assert.False(t, m.matches("Vulpes vulpes"))
 }
 
-// TestExcludeMatcher_CaseInsensitive proves matching normalizes case on both paths:
-// EqualFold on the forward (scientific/common) match, and a lower-cased scientific-name
-// set on the reverse match (where the entry is also case-folded by OpenFauna's lookup).
+// TestExcludeMatcher_CaseInsensitive proves the forward match (scientific or common name
+// equality) ignores case. The reverse match's case handling is covered by the
+// "VULPES VULPES" row of TestExcludeMatcher_ReverseResolution.
 func TestExcludeMatcher_CaseInsensitive(t *testing.T) {
 	t.Parallel()
-	// Lower-cased localized entry still reverse-resolves; upper-cased label still matches.
-	m := newExcludeMatcher([]string{"kettu"}, "fi")
-	assert.True(t, m.matches("VULPES VULPES"),
-		"reverse match must be case-insensitive on both the entry and the label")
-
-	// Forward scientific-name match stays case-insensitive, matching the old behavior.
-	mf := newExcludeMatcher([]string{"TURDUS MERULA"}, "fi")
-	assert.True(t, mf.matches("Turdus merula_Mustarastas"),
+	m := forwardOnlyExcludeMatcher("TURDUS MERULA")
+	assert.True(t, m.matches("Turdus merula_Mustarastas"),
 		"forward scientific-name match must be case-insensitive")
-}
-
-// TestExcludeMatcher_ForwardAndReverseEntry proves a single exclude entry that both
-// forward-matches a localized label and reverse-resolves to a scientific name drops both
-// label forms: the localized "Scientific_Common" label (forward) and a scientific-only
-// label a non-primary model would emit (reverse). The two paths coexist without
-// interfering.
-func TestExcludeMatcher_ForwardAndReverseEntry(t *testing.T) {
-	t.Parallel()
-	m := newExcludeMatcher([]string{"Great Tit"}, "fi")
-	assert.True(t, m.matches("Parus major_Great Tit"),
-		"forward common-name match")
-	assert.True(t, m.matches("Parus major"),
-		"the same entry must also drop the scientific-only label via reverse resolution")
 }
 
 // excludeTestSettings builds a v3-geomodel snapshot like overrideTestSettings but

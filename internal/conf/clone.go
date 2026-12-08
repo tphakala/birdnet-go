@@ -14,8 +14,9 @@ import (
 
 // CloneSettings returns a deep copy of src that shares no slice or map backing
 // arrays with src. The returned pointer is safe to mutate before atomically
-// publishing via StoreSettings; readers holding the previous snapshot keep
-// seeing consistent values because src is never touched.
+// publishing (UpdateSettings hands its mutate function such a clone); readers
+// holding the previous snapshot keep seeing consistent values because src is
+// never touched.
 //
 // Every slice and map field reachable from the Settings struct must be cloned
 // here. TestCloneSettings_DeepIndependence is the primary guardrail: any
@@ -57,7 +58,6 @@ func CloneSettings(src *Settings) *Settings {
 
 	// Realtime.Audio.
 	dst.Realtime.Audio.Sources = cloneAudioSources(src.Realtime.Audio.Sources)
-	dst.Realtime.Audio.SoxAudioTypes = slices.Clone(src.Realtime.Audio.SoxAudioTypes)
 	dst.Realtime.Audio.Equalizer.Filters = slices.Clone(src.Realtime.Audio.Equalizer.Filters)
 	dst.Realtime.RarityFilter.Bands = slices.Clone(src.Realtime.RarityFilter.Bands)
 
@@ -73,6 +73,9 @@ func CloneSettings(src *Settings) *Settings {
 
 	// Realtime.DaylightFilter.
 	dst.Realtime.DaylightFilter.Species = slices.Clone(src.Realtime.DaylightFilter.Species)
+
+	// Realtime.ModelConsensus.
+	dst.Realtime.ModelConsensus.Rules = cloneModelConsensusRules(src.Realtime.ModelConsensus.Rules)
 
 	// Realtime.RTSP.
 	dst.Realtime.RTSP.Streams = cloneStreamConfigs(src.Realtime.RTSP.Streams)
@@ -97,6 +100,7 @@ func CloneSettings(src *Settings) *Settings {
 	// Security.
 	dst.Security.OAuthProviders = cloneOAuthProviders(src.Security.OAuthProviders)
 	dst.Security.TrustedProxies = slices.Clone(src.Security.TrustedProxies)
+	dst.Security.PlainHTTPSessionClients = slices.Clone(src.Security.PlainHTTPSessionClients)
 
 	// Backup.
 	dst.Backup.Targets = cloneBackupTargets(src.Backup.Targets)
@@ -106,6 +110,22 @@ func CloneSettings(src *Settings) *Settings {
 	dst.Notification.Push.Providers = clonePushProviders(src.Notification.Push.Providers)
 
 	return &dst
+}
+
+// cloneModelConsensusRules deep-copies a slice of ModelConsensusRule so each rule's
+// Species and Models slices are independent of the input.
+func cloneModelConsensusRules(in []ModelConsensusRule) []ModelConsensusRule {
+	if in == nil {
+		return nil
+	}
+	out := make([]ModelConsensusRule, len(in))
+	for i := range in {
+		r := in[i]
+		r.Species = slices.Clone(r.Species)
+		r.Models = slices.Clone(r.Models)
+		out[i] = r
+	}
+	return out
 }
 
 // cloneAudioSources deep-copies a slice of AudioSourceConfig so that the

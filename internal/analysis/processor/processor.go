@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,10 +15,11 @@ import (
 	"time"
 
 	"github.com/tphakala/birdnet-go/internal/analysis/jobqueue"
+	"github.com/tphakala/birdnet-go/internal/analysis/privacyrollup"
 	"github.com/tphakala/birdnet-go/internal/analysis/species"
 	"github.com/tphakala/birdnet-go/internal/audiocore"
+	"github.com/tphakala/birdnet-go/internal/audiocore/audioformat"
 	"github.com/tphakala/birdnet-go/internal/audiocore/buffer"
-	"github.com/tphakala/birdnet-go/internal/audiocore/convert"
 	"github.com/tphakala/birdnet-go/internal/audiocore/ultrasonic"
 	"github.com/tphakala/birdnet-go/internal/birdweather"
 	"github.com/tphakala/birdnet-go/internal/classifier"
@@ -27,6 +27,7 @@ import (
 	"github.com/tphakala/birdnet-go/internal/datastore"
 	"github.com/tphakala/birdnet-go/internal/detection"
 	"github.com/tphakala/birdnet-go/internal/imageprovider"
+	"github.com/tphakala/birdnet-go/internal/labels/soundevent"
 	"github.com/tphakala/birdnet-go/internal/logger"
 	"github.com/tphakala/birdnet-go/internal/mqtt"
 	"github.com/tphakala/birdnet-go/internal/notification"
@@ -37,6 +38,7 @@ import (
 	"github.com/tphakala/birdnet-go/internal/securefs"
 	"github.com/tphakala/birdnet-go/internal/spectrogram"
 	"github.com/tphakala/birdnet-go/internal/suncalc"
+	dsppcm "github.com/tphakala/go-audio-dsp/pcm"
 )
 
 // Compile-time assertion to ensure *spectrogram.PreRenderer implements PreRendererSubmit
@@ -73,27 +75,69 @@ type Processor struct {
 	syncMutex              sync.Mutex                // Mutex to protect sync operations
 	syncInProgress         atomic.Bool               // Flag to prevent overlapping syncs
 	LastDogDetection       map[string]time.Time      // keep track of dog barks per audio source
-	LastHumanDetection     map[string]HumanDetection // keep track of human vocal per audio source, with the trigger that flagged it
+	LastHumanDetection     map[string]HumanDetection // latest speech hit per audio source, see HumanDetection
 	Metrics                *observability.Metrics
 	DynamicThresholds      map[string]*DynamicThreshold
 	thresholdsMutex        sync.RWMutex        // Mutex to protect access to DynamicThresholds
-	pendingResets          map[string]struct{} // Species names pending reset, protected by thresholdsMutex
-	pendingResetAll        bool                // True if a full reset is pending, protected by thresholdsMutex
-	pendingDetections      map[string]PendingDetection
-	pendingMutex           sync.RWMutex // RWMutex to protect access to pendingDetections (RLock for snapshots)
-	dogDetectionMutex      sync.Mutex
-	detectionMutex         sync.RWMutex // Mutex to protect LastDogDetection and LastHumanDetection maps
-	vadGate                *vadGate     // Lazily-loaded Silero VAD speech gate for the privacy filter
-	controlChan            chan string
-	JobQueue               *jobqueue.JobQueue // Queue for managing job retries
-	workerCancel           context.CancelFunc // Function to cancel worker goroutines
-	thresholdsCtx          context.Context    // Context for threshold persistence/cleanup goroutines
-	thresholdsCancel       context.CancelFunc // Function to cancel threshold persistence/cleanup goroutines
-	flusherCtx             context.Context    // Context for pending detections flusher goroutine
-	flusherCancel          context.CancelFunc // Function to cancel flusher goroutine
-	preRenderer            PreRendererSubmit  // Spectrogram pre-renderer for background generation
-	preRendererOnce        sync.Once          // Ensures pre-renderer is initialized only once
-	startOnce              sync.Once          // Ensures Start() is called only once
+	pendingResets          map[string]struct{} // Species whose reset delete failed; retried at the start of the next persistence cycle, protected by thresholdsMutex
+	pendingResetAll        bool                // True if the delete-all of a full reset failed; retried at the start of the next persistence cycle, protected by thresholdsMutex
+
+	// thresholdResetBarrier is the reset whose database deletes are running, nil
+	// otherwise, protected by thresholdsMutex. At most one exists at a time because
+	// resets hold the persistence lock for their whole run.
+	thresholdResetBarrier *thresholdResetBarrier
+
+	// thresholdPersistSlot is a one-slot lock that serializes dynamic threshold
+	// persistence cycles and resets. Resets also rely on it to keep a cycle from
+	// writing a re-learned row before their row delete. It is created on first use
+	// through thresholdPersistOnce so zero-value Processors in tests work. Lock
+	// order: take it before thresholdsMutex, never while holding thresholdsMutex.
+	thresholdPersistOnce sync.Once
+	thresholdPersistSlot chan struct{}
+
+	pendingDetections map[string]PendingDetection
+	pendingMutex      sync.RWMutex // RWMutex to protect access to pendingDetections (RLock for snapshots)
+	dogDetectionMutex sync.Mutex
+	detectionMutex    sync.RWMutex // Mutex to protect LastDogDetection and LastHumanDetection maps
+	vadGate           *vadGate     // Lazily-loaded Silero VAD speech gate for the privacy filter
+	// privacyCoverage lists the audio spans each (source, model, detector) has
+	// scored for speech, guarded by detectionMutex. The privacy coverage gate
+	// defers a pending detection until its saved clip span is inside one of them.
+	privacyCoverage map[coverageKey][]audioSpan
+	// heldLabelHits holds the label hit of each source waiting for a second hit
+	// (see recordLabelHit), guarded by detectionMutex and created lazily.
+	heldLabelHits map[string]humanHit
+	// humanHits lists the counted speech hits of each source with the model or
+	// VAD gate that produced them (see appendHumanHitLocked), guarded by
+	// detectionMutex and created lazily. The discard log and the discard rows read
+	// it to name every contributor to a verdict.
+	humanHits map[string][]humanHit
+	// humanHitsCapDropped holds, per source, the latest stamp of a hit that the cap
+	// (humanHitMaxPerSource) dropped from humanHits. It is guarded by
+	// detectionMutex and created lazily.
+	humanHitsCapDropped map[string]time.Time
+	// clipMarks writes the clip denoise marker. It is set once before Start
+	// (SetClipDenoiseRecorder) and never written again, so it needs no lock; nil on
+	// the legacy store leaves the marker unwritten.
+	clipMarks clipDenoiseRecorder
+	// privacyRollup receives privacy filter activity for the hourly rollup. It is
+	// set once before Start (SetPrivacyRollup) and never written again, so it needs
+	// no lock; nil leaves every hit site a no-op.
+	privacyRollup    privacyrollup.Recorder
+	controlChan      chan string
+	JobQueue         *jobqueue.JobQueue // Queue for managing job retries
+	workerCancel     context.CancelFunc // Function to cancel worker goroutines
+	thresholdsCtx    context.Context    // Context for threshold persistence/cleanup goroutines
+	thresholdsCancel context.CancelFunc // Function to cancel threshold persistence/cleanup goroutines
+	flusherCtx       context.Context    // Context for pending detections flusher goroutine
+	flusherCancel    context.CancelFunc // Function to cancel flusher goroutine
+	preRenderer      PreRendererSubmit  // Spectrogram pre-renderer for background generation
+	preRendererOnce  sync.Once          // Ensures pre-renderer is initialized only once
+	startOnce        sync.Once          // Ensures Start() is called only once
+	// preRendererSFS is the SecureFS root initPreRenderer opened for the
+	// pre-renderer. The processor owns it: PreRenderer.Stop never closes an
+	// injected SecureFS, so stopPreRenderer closes it, once, via Swap.
+	preRendererSFS atomic.Pointer[securefs.SecureFS]
 	// SSE related fields
 	SSEBroadcaster      func(note *datastore.Note, birdImage *imageprovider.BirdImage) error // Function to broadcast detection via SSE
 	sseBroadcasterMutex sync.RWMutex                                                         // Mutex to protect SSE broadcaster access
@@ -141,6 +185,17 @@ type Processor struct {
 	// Set once during pipeline initialization (audio_pipeline_service.go) and never replaced;
 	// no synchronization needed for concurrent reads.
 	BufferMgr *buffer.Manager
+
+	// scoredRuns records, per audio source and model, the audio the model has
+	// scored without a gap, for the model consensus filter. Guarded by
+	// scoredRunsMu, a leaf lock: nothing else is acquired while it is held, and it
+	// is never held together with pendingMutex.
+	scoredRuns   map[scoredRunKey]scoredRun
+	scoredRunsMu sync.Mutex
+
+	// consensusModelsFn replaces the production model view of the consensus filter.
+	// It is a test hook and nil in production.
+	consensusModelsFn func() consensusModels
 
 	// Backup system fields (optional)
 	backupManager   any // Use interface{} to avoid import cycle
@@ -213,22 +268,81 @@ func (p *Processor) currentSettings() *conf.Settings {
 	return conf.CurrentOrFallback(p.Settings)
 }
 
+// normalDetectionWindow is how long a detection's clip runs past its first
+// detection chunk: the export length minus the pre-capture, never negative.
+func normalDetectionWindow(settings *conf.Settings) time.Duration {
+	captureLength := time.Duration(settings.Realtime.Audio.Export.Length) * time.Second
+	preCaptureLength := time.Duration(settings.Realtime.Audio.Export.PreCapture) * time.Second
+	return max(time.Duration(0), captureLength-preCaptureLength)
+}
+
 type Detections struct {
 	CorrelationID string                       // Unique detection identifier for log correlation
-	pcmData3s     []byte                       // 3s PCM data containing the detection
+	soundscape    birdweather.Soundscape       // Analysis window of the model that scored the detection, with its sample rate
 	Result        detection.Result             // Detection result containing highest match
 	Results       []detection.AdditionalResult // Additional BirdNET prediction results
 }
 
-// PendingDetection struct represents a single detection held in memory,
-// including its last updated timestamp and a deadline for flushing it to the worker queue.
+// taskDetectionFor returns the detection payload to queue with action. The
+// database save can sit in the queue for a whole retry window and reads nothing
+// from the payload, so it gets a copy without the PCM audio instead of pinning
+// it.
+func taskDetectionFor(det *Detections, action Action) Detections {
+	switch a := action.(type) {
+	case *DatabaseAction:
+	case *CompositeAction:
+		if len(a.Actions) == 0 || !isDatabaseAction(a.Actions[0]) {
+			return *det
+		}
+	default:
+		return *det
+	}
+	return Detections{CorrelationID: det.CorrelationID, Result: det.Result, Results: det.Results}
+}
+
+// isDatabaseAction reports whether action is a DatabaseAction.
+func isDatabaseAction(action Action) bool {
+	_, ok := action.(*DatabaseAction)
+	return ok
+}
+
 // ModelContribution tracks a single AI model's detection activity for a pending detection.
+// Update it only through recordHit so the statistics stay consistent.
 type ModelContribution struct {
 	HitCount      int       // Number of times this model detected the species
 	MaxConfidence float64   // Highest confidence seen from this model
-	LastHitAt     time.Time // When this model last detected the species
+	MinConfidence float64   // Lowest confidence seen from this model
+	ConfidenceSum float64   // Sum of the confidences of this model's hits
+	FirstHitAt    time.Time // Audio end stamp of the earliest hit window (processing time when the source gave none)
+	LastHitAt     time.Time // Audio end stamp of the latest hit window (processing time when the source gave none)
 }
 
+// recordHit folds one hit into the contribution. Times are folded with min/max
+// rather than first write wins, because two models' windows can arrive out of
+// audio order. A contribution without FirstHitAt has no statistics yet, so they
+// start from this hit.
+func (c *ModelContribution) recordHit(confidence float64, at time.Time) {
+	c.HitCount++
+	c.MaxConfidence = max(c.MaxConfidence, confidence)
+	if c.FirstHitAt.IsZero() {
+		c.MinConfidence = confidence
+		c.ConfidenceSum = confidence
+		c.FirstHitAt = at
+		c.LastHitAt = at
+		return
+	}
+	c.MinConfidence = min(c.MinConfidence, confidence)
+	c.ConfidenceSum += confidence
+	if at.Before(c.FirstHitAt) {
+		c.FirstHitAt = at
+	}
+	if at.After(c.LastHitAt) {
+		c.LastHitAt = at
+	}
+}
+
+// PendingDetection struct represents a single detection held in memory,
+// including its last updated timestamp and a deadline for flushing it to the worker queue.
 type PendingDetection struct {
 	Detection       Detections // The detection data (from the best-confidence model)
 	Confidence      float64    // Best confidence seen across all models
@@ -241,7 +355,7 @@ type PendingDetection struct {
 	FlushDeadline   time.Time  // Deadline by which the detection must be processed
 	Count           int        // Total detection count across all models
 	ExtendedCapture bool       // Whether this detection uses extended capture
-	MaxDeadline     time.Time  // Absolute max flush time (FirstDetected + maxDuration)
+	MaxDeadline     time.Time  // Absolute max flush time (FirstDetected + maxDuration); the privacy filter can hold a detection past it until its clip is scanned. Also caps the clip EndTime (see detectionEndTime); the saved clip ends PreCapture after it
 
 	ModelContributions map[string]ModelContribution // Per-model detection data, keyed by model ID
 }
@@ -269,7 +383,7 @@ func pendingKeyForDetection(sourceID string, det *Detections) string {
 // when filtering is disabled (level 0). It analyzes current overlap settings
 // and suggests an appropriate filter level that matches the user's configuration.
 func suggestLevelForDisabledFilter(overlap float64) {
-	recommendedLevel, _ := getRecommendedLevelForOverlap(overlap)
+	recommendedLevel := getRecommendedLevelForOverlap(overlap)
 	if recommendedLevel > 0 {
 		GetLogger().Info("False positive filtering is disabled",
 			logger.Int("current_level", 0),
@@ -295,17 +409,19 @@ func suggestLevelForDisabledFilter(overlap float64) {
 
 // validateOverlapForLevel checks if the current overlap is sufficient for the
 // configured filter level and provides warnings/recommendations if not optimal.
+// minDetections is the count at the configured overlap; it is logged as
+// configured_min_detections because the analysis cadence cap can lower the
+// overlap in use, and with it the count the filter applies.
 func validateOverlapForLevel(level int, overlap, minOverlap float64, minDetections int) {
 	if overlap < minOverlap {
 		// Overlap is too low for this level
-		recommendedForCurrent, _ := getRecommendedLevelForOverlap(overlap)
+		recommendedForCurrent := getRecommendedLevelForOverlap(overlap)
 		GetLogger().Warn("Overlap below recommended minimum for filtering level",
 			logger.Int("level", level),
 			logger.String("level_name", getLevelName(level)),
 			logger.Float64("min_overlap", minOverlap),
-			logger.Float64("current_overlap", overlap),
-			logger.Int("min_detections", minDetections),
-			logger.String("hardware_req", getHardwareRequirementForLevel(level)),
+			logger.Float64("configured_overlap", overlap),
+			logger.Int("configured_min_detections", minDetections),
 			logger.Int("recommended_level_for_overlap", recommendedForCurrent),
 			logger.String("operation", "false_positive_filter_config"))
 
@@ -323,30 +439,8 @@ func validateOverlapForLevel(level int, overlap, minOverlap float64, minDetectio
 			logger.String("level_name", getLevelName(level)),
 			logger.Float64("overlap", overlap),
 			logger.Float64("min_overlap", minOverlap),
-			logger.Int("min_detections", minDetections),
-			logger.String("hardware_req", getHardwareRequirementForLevel(level)),
+			logger.Int("configured_min_detections", minDetections),
 			logger.String("operation", "false_positive_filter_config"))
-	}
-}
-
-// warnAboutHardwareRequirements checks if high filter levels (4-5) have
-// sufficient hardware performance based on overlap settings and inference time.
-func warnAboutHardwareRequirements(level int, overlap float64) {
-	if level >= 4 {
-		// Check if overlap is within valid range for calculation
-		if overlap >= 3.0 {
-			GetLogger().Warn("Overlap value too high for hardware calculation",
-				logger.Float64("overlap", overlap),
-				logger.Float64("max_valid", 2.9),
-				logger.String("operation", "false_positive_filter_config"))
-		} else {
-			stepSize := 3.0 - overlap
-			maxInferenceTime := stepSize * 1000 // Convert to ms
-			GetLogger().Warn("High filtering level requires fast hardware",
-				logger.Int("level", level),
-				logger.Float64("required_inference_ms", maxInferenceTime),
-				logger.String("operation", "false_positive_filter_config"))
-		}
 	}
 }
 
@@ -368,16 +462,18 @@ func validateAndLogFilterConfig(settings *conf.Settings) {
 	overlap := settings.BirdNET.Overlap
 	minOverlap := getMinimumOverlapForLevel(level)
 
-	// Calculate what minDetections will be with current settings
-	minDetections := calculateMinDetectionsFromSettings(settings)
+	// minDetections at the configured overlap. No cadence plan exists yet at
+	// startup; under the cap the filter applies the count at the effective overlap.
+	minDetections := calculateMinDetectionsFromSettings(settings, classifier.ConfiguredBaseOverlap(settings))
 
 	if level == 0 {
 		// Smart migration: suggest a level based on current overlap
 		suggestLevelForDisabledFilter(overlap)
 	} else {
-		// Filtering is enabled - validate overlap and warn about hardware if needed
+		// Filtering is enabled - validate the configured overlap against the level.
+		// Whether the hardware sustains that overlap is decided by the analysis
+		// cadence cap, which logs the cadence it plans.
 		validateOverlapForLevel(level, overlap, minOverlap, minDetections)
-		warnAboutHardwareRequirements(level, overlap)
 	}
 }
 
@@ -504,7 +600,10 @@ func (p *Processor) initDynamicThresholds(settings *conf.Settings) {
 // New creates a new Processor with the given dependencies.
 // The parentLog parameter should be the analysis package logger, which will be used to create
 // a child logger with ".processor" suffix for hierarchical logging (e.g., "analysis.processor").
-func New(settings *conf.Settings, ds datastore.Interface, bn *classifier.Orchestrator, obsMetrics *observability.Metrics, birdImageCache *imageprovider.BirdImageCache, parentLog logger.Logger) *Processor {
+// repo is the detection repository every save goes through; it is required and has no
+// default, because the bridge over ds would store a v2 database's detections with the
+// repeated-DST-hour ambiguity of wall-clock strings.
+func New(settings *conf.Settings, ds datastore.Interface, repo datastore.DetectionRepository, bn *classifier.Orchestrator, obsMetrics *observability.Metrics, birdImageCache *imageprovider.BirdImageCache, parentLog logger.Logger) *Processor {
 	// Create child logger from parent for hierarchical logging
 	var procLog logger.Logger
 	if parentLog != nil {
@@ -517,7 +616,7 @@ func New(settings *conf.Settings, ds datastore.Interface, bn *classifier.Orchest
 	p := &Processor{
 		Settings:       settings,
 		Ds:             ds,
-		Repo:           datastore.NewDetectionRepository(ds, nil), // Bridge to new domain model
+		Repo:           repo,
 		Bn:             bn,
 		log:            procLog,
 		BirdImageCache: birdImageCache,
@@ -543,17 +642,15 @@ func New(settings *conf.Settings, ds datastore.Interface, bn *classifier.Orchest
 	p.pipelineStats = NewPipelineStats(p.getDisplayNameForSource)
 
 	// Validate detection window configuration
-	captureLength := time.Duration(settings.Realtime.Audio.Export.Length) * time.Second
-	preCaptureLength := time.Duration(settings.Realtime.Audio.Export.PreCapture) * time.Second
-	detectionWindow := max(time.Duration(0), captureLength-preCaptureLength)
+	detectionWindow := normalDetectionWindow(settings)
 
 	// Warn if detection window is very short (may affect overlap-based filtering)
 	minRecommendedWindow := 3 * time.Second
 	if detectionWindow < minRecommendedWindow {
 		GetLogger().Warn("Detection window very short, may affect accuracy",
 			logger.Float64("window_seconds", detectionWindow.Seconds()),
-			logger.Float64("capture_length_seconds", captureLength.Seconds()),
-			logger.Float64("pre_capture_seconds", preCaptureLength.Seconds()),
+			logger.Int("capture_length_seconds", settings.Realtime.Audio.Export.Length),
+			logger.Int("pre_capture_seconds", settings.Realtime.Audio.Export.PreCapture),
 			logger.Float64("min_recommended_seconds", minRecommendedWindow.Seconds()),
 			logger.String("operation", "config_validation"))
 	}
@@ -690,40 +787,47 @@ func (p *Processor) startDetectionProcessor() {
 
 // processDetections examines each detection from the queue, updating held detections
 // with new or higher-confidence instances and setting an appropriate flush deadline.
+// It also runs the VAD speech gate on the chunk and, once the chunk's speech hits
+// are written, publishes the audio the chunk's detectors scored as privacy
+// coverage. Last, once the window's hits are merged, it records the audio the
+// window scored for the model consensus filter.
 //
 //nolint:gocritic // hugeParam: Pass by value is intentional - avoids pointer dereferencing in hot path
 func (p *Processor) processDetections(item classifier.Results) {
-	// Add structured logging for detection pipeline entry
-	GetLogger().Debug("Processing detections from queue",
-		logger.String("source", p.getDisplayNameForSource(item.Source.ID)),
-		logger.String("model_id", item.ModelID),
-		logger.Time("start_time", item.StartTime),
-		logger.Int("results_count", len(item.Results)),
-		logger.Int64("elapsed_time_ms", item.ElapsedTime.Milliseconds()),
-		logger.String("operation", "process_detections_entry"))
-
 	// Capture a settings snapshot once so every decision in this cycle
 	// uses a consistent, hot-reloadable view of the configuration.
 	settings := p.currentSettings()
 
 	// Run the dedicated Silero VAD speech gate before per-result processing. It
 	// scores the raw chunk independently of what the bird model ranked and, on a
-	// speech hit, records it in LastHumanDetection so the privacy filter discards
-	// this window's detections regardless of the top-K label truncation.
-	p.runVADGate(settings, &item)
+	// speech hit, records it in LastHumanDetection (stamped with the end of the
+	// audio it scored) so the privacy filter discards detections whose saved clip
+	// reaches that audio, regardless of the top-K label truncation. The span it
+	// returns is published as coverage after the label hits are written.
+	chunk, hasChunk := newChunkAudio(&item)
+	var vadCoverage audioSpan
+	var vadRan bool
+	if hasChunk {
+		vadCoverage, vadRan = p.runVADGate(settings, &chunk)
+	}
 
 	// Detection window sets wait time before a detection is considered final and is flushed.
 	// This represents the duration to wait from NOW (detection creation time) before flushing,
 	// allowing overlapping analyses to accumulate confirmations for false positive filtering.
-	captureLength := time.Duration(settings.Realtime.Audio.Export.Length) * time.Second
-	preCaptureLength := time.Duration(settings.Realtime.Audio.Export.PreCapture) * time.Second
-	// Ensure detectionWindow is non-negative to prevent early flushes
-	detectionWindow := max(time.Duration(0), captureLength-preCaptureLength)
+	// The window is never negative, which would flush early.
+	detectionWindow := normalDetectionWindow(settings)
 
 	// processResults() returns a slice of detections, we iterate through each and process them
 	// detections are put into pendingDetections map where they are held until flush deadline is reached
 	// once deadline is reached detections are delivered to workers for actions (save to db etc) processing
 	detectionResults := p.processResults(settings, item)
+
+	// Publish what this chunk scored only now, after both the VAD hit and the label
+	// hits for it are written, so the coverage gate never sees audio whose hits
+	// are still outstanding.
+	if hasChunk {
+		p.publishPrivacyCoverage(settings, &chunk, vadCoverage, vadRan)
+	}
 
 	// Log processing results with deduplication to prevent spam
 	p.logDetectionResults(item.Source.ID, len(item.Results), len(detectionResults))
@@ -737,98 +841,20 @@ func (p *Processor) processDetections(item classifier.Results) {
 			}
 		}
 		threshold := modelGlobalConfidenceThreshold(settings, item.ModelID)
-		p.pipelineStats.RecordInference(item.Source.ID, item.ModelID, len(item.Results), len(detectionResults), maxConf, threshold)
+		p.pipelineStats.RecordInference(item.Source.ID, item.ModelID, len(item.Results), len(detectionResults), maxConf, threshold, item.Inference)
 	}
+
+	// Every result of this chunk shares one window, so one hit stamp serves them all.
+	hitAt, _ := audioEndOrNow(&item)
 
 	for i := range detectionResults {
-		det := detectionResults[i]
-		commonName := strings.ToLower(det.Result.Species.CommonName)
-		confidence := det.Result.Confidence
-
-		// Lock the mutex to ensure thread-safe access to shared resources
-		p.pendingMutex.Lock()
-
-		now := time.Now()
-		mapKey := pendingKeyForDetection(item.Source.ID, &det)
-
-		if existing, exists := p.pendingDetections[mapKey]; exists {
-			// Update the existing detection (may be from same or different model)
-			oldConfidence := existing.Confidence
-			existing.LastUpdated = now
-			existing.AudioCapturedAt = item.AudioCapturedAt
-			if confidence > existing.Confidence {
-				existing.Detection = det
-				existing.Confidence = confidence
-				existing.BestModelID = item.ModelID
-				existing.Source = item.Source.ID
-				GetLogger().Debug("Updated pending detection with higher confidence",
-					logger.String("species", commonName),
-					logger.String("model_id", item.ModelID),
-					logger.Float64("old_confidence", oldConfidence),
-					logger.Float64("new_confidence", confidence),
-					logger.Int("count", existing.Count+1),
-					logger.String("operation", "update_pending_detection"))
-			}
-			existing.Count++
-
-			// Track per-model contribution
-			if existing.ModelContributions == nil {
-				existing.ModelContributions = make(map[string]ModelContribution, 1)
-			}
-			contrib := existing.ModelContributions[item.ModelID]
-			contrib.HitCount++
-			if confidence > contrib.MaxConfidence {
-				contrib.MaxConfidence = confidence
-			}
-			contrib.LastHitAt = now
-			existing.ModelContributions[item.ModelID] = contrib
-
-			p.pendingDetections[mapKey] = existing
-		} else {
-			GetLogger().Info("Created new pending detection",
-				logger.String("species", commonName),
-				logger.Float64("confidence", confidence),
-				logger.String("source", p.getDisplayNameForSource(item.Source.ID)),
-				logger.String("model_id", item.ModelID),
-				logger.Time("flush_deadline", now.Add(detectionWindow)),
-				logger.String("operation", "create_pending_detection"))
-			p.pendingDetections[mapKey] = PendingDetection{
-				Detection:       det,
-				Confidence:      confidence,
-				Source:          item.Source.ID,
-				BestModelID:     item.ModelID,
-				FirstDetected:   item.StartTime,
-				CreatedAt:       now,
-				AudioCapturedAt: item.AudioCapturedAt,
-				LastUpdated:     item.StartTime,
-				// FlushDeadline is relative to NOW (not startTime) to ensure it's always in the future.
-				// startTime is backdated for audio extraction, but FlushDeadline needs to be a future deadline.
-				FlushDeadline: now.Add(detectionWindow),
-				Count:         1,
-				ModelContributions: map[string]ModelContribution{
-					item.ModelID: {
-						HitCount:      1,
-						MaxConfidence: confidence,
-						LastHitAt:     now,
-					},
-				},
-			}
-		}
-
-		// Apply extended capture if species qualifies
-		if p.isExtendedCaptureSpecies(det.Result.Species.ScientificName) {
-			p.applyExtendedCapture(mapKey, now, detectionWindow)
-		}
-
-		// Note: the dynamic-threshold expiry timer is renewed only from approved,
-		// filter-passing detections above Trigger in LearnFromApprovedDetection
-		// (via processApprovedDetection). Renewing it here from pending detections
-		// above the model base let sub-trigger noise sustain a lowered gate
-		// indefinitely (#4194), so no renewal happens on the pending path.
-
-		// Unlock the mutex to allow other goroutines to access shared resources
-		p.pendingMutex.Unlock()
+		p.mergePendingHit(&item, &detectionResults[i], hitAt, detectionWindow)
 	}
+
+	// Record the audio this window scored only after its hits are merged, so the
+	// consensus filter never sees a model as having scored audio whose hits are
+	// still in flight.
+	p.recordScoredRun(&item)
 
 	// Broadcast updated pending detections snapshot for "currently hearing" UI.
 	// This runs after all new detections are incorporated into pendingDetections.
@@ -836,7 +862,155 @@ func (p *Processor) processDetections(item classifier.Results) {
 	p.broadcastPendingSnapshot(snapshot)
 }
 
+// unlikelyVerdict is the part of a detection result that records whether and why
+// validators tagged it unlikely: the tag, the validators that judged, and the
+// diagnostics of the CV filter.
+type unlikelyVerdict struct {
+	unlikely    bool
+	sources     detection.UnlikelySource
+	cv          float64
+	cvThreshold float64
+}
+
+// verdictOf reads the unlikely verdict of a result.
+func verdictOf(r *detection.Result) unlikelyVerdict {
+	return unlikelyVerdict{
+		unlikely:    r.Unlikely,
+		sources:     r.UnlikelySources,
+		cv:          r.UltrasonicCV,
+		cvThreshold: r.UltrasonicCVThreshold,
+	}
+}
+
+// mergeUnlikelyVerdict sets the unlikely verdict of a pending detection after a later
+// hit window was merged into it. merged is the pending result (already replaced by
+// the hit when that window won on confidence); prev is its verdict before the merge
+// and hit the verdict of the merged window. The detection stays unlikely only while
+// every hit window was tagged; one window that was not tagged clears the tag, the
+// source bits and the diagnostics. While it stays unlikely, the source bits are the
+// union of both sides, so a bit means that validator judged at least one hit window.
+//
+// The CV and its threshold are merged only between sides that carry the CV bit: when
+// only one side does, that side's values are kept untouched; when both do, the
+// highest CV wins with the threshold that judged it (the later one's on a tie);
+// when neither does, there is none. Apart from the threshold kept on a CV tie, the
+// merge does not depend on arrival order or on which window had the highest confidence.
+func mergeUnlikelyVerdict(merged *detection.Result, prev, hit unlikelyVerdict) {
+	merged.Unlikely = prev.unlikely && hit.unlikely
+	if !merged.Unlikely {
+		merged.UnlikelySources = 0
+		merged.UltrasonicCV = 0
+		merged.UltrasonicCVThreshold = 0
+		return
+	}
+	merged.UnlikelySources = prev.sources | hit.sources
+
+	prevCV := prev.sources.Has(detection.UnlikelySourceUltrasonicCV)
+	hitCV := hit.sources.Has(detection.UnlikelySourceUltrasonicCV)
+	switch {
+	case prevCV && hitCV && prev.cv > hit.cv, prevCV && !hitCV:
+		merged.UltrasonicCV = prev.cv
+		merged.UltrasonicCVThreshold = prev.cvThreshold
+	case hitCV:
+		merged.UltrasonicCV = hit.cv
+		merged.UltrasonicCVThreshold = hit.cvThreshold
+	default:
+		merged.UltrasonicCV = 0
+		merged.UltrasonicCVThreshold = 0
+	}
+}
+
+// mergePendingHit folds one detection of the chunk item into pendingDetections: it
+// updates the pending entry for the detection's source and species (which another
+// model may have created) or creates one, counts the hit, records it in the model's
+// contribution statistics stamped with hitAt, and applies extended capture when the
+// species qualifies. On update it also merges the ultrasonic unlikely verdict of the hit
+// (see mergeUnlikelyVerdict). It takes and releases pendingMutex itself; the caller must not
+// hold it.
+func (p *Processor) mergePendingHit(item *classifier.Results, det *Detections, hitAt time.Time, detectionWindow time.Duration) {
+	commonName := strings.ToLower(det.Result.Species.CommonName)
+	confidence := det.Result.Confidence
+
+	// Lock the mutex to ensure thread-safe access to shared resources
+	p.pendingMutex.Lock()
+	defer p.pendingMutex.Unlock()
+
+	now := time.Now()
+	mapKey := pendingKeyForDetection(item.Source.ID, det)
+
+	if existing, exists := p.pendingDetections[mapKey]; exists {
+		// Update the existing detection (may be from same or different model)
+		oldConfidence := existing.Confidence
+		previous := verdictOf(&existing.Detection.Result)
+		existing.LastUpdated = now
+		existing.AudioCapturedAt = item.AudioCapturedAt
+		if confidence > existing.Confidence {
+			existing.Detection = *det
+			existing.Confidence = confidence
+			existing.BestModelID = item.ModelID
+			existing.Source = item.Source.ID
+			GetLogger().Debug("Updated pending detection with higher confidence",
+				logger.String("species", commonName),
+				logger.String("model_id", item.ModelID),
+				logger.Float64("old_confidence", oldConfidence),
+				logger.Float64("new_confidence", confidence),
+				logger.Int("count", existing.Count+1),
+				logger.String("operation", "update_pending_detection"))
+		}
+		mergeUnlikelyVerdict(&existing.Detection.Result, previous, verdictOf(&det.Result))
+		existing.Count++
+
+		// Track per-model contribution
+		if existing.ModelContributions == nil {
+			existing.ModelContributions = make(map[string]ModelContribution, 1)
+		}
+		contrib := existing.ModelContributions[item.ModelID]
+		contrib.recordHit(confidence, hitAt)
+		existing.ModelContributions[item.ModelID] = contrib
+
+		p.pendingDetections[mapKey] = existing
+	} else {
+		GetLogger().Info("Created new pending detection",
+			logger.String("species", commonName),
+			logger.Float64("confidence", confidence),
+			logger.String("source", p.getDisplayNameForSource(item.Source.ID)),
+			logger.String("model_id", item.ModelID),
+			logger.Time("flush_deadline", now.Add(detectionWindow)),
+			logger.String("operation", "create_pending_detection"))
+		var contrib ModelContribution
+		contrib.recordHit(confidence, hitAt)
+		p.pendingDetections[mapKey] = PendingDetection{
+			Detection:       *det,
+			Confidence:      confidence,
+			Source:          item.Source.ID,
+			BestModelID:     item.ModelID,
+			FirstDetected:   item.StartTime,
+			CreatedAt:       now,
+			AudioCapturedAt: item.AudioCapturedAt,
+			LastUpdated:     item.StartTime,
+			// FlushDeadline is relative to NOW (not startTime) to ensure it's always in the future.
+			// startTime is backdated for audio extraction, but FlushDeadline needs to be a future deadline.
+			FlushDeadline:      now.Add(detectionWindow),
+			Count:              1,
+			ModelContributions: map[string]ModelContribution{item.ModelID: contrib},
+		}
+	}
+
+	// Apply extended capture if species qualifies
+	if p.isExtendedCaptureSpecies(det.Result.Species.ScientificName) {
+		p.applyExtendedCapture(mapKey, now, detectionWindow)
+	}
+
+	// Note: the dynamic-threshold expiry timer is renewed only from approved,
+	// filter-passing detections above Trigger in LearnFromApprovedDetection
+	// (via processApprovedDetection). Renewing it here from pending detections
+	// above the model base let sub-trigger noise sustain a lowered gate
+	// indefinitely (#4194), so no renewal happens on the pending path.
+}
+
 // processResults processes the results from the BirdNET prediction and returns a list of detections.
+// Every range-filter decision (the Last-heard feed, the primary gate and the
+// stored alternates) reads the settings snapshot passed in, not the processor's own settings.
 //
 //nolint:gocritic // hugeParam: Pass by value is intentional - avoids pointer dereferencing in hot path
 func (p *Processor) processResults(settings *conf.Settings, item classifier.Results) []Detections {
@@ -895,7 +1069,7 @@ func (p *Processor) processResults(settings *conf.Settings, item classifier.Resu
 		// species passes the range filter. This is independent of whether the
 		// detection is saved below (saved detections also clear this bar).
 		if result.Confidence > baseThreshold {
-			inRange := !shouldApplyRangeFilter(item.ModelID, settings) || settings.IsSpeciesIncluded(result.Species)
+			inRange := classifier.PassesRangeFilter(item.ModelID, settings, result.Species)
 			p.updateLastDetection(item.ModelID, commonName, scientificName, float64(result.Confidence), feedTime, inRange, feedThrottle)
 		}
 
@@ -908,19 +1082,38 @@ func (p *Processor) processResults(settings *conf.Settings, item classifier.Resu
 		detections = append(detections, det)
 	}
 
-	// Run ultrasonic validation filter on bat detections. Computed once per chunk
-	// since all detections share the same source audio.
-	if len(detections) > 0 && item.ModelID == classifier.RegistryIDBat {
+	// Run ultrasonic validation filter on bat-group detections. Computed once per
+	// chunk since all detections share the same source audio.
+	if len(detections) > 0 && isBatGroupModel(item.ModelID) {
 		p.applyUltrasonicFilter(settings, item, detections)
 	}
 
 	return detections
 }
 
+// reasonUltrasonicFilter is the discard reason of the ultrasonic filter when
+// discardunlikely drops a detection still tagged unlikely. The text is fixed
+// because discard reasons are aggregated by their exact string (see
+// reasonModelConsensus).
+const reasonUltrasonicFilter = "ultrasonic filter"
+
+// bytesPerPCM16Sample is the size of one 16-bit PCM sample in bytes.
+const bytesPerPCM16Sample = 2
+
 // applyUltrasonicFilter runs the ultrasonic validation filter on a batch of bat detections.
-// It computes the US frame CV once from the shared PCM audio and tags all detections
-// as unlikely when the CV falls below the configured threshold. The PCM data is at
-// the source sample rate (e.g., 256kHz), not the model's internal 48kHz rate.
+// It computes the US frame CV once from the shared PCM audio, takes the share of
+// broadband events (clicks, rustling) out of it, and tags all detections as
+// unlikely when the resulting CV, which is the one reported, falls below the
+// configured threshold. The PCM data is the model's analysis window, at the
+// model's effective sample rate (Bat 256 kHz, BSG-BAT 384 kHz), whatever the source rate is: the source audio is resampled to
+// that rate for the model.
+// It does nothing when the filter is disabled, when the model is unknown (its
+// window rate cannot be known), when the model rate or the source rate leaves no
+// band above the split, when the STFT settings are invalid, or when the PCM cannot
+// be decoded (a half sample) or holds too few frames. Both rates gate the band:
+// resampling adds no content above the source's Nyquist, so a band the source
+// cannot carry holds only resampler residue, and an unknown source rate counts
+// as no band.
 //
 //nolint:gocritic // hugeParam: Pass by value is intentional for item
 func (p *Processor) applyUltrasonicFilter(settings *conf.Settings, item classifier.Results, detections []Detections) {
@@ -929,9 +1122,28 @@ func (p *Processor) applyUltrasonicFilter(settings *conf.Settings, item classifi
 		return
 	}
 
+	spec, found := classifier.GetModelSpec(item.ModelID)
+	if !found {
+		GetLogger().Debug("ultrasonic filter: unknown model, window rate unknown, skipping",
+			logger.String("model", item.ModelID))
+		return
+	}
+	windowRate := spec.EffectiveSampleRate()
+	if !ultrasonic.HasUltrasonicBand(windowRate, filterCfg.FrequencySplitHz) {
+		return
+	}
+
 	resolved := p.resolveAudioSource(item.Source)
-	sourceRate := resolved.SampleRate
-	if sourceRate <= 0 || sourceRate <= filterCfg.FrequencySplitHz*2 {
+	if !ultrasonic.HasUltrasonicBand(resolved.SampleRate, filterCfg.FrequencySplitHz) {
+		return
+	}
+
+	// Settings that never went through load or the API can carry an STFT
+	// configuration the filter refuses; say so before decoding the chunk.
+	if err := filterCfg.ValidateSTFT(); err != nil {
+		GetLogger().Debug("ultrasonic filter: invalid STFT settings, skipping",
+			logger.String("source", resolved.DisplayName),
+			logger.Error(err))
 		return
 	}
 
@@ -939,20 +1151,32 @@ func (p *Processor) applyUltrasonicFilter(settings *conf.Settings, item classifi
 		return
 	}
 
-	samples := convert.BytesToFloat64PCM16(item.PCMdata)
-	cv, ok := ultrasonic.ComputeUSFrameCV(samples, sourceRate, filterCfg)
 	sourceName := resolved.DisplayName
+	samples := make([]float32, len(item.PCMdata)/bytesPerPCM16Sample)
+	if _, err := dsppcm.BytesToFloat32(samples, item.PCMdata); err != nil {
+		GetLogger().Debug("ultrasonic filter: PCM data cannot be decoded",
+			logger.String("source", sourceName),
+			logger.Int("sample_count", len(samples)),
+			logger.Int("sample_rate", windowRate),
+			logger.Error(err))
+		return
+	}
+	frameCV, ok := ultrasonic.ComputeUSFrameCV(samples, windowRate, filterCfg)
 	if !ok {
 		GetLogger().Debug("ultrasonic filter: insufficient data for CV computation",
 			logger.String("source", sourceName),
 			logger.Int("sample_count", len(samples)),
-			logger.Int("sample_rate", sourceRate))
+			logger.Int("sample_rate", windowRate))
 		return
 	}
+
+	// A click or a rustle reaches above the split too; take its share out before the verdict.
+	cv := ultrasonic.BroadbandAdjustedCV(samples, windowRate, filterCfg, frameCV)
 
 	unlikely := ultrasonic.IsUnlikely(cv, filterCfg)
 	logFields := []logger.Field{
 		logger.Float64("us_frame_cv", cv),
+		logger.Float64("us_frame_cv_unadjusted", frameCV),
 		logger.Float64("threshold", filterCfg.CVThreshold),
 		logger.Bool("unlikely", unlikely),
 		logger.String("source", sourceName),
@@ -962,6 +1186,7 @@ func (p *Processor) applyUltrasonicFilter(settings *conf.Settings, item classifi
 		GetLogger().Info("ultrasonic validation: detections tagged unlikely", logFields...)
 		for i := range detections {
 			detections[i].Result.Unlikely = true
+			detections[i].Result.UnlikelySources |= detection.UnlikelySourceUltrasonicCV
 			detections[i].Result.UltrasonicCV = cv
 			detections[i].Result.UltrasonicCVThreshold = filterCfg.CVThreshold
 		}
@@ -1028,21 +1253,12 @@ func (p *Processor) parseAndValidateSpecies(settings *conf.Settings, result data
 	return
 }
 
-// shouldApplyRangeFilter returns true if the given model should have its
-// detections filtered by the geographic range filter. The decision is a registry
-// capability, not a display-name check: BirdNET (any version) and Perch participate
-// (their label spaces are range-filter compatible), while Bat and BSG classify their
-// own label spaces and never participate. An unknown or custom model ID does NOT
-// participate: its label space is arbitrary, and unregistered IDs never reach a live
-// detection anyway (LoadModel rejects them), so this only pins the intended semantics.
-// Perch returns scientific-name labels, and the included-species set stores
-// scientific names for O(1) lookup, so the normal range list applies even when the
-// active range model is the embedded BirdNET geomodel rather than v3.
-func shouldApplyRangeFilter(modelID string, settings *conf.Settings) bool {
-	if settings == nil || !settings.BirdNET.LocationConfigured {
-		return false
-	}
-	return classifier.ParticipatesInRangeFilter(modelID)
+// isRangeExemptLabel reports whether rawLabel is a sound-event, human or dog
+// class. Stored alternates of these classes are never range-filtered: they are
+// not geographic species, so an included list built from species ranges says
+// nothing about them.
+func isRangeExemptLabel(rawLabel string) bool {
+	return soundevent.IsLabel(rawLabel) || isHumanSoundLabel(rawLabel) || isDogDetection(rawLabel)
 }
 
 // nonFiniteConfidenceWarned guards the once-per-(model, source) warning for
@@ -1087,9 +1303,12 @@ func (p *Processor) shouldFilterDetection(settings *conf.Settings, result datast
 		return true, 0
 	}
 
-	// Check human detection privacy filter. Match the raw label so Perch v2's
-	// FSD50K human classes are caught too, not just BirdNET's "Human *" classes.
-	if isHumanVocalization(result.Species) && result.Confidence > baseThreshold {
+	// Drop human sounds from the saved detections. Match the raw label so Perch
+	// v2's FSD50K human classes are caught too, not just BirdNET's "Human *"
+	// classes. This uses the broad human-sound check, not the privacy filter's
+	// narrower set (which leaves out Perch body and action classes), so those
+	// classes (Hands, Crowd, ...) are still dropped as non-bird detections.
+	if isHumanSoundLabel(result.Species) && result.Confidence > baseThreshold {
 		return true, 0 // Filter out human detections for privacy
 	}
 
@@ -1134,7 +1353,7 @@ func (p *Processor) shouldFilterDetection(settings *conf.Settings, result datast
 		return true, confidenceThreshold
 	}
 
-	if shouldApplyRangeFilter(modelID, settings) && !settings.IsSpeciesIncluded(result.Species) {
+	if !classifier.PassesRangeFilter(modelID, settings, result.Species) {
 		if settings.Debug {
 			GetLogger().Debug("species not on included list",
 				logger.String("species", result.Species),
@@ -1168,7 +1387,16 @@ func isSpeciesExcluded(commonName, scientificName string, excludeList []string) 
 	return false
 }
 
-// createDetection creates a detection object with all necessary information
+// createDetection creates a detection object with all necessary information.
+// Every finite alternate prediction is carried on the returned Detections, so no
+// pipeline stage sees a trimmed list. Alternates that fail the range filter under
+// the given settings snapshot (see classifier.PassesRangeFilter; sound-event, human and dog
+// classes are exempt) are tagged OutOfRange. The save step (storedAlternates)
+// drops tagged rows and rows below BirdNET.AlternateMinConfidence; the primary
+// detection and the privacy and dog filters, which read the classifier results,
+// are unaffected.
+// Its ClipName is chosen from the Result's own model and sample rate, the fields
+// the audio exporter reads.
 //
 //nolint:gocritic // hugeParam: Pass by value is intentional - avoids pointer dereferencing in hot path
 func (p *Processor) createDetection(settings *conf.Settings, item classifier.Results, result datastore.Results, scientificName, commonName, speciesCode, rawScientificName string) Detections {
@@ -1177,15 +1405,13 @@ func (p *Processor) createDetection(settings *conf.Settings, item classifier.Res
 	// is or will be written, so nothing must reference one. The media API and
 	// the UI gate on a non-empty ClipName, and no SaveAudioAction is scheduled
 	// when export is off, so there is no async-export race to preserve here.
-	clipName := p.resolveClipName(settings, &item, scientificName, result.Confidence)
+	// The name is set below, once the Result exists, so it is chosen from the
+	// Result's own model and sample rate.
 
 	// Get capture length and pre-capture length for detection end time calculation
-	captureLength := time.Duration(settings.Realtime.Audio.Export.Length) * time.Second
-	preCaptureLength := time.Duration(settings.Realtime.Audio.Export.PreCapture) * time.Second
-
 	// Set begin and end time for note
 	beginTime := item.StartTime
-	endTime := item.StartTime.Add(captureLength - preCaptureLength)
+	endTime := item.StartTime.Add(normalDetectionWindow(settings))
 
 	// Get occurrence probability for this species at detection time
 	occurrence, occurrenceValid := p.Bn.GetSpeciesOccurrenceAtTime(result.Species, item.StartTime)
@@ -1200,14 +1426,23 @@ func (p *Processor) createDetection(settings *conf.Settings, item classifier.Res
 		beginTime, endTime,
 		scientificName, commonName, speciesCode, rawScientificName,
 		float64(result.Confidence),
-		item.Source, clipName,
+		item.Source, "",
 		item.ElapsedTime, occurrence, occurrenceValid,
 		item.ModelID,
 		result.Species)
+	detectionResult.ClipName = p.resolveClipName(settings, &detectionResult, scientificName, result.Confidence)
+	// The planned rate depends on the container the clip name carries, so it is
+	// planned only now (0 when export is off and the name is empty).
+	detectionResult.ClipSampleRate = plannedClipSampleRate(&detectionResult, &settings.Realtime.Audio.Export)
 
 	// Convert additional results from datastore.Results to detection.AdditionalResult.
-	// Exclude the primary species since it's already stored as Detection.LabelID.
-	additionalResults := convertToAdditionalResults(item.Results, scientificName)
+	// Exclude the primary species since it's already stored as Detection.LabelID,
+	// and tag alternates that fail the same range rule as the primary, judged
+	// against this chunk's settings snapshot, so the save step can drop them.
+	keep := func(rawLabel string) bool {
+		return classifier.PassesRangeFilter(item.ModelID, settings, rawLabel) || isRangeExemptLabel(rawLabel)
+	}
+	additionalResults := convertToAdditionalResults(item.Results, scientificName, keep)
 
 	// NOTE: Species tracker is NOT updated here. The tracker is updated solely
 	// through the atomic CheckAndUpdateSpecies() in DatabaseAction.ExecuteContext,
@@ -1219,9 +1454,13 @@ func (p *Processor) createDetection(settings *conf.Settings, item classifier.Res
 	// Generate unique correlation ID for detection tracking
 	correlationID := p.generateCorrelationID(commonName, item.StartTime)
 
+	// An unknown model leaves the rate at 0, which the BirdWeather action refuses
+	// to upload.
+	spec, _ := classifier.GetModelSpec(item.ModelID)
+
 	return Detections{
 		CorrelationID: correlationID,
-		pcmData3s:     item.PCMdata,
+		soundscape:    birdweather.Soundscape{PCMData: item.PCMdata, SampleRate: spec.EffectiveSampleRate()},
 		Result:        detectionResult,
 		Results:       additionalResults,
 	}
@@ -1230,6 +1469,8 @@ func (p *Processor) createDetection(settings *conf.Settings, item classifier.Res
 // createDetectionResult creates a detection.Result from the given parameters.
 // detectionTime should be pre-computed by the caller to ensure timestamp consistency
 // with other detection artifacts (e.g., Note) created from the same analysis.
+// The result carries no clip name or ClipSampleRate; createDetection sets both once the
+// clip name is resolved, because the planned rate depends on the name.
 func (p *Processor) createDetectionResult(settings *conf.Settings,
 	detectionTime time.Time,
 	beginTime, endTime time.Time,
@@ -1243,7 +1484,7 @@ func (p *Processor) createDetectionResult(settings *conf.Settings,
 	// Resolve audio source info from registry
 	audioSource := p.resolveAudioSource(source)
 
-	return detection.Result{
+	result := detection.Result{
 		Timestamp:   detectionTime,
 		SourceNode:  settings.Main.Name,
 		AudioSource: audioSource,
@@ -1267,6 +1508,7 @@ func (p *Processor) createDetectionResult(settings *conf.Settings,
 		Model:           classifier.DetectionModelInfoForID(modelID),
 		RawLabel:        rawLabel,
 	}
+	return result
 }
 
 // resolveAudioSource resolves the audio source details from the registry.
@@ -1282,21 +1524,12 @@ func (p *Processor) resolveAudioSource(source datastore.AudioSource) detection.A
 
 	// Try to get additional details from registry
 	// Use same lookup order as NewWithSpeciesInfo: connection string first, then ID
-	registry := p.Registry()
-	if registry != nil {
-		if existingSource, exists := registry.GetByConnection(source.ID); exists {
-			audioSource.ID = existingSource.ID
-			audioSource.SafeString = existingSource.SafeString
-			audioSource.DisplayName = existingSource.DisplayName
-			audioSource.Type = detection.DetermineSourceType(existingSource.SafeString)
-			audioSource.SampleRate = existingSource.SampleRate
-		} else if existingSource, exists := registry.Get(source.ID); exists {
-			audioSource.ID = existingSource.ID
-			audioSource.SafeString = existingSource.SafeString
-			audioSource.DisplayName = existingSource.DisplayName
-			audioSource.Type = detection.DetermineSourceType(existingSource.SafeString)
-			audioSource.SampleRate = existingSource.SampleRate
-		}
+	if existingSource, exists := p.registeredSource(source.ID); exists {
+		audioSource.ID = existingSource.ID
+		audioSource.SafeString = existingSource.SafeString
+		audioSource.DisplayName = existingSource.DisplayName
+		audioSource.Type = detection.DetermineSourceType(existingSource.SafeString)
+		audioSource.SampleRate = existingSource.SampleRate
 	}
 
 	if audioSource.SampleRate <= 0 && p.BufferMgr != nil {
@@ -1313,7 +1546,11 @@ func (p *Processor) resolveAudioSource(source datastore.AudioSource) detection.A
 // The primary species is excluded since it's already stored as Detection.LabelID.
 // Custom BirdNET classifiers can have the same species at multiple positions in the label file,
 // producing duplicate entries in prediction results that would cause UNIQUE constraint violations.
-func convertToAdditionalResults(results []datastore.Results, primaryScientificName string) []detection.AdditionalResult {
+// Rows for which keep returns false are tagged OutOfRange instead of dropped; createDetection
+// passes the range-filter rule and storedAlternates drops the tagged rows at the save step.
+// When raw labels of one scientific name differ in verdict, the kept row wins the dedup
+// regardless of confidence, so the species stays stored.
+func convertToAdditionalResults(results []datastore.Results, primaryScientificName string, keep func(rawLabel string) bool) []detection.AdditionalResult {
 	additional := make([]detection.AdditionalResult, 0, len(results))
 	seen := make(map[string]int, len(results)) // scientificName → index in additional
 	for _, r := range results {
@@ -1324,6 +1561,7 @@ func convertToAdditionalResults(results []datastore.Results, primaryScientificNa
 		if !isFiniteConfidence(r.Confidence) {
 			continue
 		}
+		outOfRange := !keep(r.Species)
 		sp := detection.ParseSpeciesString(r.Species)
 		// Canonicalize the candidate's scientific name so the primary species is
 		// excluded even when this prediction carries it under a legacy/alias name.
@@ -1334,12 +1572,18 @@ func convertToAdditionalResults(results []datastore.Results, primaryScientificNa
 			continue
 		}
 		if idx, exists := seen[sp.ScientificName]; exists {
-			// Keep the higher confidence entry
-			if float64(r.Confidence) > additional[idx].Confidence {
+			// A kept row beats an out-of-range one; otherwise keep the higher confidence.
+			cur := additional[idx]
+			replace := float64(r.Confidence) > cur.Confidence
+			if cur.OutOfRange != outOfRange {
+				replace = cur.OutOfRange
+			}
+			if replace {
 				additional[idx] = detection.AdditionalResult{
 					Species:    sp,
 					Confidence: float64(r.Confidence),
 					RawLabel:   r.Species,
+					OutOfRange: outOfRange,
 				}
 			}
 			continue
@@ -1349,6 +1593,7 @@ func convertToAdditionalResults(results []datastore.Results, primaryScientificNa
 			Species:    sp,
 			Confidence: float64(r.Confidence),
 			RawLabel:   r.Species,
+			OutOfRange: outOfRange,
 		})
 	}
 	return additional
@@ -1399,23 +1644,28 @@ func (p *Processor) handleDogDetection(settings *conf.Settings, item classifier.
 	}
 }
 
-// handleHumanDetection handles the detection of human vocalizations and updates the last detection timestamp.
+// handleHumanDetection handles the detection of human vocalizations and records
+// the hit in LastHumanDetection, stamped with the end of the chunk's audio (the
+// processing time when the producer gave none) and never moving the stored time
+// backward. The hit carries the model that scored it (item.ModelID) and its
+// confidence, so logs and the discard summary can name it. When the effective
+// base overlap is above labelConfirmMinBaseOverlap a hit counts only once a
+// second hit confirms it, see recordLabelHit.
 //
 //nolint:gocritic // hugeParam: Pass by value is intentional - avoids pointer dereferencing in hot path
 func (p *Processor) handleHumanDetection(settings *conf.Settings, item classifier.Results, result datastore.Results) {
 	// only check this if privacy filter is enabled
 	if settings.Realtime.PrivacyFilter.Enabled && isHumanVocalization(result.Species) &&
 		result.Confidence > settings.Realtime.PrivacyFilter.Confidence {
-		GetLogger().Info("human detection filtered",
-			logger.Float32("confidence", result.Confidence),
-			logger.Float32("threshold", float32(settings.Realtime.PrivacyFilter.Confidence)),
-			logger.String("source", p.getDisplayNameForSource(item.Source.ID)),
-			logger.String("operation", "privacy_filter"))
-		// put human detection timestamp into LastHumanDetection map. This is used to discard
-		// bird detections if a human vocalization is detected after the first detection
-		p.detectionMutex.Lock()
-		p.LastHumanDetection[item.Source.ID] = HumanDetection{Time: item.StartTime, Trigger: metrics.TriggerLabel}
-		p.detectionMutex.Unlock()
+		// Stamp the hit with the end of the audio this label scored (not the
+		// back-dated chunk start); the discard check compares it with the saved
+		// clip. Above the confirmation overlap a lone hit is held (see
+		// recordLabelHit) and counts only when a second hit confirms it.
+		end, _ := audioEndOrNow(&item)
+		hit := labelHumanHit(end, item.ModelID, result.Confidence,
+			privacyrollup.ThresholdMilli(float64(settings.Realtime.PrivacyFilter.Confidence)))
+		d := p.recordLabelHit(settings, item.Source.ID, hit)
+		p.reportHitDecision(settings, item.Source.ID, &hit, &d)
 	}
 }
 
@@ -1442,14 +1692,16 @@ func (p *Processor) getBaseConfidenceThreshold(settings *conf.Settings, commonNa
 
 // modelGlobalConfidenceThreshold returns the global confidence threshold applied
 // to a model's detections when the species has no custom per-species threshold.
-// The Bat model always uses its own threshold. Perch v2 and BirdNET v3.0 use
-// their own threshold only when their OverrideThreshold toggle is enabled;
+// The Bat and BSG-BAT models always use their own thresholds. Perch v2, BirdNET v3.0 and BirdNET+ v3.0
+// use their own threshold only when their OverrideThreshold toggle is enabled;
 // otherwise, and for every other model (including the primary BirdNET), the
 // primary BirdNET threshold applies.
 func modelGlobalConfidenceThreshold(settings *conf.Settings, modelID string) float32 {
 	switch modelID {
 	case classifier.RegistryIDBat:
 		return float32(settings.Bat.Threshold)
+	case classifier.RegistryIDBSGBat:
+		return float32(settings.BSGBat.Threshold)
 	case classifier.RegistryIDPerchV2:
 		if settings.Perch.OverrideThreshold {
 			return float32(settings.Perch.Threshold)
@@ -1457,6 +1709,10 @@ func modelGlobalConfidenceThreshold(settings *conf.Settings, modelID string) flo
 	case classifier.RegistryIDBirdNETV3:
 		if settings.BirdNETV3.OverrideThreshold {
 			return float32(settings.BirdNETV3.Threshold)
+		}
+	case classifier.RegistryIDBirdNETPlusV3:
+		if settings.BirdNETPlus.OverrideThreshold {
+			return float32(settings.BirdNETPlus.Threshold)
 		}
 	}
 	return float32(settings.BirdNET.Threshold)
@@ -1467,34 +1723,35 @@ func modelGlobalConfidenceThreshold(settings *conf.Settings, modelID string) flo
 // export is off makes it a truthful per-detection signal (no clip exists or is
 // being encoded), which the media endpoint and the frontend rely on to gate
 // audio playback per detection under runtime toggling of the export setting.
-func (p *Processor) resolveClipName(settings *conf.Settings, item *classifier.Results, scientificName string, confidence float32) string {
+// res supplies the model and sample rate the name's container is chosen from.
+func (p *Processor) resolveClipName(settings *conf.Settings, res *detection.Result, scientificName string, confidence float32) string {
 	if !settings.Realtime.Audio.Export.Enabled {
 		return ""
 	}
 
 	clipName := p.generateClipName(settings, scientificName, confidence)
-	return p.applyExportFormatExtension(settings, clipName, item.ModelID, item.Source)
+	return p.applyExportFormatExtension(settings, clipName, res)
 }
 
-// applyExportFormatExtension overrides a clip name's extension to match the
-// container the exporter will actually write, keeping the persisted ClipName in
-// lockstep with the on-disk file. buildClipPath derives the extension from
-// Export.Type; a bat/ultrasonic capture above the analysis rate is stored in the
-// dedicated Export.UltrasonicType instead (resolveExportFormat), so its extension
-// must be rewritten here. Shared by the createDetection and extended-capture paths
-// so both persist the same extension. An empty clip name is returned unchanged.
-func (p *Processor) applyExportFormatExtension(settings *conf.Settings, clipName, modelID string, source datastore.AudioSource) string {
+// applyExportFormatExtension sets a clip name's extension to the container the
+// detection is stored in. buildClipPath derives the extension from Export.Type; a
+// bat/ultrasonic capture above the analysis rate is named in the dedicated
+// Export.UltrasonicType instead (resolveExportFormat), so its extension is
+// rewritten here. The model and sample rate are read from res, the same
+// detection.Result fields buildSaveAudioAction hands the encoder, so naming and
+// encoding decide from the same inputs. The exporter then writes the stored name
+// as it is (resolveExportParams). Shared by the createDetection and
+// extended-capture paths. An empty clip name is returned unchanged.
+func (p *Processor) applyExportFormatExtension(settings *conf.Settings, clipName string, res *detection.Result) string {
 	if clipName == "" {
 		return clipName
 	}
-	mInfo := classifier.DetectionModelInfoForID(modelID)
-	sourceRate := p.resolveAudioSource(source).SampleRate
-	format := exportFormatForModel(mInfo.Name, mInfo.Version, sourceRate, &settings.Realtime.Audio.Export)
-	// GetFileExtension returns the extension WITHOUT a leading dot; replaceExtension
+	format := exportFormatForModel(res.Model.Name, res.Model.Version, res.AudioSource.SampleRate, &settings.Realtime.Audio.Export)
+	// audioformat.FileExtension returns the extension WITHOUT a leading dot; replaceExtension
 	// expects the dot. Guard against an empty extension (only reachable with an
 	// unvalidated empty format) so buildClipPath's own extension is preserved rather
 	// than clobbered to a trailing dot (GitHub #2810/#2814).
-	ext := convert.GetFileExtension(format)
+	ext := audioformat.FileExtension(format)
 	if ext == "" {
 		return clipName
 	}
@@ -1520,7 +1777,7 @@ func (p *Processor) generateClipNameWithDuration(settings *conf.Settings, scient
 // Export.Type.
 //
 // buildClipPath falls back to a wav extension when Export.Type produces an
-// empty GetFileExtension result. Post fix this branch should be unreachable -
+// empty audioformat.FileExtension result. Post fix this branch should be unreachable -
 // the WARN exists purely as a defense-in-depth signal that a previously unknown
 // code path is writing extension-less clip paths to the DB (see GitHub #2810,
 // #2814).
@@ -1543,9 +1800,9 @@ func (p *Processor) buildClipPath(settings *conf.Settings, scientificName string
 	month := t.Format("01")
 
 	rawExportType := settings.Realtime.Audio.Export.Type
-	// GetFileExtension is a passthrough for unknown formats, so a whitespace-
+	// audioformat.FileExtension is a passthrough for unknown formats, so a whitespace-
 	// only Type would otherwise leak into the filename as a ". " suffix.
-	fileType := convert.GetFileExtension(strings.TrimSpace(rawExportType))
+	fileType := audioformat.FileExtension(strings.TrimSpace(rawExportType))
 	if fileType == "" {
 		// Stored outside the guard: onceByKey marks the key BEFORE running emit,
 		// so a concurrent second caller returns while the first is still inside
@@ -1574,8 +1831,19 @@ func (p *Processor) buildClipPath(settings *conf.Settings, scientificName string
 // shouldDiscardDetection checks if a detection should be discarded based on various criteria.
 // The caller provides a settings snapshot and the precomputed confirmation requirement
 // (from effectiveMinDetections) to avoid redundant settings fetches and ensure
-// consistency within a single flush cycle.
-func (p *Processor) shouldDiscardDetection(item *PendingDetection, settings *conf.Settings, required minDetectionRequirement) (shouldDiscard bool, reason string) {
+// consistency within a single flush cycle. priv is the detection's privacyCheck
+// for that cycle; the privacy filter discards a detection when the source's
+// latest speech hit in it is at or after the saved clip's begin less
+// privacyClipGuard. A discard logs the model and score of that hit and, with
+// privacyfilter.debug on, a summary of the detectors that counted hits
+// reaching the clip (priv.contributions, which is listed whenever the latest hit
+// reaches the clip); the counts are lower bounds once the attribution list has
+// dropped a reaching hit at its cap (priv.hitCountsLowerBound). The ultrasonic
+// filter discards a detection still tagged unlikely when discardunlikely is on,
+// after those checks and before model consensus. The model consensus filter runs
+// last so the other filters keep their discard attribution; cons is the tick's
+// model view (see prepareModelConsensus) and nil skips it.
+func (p *Processor) shouldDiscardDetection(item *PendingDetection, settings *conf.Settings, required minDetectionRequirement, priv *privacyCheck, cons *consensusTick) (shouldDiscard bool, reason string) {
 	// Check minimum detection count
 	if item.Count < required.count {
 		GetLogger().Debug("Detection discarded due to insufficient count",
@@ -1590,22 +1858,42 @@ func (p *Processor) shouldDiscardDetection(item *PendingDetection, settings *con
 
 	// Check privacy filter
 	if settings.Realtime.PrivacyFilter.Enabled {
-		p.detectionMutex.RLock()
-		lastHumanDetection, exists := p.LastHumanDetection[item.Source]
-		p.detectionMutex.RUnlock()
-		// Discard when a human voice was detected at or after the bird detection
-		// started. Using !Before (>=) rather than After (>) so a human and a bird
-		// sharing the exact same audio chunk (equal timestamps) still trips the
-		// privacy filter instead of leaking the detection.
-		if exists && !lastHumanDetection.Time.Before(item.FirstDetected) {
+		lastHumanDetection, exists := priv.hit, priv.hasHit
+		// Discard when speech was detected at or after the start of the bird's saved
+		// clip. Hit times are the capture time of the end of the audio that produced
+		// the hit, so a hit at or after the clip begin means the clip may contain
+		// that speech (including the pre-capture part, which precedes the detecting
+		// chunk). The comparison is padded by privacyClipGuard and uses !Before (>=)
+		// so a hit stamped exactly at the clip begin still discards.
+		if exists && !lastHumanDetection.Time.Before(priv.clip.from.Add(-privacyClipGuard)) {
 			// Add structured logging for privacy filter
 			GetLogger().Debug("Detection discarded by privacy filter",
 				logger.String("species", item.Detection.Result.Species.CommonName),
 				logger.Time("detection_time", item.FirstDetected),
 				logger.Time("last_human_detection", lastHumanDetection.Time),
 				logger.String("trigger", lastHumanDetection.Trigger),
+				logger.String("hit_model_id", lastHumanDetection.ModelID),
+				logger.Float64("hit_score", lastHumanDetection.Score),
 				logger.String("source", p.getDisplayNameForSource(item.Source)),
-				logger.String("operation", "privacy_filter"))
+				logger.String("operation", privacyFilterOperation))
+			if settings.Realtime.PrivacyFilter.Debug {
+				// With privacyfilter.debug on, say who decided: the detectors that
+				// counted hits reaching the saved clip, with hit counts and best
+				// scores (lower bounds when priv.hitCountsLowerBound is set), next to
+				// the detection that was dropped.
+				GetLogger().Info("privacy filter dropped detection",
+					logger.String("species", item.Detection.Result.Species.CommonName),
+					logger.String("detection_model_id", item.BestModelID),
+					logger.Time("clip_begin", priv.clip.from),
+					logger.Time("clip_end", priv.clip.to),
+					logger.Duration("clip_guard", privacyClipGuard),
+					logger.Time("last_hit_time", lastHumanDetection.Time),
+					logger.String("last_hit_model_id", lastHumanDetection.ModelID),
+					logger.String("last_hit_trigger", lastHumanDetection.Trigger),
+					logger.String("contributors", formatHitContributions(priv.contributions)),
+					logger.String("source", p.getDisplayNameForSource(item.Source)),
+					logger.String("operation", privacyFilterDiscardOperation))
+			}
 			// Attribute the discard to the trigger that flagged the human voice
 			// (label match vs VAD speech gate), when telemetry is enabled.
 			if settings.Realtime.Telemetry.Enabled && p.Metrics != nil {
@@ -1617,7 +1905,7 @@ func (p *Processor) shouldDiscardDetection(item *PendingDetection, settings *con
 				}
 				p.Metrics.PrivacyFilter.RecordDiscard(trigger)
 			}
-			return true, "privacy filter"
+			return true, reasonPrivacyFilter
 		}
 	}
 
@@ -1669,13 +1957,48 @@ func (p *Processor) shouldDiscardDetection(item *PendingDetection, settings *con
 		}
 	}
 
+	if f := &settings.Bat.UltrasonicFilter; f.Enabled && f.DiscardUnlikely && item.Detection.Result.Unlikely {
+		GetLogger().Debug("Detection discarded by ultrasonic filter",
+			logger.String("species", item.Detection.Result.Species.CommonName),
+			logger.Time("detection_time", item.FirstDetected),
+			logger.Float64("us_frame_cv", item.Detection.Result.UltrasonicCV),
+			logger.Float64("threshold", item.Detection.Result.UltrasonicCVThreshold),
+			logger.String("unlikely_sources", item.Detection.Result.UnlikelySources.String()),
+			logger.String("source", p.getDisplayNameForSource(item.Source)),
+			logger.String("operation", "ultrasonic_filter"))
+		return true, reasonUltrasonicFilter
+	}
+
+	if cons != nil && p.discardForModelConsensus(item, settings, cons) {
+		return true, reasonModelConsensus
+	}
+
 	return false, ""
 }
 
-// processApprovedDetection handles an approved detection by sending it to the worker queue
-func (p *Processor) processApprovedDetection(item *PendingDetection, speciesName string) {
-	settings := p.currentSettings()
+// recordUnscannedSave logs and counts a detection approved although a speech
+// detector never scored its whole clip within privacyCoverageMaxWait (the privacy
+// filter fails open rather than losing the detection).
+func (p *Processor) recordUnscannedSave(settings *conf.Settings, item *PendingDetection, clip audioSpan, speciesName string) {
+	GetLogger().Info("privacy filter: clip not fully scanned for speech before the wait expired, approving detection",
+		logger.String("species", speciesName),
+		logger.String("source", p.getDisplayNameForSource(item.Source)),
+		logger.Time("clip_begin", clip.from),
+		logger.Time("clip_end", clip.to),
+		logger.Duration("max_wait", privacyCoverageMaxWait),
+		logger.String("operation", "privacy_filter_coverage"))
+	if settings.Realtime.Telemetry.Enabled && p.Metrics != nil {
+		p.Metrics.PrivacyFilter.RecordUnscannedSave()
+	}
+}
 
+// processApprovedDetection handles an approved detection by sending it to the worker queue.
+// Jobs whose action is the database save are queued without the PCM audio, since
+// they can wait out a retry window and read nothing from the payload.
+//
+// settings is the snapshot the privacy check used for this detection, so the saved
+// clip is built from the same configuration that was checked.
+func (p *Processor) processApprovedDetection(item *PendingDetection, speciesName string, settings *conf.Settings) {
 	GetLogger().Info("approving detection",
 		logger.String("species", speciesName),
 		logger.String("source", p.getDisplayNameForSource(item.Source)),
@@ -1696,44 +2019,32 @@ func (p *Processor) processApprovedDetection(item *PendingDetection, speciesName
 		}
 	}
 
-	p.normalizeDetectionTimes(item)
+	p.normalizeDetectionTimes(item, settings)
 
-	// Populate model contributions on the Result for downstream persistence
+	// Populate model contributions on the Result for downstream persistence: the
+	// hit models plus the models active on the source without a hit.
 	if len(item.ModelContributions) > 0 {
-		item.Detection.Result.ModelContributions = make(map[string]detection.ResultModelContrib, len(item.ModelContributions))
-		for modelID, contrib := range item.ModelContributions {
-			item.Detection.Result.ModelContributions[modelID] = detection.ResultModelContrib{
-				Model:         classifier.DetectionModelInfoForID(modelID),
-				HitCount:      contrib.HitCount,
-				MaxConfidence: contrib.MaxConfidence,
-			}
-		}
+		item.Detection.Result.ModelContributions = resultModelContributions(item.ModelContributions, p.activeModelIDs(item.Source))
 	}
 
-	actionList := p.getActionsForItem(&item.Detection)
-	for _, action := range actionList {
-		task := &Task{Type: TaskTypeAction, Detection: item.Detection, Action: action}
-		if err := p.EnqueueTask(task); err != nil {
-			// Check error message instead of using errors.Is to avoid import cycle
-			if err.Error() == "worker queue is full" {
-				GetLogger().Warn("worker queue is full, dropping task",
-					logger.String("species", speciesName),
-					logger.String("operation", "enqueue_task"),
-					logger.String("error", "queue_full"))
-			} else {
-				sanitizedErr := privacy.WrapError(err)
-				GetLogger().Error("failed to enqueue task",
-					logger.Any("error", sanitizedErr),
-					logger.String("species", speciesName),
-					logger.String("operation", "enqueue_task"))
-			}
-			continue
-		}
-	}
+	p.enqueueActions(&item.Detection, p.getActionsForItem(&item.Detection, settings))
 
 	// Update BirdNET metrics detection counter if enabled
 	if settings.Realtime.Telemetry.Enabled && p.Metrics != nil && p.Metrics.BirdNET != nil {
 		p.Metrics.BirdNET.IncrementDetectionCounter(item.Detection.Result.Species.CommonName)
+	}
+}
+
+// enqueueActions queues one job per action of the detection det. EnqueueTaskCtx
+// logs a refused enqueue (a full or stopped queue, or any other queue error)
+// itself, at the level its cause calls for. An action whose job could not be
+// queued is told that it will never run (notifyJobLost).
+func (p *Processor) enqueueActions(det *Detections, actions []Action) {
+	for _, action := range actions {
+		task := &Task{Type: TaskTypeAction, Detection: taskDetectionFor(det, action), Action: action}
+		if err := p.EnqueueTask(task); err != nil {
+			notifyJobLost(action)
+		}
 	}
 }
 
@@ -1758,8 +2069,8 @@ func (p *Processor) processApprovedDetection(item *PendingDetection, speciesName
 //	Level 1: Lenient (20% threshold, ~2 detections)
 //	Level 2: Moderate (30% threshold, ~3 detections)
 //	Level 3: Balanced (50% threshold, ~5 detections - original pre-Sept 2025 behavior)
-//	Level 4: Strict (60% threshold, ~12 detections - requires RPi 4+)
-//	Level 5: Maximum (70% threshold, ~21 detections - requires RPi 4+)
+//	Level 4: Strict (60% threshold, ~12 detections)
+//	Level 5: Maximum (70% threshold, ~21 detections)
 //
 // Note: Audio clip length (captureLength/preCapture) does NOT affect this calculation.
 // Those settings control saved audio length, not detection sensitivity.
@@ -1772,15 +2083,20 @@ func (p *Processor) processApprovedDetection(item *PendingDetection, speciesName
 //
 // calculateMinDetectionsFromSettings computes minimum detections from settings alone.
 // This is a standalone function that doesn't require a Processor instance.
-func calculateMinDetectionsFromSettings(settings *conf.Settings) int {
+//
+// baseOverlap is the effective base overlap, which the cadence cap may hold below
+// settings.BirdNET.Overlap; the step is derived from it so the count matches the
+// buffer's real cadence.
+func calculateMinDetectionsFromSettings(settings *conf.Settings, baseOverlap time.Duration) int {
 	// BirdNET uses 3-second chunks for analysis. Since Option A (issue #4096) the
-	// realtime buffer honors birdnet.overlap, so the analysis step is
-	// chunkDurationSeconds - overlap, matching the buffer's BufferInterval.
-	const chunkDurationSeconds = 3.0
+	// realtime buffer follows the effective base overlap (baseOverlap), so the
+	// analysis step is chunkDurationSeconds - overlap, matching the buffer's
+	// BufferInterval.
+	chunkDurationSeconds := classifier.AnalysisBaseClipLength.Seconds()
 
 	// Get filtering level from settings
 	level := settings.Realtime.FalsePositiveFilter.Level
-	overlap := settings.BirdNET.Overlap
+	overlap := baseOverlap.Seconds()
 
 	// Level 0: no filtering
 	if level == 0 {
@@ -1796,18 +2112,6 @@ func calculateMinDetectionsFromSettings(settings *conf.Settings) int {
 		// Continue with safe fallback (segment length is floored in the helper)
 	}
 
-	// Validate overlap meets minimum for level (warning only, don't block)
-	minOverlap := getMinimumOverlapForLevel(level)
-	if overlap < minOverlap {
-		GetLogger().Warn("Overlap too low for filtering level",
-			logger.Int("level", level),
-			logger.String("level_name", getLevelName(level)),
-			logger.Float64("min_overlap", minOverlap),
-			logger.Float64("current_overlap", overlap),
-			logger.String("operation", "calculate_min_detections"))
-		// Continue with calculation - system will work but may not achieve target filtering
-	}
-
 	// The analysis step (how often a new window is produced) is chunk - overlap.
 	return minDetectionsForSegment(chunkDurationSeconds-overlap, level)
 }
@@ -1815,20 +2119,45 @@ func calculateMinDetectionsFromSettings(settings *conf.Settings) int {
 // calculateMinDetections is a convenience method that calls calculateMinDetectionsFromSettings
 // with the processor's settings.
 func (p *Processor) calculateMinDetections() int {
-	return calculateMinDetectionsFromSettings(p.currentSettings())
+	settings := p.currentSettings()
+	return calculateMinDetectionsFromSettings(settings, p.effectiveBaseOverlap(settings))
+}
+
+// effectiveBaseOverlap returns the base overlap the analysis buffers actually
+// use: the published cadence plan's effective overlap when a backend is attached,
+// else the configured birdnet.overlap.
+func (p *Processor) effectiveBaseOverlap(settings *conf.Settings) time.Duration {
+	if p.Bn != nil {
+		return p.Bn.EffectiveBaseOverlap()
+	}
+	return classifier.ConfiguredBaseOverlap(settings)
 }
 
 // flushPendingDetections processes one flush cycle, flushing eligible detections.
 // minDetections is computed per-item using the item's BestModelID so that bat
 // and bird models each apply their own false positive filter configuration.
+// Each pending detection's privacy state is read once per tick (see
+// privacyCheck): the discard checks compare its speech hit, and a detection that
+// passes them is approved only when the coverage gate allows it, otherwise it
+// stays pending and is re-checked on the next tick. An approved detection is built
+// from the same settings snapshot the check used. The model view of the model
+// consensus filter is prepared once per tick, before pendingMutex is taken.
 // Returns the count of pending and flushed detections for logging.
 func (p *Processor) flushPendingDetections() (pendingCount, flushedCount int) {
 	now := time.Now()
 	settings := p.currentSettings()
-	visThresholds := precomputeVisibilityThresholds(settings)
+	baseOverlap := p.effectiveBaseOverlap(settings)
+	visThresholds := precomputeVisibilityThresholds(settings, baseOverlap)
+
+	// Built before pendingMutex is taken: it may wait on the orchestrator.
+	cons := p.prepareModelConsensus(settings)
 
 	var terminalNotifs []SSEPendingDetection
 	var broadcastSnapshot []SSEPendingDetection
+	// Privacy rollup events, handed off after pendingMutex is released.
+	var rollupEvents []sourcedEvent
+	// Privacy filter discard records, handed off after pendingMutex is released.
+	var discardRecords []privacyrollup.Discard
 
 	p.pendingMutex.Lock()
 
@@ -1841,9 +2170,14 @@ func (p *Processor) flushPendingDetections() (pendingCount, flushedCount int) {
 		}
 
 		speciesName := strings.ToLower(item.Detection.Result.Species.CommonName)
-		required := effectiveMinDetections(settings, &item)
+		required := effectiveMinDetections(settings, &item, baseOverlap)
 
-		if shouldDiscard, reason := p.shouldDiscardDetection(&item, settings, required); shouldDiscard {
+		// One consistent read of the clip span, the source's latest speech hit and
+		// the privacy coverage: a chunk writes its hit before it publishes the
+		// coverage that includes it, so coverage seen here never lacks its hits.
+		priv := p.checkPrivacy(settings, &item, now)
+
+		if shouldDiscard, reason := p.shouldDiscardDetection(&item, settings, required, &priv, cons); shouldDiscard {
 			// Aggregate daylight-filter discards into the periodic pipeline-stats
 			// summary so a user who sees zero saved detections has an at-a-glance
 			// signal that a filter is eating them. The per-detection log stays at
@@ -1862,6 +2196,10 @@ func (p *Processor) flushPendingDetections() (pendingCount, flushedCount int) {
 				logger.Int("model_count", len(item.ModelContributions)),
 				logger.String("reason", reason),
 				logger.String("operation", "discard_detection"))
+			if reason == reasonPrivacyFilter && p.privacyRollup != nil {
+				rollupEvents = append(rollupEvents, discardEvent(item.Source, &priv.hit))
+				discardRecords = append(discardRecords, privacyDiscard(settings, &item, &priv, now))
+			}
 			delete(p.pendingDetections, mapKey)
 
 			if item.Count >= visThresholds.getThreshold(item.BestModelID) {
@@ -1869,6 +2207,19 @@ func (p *Processor) flushPendingDetections() (pendingCount, flushedCount int) {
 			}
 
 			continue
+		}
+
+		switch priv.verdict {
+		case coverageDefer:
+			// A speech detector has not yet scored the whole saved clip. Leave the
+			// detection pending; the next tick re-runs the discard check and this one.
+			continue
+		case coverageTimedOut:
+			p.recordUnscannedSave(settings, &item, priv.clip, speciesName)
+			if p.privacyRollup != nil {
+				rollupEvents = append(rollupEvents, unscannedSaveEvent(item.Source, &priv))
+			}
+		case coverageKeep:
 		}
 
 		GetLogger().Info("Flushing detection",
@@ -1882,7 +2233,7 @@ func (p *Processor) flushPendingDetections() (pendingCount, flushedCount int) {
 			logger.Bool("rarity_filter_applied", required.rarityApplied),
 			logger.String("operation", "flush_detection"))
 
-		p.processApprovedDetection(&item, speciesName)
+		p.processApprovedDetection(&item, speciesName, settings)
 		delete(p.pendingDetections, mapKey)
 		flushedCount++
 
@@ -1907,6 +2258,9 @@ func (p *Processor) flushPendingDetections() (pendingCount, flushedCount int) {
 
 	p.pendingMutex.Unlock()
 
+	p.recordPrivacyEvents(settings, rollupEvents...)
+	p.recordPrivacyDiscards(discardRecords)
+
 	if broadcastSnapshot != nil {
 		p.broadcastPendingSnapshot(broadcastSnapshot)
 	}
@@ -1917,8 +2271,8 @@ func (p *Processor) flushPendingDetections() (pendingCount, flushedCount int) {
 // logMinDetectionsChanges logs when bird or bat minDetections values change
 // due to a config hot-reload, helping operators verify that FP filter
 // adjustments took effect.
-func logMinDetectionsChanges(settings *conf.Settings, lastBird, lastBat *int) {
-	bird := calculateMinDetectionsFromSettings(settings)
+func logMinDetectionsChanges(settings *conf.Settings, baseOverlap time.Duration, lastBird, lastBat *int) {
+	bird := calculateMinDetectionsFromSettings(settings, baseOverlap)
 	bat := calculateBatMinDetections(settings)
 	if *lastBird != -1 && bird != *lastBird {
 		GetLogger().Info("bird minDetections updated due to config change",
@@ -1952,11 +2306,12 @@ func (p *Processor) pendingDetectionsFlusher() {
 		for {
 			select {
 			case <-ticker.C:
-				logMinDetectionsChanges(p.currentSettings(), &lastBirdMinDet, &lastBatMinDet)
+				settings := p.currentSettings()
+				logMinDetectionsChanges(settings, p.effectiveBaseOverlap(settings), &lastBirdMinDet, &lastBatMinDet)
 				pendingCount, flushedCount := p.flushPendingDetections()
 
 				if pendingCount > 0 || flushedCount > 0 {
-					GetLogger().Debug("Pending detections flusher cycle",
+					GetLogger().Trace("Pending detections flusher cycle",
 						logger.Int("pending_count", pendingCount),
 						logger.Int("flushable_count", flushedCount),
 						logger.String("operation", "pending_flusher_cycle"))
@@ -1973,9 +2328,9 @@ func (p *Processor) pendingDetectionsFlusher() {
 }
 
 // getActionsForItem determines the actions to be taken for a given detection.
-func (p *Processor) getActionsForItem(det *Detections) []Action {
-	settings := p.currentSettings()
-
+//
+// settings is the configuration snapshot the actions are built from.
+func (p *Processor) getActionsForItem(det *Detections, settings *conf.Settings) []Action {
 	// Check if species has custom configuration using both common and scientific name lookup
 	if speciesConfig, exists := lookupSpeciesConfig(settings.Realtime.Species.Config, det.Result.Species.CommonName, det.Result.Species.ScientificName); exists {
 		if settings.Debug {
@@ -2066,7 +2421,7 @@ func (p *Processor) getActionsForItem(det *Detections) []Action {
 
 		// If executeDefaults is true, combine custom and default actions
 		if len(actions) > 0 && executeDefaults {
-			defaultActions := p.getDefaultActions(det)
+			defaultActions := p.getDefaultActions(det, settings)
 			return append(actions, defaultActions...)
 		}
 
@@ -2095,7 +2450,7 @@ func (p *Processor) getActionsForItem(det *Detections) []Action {
 	}
 
 	// Fall back to default actions if no custom actions or if custom actions should be combined
-	defaultActions := p.getDefaultActions(det)
+	defaultActions := p.getDefaultActions(det, settings)
 	// Add structured logging for default actions
 	GetLogger().Debug("Using default actions for detection",
 		logger.String("species", strings.ToLower(det.Result.Species.CommonName)),
@@ -2121,9 +2476,7 @@ func parseCommandParams(params []string, det *Detections) map[string]any {
 }
 
 // getDefaultActions returns the default actions to be taken for a given detection.
-func (p *Processor) getDefaultActions(det *Detections) []Action {
-	settings := p.currentSettings()
-
+func (p *Processor) getDefaultActions(det *Detections, settings *conf.Settings) []Action {
 	var actions []Action
 	var databaseAction *DatabaseAction
 	var sseAction *SSEAction
@@ -2157,31 +2510,22 @@ func (p *Processor) getDefaultActions(det *Detections) []Action {
 			processor:         p,            // Add processor reference for source name resolution
 			DetectionCtx:      detectionCtx, // Share context for downstream actions
 			Result:            det.Result,   // Domain model (single source of truth)
-			Results:           det.Results,  // Domain model - converted to legacy format at save time
+			Results:           det.Results,  // Domain model - all alternates, trimmed at save
 			Ds:                p.Ds,         // Legacy - kept for backward compatibility
 			Repo:              p.Repo,       // New - preferred path for database operations
+			clipMarks:         p.clipMarks,
 			CorrelationID:     det.CorrelationID,
 		}
 	}
 
 	// Create SSE action if broadcaster is available (enabled when SSE API is configured)
 	if sseBroadcaster := p.GetSSEBroadcaster(); sseBroadcaster != nil {
-		// Create SSE retry config - use sensible defaults since SSE should be reliable
-		sseRetryConfig := jobqueue.RetryConfig{
-			Enabled:      true, // Enable retries for SSE to improve reliability
-			MaxRetries:   3,    // Conservative retry count for real-time streaming
-			InitialDelay: 1 * time.Second,
-			MaxDelay:     5 * time.Second,
-			Multiplier:   2.0,
-		}
-
 		sseAction = &SSEAction{
 			Settings:       settings,
 			Result:         det.Result, // Domain model (single source of truth)
 			BirdImageCache: p.BirdImageCache,
 			EventTracker:   p.GetEventTracker(),
 			DetectionCtx:   detectionCtx, // Share context from DatabaseAction (provides database ID)
-			RetryConfig:    sseRetryConfig,
 			SSEBroadcaster: sseBroadcaster,
 			CorrelationID:  det.CorrelationID,
 		}
@@ -2215,65 +2559,91 @@ func (p *Processor) getDefaultActions(det *Detections) []Action {
 				RetryConfig:       mqttRetryConfig,
 				CorrelationID:     det.CorrelationID,
 				SpeciesTimeSource: speciesTimeSource,
+				liveSettings:      p.currentSettings,
+				liveClient:        p.GetMQTTClient,
 			}
 		}
 	}
 
 	// CRITICAL FIX for GitHub issue #1158 and #1748: Race condition and data visibility
 	//
-	// Problem: When database, SSE, and MQTT are enabled, they execute concurrently via the job queue.
-	// SSE and MQTT need the database-assigned Note.ID, but each action holds a VALUE COPY of Note.
-	// CompositeAction ensures sequential execution (timing), but doesn't share data between copies.
+	// Problem: SSE and MQTT need the database-assigned Note.ID, but each action holds
+	// a VALUE COPY of the result and the actions would otherwise run concurrently via
+	// the job queue.
 	//
-	// Solution: Combine DatabaseAction, SSEAction, and MqttAction into a CompositeAction that:
-	// 1. Executes them sequentially (Database → SSE → MQTT)
-	// 2. Uses DetectionContext to share the database ID atomically between actions
+	// Solution: when the database is enabled, a CompositeAction runs sequentially:
+	// 1. DatabaseAction saves the detection and stores the ID in the shared DetectionContext.
+	// 2. An enqueueAction hands MqttAction to the job queue as its own job. The queue
+	//    picks the retry policy per job (getJobQueueRetryConfig), so MQTT gets
+	//    realtime.mqtt.retrysettings, which a step inside the composite cannot have.
+	//    The job starts after the save, so it still reads the database ID.
+	// 3. SSEAction broadcasts inline.
+	// The database step's event-tracker verdict is the detection's only one: a
+	// detection it skips ends the composite, and MQTT and SSE inside it do not ask
+	// their own limiters, so both announce exactly the rows that were stored.
+	// The composite is retried only while its database step reports a save that
+	// stored nothing (DatabaseAction.retryPending), so a retry cannot store a
+	// second row; MQTT and SSE run once, after the save that lands. A failure whose
+	// commit outcome is unknown ends the job. Without a database there is no ID to
+	// wait for, so SSE and MQTT are queued as independent actions.
 	//
 	// This ensures:
 	// - Database save completes before downstream actions
 	// - SSE/MQTT receive the correct detection ID for URL construction
 	// - No polling needed (eliminates the old 5-second sleep hack in SSE)
+	// - A failed MQTT publish is retried without re-running the database save
 	//
 	// IMPORTANT: Audio export is NOT included in this CompositeAction. It runs as a
-	// separate independent action to prevent slow FFmpeg encoding (especially on
-	// Raspberry Pi) from blocking SSE/MQTT broadcasts. The media API handles the
+	// separate independent action to prevent slow clip encoding (especially on
+	// Raspberry Pi) from blocking the SSE broadcast. The media API handles the
 	// race where a client requests audio before export completes, using server-side
 	// wait with retries and 503 + Retry-After responses.
 	//
 	// See: https://github.com/tphakala/birdnet-go/issues/1158 (race condition)
 	// See: https://github.com/tphakala/birdnet-go/issues/1748 (detection ID in MQTT)
-	var sequentialActions []Action
 	if databaseAction != nil {
-		sequentialActions = append(sequentialActions, databaseAction)
-	}
-	if sseAction != nil {
-		sequentialActions = append(sequentialActions, sseAction)
-	}
-	if mqttAction != nil {
-		sequentialActions = append(sequentialActions, mqttAction)
-	}
-
-	if len(sequentialActions) > 1 {
-		// Create composite action for sequential execution with shared context
-		compositeAction := &CompositeAction{
-			Actions:       sequentialActions,
-			Description:   "Database save, SSE broadcast, and MQTT publish (sequential)",
-			CorrelationID: det.CorrelationID,
+		sequentialActions := []Action{databaseAction}
+		if mqttAction != nil {
+			mqttAction.gatedByDatabase = true
+			sequentialActions = append(sequentialActions, &enqueueAction{
+				action: mqttAction,
+				// No PCM data: a retrying MQTT job must not pin the audio.
+				detection: Detections{CorrelationID: det.CorrelationID, Result: det.Result},
+				enqueue:   p.EnqueueTaskCtx,
+			})
 		}
-		actions = append(actions, compositeAction)
-	} else if len(sequentialActions) == 1 {
-		// Only one action enabled, add it directly
-		actions = append(actions, sequentialActions[0])
+		if sseAction != nil {
+			sseAction.gatedByDatabase = true
+			sequentialActions = append(sequentialActions, sseAction)
+		}
+
+		if len(sequentialActions) > 1 {
+			actions = append(actions, &CompositeAction{
+				Actions:       sequentialActions,
+				Description:   "Database save, MQTT enqueue, and SSE broadcast (sequential)",
+				CorrelationID: det.CorrelationID,
+				RetryConfig:   databaseAction.saveRetryConfig(),
+			})
+		} else {
+			actions = append(actions, databaseAction)
+		}
+	} else {
+		if sseAction != nil {
+			actions = append(actions, sseAction)
+		}
+		if mqttAction != nil {
+			actions = append(actions, mqttAction)
+		}
 	}
 
 	// Add SaveAudioAction if audio export is enabled.
 	// This runs as an INDEPENDENT action (not inside the CompositeAction) so that
-	// slow audio encoding does not block the Database -> SSE -> MQTT pipeline.
-	// On resource-constrained hardware (RPi with SD cards), FFmpeg encoding can
-	// take 10-30+ seconds, which previously caused CompositeAction 30s timeouts
+	// slow audio encoding does not block the Database -> SSE pipeline.
+	// On resource-constrained hardware (RPi with SD cards), clip export took
+	// 10-30+ seconds back when it ran on FFmpeg, which timed out the CompositeAction
 	// (Sentry BIRDNET-GO-WD), preventing SSE/MQTT from ever firing.
 	if settings.Realtime.Audio.Export.Enabled && databaseAction != nil {
-		actions = append(actions, p.buildSaveAudioAction(det, detectionCtx))
+		actions = append(actions, p.buildSaveAudioAction(det, detectionCtx, settings))
 	}
 
 	// Add BirdWeatherAction if enabled and client is initialized
@@ -2288,9 +2658,11 @@ func (p *Processor) getDefaultActions(det *Detections) []Action {
 				EventTracker:  p.GetEventTracker(),
 				BwClient:      bwClient,
 				Result:        det.Result, // Domain model (single source of truth)
-				pcmData:       det.pcmData3s,
+				soundscape:    det.soundscape,
 				RetryConfig:   bwRetryConfig,
 				CorrelationID: det.CorrelationID,
+				liveSettings:  p.currentSettings,
+				liveClient:    p.GetBwClient,
 			})
 		}
 	}
@@ -2314,7 +2686,11 @@ func (p *Processor) getDefaultActions(det *Detections) []Action {
 }
 
 // retryConfigFromSettings converts user-facing retry settings into a jobqueue RetryConfig.
+// Disabled settings yield a zero config, whatever retry counts the user left behind.
 func retryConfigFromSettings(rs conf.RetrySettings) jobqueue.RetryConfig {
+	if !rs.Enabled {
+		return jobqueue.RetryConfig{Enabled: false}
+	}
 	return jobqueue.RetryConfig{
 		Enabled:      rs.Enabled,
 		MaxRetries:   rs.MaxRetries,
@@ -2324,14 +2700,15 @@ func retryConfigFromSettings(rs conf.RetrySettings) jobqueue.RetryConfig {
 	}
 }
 
-// buildSaveAudioAction creates a SaveAudioAction for the given detection.
+// buildSaveAudioAction creates a SaveAudioAction for the given detection from the
+// given settings snapshot.
 // It reads PCM data from the capture buffer eagerly (while the data is still
 // available) and returns an action that will encode and write the audio file
-// when executed by the job queue. This decouples the slow FFmpeg encoding
-// from the fast Database -> SSE -> MQTT pipeline.
-func (p *Processor) buildSaveAudioAction(det *Detections, detectionCtx *DetectionContext) *SaveAudioAction {
-	settings := p.currentSettings()
-
+// when executed by the job queue. This decouples the slower clip encoding
+// from the fast Database -> SSE pipeline. The action carries the planned
+// clip sample rate and, when the datastore can store one, a recorder to correct it,
+// and the recorder of the clip denoise marker (nil on the legacy store).
+func (p *Processor) buildSaveAudioAction(det *Detections, detectionCtx *DetectionContext, settings *conf.Settings) *SaveAudioAction {
 	// Derive the capture length and readiness time from the shared conf helper so this
 	// scheduler and the media API (which decides whether a not-yet-written clip is still
 	// legitimately pending) never compute the window differently. The two log lines are
@@ -2369,12 +2746,16 @@ func (p *Processor) buildSaveAudioAction(det *Detections, detectionCtx *Detectio
 	// missed on one branch is invisible until that branch is exercised.
 	base := func() *SaveAudioAction {
 		return &SaveAudioAction{
+			clipRates:        p.Repo,
+			clipMarks:        p.clipMarks,
+			plannedRate:      det.Result.ClipSampleRate,
 			Settings:         settings,
 			ClipName:         det.Result.ClipName,
 			sourceSampleRate: det.Result.AudioSource.SampleRate,
 			modelName:        det.Result.Model.Name,
 			modelVersion:     det.Result.Model.Version,
 			species:          strings.ToLower(det.Result.Species.CommonName),
+			clipTags:         newClipTagMeta(&det.Result),
 			NoteID:           det.Result.ID, // May be 0 here; updated after DB save via DetectionCtx
 			PreRenderer:      p.preRenderer,
 			DetectionCtx:     detectionCtx,
@@ -2619,15 +3000,41 @@ func (p *Processor) getDisplayNameForSource(sourceID string) string {
 	return privacy.SanitizeRTSPUrl(sourceID)
 }
 
-// Shutdown gracefully stops all processor components using a default combined timeout.
-func (p *Processor) Shutdown() error {
-	ctx, cancel := context.WithTimeout(context.Background(), DefaultFlushTimeout+30*time.Second)
-	defer cancel()
-	return p.ShutdownWithContext(ctx)
+// cancelThresholdLifecycle cancels the threshold persistence and cleanup
+// goroutines. It reads the cancel func under thresholdsMutex; when the mutex is
+// not free at once it waits for it in a goroutine at most until ctx ends, and
+// that goroutine still cancels once the mutex is free. cancel() is idempotent.
+func (p *Processor) cancelThresholdLifecycle(ctx context.Context) {
+	if p.thresholdsMutex.TryRLock() {
+		cancel := p.thresholdsCancel
+		p.thresholdsMutex.RUnlock()
+		if cancel != nil {
+			cancel()
+		}
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.thresholdsMutex.RLock()
+		cancel := p.thresholdsCancel
+		p.thresholdsMutex.RUnlock()
+		if cancel != nil {
+			cancel()
+		}
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		GetLogger().Warn("Context expired waiting to stop dynamic threshold goroutines during shutdown",
+			logger.String("operation", "shutdown_cancel_thresholds"))
+	}
 }
 
 // ShutdownWithContext gracefully stops all processor components, respecting
-// the provided context deadline for all internal waits.
+// the provided context deadline for all internal waits. It also stops the
+// spectrogram pre-renderer and releases the export directory handle opened for
+// it (see stopPreRenderer).
 func (p *Processor) ShutdownWithContext(ctx context.Context) error {
 	// Stop discovery debounce timer to prevent late publishes during shutdown
 	p.discoveryDebounceMu.Lock()
@@ -2636,15 +3043,11 @@ func (p *Processor) ShutdownWithContext(ctx context.Context) error {
 	}
 	p.discoveryDebounceMu.Unlock()
 
-	// Stop threshold persistence and cleanup goroutines first. Snapshot the cancel func
-	// under thresholdsMutex so this never races with StopDynamicThresholds rewriting the
-	// field when the feature is toggled off at runtime (see #1025). cancel() is idempotent.
-	p.thresholdsMutex.RLock()
-	thresholdsCancel := p.thresholdsCancel
-	p.thresholdsMutex.RUnlock()
-	if thresholdsCancel != nil {
-		thresholdsCancel()
-	}
+	// Stop threshold persistence and cleanup goroutines first. The cancel func is
+	// read under thresholdsMutex so this never races with StopDynamicThresholds
+	// rewriting the field when the feature is toggled off at runtime (see #1025);
+	// the wait for the mutex is bounded by ctx.
+	p.cancelThresholdLifecycle(ctx)
 
 	// Cancel flusher goroutine
 	if p.flusherCancel != nil {
@@ -2656,11 +3059,13 @@ func (p *Processor) ShutdownWithContext(ctx context.Context) error {
 		p.pipelineStats.Stop()
 	}
 
-	// Flush dynamic thresholds using the provided context deadline
+	// Flush dynamic thresholds using the provided context deadline. The threshold
+	// lifecycle context was cancelled above, so the flush gets the shutdown context:
+	// the connectivity retry keeps working and stops at the shutdown deadline.
 	if p.currentSettings().Realtime.DynamicThreshold.Enabled {
 		done := make(chan error, 1)
 		go func() {
-			done <- p.FlushDynamicThresholds()
+			done <- p.FlushDynamicThresholds(ctx)
 		}()
 
 		select {
@@ -2681,10 +3086,8 @@ func (p *Processor) ShutdownWithContext(ctx context.Context) error {
 		p.workerCancel()
 	}
 
-	// Stop the spectrogram pre-renderer
-	if p.preRenderer != nil {
-		p.preRenderer.Stop()
-	}
+	// Stop the spectrogram pre-renderer and release its export directory handle
+	p.stopPreRenderer()
 
 	// Release the Silero VAD detector (privacy filter). The gate mutex makes this
 	// block until any in-flight inference completes before the ONNX session is
@@ -2757,12 +3160,10 @@ func (p *Processor) ShutdownWithContext(ctx context.Context) error {
 // logDetectionResults logs detection processing results using the LogDeduplicator
 // to prevent repetitive logging while maintaining observability.
 //
-// Strategy (BG-18):
-//   - INFO level: Only when filtered_detections_count > 0 (actual detections)
-//   - DEBUG level: Zero-detection cycles (for troubleshooting without log spam)
-//
-// This prevents ~40,000+ identical "filtered_detections_count:0" logs per day
-// while still allowing debug-mode visibility into the detection pipeline.
+// With deduplication enabled, only changes and periodic heartbeats are logged,
+// at DEBUG level. With deduplication disabled every analysis window is logged,
+// at TRACE level, so it stays out of debug logs; the raw and filtered sums per
+// reporting interval are in the "pipeline stats" INFO line.
 func (p *Processor) logDetectionResults(source string, rawCount, filteredCount int) {
 	p.logDedupMu.RLock()
 	dedup := p.logDedup
@@ -2772,18 +3173,24 @@ func (p *Processor) logDetectionResults(source string, rawCount, filteredCount i
 	}
 
 	shouldLog, reason := dedup.ShouldLog(source, rawCount, filteredCount)
-
-	if shouldLog {
-		// Log all processing results at DEBUG level to avoid flooding console.
-		// Actual detections are logged at INFO when they become pending/confirmed
-		// detections (see "Created new pending detection" log message).
-		GetLogger().Debug("Detection processing results",
-			logger.String("source", p.getDisplayNameForSource(source)),
-			logger.Int("raw_results_count", rawCount),
-			logger.Int("filtered_detections_count", filteredCount),
-			logger.String("log_reason", reason),
-			logger.String("operation", "process_detections_summary"))
+	if !shouldLog {
+		return
 	}
+
+	// Actual detections are logged at INFO when they become pending/confirmed
+	// detections (see "Created new pending detection" log message).
+	fields := []logger.Field{
+		logger.String("source", p.getDisplayNameForSource(source)),
+		logger.Int("raw_results_count", rawCount),
+		logger.Int("filtered_detections_count", filteredCount),
+		logger.String("log_reason", reason),
+		logger.String("operation", "process_detections_summary"),
+	}
+	if reason == logReasonDedupDisabled {
+		GetLogger().Trace("Detection processing results", fields...)
+		return
+	}
+	GetLogger().Debug("Detection processing results", fields...)
 }
 
 // generateCorrelationID creates a unique, human-readable identifier for detection tracking
@@ -2811,17 +3218,7 @@ func (p *Processor) generateCorrelationID(speciesName string, timestamp time.Tim
 // generateRandomHex generates a random hexadecimal string of specified length
 func generateRandomHex(length int) string {
 	bytes := make([]byte, (length+1)/2) // Round up for odd lengths
-	_, err := rand.Read(bytes)
-	if err != nil {
-		// Fallback to timestamp-based randomness if crypto/rand fails
-		// Build a hex string of exactly the requested length
-		fallback := fmt.Sprintf("%016x", time.Now().UnixNano())
-		// Repeat the fallback string if needed to ensure we have enough length
-		for len(fallback) < length {
-			fallback += fmt.Sprintf("%016x", time.Now().UnixNano())
-		}
-		return fallback[:length]
-	}
+	rand.Read(bytes)
 
 	hex := fmt.Sprintf("%x", bytes)
 	if len(hex) > length {
@@ -2830,8 +3227,27 @@ func generateRandomHex(length int) string {
 	return hex
 }
 
+// stopPreRenderer stops the spectrogram pre-renderer, then closes the SecureFS
+// root initPreRenderer opened for it, which Windows would otherwise keep from
+// renaming or deleting the export directory until exit. Safe to call repeatedly
+// and concurrently. p.preRenderer is not cleared: actions read it without a lock.
+func (p *Processor) stopPreRenderer() {
+	if p.preRenderer != nil {
+		p.preRenderer.Stop()
+	}
+	if sfs := p.preRendererSFS.Swap(nil); sfs != nil {
+		if err := sfs.Close(); err != nil {
+			GetLogger().Warn("Failed to close pre-renderer SecureFS",
+				logger.Error(err),
+				logger.String("operation", "prerenderer_close_securefs"))
+		}
+	}
+}
+
 // initPreRenderer initializes the spectrogram pre-renderer if enabled.
 // This is called during processor initialization if spectrogram pre-rendering is enabled in settings.
+// The processor owns the SecureFS it opens for the pre-renderer and closes it in
+// stopPreRenderer.
 func (p *Processor) initPreRenderer() {
 	p.preRendererOnce.Do(func() {
 		// Validate export path
@@ -2861,20 +3277,6 @@ func (p *Processor) initPreRenderer() {
 			return
 		}
 
-		// Validate Sox binary is configured and exists
-		if p.Settings.Realtime.Audio.SoxPath == "" {
-			GetLogger().Error("Sox binary not configured, disabling pre-rendering",
-				logger.String("operation", "prerenderer_init"))
-			return
-		}
-		if _, err := exec.LookPath(p.Settings.Realtime.Audio.SoxPath); err != nil {
-			GetLogger().Error("Sox binary not found, disabling pre-rendering",
-				logger.String("path", p.Settings.Realtime.Audio.SoxPath),
-				logger.Error(err),
-				logger.String("operation", "prerenderer_init"))
-			return
-		}
-
 		// Create SecureFS for path validation
 		sfs, err := securefs.New(p.Settings.Realtime.Audio.Export.Path)
 		if err != nil {
@@ -2894,6 +3296,7 @@ func (p *Processor) initPreRenderer() {
 		pr.Start()
 
 		p.preRenderer = pr
+		p.preRendererSFS.Store(sfs)
 
 		GetLogger().Info("Spectrogram pre-renderer initialized",
 			logger.String("size", p.Settings.Realtime.Dashboard.Spectrogram.Size),
