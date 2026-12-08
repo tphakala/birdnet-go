@@ -672,6 +672,13 @@
       "page": "Lapa {current} no {total}",
       "goToPrevious": "Doties uz iepriekšējo lapu",
       "goToNext": "Doties uz nākamo lapu"
+    },
+    "box": {
+      "placeholder": "Meklēt noteikšanas",
+      "clearSearch": "Notīrīt meklēšanu",
+      "removeFilter": "Noņemt filtru",
+      "filterSyntax": "Filtru sintakse:",
+      "removeFromHistory": "Noņemt no vēstures"
     }
   },
   "error": {

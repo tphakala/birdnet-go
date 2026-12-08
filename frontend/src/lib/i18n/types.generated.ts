@@ -545,6 +545,11 @@ export type TranslationKey =
   | 'search.pagination.page' // params: current, total
   | 'search.pagination.goToPrevious'
   | 'search.pagination.goToNext'
+  | 'search.box.placeholder'
+  | 'search.box.clearSearch'
+  | 'search.box.removeFilter'
+  | 'search.box.filterSyntax'
+  | 'search.box.removeFromHistory'
   | 'error.404.code'
   | 'error.404.title'
   | 'error.404.goToDashboard'

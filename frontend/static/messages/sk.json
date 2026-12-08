@@ -672,6 +672,13 @@
       "page": "Strana {current} z {total}",
       "goToPrevious": "Prejsť na predchádzajúcu stranu",
       "goToNext": "Prejsť na nasledujúcu stranu"
+    },
+    "box": {
+      "placeholder": "Hľadať detekcie",
+      "clearSearch": "Vymazať vyhľadávanie",
+      "removeFilter": "Odstrániť filter",
+      "filterSyntax": "Syntax filtrov:",
+      "removeFromHistory": "Odstrániť z histórie"
     }
   },
   "error": {

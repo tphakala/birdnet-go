@@ -672,6 +672,13 @@
       "page": "Pagina {current} van {total}",
       "goToPrevious": "Naar de vorige pagina",
       "goToNext": "Naar de volgende pagina"
+    },
+    "box": {
+      "placeholder": "Herkenningen doorzoeken",
+      "clearSearch": "Zoekopdracht wissen",
+      "removeFilter": "Filter verwijderen",
+      "filterSyntax": "Filtersyntaxis:",
+      "removeFromHistory": "Verwijderen uit geschiedenis"
     }
   },
   "error": {
