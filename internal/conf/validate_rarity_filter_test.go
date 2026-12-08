@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestValidateRarityFilterSettings checks that out-of-range, duplicate and too many bands are rejected.
 func TestValidateRarityFilterSettings(t *testing.T) {
 	t.Parallel()
 
@@ -105,6 +106,7 @@ func TestValidateRarityFilterSettings(t *testing.T) {
 	}
 }
 
+// TestValidateRarityFilterSettings_SortsBands checks that bands are sorted by occurrence limit before validation.
 func TestValidateRarityFilterSettings_SortsBands(t *testing.T) {
 	t.Parallel()
 
@@ -122,6 +124,7 @@ func TestValidateRarityFilterSettings_SortsBands(t *testing.T) {
 	}, settings.Bands)
 }
 
+// TestValidateRarityFilterSettings_NamesBandByValues checks the error names a band by its values, not its sorted index.
 func TestValidateRarityFilterSettings_NamesBandByValues(t *testing.T) {
 	t.Parallel()
 
@@ -147,6 +150,7 @@ func distinctBands(n int) []RarityBand {
 	return bands
 }
 
+// TestNormalizeRealtimeFeatures_DisablesRarityFilterWithoutBands checks an enabled filter with no bands is switched off.
 func TestNormalizeRealtimeFeatures_DisablesRarityFilterWithoutBands(t *testing.T) {
 	t.Parallel()
 
@@ -160,6 +164,7 @@ func TestNormalizeRealtimeFeatures_DisablesRarityFilterWithoutBands(t *testing.T
 	require.NoError(t, ValidateSettings(s))
 }
 
+// TestNormalizeRealtimeFeatures_KeepsConfiguredRarityFilter checks a configured filter is left enabled.
 func TestNormalizeRealtimeFeatures_KeepsConfiguredRarityFilter(t *testing.T) {
 	t.Parallel()
 

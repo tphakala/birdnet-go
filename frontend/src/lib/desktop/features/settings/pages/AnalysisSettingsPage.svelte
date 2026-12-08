@@ -1557,6 +1557,7 @@
     });
   }
 
+  /** Merges patch into the rarity filter settings and writes the complete object back. */
   function updateRarityFilter(patch: Partial<RarityFilterSettings>) {
     settingsActions.updateSection('realtime', {
       rarityFilter: { ...rarityFilter, ...patch },

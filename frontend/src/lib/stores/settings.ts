@@ -131,6 +131,7 @@ export interface RarityBand {
   minDetections: number; // 1-10
 }
 
+/** The rarity filter: an on/off switch and the bands that set the confirmations required. */
 export interface RarityFilterSettings {
   enabled: boolean;
   bands: RarityBand[];
@@ -1448,7 +1449,7 @@ export const dynamicThresholdSettings = derived(
   $store => $store.formData.realtime?.dynamicThreshold
 );
 
-// Rarity filter settings derived store
+/** Rarity filter settings derived store: the form's current values. */
 export const rarityFilterSettings = derived(
   settingsStore,
   $store => $store.formData.realtime?.rarityFilter

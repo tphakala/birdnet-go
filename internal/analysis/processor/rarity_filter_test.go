@@ -20,6 +20,7 @@ func defaultRarityBands() []conf.RarityBand {
 	}
 }
 
+// TestRarityMinDetections checks that the tightest matching band sets the count and that invalid or missing occurrence data never raises it.
 func TestRarityMinDetections(t *testing.T) {
 	t.Parallel()
 
@@ -63,6 +64,7 @@ func TestRarityMinDetections(t *testing.T) {
 	}
 }
 
+// TestEffectiveMinDetections checks that the rarity count only raises the false positive count and that the bat model is exempt.
 func TestEffectiveMinDetections(t *testing.T) {
 	t.Parallel()
 
@@ -127,6 +129,7 @@ func TestEffectiveMinDetections(t *testing.T) {
 	})
 }
 
+// TestMinDetectionRequirementDiscardReason checks the discard reason names the rarity filter only when it raised the count.
 func TestMinDetectionRequirementDiscardReason(t *testing.T) {
 	t.Parallel()
 

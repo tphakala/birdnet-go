@@ -73,10 +73,12 @@
     return maxOccurrence > 0 && maxOccurrence < MIN_OCCURRENCE ? maxOccurrence : MIN_OCCURRENCE;
   }
 
+  /** Applies a partial change to the band at index and reports the full new list. */
   function updateBand(index: number, patch: Partial<RarityBand>) {
     onUpdate(bands.map((band, i) => (i === index ? { ...band, ...patch } : band)));
   }
 
+  /** Removes the band at index, unless it is the last one, and reports the new list. */
   function removeBand(event: MouseEvent, index: number) {
     if (isLastBand) {
       event.preventDefault();
@@ -86,6 +88,7 @@
     onUpdate(bands.filter((_, i) => i !== index));
   }
 
+  /** Appends a band with the default limit and count, unless the band cap is reached. */
   function addBand(event: MouseEvent) {
     if (!canAdd) {
       event.preventDefault();

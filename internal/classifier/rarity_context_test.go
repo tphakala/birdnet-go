@@ -376,6 +376,7 @@ func TestGetRarityContext_NilPrimary(t *testing.T) {
 	assert.Same(t, distinct, rc.Settings, "with no primary, GetRarityContext returns the orchestrator's current settings snapshot")
 }
 
+// TestIndexedOccurrence checks that an indexed score is clamped to [0, 1] and that the unscored backfill marker is reported as not a valid prediction.
 func TestIndexedOccurrence(t *testing.T) {
 	t.Parallel()
 
