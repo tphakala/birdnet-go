@@ -353,6 +353,7 @@ func TestRebuild_LogsUnresolvedSpecies(t *testing.T) {
 	assert.Contains(t, out, "english_fallbacks=1", "INFO summary must count the English fallback")
 	assert.Contains(t, out, "unresolved=1", "INFO summary must count only the unresolvable species")
 	assert.Contains(t, out, `level=WARN msg="openfauna could not localize`, "WARN diagnostic must fire for unresolved species")
+	assert.Contains(t, out, " count=1 ", "WARN must count only the unresolvable species")
 	assert.Contains(t, out, unresolvableSpecies, "WARN must name the unresolvable species")
 	assert.NotContains(t, out, enOnlySpecies, "a species with an English fallback must not be flagged")
 	assert.NotContains(t, out, "Turdus merula", "a species resolved in the active locale must not be flagged")
