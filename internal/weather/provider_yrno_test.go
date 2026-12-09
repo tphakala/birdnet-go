@@ -108,29 +108,11 @@ func TestYrNoProvider_FetchWeather_EmptyTimeseries(t *testing.T) {
 	assert.Contains(t, err.Error(), "no weather data")
 }
 
-func TestYrNoProvider_FetchWeather_GzipResponse(t *testing.T) {
-	setupHTTPMock(t)
-
-	// httpmock doesn't actually gzip, but we can test the header handling
-	registerYrNoResponder(t, http.StatusOK, yrNoSuccessResponse(), map[string]string{
-		"Content-Type": "application/json",
-	})
-
-	provider := NewYrNoProvider(nil)
-	settings := createTestSettings(t, "yrno")
-
-	data, err := provider.FetchWeather(t.Context(), settings)
-
-	require.NoError(t, err)
-	require.NotNil(t, data)
-}
-
 // TestYrNoProvider_FetchWeather_RealGzip guards the gzip decode path in
 // readYrNoResponseBody by serving an actually gzip-compressed body with
 // Content-Encoding: gzip. The provider sets Accept-Encoding: gzip itself, which
 // disables the transport's automatic decompression, so the provider must
-// decode the body by hand. The existing GzipResponse test only sends plaintext,
-// so this is the test that exercises gzip.NewReader.
+// decode the body by hand.
 func TestYrNoProvider_FetchWeather_RealGzip(t *testing.T) {
 	setupHTTPMock(t)
 

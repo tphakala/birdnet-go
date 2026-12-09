@@ -280,6 +280,7 @@ func TestFetchWeather_RetryPolicy(t *testing.T) {
 				require.Error(t, err)
 				assert.Nil(t, data)
 				assert.Contains(t, err.Error(), tt.wantMsg)
+				assert.True(t, errors.IsNetwork(err), "the terminal retry error must be a network error: %v", err)
 				assert.Equal(t, tt.wantCalls, calls, "attempts")
 				assert.Equal(t, tt.wantElapsed, elapsed, "backoff between attempts")
 			})

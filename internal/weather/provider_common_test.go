@@ -140,18 +140,6 @@ func TestNewWeatherError(t *testing.T) {
 	assert.Contains(t, errStr, "connection timeout")
 }
 
-func TestNewWeatherErrorWithRetries(t *testing.T) {
-	baseErr := fmt.Errorf("server unavailable")
-
-	err := newWeatherErrorWithRetries(baseErr, errors.CategoryNetwork, "api_request", "yrno")
-
-	require.Error(t, err)
-
-	// Verify the error message contains expected information
-	errStr := err.Error()
-	assert.Contains(t, errStr, "server unavailable")
-}
-
 func TestConstants(t *testing.T) {
 	// Verify that constants are set to expected values
 	t.Run("request timeout is reasonable", func(t *testing.T) {
