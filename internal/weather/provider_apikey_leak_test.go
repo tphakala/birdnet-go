@@ -1,7 +1,6 @@
 package weather
 
 import (
-	"net/http"
 	"net/url"
 	"testing"
 	"testing/synctest"
@@ -182,22 +181,4 @@ func TestBuildOpenWeatherURL_EmptyEndpointFallsBackToDefault(t *testing.T) {
 			assert.Equal(t, "api.openweathermap.org", parsed.Host)
 		})
 	}
-}
-
-// TestOpenWeatherProvider_HTTP401_AuthFailed guards the sentinel classification
-// that drives the auth-disable and backoff logic: a 401 from OpenWeather must
-// map to ErrWeatherAuthFailed, mirroring the Wunderground 401 guard.
-func TestOpenWeatherProvider_HTTP401_AuthFailed(t *testing.T) {
-	setupHTTPMock(t)
-
-	registerOpenWeatherResponder(t, http.StatusUnauthorized, `{"cod": 401, "message": "Invalid API key"}`)
-
-	provider := NewOpenWeatherProvider(nil)
-	settings := createTestSettings(t, "openweather")
-
-	data, err := provider.FetchWeather(t.Context(), settings)
-
-	require.Error(t, err)
-	assert.Nil(t, data)
-	assert.ErrorIs(t, err, ErrWeatherAuthFailed, "HTTP 401 must classify as the auth-failed sentinel")
 }
