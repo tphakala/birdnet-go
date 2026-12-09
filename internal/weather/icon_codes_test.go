@@ -147,26 +147,30 @@ func TestGetStandardIconCode_UnknownCode(t *testing.T) {
 	}
 }
 
-func TestIconConstants(t *testing.T) {
-	// Verify all icon constants are properly defined
-	icons := []IconCode{
-		IconClearSky,
-		IconFair,
-		IconPartlyCloudy,
-		IconCloudy,
-		IconRainShowers,
-		IconRain,
-		IconThunderstorm,
-		IconSleet,
-		IconSnow,
-		IconFog,
-		IconUnknown,
+// TestIconCode_ValuesMatchStoredAndFrontendCodes pins the icon code strings.
+// They are persisted as HourlyWeather.WeatherIcon. The frontend keys
+// WEATHER_ICON_MAP (frontend/src/lib/utils/weather.ts) on the numeric codes
+// and handles a stored "unknown" separately in getEffectiveWeatherCode, so
+// changing one is a breaking change, not a refactor.
+func TestIconCode_ValuesMatchStoredAndFrontendCodes(t *testing.T) {
+	tests := []struct {
+		code IconCode
+		want string
+	}{
+		{IconClearSky, "01"},
+		{IconFair, "02"},
+		{IconPartlyCloudy, "03"},
+		{IconCloudy, "04"},
+		{IconRainShowers, "09"},
+		{IconRain, "10"},
+		{IconThunderstorm, "11"},
+		{IconSleet, "12"},
+		{IconSnow, "13"},
+		{IconFog, "50"},
+		{IconUnknown, "unknown"},
 	}
-
-	for _, icon := range icons {
-		t.Run(string(icon), func(t *testing.T) {
-			assert.NotEmpty(t, icon, "Icon code should not be empty")
-		})
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, string(tt.code))
 	}
 }
 
@@ -187,4 +191,36 @@ func TestProviderIconMaps_MapToKnownIconCodes(t *testing.T) {
 			assert.NotEqualf(t, IconUnknown, icon, "%s[%q] maps to IconUnknown", mapName, key)
 		}
 	}
+}
+
+func TestGetIconDescription(t *testing.T) {
+	tests := []struct {
+		name     string
+		code     IconCode
+		expected string
+	}{
+		{"clear_sky", IconClearSky, "Clear Sky"},
+		{"fair", IconFair, "Fair"},
+		{"partly_cloudy", IconPartlyCloudy, "Partly Cloudy"},
+		{"cloudy", IconCloudy, "Cloudy"},
+		{"rain_showers", IconRainShowers, "Rain Showers"},
+		{"rain", IconRain, "Rain"},
+		{"thunderstorm", IconThunderstorm, "Thunderstorm"},
+		{"sleet", IconSleet, "Sleet"},
+		{"snow", IconSnow, "Snow"},
+		{"fog", IconFog, "Fog"},
+		{"unknown", IconUnknown, "Unknown"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			desc := GetIconDescription(tt.code)
+			assert.Equal(t, tt.expected, desc)
+		})
+	}
+
+	t.Run("nonexistent_code_returns_unknown", func(t *testing.T) {
+		desc := GetIconDescription("nonexistent")
+		assert.Equal(t, "Unknown", desc)
+	})
 }
