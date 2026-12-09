@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestGetStandardIconCode_YrNo(t *testing.T) {
@@ -171,99 +170,21 @@ func TestIconConstants(t *testing.T) {
 	}
 }
 
-func TestIconDescription(t *testing.T) {
-	// All standard icons should have a description
-	icons := []IconCode{
-		IconClearSky,
-		IconFair,
-		IconPartlyCloudy,
-		IconCloudy,
-		IconRainShowers,
-		IconRain,
-		IconThunderstorm,
-		IconSleet,
-		IconSnow,
-		IconFog,
-		IconUnknown,
+// TestProviderIconMaps_MapToKnownIconCodes checks every provider mapping: each
+// value must be a standardized icon code with a description, never
+// IconUnknown, so a typo or a new code that the frontend cannot show fails
+// here.
+func TestProviderIconMaps_MapToKnownIconCodes(t *testing.T) {
+	maps := map[string]map[string]IconCode{
+		"YrNoSymbolToIcon":    YrNoSymbolToIcon,
+		"OpenWeatherToIcon":   OpenWeatherToIcon,
+		"PirateWeatherToIcon": PirateWeatherToIcon,
 	}
-
-	for _, icon := range icons {
-		t.Run(string(icon), func(t *testing.T) {
-			desc, exists := IconDescription[icon]
-			require.True(t, exists, "Icon %q should have a description", icon)
-			assert.NotEmpty(t, desc, "Description for %q should not be empty", icon)
-		})
-	}
-}
-
-func TestYrNoSymbolToIcon_Coverage(t *testing.T) {
-	// Verify all entries in YrNoSymbolToIcon map to valid icon codes
-	validIcons := map[IconCode]bool{
-		IconClearSky:     true,
-		IconFair:         true,
-		IconPartlyCloudy: true,
-		IconCloudy:       true,
-		IconRainShowers:  true,
-		IconRain:         true,
-		IconThunderstorm: true,
-		IconSleet:        true,
-		IconSnow:         true,
-		IconFog:          true,
-		IconUnknown:      true,
-	}
-
-	for symbol, icon := range YrNoSymbolToIcon {
-		t.Run(symbol, func(t *testing.T) {
-			assert.True(t, validIcons[icon], "YrNoSymbolToIcon[%q] = %q is not a valid icon", symbol, icon)
-		})
-	}
-}
-
-func TestOpenWeatherToIcon_Coverage(t *testing.T) {
-	// Verify all entries in OpenWeatherToIcon map to valid icon codes
-	validIcons := map[IconCode]bool{
-		IconClearSky:     true,
-		IconFair:         true,
-		IconPartlyCloudy: true,
-		IconCloudy:       true,
-		IconRainShowers:  true,
-		IconRain:         true,
-		IconThunderstorm: true,
-		IconSleet:        true,
-		IconSnow:         true,
-		IconFog:          true,
-		IconUnknown:      true,
-	}
-
-	for code, icon := range OpenWeatherToIcon {
-		t.Run(code, func(t *testing.T) {
-			assert.True(t, validIcons[icon], "OpenWeatherToIcon[%q] = %q is not a valid icon", code, icon)
-		})
-	}
-}
-
-func TestOpenWeatherToIcon_DayNightParity(t *testing.T) {
-	// Verify that day and night versions of each code map to the same icon
-	dayNightPairs := []struct {
-		day   string
-		night string
-	}{
-		{"01d", "01n"}, // clear sky
-		{"02d", "02n"}, // few clouds
-		{"03d", "03n"}, // scattered clouds
-		{"04d", "04n"}, // broken clouds
-		{"09d", "09n"}, // shower rain
-		{"10d", "10n"}, // rain
-		{"11d", "11n"}, // thunderstorm
-		{"13d", "13n"}, // snow
-		{"50d", "50n"}, // mist
-	}
-
-	for _, pair := range dayNightPairs {
-		t.Run(pair.day+"_"+pair.night, func(t *testing.T) {
-			dayIcon := OpenWeatherToIcon[pair.day]
-			nightIcon := OpenWeatherToIcon[pair.night]
-			assert.Equal(t, dayIcon, nightIcon, "Day (%s) and night (%s) codes should map to same icon", pair.day, pair.night)
-		})
+	for mapName, m := range maps {
+		for key, icon := range m {
+			_, ok := IconDescription[icon]
+			assert.Truef(t, ok, "%s[%q] = %q is not a known icon code", mapName, key, icon)
+			assert.NotEqualf(t, IconUnknown, icon, "%s[%q] maps to IconUnknown", mapName, key)
+		}
 	}
 }

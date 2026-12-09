@@ -182,13 +182,12 @@ func TestExecuteWeatherRequest_ClonesRequestPerAttempt(t *testing.T) {
 // TestFetchWeather_RetryPolicy pins the retry policy of executeWeatherRequest.
 // The yr.no handler retries every non-200 status, 401 and 403 included, except
 // 304 Not Modified. The shared handler retries non-200 statuses other than 401
-// and 403, which return the auth sentinel without a retry (pinned by the
-// providers' sentinel tests). The executor retries a transport failure unless
-// the context is done (cancelled or past its deadline). A request that keeps
-// failing in one of these ways is sent MaxRetries times in total with
-// RetryDelay between attempts, and the terminal error still names the failure.
-// Each row runs in a synctest bubble, so the backoff waits are virtual and the
-// elapsed time is exact.
+// and 403, which return the auth sentinel after one attempt and no wait. The
+// executor retries a transport failure unless the context is done (cancelled
+// or past its deadline). A request that keeps failing in one of these ways is
+// sent MaxRetries times in total with RetryDelay between attempts, and the
+// terminal error still names the failure. Each row runs in a synctest bubble,
+// so the backoff waits are virtual and the elapsed time is exact.
 func TestFetchWeather_RetryPolicy(t *testing.T) {
 	setupHTTPMock(t) // outside the bubbles: httpmock swaps http.DefaultTransport globally
 
@@ -200,6 +199,7 @@ func TestFetchWeather_RetryPolicy(t *testing.T) {
 		newProvider  func() Provider
 		status       int   // HTTP status every attempt returns
 		transportErr error // when set, every attempt fails at the transport layer instead
+		wantErr      error // when set, the sentinel the terminal error must match
 		wantMsg      string
 		wantCalls    int
 		wantElapsed  time.Duration
@@ -258,6 +258,30 @@ func TestFetchWeather_RetryPolicy(t *testing.T) {
 			wantCalls:    MaxRetries,
 			wantElapsed:  retryBudget,
 		},
+		{
+			name:        "openweather_401_auth_failed_not_retried",
+			provider:    "openweather",
+			newProvider: func() Provider { return NewOpenWeatherProvider(nil) },
+			status:      http.StatusUnauthorized,
+			wantErr:     ErrWeatherAuthFailed,
+			wantCalls:   1,
+		},
+		{
+			name:        "openweather_403_auth_failed_not_retried",
+			provider:    "openweather",
+			newProvider: func() Provider { return NewOpenWeatherProvider(nil) },
+			status:      http.StatusForbidden,
+			wantErr:     ErrWeatherAuthFailed,
+			wantCalls:   1,
+		},
+		{
+			name:        "pirateweather_401_auth_failed_not_retried",
+			provider:    "pirateweather",
+			newProvider: func() Provider { return NewPirateWeatherProvider(nil) },
+			status:      http.StatusUnauthorized,
+			wantErr:     ErrWeatherAuthFailed,
+			wantCalls:   1,
+		},
 	}
 
 	for _, tt := range tests {
@@ -280,7 +304,11 @@ func TestFetchWeather_RetryPolicy(t *testing.T) {
 				require.Error(t, err)
 				assert.Nil(t, data)
 				assert.Contains(t, err.Error(), tt.wantMsg)
-				assert.True(t, errors.IsNetwork(err), "the terminal retry error must be a network error: %v", err)
+				if tt.wantErr != nil {
+					require.ErrorIs(t, err, tt.wantErr)
+				} else {
+					assert.True(t, errors.IsNetwork(err), "the terminal retry error must be a network error: %v", err)
+				}
 				assert.Equal(t, tt.wantCalls, calls, "attempts")
 				assert.Equal(t, tt.wantElapsed, elapsed, "backoff between attempts")
 			})

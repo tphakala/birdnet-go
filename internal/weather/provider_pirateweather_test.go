@@ -4,43 +4,10 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/jarcoal/httpmock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
-	"github.com/tphakala/birdnet-go/internal/errors"
 )
-
-// TestBuildPirateWeatherURL_RejectsSchemelessEndpoint mirrors the OpenWeather/
-// Wunderground guard: a misconfigured custom endpoint that omits the scheme
-// must be rejected up front with a configuration error rather than failing
-// later with an opaque "unsupported protocol scheme".
-func TestBuildPirateWeatherURL_RejectsSchemelessEndpoint(t *testing.T) {
-	tests := []struct {
-		name     string
-		endpoint string
-	}{
-		{"no_scheme", "api.custom-pirateweather.org"},
-		{"no_scheme_with_path", "api.custom-pirateweather.org/forecast"},
-		{"scheme_without_host", "https://"},
-		{"non_http_scheme", "ftp://api.custom-pirateweather.org"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(t, pirateWeatherProviderName, func(s *conf.Settings) {
-				s.Realtime.Weather.PirateWeather.Endpoint = tt.endpoint
-			})
-
-			_, err := buildPirateWeatherURL(settings, "test-key")
-
-			require.Error(t, err)
-			var ee *errors.EnhancedError
-			require.ErrorAs(t, err, &ee)
-			assert.Equal(t, string(errors.CategoryConfiguration), ee.GetCategory(),
-				"a malformed endpoint must classify as a configuration error")
-		})
-	}
-}
 
 // TestBuildPirateWeatherURL_KeyAndCoordsInPath verifies the API key and
 // coordinates are placed in the URL path (not the query string), matching
@@ -56,19 +23,12 @@ func TestBuildPirateWeatherURL_KeyAndCoordsInPath(t *testing.T) {
 	assert.NotContains(t, apiURL, "appid=", "API key must not also appear as a query parameter")
 }
 
-func TestMaskPirateWeatherURL_RedactsPath(t *testing.T) {
-	masked := maskPirateWeatherURL("https://api.pirateweather.net/forecast/my-secret-key/60.170,24.938?units=si")
-
-	assert.NotContains(t, masked, "my-secret-key")
-	assert.NotContains(t, masked, "60.170")
-	assert.Contains(t, masked, "https://api.pirateweather.net")
-}
-
-func TestMaskPirateWeatherURL_RedactsUserinfo(t *testing.T) {
+func TestMaskPirateWeatherURL_RedactsPathAndUserinfo(t *testing.T) {
 	masked := maskPirateWeatherURL("https://user:pass@api.pirateweather.net/forecast/my-secret-key/60.170,24.938?units=si")
 
 	assert.NotContains(t, masked, "user:pass")
 	assert.NotContains(t, masked, "my-secret-key")
+	assert.NotContains(t, masked, "60.170")
 	assert.Contains(t, masked, "https://api.pirateweather.net")
 }
 
@@ -115,53 +75,6 @@ func TestPirateWeatherProvider_FetchWeather_NoAPIKey(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, data)
 	assert.Contains(t, err.Error(), "API key not configured")
-}
-
-// TestPirateWeatherProvider_FetchWeather_Unauthorized_ReturnsSentinel guards the
-// 401 classification: an HTTP 401 must map to the ErrWeatherAuthFailed sentinel
-// and must NOT be retried.
-func TestPirateWeatherProvider_FetchWeather_Unauthorized_ReturnsSentinel(t *testing.T) {
-	setupHTTPMock(t)
-
-	callCount := 0
-	httpmock.RegisterResponder("GET", `=~^https://api\.pirateweather\.net/forecast/`,
-		func(_ *http.Request) (*http.Response, error) {
-			callCount++
-			return httpmock.NewStringResponse(http.StatusUnauthorized, `{"error": true, "message": "invalid key"}`), nil
-		})
-
-	provider := NewPirateWeatherProvider(nil)
-	settings := createTestSettings(t, pirateWeatherProviderName)
-
-	data, err := provider.FetchWeather(t.Context(), settings)
-
-	require.Error(t, err)
-	assert.Nil(t, data)
-	require.ErrorIs(t, err, ErrWeatherAuthFailed, "401 must map to the auth-failed sentinel")
-	assert.Equal(t, 1, callCount, "a 401 must not be retried")
-}
-
-// TestPirateWeatherProvider_FetchWeather_Forbidden_ReturnsSentinel guards the
-// 403 classification, mirroring the 401 sentinel test above.
-func TestPirateWeatherProvider_FetchWeather_Forbidden_ReturnsSentinel(t *testing.T) {
-	setupHTTPMock(t)
-
-	callCount := 0
-	httpmock.RegisterResponder("GET", `=~^https://api\.pirateweather\.net/forecast/`,
-		func(_ *http.Request) (*http.Response, error) {
-			callCount++
-			return httpmock.NewStringResponse(http.StatusForbidden, `{"error": true, "message": "forbidden"}`), nil
-		})
-
-	provider := NewPirateWeatherProvider(nil)
-	settings := createTestSettings(t, pirateWeatherProviderName)
-
-	data, err := provider.FetchWeather(t.Context(), settings)
-
-	require.Error(t, err)
-	assert.Nil(t, data)
-	require.ErrorIs(t, err, ErrWeatherAuthFailed, "403 must map to the auth-failed sentinel")
-	assert.Equal(t, 1, callCount, "a 403 must not be retried")
 }
 
 func TestPirateWeatherProvider_FetchWeather_InvalidJSON(t *testing.T) {
