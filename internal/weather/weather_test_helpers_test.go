@@ -92,7 +92,9 @@ func createTestWeatherData(t *testing.T, opts ...func(*WeatherData)) *WeatherDat
 	return data
 }
 
-// setupHTTPMock activates httpmock and returns a cleanup function.
+// setupHTTPMock activates httpmock and deactivates it in t.Cleanup. httpmock
+// swaps http.DefaultTransport globally, so call it outside any synctest bubble
+// and use httpmock.Reset inside the bubble to clear responders per case.
 func setupHTTPMock(t *testing.T) {
 	t.Helper()
 	httpmock.Activate()

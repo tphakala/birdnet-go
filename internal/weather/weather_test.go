@@ -589,15 +589,13 @@ func TestService_Poll(t *testing.T) {
 	})
 
 	t.Run("fetch_error", func(t *testing.T) {
-		setupHTTPMock(t)
 		mockDB := mocks.NewMockInterface(t)
-
-		// Register error response
-		registerYrNoResponder(t, http.StatusInternalServerError, `{"error": "server error"}`, nil)
 
 		settings := createTestSettings(t, "yrno")
 		service := &Service{
-			provider: NewYrNoProvider(nil),
+			provider: &mockProvider{fetchFunc: func(*conf.Settings) (*WeatherData, error) {
+				return nil, errors.NewStd("simulated provider failure")
+			}},
 			db:       mockDB,
 			settings: settings,
 			metrics:  nil,

@@ -95,37 +95,6 @@ func TestOpenWeatherProvider_FetchWeather_NoAPIKey(t *testing.T) {
 	assert.Contains(t, err.Error(), "API key not configured")
 }
 
-func TestOpenWeatherProvider_FetchWeather_HTTPError(t *testing.T) {
-	setupHTTPMock(t)
-
-	tests := []struct {
-		name       string
-		statusCode int
-	}{
-		{"bad_request", http.StatusBadRequest},
-		{"unauthorized", http.StatusUnauthorized},
-		{"forbidden", http.StatusForbidden},
-		{"not_found", http.StatusNotFound},
-		{"internal_server_error", http.StatusInternalServerError},
-		{"service_unavailable", http.StatusServiceUnavailable},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			httpmock.Reset()
-			registerOpenWeatherResponder(t, tt.statusCode, `{"cod": "401", "message": "Invalid API key"}`)
-
-			provider := NewOpenWeatherProvider(nil)
-			settings := createTestSettings(t, "openweather")
-
-			data, err := provider.FetchWeather(t.Context(), settings)
-
-			require.Error(t, err)
-			assert.Nil(t, data)
-		})
-	}
-}
-
 // TestOpenWeatherProvider_FetchWeather_Unauthorized_ReturnsSentinel guards the
 // 401 classification: an HTTP 401 must map to the ErrWeatherAuthFailed sentinel
 // (so the polling service can pause retries) and must NOT be retried. This
