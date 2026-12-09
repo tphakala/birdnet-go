@@ -15,7 +15,6 @@ package species
 
 import (
 	"testing"
-	"time"
 )
 
 // panicIfNotTesting panics if called outside of test execution.
@@ -38,21 +37,6 @@ func (t *SpeciesTracker) SetCurrentYearForTesting(year int) {
 	t.SetCurrentYearOverride(year)
 }
 
-// SetCurrentSeasonForTesting sets the current season for testing purposes only.
-// Panics if called outside of test execution.
-//
-// This method bypasses the normal season detection logic and directly manipulates the internal
-// cached season state, which can lead to inconsistent seasonal data if misused.
-func (t *SpeciesTracker) SetCurrentSeasonForTesting(season string) {
-	panicIfNotTesting()
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	now := time.Now()
-	t.cachedSeason = season
-	t.seasonCacheTime = now    // When we cached it (for TTL check)
-	t.seasonCacheForTime = now // Input time for which we cached (for period check)
-}
-
 // IsSeasonMapInitialized checks if the season map is properly initialized for the given season.
 // Panics if called outside of test execution.
 func (t *SpeciesTracker) IsSeasonMapInitialized(season string) bool {
@@ -65,34 +49,6 @@ func (t *SpeciesTracker) IsSeasonMapInitialized(season string) bool {
 	}
 
 	return t.speciesBySeason != nil && t.speciesBySeason[season] != nil
-}
-
-// GetSeasonMapCount returns the number of species tracked for the given season.
-// Panics if called outside of test execution.
-func (t *SpeciesTracker) GetSeasonMapCount(season string) int {
-	panicIfNotTesting()
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-
-	if !t.seasonalEnabled || t.speciesBySeason == nil || t.speciesBySeason[season] == nil {
-		return 0
-	}
-
-	return len(t.speciesBySeason[season])
-}
-
-// ExpireCacheForTesting forces cache expiration for the given species for testing purposes.
-// Panics if called outside of test execution.
-func (t *SpeciesTracker) ExpireCacheForTesting(scientificName string) {
-	panicIfNotTesting()
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	if cached, exists := t.statusCache[scientificName]; exists {
-		// Set timestamp to expired (1 hour ago)
-		cached.timestamp = time.Now().Add(defaultCacheExpiredAge)
-		t.statusCache[scientificName] = cached
-	}
 }
 
 // ClearCacheForTesting clears the entire status cache for testing purposes.

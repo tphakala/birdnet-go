@@ -360,12 +360,12 @@ func TestCheckAndUpdateSpecies_CriticalReliability(t *testing.T) {
 	}
 }
 
-// TestCheckAndUpdateSpecies_Atomicity tests thread safety of the atomic operation
-// CRITICAL: Ensures no race conditions during concurrent updates
-func TestCheckAndUpdateSpecies_Atomicity(t *testing.T) {
+// TestCheckAndUpdateSpecies_ConcurrentKeepsEarliestFirstSeen runs concurrent
+// updates of one species with different detection times and checks that the
+// earliest one wins, whatever order the goroutines run in.
+func TestCheckAndUpdateSpecies_ConcurrentKeepsEarliestFirstSeen(t *testing.T) {
 	t.Parallel()
 
-	// Create tracker
 	settings := &conf.SpeciesTrackingSettings{
 		Enabled:              true,
 		NewSpeciesWindowDays: 14,
@@ -374,61 +374,25 @@ func TestCheckAndUpdateSpecies_Atomicity(t *testing.T) {
 	tracker := NewTrackerFromSettings(nil, settings)
 	require.NotNil(t, tracker)
 
-	// Test concurrent updates to same species
-	const goroutines = 100
-	const species = "Concurrent_Test_Species"
-
-	var wg sync.WaitGroup
-	results := make(chan struct {
-		isNew bool
-		days  int
-	}, goroutines)
+	const (
+		goroutines = 100
+		spreadDays = 20
+		species    = "Concurrent_Test_Species"
+	)
 
 	now := time.Now()
 
-	// Launch concurrent updates
+	var wg sync.WaitGroup
 	for i := range goroutines {
-		wg.Add(1)
-		go func(offset int) {
-			defer wg.Done()
-
-			// Each goroutine tries to update with a slightly different time
-			detectionTime := now.AddDate(0, 0, -offset%20) // Vary from 0-19 days ago
-			isNew, days := tracker.CheckAndUpdateSpecies(species, detectionTime)
-
-			results <- struct {
-				isNew bool
-				days  int
-			}{isNew, days}
-		}(i)
+		wg.Go(func() {
+			// Each goroutine uses a detection time 0 to 19 days ago.
+			tracker.CheckAndUpdateSpecies(species, now.AddDate(0, 0, -(i%spreadDays)))
+		})
 	}
-
-	// Wait for all updates
 	wg.Wait()
-	close(results)
 
-	// Collect results
-	var newCount int
-	minDays := 999
-	for result := range results {
-		if result.isNew {
-			newCount++
-		}
-		if result.days < minDays {
-			minDays = result.days
-		}
-	}
-
-	// Verify consistency
-	assert.Positive(t, newCount, "At least some updates should report as new")
-	assert.GreaterOrEqual(t, minDays, 0, "Minimum days should be non-negative")
-
-	// Verify final state
-	firstSeen, exists := tracker.speciesFirstSeen[species]
-	assert.True(t, exists, "Species should exist after concurrent updates")
-	assert.False(t, firstSeen.IsZero(), "First seen time should be set")
-
-	t.Logf("✓ Concurrent updates completed without race: %d new reports, min days: %d", newCount, minDays)
+	assert.Equal(t, now.AddDate(0, 0, -(spreadDays-1)), tracker.GetSpeciesStatus(species, now).FirstSeenTime,
+		"first seen must be the earliest detection")
 }
 
 // TestIsNewSpecies_CriticalReliability tests the simple new species check
@@ -515,64 +479,4 @@ func TestIsNewSpecies_CriticalReliability(t *testing.T) {
 			t.Logf("✓ IsNewSpecies correctly returned: %v", isNew)
 		})
 	}
-}
-
-// TestIsNewSpecies_ThreadSafety tests concurrent access to IsNewSpecies
-// CRITICAL: Read operations must be thread-safe
-func TestIsNewSpecies_ThreadSafety(t *testing.T) {
-	t.Parallel()
-
-	// Create tracker with some existing species
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-	}
-
-	tracker := NewTrackerFromSettings(nil, settings)
-	require.NotNil(t, tracker)
-
-	// Add some test data
-	now := time.Now()
-	tracker.speciesFirstSeen["Old_Species"] = now.AddDate(0, 0, -30)
-	tracker.speciesFirstSeen["Recent_Species"] = now.AddDate(0, 0, -5)
-	tracker.speciesFirstSeen["Boundary_Species"] = now.AddDate(0, 0, -14)
-
-	// Test concurrent reads
-	const goroutines = 100
-	var wg sync.WaitGroup
-	errors := make(chan error, goroutines*3)
-
-	speciesToTest := []string{"Old_Species", "Recent_Species", "Boundary_Species", "Unknown_Species"}
-	expectedResults := map[string]bool{
-		"Old_Species":      false,
-		"Recent_Species":   true,
-		"Boundary_Species": true,
-		"Unknown_Species":  true,
-	}
-
-	for range goroutines {
-		wg.Go(func() {
-
-			for _, species := range speciesToTest {
-				isNew := tracker.IsNewSpecies(species)
-				if isNew != expectedResults[species] {
-					errors <- fmt.Errorf("species %s: expected %v, got %v",
-						species, expectedResults[species], isNew)
-				}
-			}
-		})
-	}
-
-	wg.Wait()
-	close(errors)
-
-	// Check for errors
-	var errorCount int
-	for err := range errors {
-		require.NoError(t, err, "Concurrent read error")
-		errorCount++
-	}
-
-	assert.Equal(t, 0, errorCount, "Should have no errors during concurrent reads")
-	t.Logf("✓ Concurrent reads completed successfully")
 }

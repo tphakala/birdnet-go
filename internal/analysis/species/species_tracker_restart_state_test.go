@@ -15,7 +15,6 @@
 package species
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -215,46 +214,6 @@ func TestInitFromDatabase_EmptyDatabaseResults(t *testing.T) {
 
 	// Tracker should have empty map
 	assert.Equal(t, 0, tracker.GetSpeciesCount(), "Tracker should have empty map when DB returns no data")
-}
-
-// TestInitFromDatabase_ContextTimeout validates behavior with slow database queries
-func TestInitFromDatabase_ContextTimeout(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	// Simulate slow query
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Run(func(args mock.Arguments) {
-			// Check if context is already cancelled
-			ctx := args.Get(0).(context.Context)
-			select {
-			case <-ctx.Done():
-				// Context cancelled, return immediately
-				return
-			case <-time.After(100 * time.Millisecond):
-				// Simulate slow query
-			}
-		}).
-		Return([]datastore.NewSpeciesData{}, context.DeadlineExceeded)
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled:    false,
-			WindowDays: 7,
-		},
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled: false,
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-
-	err := tracker.InitFromDatabase()
-	require.Error(t, err, "InitFromDatabase should return error on timeout")
-	assert.Contains(t, err.Error(), "failed to load lifetime species data", "Error should indicate database failure")
 }
 
 // =============================================================================

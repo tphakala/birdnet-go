@@ -221,85 +221,72 @@ func TestPruneOldEntries_CriticalReliability(t *testing.T) {
 func TestNotificationSuppression_CriticalReliability(t *testing.T) {
 	t.Parallel()
 
+	// One fixed instant keeps the window boundaries exact.
+	sent := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
+	const weekHours = 168
+
 	tests := []struct {
 		name             string
-		species          string
 		lastSentTime     *time.Time
 		currentTime      time.Time
 		suppressionHours int
 		expectSuppress   bool
-		description      string
 	}{
 		{
-			"never_sent_before",
-			"New_Species",
-			nil,
-			time.Now(),
-			168, // 7 days
-			false,
-			"Never sent notifications should not be suppressed",
+			name:             "never_sent_before",
+			currentTime:      sent,
+			suppressionHours: weekHours,
+			expectSuppress:   false,
 		},
 		{
-			"within_suppression_window",
-			"Recent_Species",
-			func() *time.Time { t := time.Now().Add(-3 * 24 * time.Hour); return &t }(), // 3 days ago
-			time.Now(),
-			168, // 7 days
-			true,
-			"Notifications within suppression window should be suppressed",
+			name:             "within_suppression_window",
+			lastSentTime:     &sent,
+			currentTime:      sent.Add(3 * 24 * time.Hour),
+			suppressionHours: weekHours,
+			expectSuppress:   true,
 		},
 		{
-			"outside_suppression_window",
-			"Old_Species",
-			func() *time.Time { t := time.Now().Add(-8 * 24 * time.Hour); return &t }(), // 8 days ago
-			time.Now(),
-			168, // 7 days
-			false,
-			"Notifications outside suppression window should not be suppressed",
+			name:             "just_inside_window",
+			lastSentTime:     &sent,
+			currentTime:      sent.Add(weekHours*time.Hour - time.Millisecond),
+			suppressionHours: weekHours,
+			expectSuppress:   true,
 		},
 		{
-			"exactly_at_window_boundary",
-			"Boundary_Species",
-			func() *time.Time { t := time.Now().Add(-168 * time.Hour); return &t }(), // Exactly 7 days
-			time.Now(),
-			168,
-			false,
-			"Notifications exactly at window boundary should not be suppressed",
+			name:             "exactly_at_window_boundary",
+			lastSentTime:     &sent,
+			currentTime:      sent.Add(weekHours * time.Hour),
+			suppressionHours: weekHours,
+			expectSuppress:   false,
 		},
 		{
-			"suppression_disabled",
-			"Any_Species",
-			func() *time.Time { t := time.Now().Add(-1 * time.Hour); return &t }(), // 1 hour ago
-			time.Now(),
-			0, // Disabled
-			false,
-			"Suppression disabled should never suppress",
+			name:             "outside_suppression_window",
+			lastSentTime:     &sent,
+			currentTime:      sent.Add(8 * 24 * time.Hour),
+			suppressionHours: weekHours,
+			expectSuppress:   false,
 		},
 		{
-			"very_short_window",
-			"Quick_Species",
-			func() *time.Time { t := time.Now().Add(-30 * time.Minute); return &t }(), // 30 minutes ago
-			time.Now(),
-			1, // 1 hour window
-			true,
-			"Short suppression window should work correctly",
+			// A read before the recorded send would be suppressed by the
+			// time comparison alone, so only the disabled-window guard keeps
+			// it false.
+			name:             "suppression_disabled",
+			lastSentTime:     &sent,
+			currentTime:      sent.Add(-time.Hour),
+			suppressionHours: 0,
+			expectSuppress:   false,
 		},
 		{
-			"future_time_handling",
-			"Future_Species",
-			func() *time.Time { t := time.Now().Add(1 * time.Hour); return &t }(), // 1 hour in future
-			time.Now(),
-			168,
-			true,
-			"Future timestamps should be handled gracefully",
+			name:             "future_time_handling",
+			lastSentTime:     &sent,
+			currentTime:      sent.Add(-time.Hour),
+			suppressionHours: weekHours,
+			expectSuppress:   true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Logf("Testing: %s", tt.description)
-
-			// Create tracker with specific suppression settings
 			settings := &conf.SpeciesTrackingSettings{
 				Enabled:                      true,
 				NotificationSuppressionHours: tt.suppressionHours,
@@ -308,18 +295,14 @@ func TestNotificationSuppression_CriticalReliability(t *testing.T) {
 			tracker := NewTrackerFromSettings(nil, settings)
 			require.NotNil(t, tracker)
 
-			// Setup last sent time if provided
+			const species = "Test_Species"
 			if tt.lastSentTime != nil {
-				tracker.notificationLastSent[tt.species] = *tt.lastSentTime
+				// Written directly: RecordNotificationSent stores nothing when the
+				// window is 0, so suppression_disabled would never reach the guard.
+				tracker.notificationLastSent[species] = *tt.lastSentTime
 			}
 
-			// Test suppression
-			shouldSuppress := tracker.ShouldSuppressNotification(tt.species, tt.currentTime)
-
-			assert.Equal(t, tt.expectSuppress, shouldSuppress,
-				"Suppression mismatch for %s", tt.species)
-
-			t.Logf("✓ Correctly determined suppression: %v", shouldSuppress)
+			assert.Equal(t, tt.expectSuppress, tracker.ShouldSuppressNotification(species, tt.currentTime))
 		})
 	}
 }

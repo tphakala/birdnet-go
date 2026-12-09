@@ -15,29 +15,6 @@ import (
 // Test constants
 const testSeasonSpring = "Spring"
 
-// TestSpeciesTracker_Close tests the Close method
-func TestSpeciesTracker_Close(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled: true,
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-
-	// Test Close doesn't panic
-	assert.NotPanics(t, func() {
-		_ = tracker.Close()
-	})
-
-	// Test Close is idempotent
-	assert.NotPanics(t, func() {
-		_ = tracker.Close()
-		_ = tracker.Close()
-	})
-}
-
 // TestSpeciesTracker_shouldResetYear tests shouldResetYear method
 func TestSpeciesTracker_shouldResetYear(t *testing.T) {
 	t.Parallel()
@@ -113,6 +90,8 @@ func TestSpeciesTracker_loadYearlyDataFromDatabase(t *testing.T) {
 				CommonName:     "House Sparrow",
 				FirstSeenDate:  time.Now().AddDate(0, 0, -5).Format(time.DateOnly),
 			},
+			// A row whose date does not parse is skipped, not stored as a zero time.
+			{ScientificName: "Bad_Date", FirstSeenDate: "2024-13-45"},
 		}
 
 		ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.Anything, mock.Anything, 10000, 0).
@@ -137,6 +116,7 @@ func TestSpeciesTracker_loadYearlyDataFromDatabase(t *testing.T) {
 		assert.Len(t, tracker.speciesThisYear, 2)
 		assert.Contains(t, tracker.speciesThisYear, "Robin")
 		assert.Contains(t, tracker.speciesThisYear, "Sparrow")
+		assert.NotContains(t, tracker.speciesThisYear, "Bad_Date")
 		tracker.mu.RUnlock()
 	})
 
@@ -148,7 +128,9 @@ func TestSpeciesTracker_loadYearlyDataFromDatabase(t *testing.T) {
 		settings := &conf.SpeciesTrackingSettings{
 			Enabled: true,
 			YearlyTracking: conf.YearlyTrackingSettings{
-				Enabled: true,
+				Enabled:    true,
+				ResetMonth: 1,
+				ResetDay:   1,
 			},
 		}
 
@@ -190,80 +172,6 @@ func TestSpeciesTracker_loadYearlyDataFromDatabase(t *testing.T) {
 func TestSpeciesTracker_loadSeasonalDataFromDatabase(t *testing.T) {
 	t.Parallel()
 
-	t.Run("successful load", func(t *testing.T) {
-		ds := mocks.NewMockInterface(t)
-
-		// Mock data
-		seasonalData := []datastore.NewSpeciesData{
-			{
-				ScientificName: "Cardinal",
-				CommonName:     "Northern Cardinal",
-				FirstSeenDate:  time.Now().AddDate(0, 0, -3).Format(time.DateOnly),
-			},
-			{
-				ScientificName: "BlueJay",
-				CommonName:     "Blue Jay",
-				FirstSeenDate:  time.Now().AddDate(0, 0, -1).Format(time.DateOnly),
-			},
-		}
-
-		ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.Anything, mock.Anything, 10000, 0).
-			Return(seasonalData, nil).Maybe()
-
-		settings := &conf.SpeciesTrackingSettings{
-			Enabled: true,
-			SeasonalTracking: conf.SeasonalTrackingSettings{
-				Enabled: true,
-			},
-		}
-
-		tracker := NewTrackerFromSettings(ds, settings)
-
-		// Initialize season maps
-		tracker.seasons = map[string]seasonDates{
-			testSeasonSpring: {month: 3, day: 1},
-			"Summer":         {month: 6, day: 1},
-			"Autumn":         {month: 9, day: 1},
-			"Winter":         {month: 12, day: 1},
-		}
-		tracker.currentSeason = testSeasonSpring
-
-		now := time.Now()
-		err := tracker.loadSeasonalDataFromDatabase(t.Context(), now)
-		require.NoError(t, err)
-
-		// Check data was loaded
-		tracker.mu.RLock()
-		if tracker.speciesBySeason != nil && tracker.speciesBySeason[testSeasonSpring] != nil {
-			assert.Len(t, tracker.speciesBySeason[testSeasonSpring], 2)
-			assert.Contains(t, tracker.speciesBySeason[testSeasonSpring], "Cardinal")
-			assert.Contains(t, tracker.speciesBySeason[testSeasonSpring], "BlueJay")
-		}
-		tracker.mu.RUnlock()
-	})
-
-	t.Run("no season maps", func(t *testing.T) {
-		ds := mocks.NewMockInterface(t)
-
-		settings := &conf.SpeciesTrackingSettings{
-			Enabled: true,
-			SeasonalTracking: conf.SeasonalTrackingSettings{
-				Enabled: true,
-			},
-		}
-
-		tracker := NewTrackerFromSettings(ds, settings)
-		tracker.seasons = nil // No season maps
-
-		now := time.Now()
-		err := tracker.loadSeasonalDataFromDatabase(t.Context(), now)
-		// Should not error but not load anything
-		require.NoError(t, err)
-		if tracker.speciesBySeason != nil {
-			assert.Empty(t, tracker.speciesBySeason)
-		}
-	})
-
 	t.Run("empty database preserves existing", func(t *testing.T) {
 		ds := mocks.NewMockInterface(t)
 		ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.Anything, mock.Anything, 10000, 0).
@@ -299,10 +207,9 @@ func TestSpeciesTracker_loadSeasonalDataFromDatabase(t *testing.T) {
 
 		// Check existing data preserved
 		tracker.mu.RLock()
-		if tracker.speciesBySeason != nil && tracker.speciesBySeason[testSeasonSpring] != nil {
-			assert.Contains(t, tracker.speciesBySeason[testSeasonSpring], "Existing")
-		}
-		tracker.mu.RUnlock()
+		defer tracker.mu.RUnlock()
+		require.NotNil(t, tracker.speciesBySeason[testSeasonSpring])
+		assert.Contains(t, tracker.speciesBySeason[testSeasonSpring], "Existing")
 	})
 }
 

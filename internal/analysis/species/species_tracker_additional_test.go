@@ -1,7 +1,6 @@
 package species
 
 import (
-	"sync"
 	"testing"
 	"time"
 
@@ -330,122 +329,6 @@ func TestGetSpeciesStatusCacheHit(t *testing.T) {
 
 	assert.Equal(t, 999, status2.DaysSinceFirst, "Should return cached value")
 	assert.Equal(t, status1.IsNew, status2.IsNew, "Other fields should match")
-}
-
-// TestConcurrentBatchOperations tests concurrent batch operations
-func TestConcurrentBatchOperations(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase requires notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled:    true,
-			ResetMonth: 1,
-			ResetDay:   1,
-			WindowDays: 30,
-		},
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled:    true,
-			WindowDays: 21,
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.NoError(t, err)
-
-	// Prepare test data
-	species := []string{"Species1", "Species2", "Species3", "Species4", "Species5"}
-	now := time.Now()
-
-	// Add species
-	for i, sp := range species {
-		tracker.UpdateSpecies(sp, now.Add(-time.Duration(i)*24*time.Hour))
-	}
-
-	// Run concurrent batch operations
-	var wg sync.WaitGroup
-	for range 10 {
-		wg.Go(func() {
-			statuses := tracker.GetBatchSpeciesStatus(species, now)
-			assert.Len(t, statuses, len(species), "Should return all species")
-		})
-	}
-
-	wg.Wait()
-}
-
-// TestNotificationSuppressionEdgeCases tests notification suppression edge cases
-func TestNotificationSuppressionEdgeCases(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase now loads notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	// BG-17: RecordNotificationSent saves to database (called in subtests)
-	ds.On("SaveNotificationHistory", mock.Anything, mock.AnythingOfType("*datastore.NotificationHistory")).
-		Return(nil).Maybe()
-
-	t.Run("exactly at suppression window boundary", func(t *testing.T) {
-		settings := &conf.SpeciesTrackingSettings{
-			Enabled:                      true,
-			NewSpeciesWindowDays:         14,
-			SyncIntervalMinutes:          60,
-			NotificationSuppressionHours: 24,
-		}
-
-		tracker := NewTrackerFromSettings(ds, settings)
-		err := tracker.InitFromDatabase()
-		require.NoError(t, err)
-
-		now := time.Now()
-		species := "Boundary Species"
-
-		// Record notification
-		tracker.RecordNotificationSent(species, now)
-
-		// Check exactly at 24 hours
-		exactlyAtWindow := now.Add(24 * time.Hour)
-		suppress := tracker.ShouldSuppressNotification(species, exactlyAtWindow)
-		assert.False(t, suppress, "Should not suppress at exact window boundary")
-	})
-
-	t.Run("millisecond before window expires", func(t *testing.T) {
-		settings := &conf.SpeciesTrackingSettings{
-			Enabled:                      true,
-			NewSpeciesWindowDays:         14,
-			SyncIntervalMinutes:          60,
-			NotificationSuppressionHours: 1,
-		}
-
-		tracker := NewTrackerFromSettings(ds, settings)
-		err := tracker.InitFromDatabase()
-		require.NoError(t, err)
-
-		now := time.Now()
-		species := "Millisecond Species"
-
-		tracker.RecordNotificationSent(species, now)
-
-		// Check just before window expires
-		justBefore := now.Add(time.Hour - time.Millisecond)
-		suppress := tracker.ShouldSuppressNotification(species, justBefore)
-		assert.True(t, suppress, "Should suppress just before window expires")
-	})
 }
 
 // TestCleanupOldNotificationRecordsLocked tests internal cleanup method
