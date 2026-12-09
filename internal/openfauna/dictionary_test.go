@@ -34,9 +34,10 @@ Myotis daubentonii,de,Wasserfledermaus
 func TestBuildLocaleDictionaryFromStream_SparseLocaleEnglishFallback(t *testing.T) {
 	t.Parallel()
 
+	// Myotis daubentonii has only a de row, so it must not leak into either dictionary.
 	tests := []struct {
-		eff  string
-		want map[string]string
+		locale string
+		want   map[string]string
 	}{
 		{"fi", map[string]string{
 			"Barbastella barbastellus": "mopsilepakko",     // target locale wins
@@ -52,11 +53,10 @@ func TestBuildLocaleDictionaryFromStream_SparseLocaleEnglishFallback(t *testing.
 		}},
 	}
 	for _, tt := range tests {
-		t.Run(tt.eff, func(t *testing.T) {
+		t.Run(tt.locale, func(t *testing.T) {
 			t.Parallel()
-			got, err := buildLocaleDictionaryFromStream(fixtureStream(t, dictFixtureCSV), tt.eff)
+			got, err := buildLocaleDictionaryFromStream(fixtureStream(t, dictFixtureCSV), tt.locale)
 			require.NoError(t, err)
-			// Myotis daubentonii has only a de row, so it must not leak into either dictionary.
 			assert.Equal(t, tt.want, got)
 		})
 	}

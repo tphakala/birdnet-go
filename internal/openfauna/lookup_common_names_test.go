@@ -14,7 +14,7 @@ func TestLookupCommonNames_Embedded(t *testing.T) {
 	t.Parallel()
 
 	got := LookupCommonNames([]string{
-		"Barbastella barbastellus", "  turdus MERULA ", enOnlySpecies, "Definitely notaspecies",
+		"Barbastella barbastellus", "  turdus MERULA ", enOnlySpecies, nonexistentSpecies,
 	}, "fi")
 	assert.Equal(t, map[string]string{
 		"Barbastella barbastellus": "mopsilepakko",

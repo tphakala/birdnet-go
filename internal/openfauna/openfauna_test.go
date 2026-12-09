@@ -18,6 +18,13 @@ const (
 	enOnlyName    = "Mediterranean Flycatcher"
 )
 
+// unresolvableSpecies and nonexistentSpecies are synthetic binomials with no row in any
+// locale, so they stay unresolved across dataset refreshes.
+const (
+	unresolvableSpecies = "Gibberish nonexistus"
+	nonexistentSpecies  = "Definitely notaspecies"
+)
+
 // TestBuildIndex_Embedded builds one sparse index over the embedded dataset and checks the
 // locale filter, the species filter, case-insensitive keys and queries, and the attached
 // metadata. The literal names are dataset facts.
@@ -71,7 +78,7 @@ func TestLookupMeta_Embedded(t *testing.T) {
 	require.True(t, ok, "LookupMeta must match case-insensitively")
 	assert.Equal(t, "Turdidae", m.Family)
 
-	_, ok = LookupMeta("Definitely notaspecies")
+	_, ok = LookupMeta(nonexistentSpecies)
 	assert.False(t, ok)
 }
 

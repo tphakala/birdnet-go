@@ -137,11 +137,11 @@ func TestResolver_SlowPath_Embedded(t *testing.T) {
 	require.NoError(t, r.Rebuild(nil, "fi"))
 	assert.Equal(t, "fi", r.Locale())
 
-	assert.Equal(t, "punarinta", r.Resolve("Erithacus rubecula", ""), "on-demand Lookup in the active locale")
-	assert.Equal(t, enOnlyName, r.Resolve(enOnlySpecies, ""), "English fallback for a species fi lacks")
-
+	// Erithacus rubecula resolves through the on-demand Lookup in fi; enOnlySpecies
+	// through the per-species English fallback. Both results are memoized.
 	st := r.cur.Load()
 	for sci, want := range map[string]string{"Erithacus rubecula": "punarinta", enOnlySpecies: enOnlyName} {
+		assert.Equal(t, want, r.Resolve(sci, ""))
 		cached, ok := st.cache.Load(normalizeName(sci))
 		assert.True(t, ok, "%s must be memoized", sci)
 		assert.Equal(t, want, cached)
@@ -152,27 +152,24 @@ func TestResolver_SlowPath_Embedded(t *testing.T) {
 // name. A working set where nothing resolves still rebuilds without error, and its species
 // is pre-seeded as a known miss; a species outside the working set takes the slow path once
 // and its miss is memoized. English is the active locale, so there is no fallback pass.
-// "Gibberish nonexistus" is synthetic, so it stays unresolved across dataset refreshes.
 func TestResolver_UnresolvableAndNonexistentSpecies_Embedded(t *testing.T) {
 	t.Parallel()
 
-	const unresolvable = "Gibberish nonexistus"
 	r := NewResolver()
-	require.NoError(t, r.Rebuild([]string{unresolvable}, "en"), "an index with no translations is still valid")
+	require.NoError(t, r.Rebuild([]string{unresolvableSpecies}, "en"), "an index with no translations is still valid")
 	assert.Equal(t, "en", r.Locale())
 
 	st := r.cur.Load()
 	require.NotNil(t, st)
-	cached, ok := st.cache.Load(normalizeName(unresolvable))
+	cached, ok := st.cache.Load(normalizeName(unresolvableSpecies))
 	assert.True(t, ok, "an unresolvable working-set species must be pre-seeded as a known miss")
 	assert.Empty(t, cached)
-	assert.Empty(t, r.Resolve(unresolvable, ""))
-	_, ok = r.ResolveLocal(unresolvable)
+	assert.Empty(t, r.Resolve(unresolvableSpecies, ""))
+	_, ok = r.ResolveLocal(unresolvableSpecies)
 	assert.False(t, ok, "a known miss is not a local hit")
 
-	const missSpecies = "Definitely notaspecies"
-	assert.Empty(t, r.Resolve(missSpecies, ""))
-	cached, ok = st.cache.Load(normalizeName(missSpecies))
+	assert.Empty(t, r.Resolve(nonexistentSpecies, ""))
+	cached, ok = st.cache.Load(normalizeName(nonexistentSpecies))
 	assert.True(t, ok, "a slow-path miss must be stored in the negative-result memo")
 	assert.Empty(t, cached)
 }
@@ -327,9 +324,9 @@ func TestClassifyMissing(t *testing.T) {
 // when English is already the active locale (en == nil, nothing wider to fall back to).
 func TestClassifyMissing_EnglishActiveLocale(t *testing.T) {
 	t.Parallel()
-	enFallback, unresolved := classifyMissing([]string{"Corvus corax", "Gibberish nonexistus"}, nil)
+	enFallback, unresolved := classifyMissing([]string{"Corvus corax", unresolvableSpecies}, nil)
 	assert.Empty(t, enFallback)
-	assert.Equal(t, []string{"Corvus corax", "Gibberish nonexistus"}, unresolved)
+	assert.Equal(t, []string{"Corvus corax", unresolvableSpecies}, unresolved)
 }
 
 // TestCapJoinSpecies bounds the rendered unresolved-species log line.
@@ -345,20 +342,18 @@ func TestCapJoinSpecies(t *testing.T) {
 // summary and a WARN naming each working-set species OpenFauna cannot localize, so an
 // INFO-level support dump can pinpoint a "wrong name" report. Finnish is the active
 // locale and enOnlySpecies is in the working set, so the log must tell an English
-// fallback apart from a species with no name at all. "Gibberish nonexistus" is
-// synthetic, so it stays unresolved across dataset refreshes. The capture is at INFO,
-// so a record moved to debug fails. Not parallel: it swaps the global logger.
+// fallback apart from a species with no name at all. The capture is at INFO, so a
+// record moved to debug fails. Not parallel: it swaps the global logger.
 func TestRebuild_LogsUnresolvedSpecies(t *testing.T) {
-	const unresolvable = "Gibberish nonexistus"
 	buf := logtest.CaptureBufferAt(t, slog.LevelInfo)
-	require.NoError(t, NewResolver().Rebuild([]string{"Turdus merula", enOnlySpecies, unresolvable}, "fi"))
+	require.NoError(t, NewResolver().Rebuild([]string{"Turdus merula", enOnlySpecies, unresolvableSpecies}, "fi"))
 	out := buf.String()
 
 	assert.Contains(t, out, "openfauna name resolver rebuilt", "INFO rebuild summary must be logged")
 	assert.Contains(t, out, "english_fallbacks=1", "INFO summary must count the English fallback")
 	assert.Contains(t, out, "unresolved=1", "INFO summary must count only the unresolvable species")
 	assert.Contains(t, out, `level=WARN msg="openfauna could not localize`, "WARN diagnostic must fire for unresolved species")
-	assert.Contains(t, out, unresolvable, "WARN must name the unresolvable species")
+	assert.Contains(t, out, unresolvableSpecies, "WARN must name the unresolvable species")
 	assert.NotContains(t, out, enOnlySpecies, "a species with an English fallback must not be flagged")
 	assert.NotContains(t, out, "Turdus merula", "a species resolved in the active locale must not be flagged")
 }
