@@ -64,6 +64,18 @@ func TestValidateRarityFilterSettings(t *testing.T) {
 			errType:  "rarity-filter-min-detections",
 		},
 		{
+			name:     "NaN limit rejected even when disabled",
+			settings: RarityFilterSettings{Enabled: false, Bands: []RarityBand{{MaxOccurrence: math.NaN(), MinDetections: 2}}},
+			wantErr:  true,
+			errType:  "rarity-filter-max-occurrence",
+		},
+		{
+			name:     "infinite limit rejected even when disabled",
+			settings: RarityFilterSettings{Enabled: false, Bands: []RarityBand{{MaxOccurrence: math.Inf(1), MinDetections: 2}}},
+			wantErr:  true,
+			errType:  "rarity-filter-max-occurrence",
+		},
+		{
 			name: "duplicate max occurrence rejected",
 			settings: RarityFilterSettings{Enabled: true, Bands: []RarityBand{
 				{MaxOccurrence: 0.5, MinDetections: 2},

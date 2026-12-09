@@ -116,7 +116,6 @@
   import ModelVariantPicker from '$lib/desktop/features/settings/components/ModelVariantPicker.svelte';
   import ModelBuildNotes from '$lib/desktop/features/settings/components/ModelBuildNotes.svelte';
   import ModelRegionSelector from '$lib/desktop/features/settings/components/ModelRegionSelector.svelte';
-  import Checkbox from '$lib/desktop/components/forms/Checkbox.svelte';
   import NumberField from '$lib/desktop/components/forms/NumberField.svelte';
   import RarityBandsEditor from '$lib/desktop/components/forms/RarityBandsEditor.svelte';
   import FalsePositiveFilterControl, {
@@ -510,17 +509,26 @@
   // The server rejects a dynamic threshold whose minimum is above its trigger, so while that
   // holds the save bar blocks Save and says why.
   const DYNAMIC_MIN_ISSUE_KEY = 'analysis-dynamic-threshold-min-above-trigger';
-  const VALIDATION_ISSUE_KEYS = [DYNAMIC_MIN_ISSUE_KEY];
+  // The server also rejects two rarity bands with the same occurrence limit.
+  const RARITY_DUPLICATE_ISSUE_KEY = 'analysis-rarity-duplicate-limit';
+  const VALIDATION_ISSUE_KEYS = [DYNAMIC_MIN_ISSUE_KEY, RARITY_DUPLICATE_ISSUE_KEY];
   let dynamicMinError = $derived(
     dynamicThreshold.enabled && dynamicThreshold.min > dynamicThreshold.trigger
       ? t('analysis.dynamicThreshold.minAboveTrigger')
       : undefined
   );
+  let rarityDuplicateError = $derived.by(() => {
+    if (!rarityFilter.enabled) return undefined;
+    const limits = rarityFilter.bands.map(band => band.maxOccurrence);
+    return new Set(limits).size < limits.length
+      ? t('settings.main.sections.rarityFilter.duplicateLimit')
+      : undefined;
+  });
   $effect(() => {
-    setValidationIssues(
-      VALIDATION_ISSUE_KEYS,
-      new Map(dynamicMinError ? [[DYNAMIC_MIN_ISSUE_KEY, dynamicMinError]] : [])
-    );
+    const issues = new Map<string, string>();
+    if (dynamicMinError) issues.set(DYNAMIC_MIN_ISSUE_KEY, dynamicMinError);
+    if (rarityDuplicateError) issues.set(RARITY_DUPLICATE_ISSUE_KEY, rarityDuplicateError);
+    setValidationIssues(VALIDATION_ISSUE_KEYS, issues);
   });
   onDestroy(() => setValidationIssues(VALIDATION_ISSUE_KEYS, new Map()));
   let falsePositiveFilter = $derived($realtimeSettings?.falsePositiveFilter ?? { level: 0 });
@@ -2820,12 +2828,14 @@
           {/if}
 
           <div class="mt-4">
-            <Checkbox
-              checked={rarityFilter.enabled}
+            <ToggleField
+              value={rarityFilter.enabled}
               label={t('settings.main.sections.rarityFilter.enable.label')}
-              helpText={t('settings.main.sections.rarityFilter.enable.helpText')}
+              description={store.isLoading || store.isSaving
+                ? `${t('settings.main.sections.rarityFilter.enable.helpText')} ${t('components.forms.rarityBands.disabledReason')}`
+                : t('settings.main.sections.rarityFilter.enable.helpText')}
               disabled={store.isLoading || store.isSaving}
-              onchange={value => updateRarityFilter({ enabled: value })}
+              onUpdate={enabled => updateRarityFilter({ enabled })}
             />
           </div>
 
@@ -2837,6 +2847,11 @@
                 onUpdate={bands => updateRarityFilter({ bands })}
                 disabled={store.isLoading || store.isSaving}
               />
+              {#if rarityDuplicateError}
+                <p class="mt-2 text-sm text-[var(--text-error)]" role="alert">
+                  {rarityDuplicateError}
+                </p>
+              {/if}
             </div>
           {/if}
         </SettingsSection>

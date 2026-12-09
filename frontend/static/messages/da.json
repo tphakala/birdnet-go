@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Aktivér sjældenhedsfilter",
             "helpText": "Sjældne arter er oftere en fejlidentificeret almindelig art. Når filteret er aktiveret, skal en art, hvis forekomstsandsynlighed falder under et interval nedenfor, have mindst så mange bekræftende detektioner, før den accepteres. Hver bekræftelse er ét analysevindue, så højere antal kræver en højere overlapindstilling."
-          }
+          },
+          "duplicateLimit": "To bånd har samme forekomstgrænse. Giv hvert bånd en forskellig grænse."
         },
         "rangeFilter": {
           "title": "Områdefilter",
@@ -5416,7 +5417,8 @@
         "addBand": "Tilføj interval",
         "removeBand": "Fjern interval {number}",
         "lastBandRequired": "Det aktiverede sjældenhedsfilter skal have mindst ét interval. Slå filteret fra for at fjerne alle intervaller.",
-        "maxBandsReached": "Du kan højst konfigurere {max} intervaller. Fjern et interval for at tilføje et nyt."
+        "maxBandsReached": "Du kan højst konfigurere {max} intervaller. Fjern et interval for at tilføje et nyt.",
+        "disabledReason": "Indstillingerne indlæses eller gemmes. Bånd kan tilføjes, når det er færdigt."
       },
       "rtsp": {
         "addNewStream": "Tilføj ny RTSP-strøm",

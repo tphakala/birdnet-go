@@ -2047,6 +2047,7 @@ export type TranslationKey =
   | 'settings.main.sections.rarityFilter.locationRequiredNote'
   | 'settings.main.sections.rarityFilter.enable.label'
   | 'settings.main.sections.rarityFilter.enable.helpText'
+  | 'settings.main.sections.rarityFilter.duplicateLimit'
   | 'settings.main.sections.rangeFilter.title'
   | 'settings.main.sections.rangeFilter.description'
   | 'settings.main.sections.rangeFilter.stationLocation.label'
@@ -3997,6 +3998,7 @@ export type TranslationKey =
   | 'components.forms.rarityBands.removeBand' // params: number
   | 'components.forms.rarityBands.lastBandRequired'
   | 'components.forms.rarityBands.maxBandsReached' // params: max
+  | 'components.forms.rarityBands.disabledReason'
   | 'components.forms.rtsp.addNewStream'
   | 'components.forms.rtsp.maxStreamsReached' // params: max
   | 'components.forms.rtsp.cameraPlaceholder'

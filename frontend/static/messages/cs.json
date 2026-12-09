@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Povolit filtr vzácnosti",
             "helpText": "Vzácný druh je častěji chybně určený běžný druh. Je-li filtr povolen, druh, jehož pravděpodobnost výskytu spadá pod některé z níže uvedených pásem, potřebuje před přijetím alespoň tolik potvrzujících detekcí. Každé potvrzení je jedno okno analýzy, takže vyšší počty vyžadují vyšší nastavení překryvu."
-          }
+          },
+          "duplicateLimit": "Dvě pásma mají stejný limit výskytu. Každému pásmu dejte jiný limit."
         },
         "rangeFilter": {
           "title": "Filtr výskytu",
@@ -5416,7 +5417,8 @@
         "addBand": "Přidat pásmo",
         "removeBand": "Odebrat pásmo {number}",
         "lastBandRequired": "Povolený filtr vzácnosti potřebuje alespoň jedno pásmo. Chcete-li odebrat všechna pásma, filtr vypněte.",
-        "maxBandsReached": "Můžete nastavit nejvýše {max} pásem. Odeberte pásmo, chcete-li přidat další."
+        "maxBandsReached": "Můžete nastavit nejvýše {max} pásem. Odeberte pásmo, chcete-li přidat další.",
+        "disabledReason": "Nastavení se načítá nebo ukládá. Pásma lze přidávat po dokončení."
       },
       "rtsp": {
         "addNewStream": "Přidat nový RTSP stream",

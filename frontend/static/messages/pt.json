@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Ativar filtro de raridade",
             "helpText": "Uma espécie rara é mais provavelmente uma espécie comum mal identificada. Quando ativado, uma espécie cuja probabilidade de ocorrência fica abaixo de uma das faixas seguintes precisa de pelo menos esse número de detecções de confirmação antes de ser aceita. Cada confirmação é uma janela de análise, por isso valores mais altos exigem uma sobreposição maior."
-          }
+          },
+          "duplicateLimit": "Duas faixas têm o mesmo limite de ocorrência. Atribua um limite diferente a cada faixa."
         },
         "rangeFilter": {
           "title": "Filtro de alcance",
@@ -5416,7 +5417,8 @@
         "addBand": "Adicionar faixa",
         "removeBand": "Remover faixa {number}",
         "lastBandRequired": "O filtro de raridade ativado precisa de pelo menos uma faixa. Desative o filtro para remover todas as faixas.",
-        "maxBandsReached": "Pode configurar no máximo {max} faixas. Remova uma faixa para adicionar outra."
+        "maxBandsReached": "Pode configurar no máximo {max} faixas. Remova uma faixa para adicionar outra.",
+        "disabledReason": "As definições estão a ser carregadas ou guardadas. Poderá adicionar faixas depois."
       },
       "rtsp": {
         "addNewStream": "Adicionar Novo Stream RTSP",

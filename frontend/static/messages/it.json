@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Attiva filtro rarità",
             "helpText": "Una specie rara è più spesso una specie comune identificata in modo errato. Se attivo, una specie la cui probabilità di presenza rientra sotto una delle fasce seguenti richiede almeno quel numero di rilevamenti di conferma prima di essere accettata. Ogni conferma è una finestra di analisi, quindi valori più alti richiedono una sovrapposizione maggiore."
-          }
+          },
+          "duplicateLimit": "Due fasce hanno lo stesso limite di occorrenza. Assegna un limite diverso a ogni fascia."
         },
         "rangeFilter": {
           "title": "Filtro Intervallo",
@@ -5416,7 +5417,8 @@
         "addBand": "Aggiungi fascia",
         "removeBand": "Rimuovi fascia {number}",
         "lastBandRequired": "Il filtro rarità attivo richiede almeno una fascia. Disattiva il filtro per rimuovere tutte le fasce.",
-        "maxBandsReached": "Puoi configurare al massimo {max} fasce. Rimuovi una fascia per aggiungerne un'altra."
+        "maxBandsReached": "Puoi configurare al massimo {max} fasce. Rimuovi una fascia per aggiungerne un'altra.",
+        "disabledReason": "Le impostazioni sono in caricamento o salvataggio. Potrai aggiungere fasce al termine."
       },
       "rtsp": {
         "addNewStream": "Aggiungi Nuovo Flusso RTSP",

@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Włącz filtr rzadkości",
             "helpText": "Rzadki gatunek częściej okazuje się błędnie rozpoznanym gatunkiem pospolitym. Po włączeniu gatunek, którego prawdopodobieństwo występowania mieści się poniżej jednego z poniższych przedziałów, potrzebuje co najmniej tylu potwierdzających wykryć, zanim zostanie zaakceptowany. Każde potwierdzenie to jedno okno analizy, więc wyższe wartości wymagają większego nakładania."
-          }
+          },
+          "duplicateLimit": "Dwa pasma mają ten sam próg występowania. Nadaj każdemu pasmu inny próg."
         },
         "rangeFilter": {
           "title": "Filtr Zasięgu",
@@ -5416,7 +5417,8 @@
         "addBand": "Dodaj przedział",
         "removeBand": "Usuń przedział {number}",
         "lastBandRequired": "Włączony filtr rzadkości wymaga co najmniej jednego przedziału. Wyłącz filtr, aby usunąć wszystkie przedziały.",
-        "maxBandsReached": "Możesz skonfigurować maksymalnie {max} przedziałów. Usuń przedział, aby dodać nowy."
+        "maxBandsReached": "Możesz skonfigurować maksymalnie {max} przedziałów. Usuń przedział, aby dodać nowy.",
+        "disabledReason": "Ustawienia są wczytywane lub zapisywane. Pasma można dodawać po zakończeniu."
       },
       "rtsp": {
         "addNewStream": "Dodaj Nowy Strumień RTSP",

@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Aktivera sällsynthetsfilter",
             "helpText": "Sällsynta arter är oftare en felidentifierad vanlig art. När filtret är aktiverat behöver en art vars förekomstsannolikhet faller under ett intervall nedan minst så många bekräftande detektioner innan den godkänns. Varje bekräftelse är ett analysfönster, så högre antal kräver en högre överlappningsinställning."
-          }
+          },
+          "duplicateLimit": "Två band har samma förekomstgräns. Ge varje band en egen gräns."
         },
         "rangeFilter": {
           "title": "Områdesfilter",
@@ -5416,7 +5417,8 @@
         "addBand": "Lägg till intervall",
         "removeBand": "Ta bort intervall {number}",
         "lastBandRequired": "Det aktiverade sällsynthetsfiltret behöver minst ett intervall. Stäng av filtret för att ta bort alla intervall.",
-        "maxBandsReached": "Du kan konfigurera högst {max} intervall. Ta bort ett intervall för att lägga till ett nytt."
+        "maxBandsReached": "Du kan konfigurera högst {max} intervall. Ta bort ett intervall för att lägga till ett nytt.",
+        "disabledReason": "Inställningarna läses in eller sparas. Band kan läggas till när det är klart."
       },
       "rtsp": {
         "addNewStream": "Lägg till ny RTSP-ström",

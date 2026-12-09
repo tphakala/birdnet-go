@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Activar filtro de rareza",
             "helpText": "Una especie rara tiene más probabilidades de ser una especie común mal identificada. Si se activa, una especie cuya probabilidad de presencia queda por debajo de una de las franjas siguientes necesita al menos ese número de detecciones de confirmación antes de aceptarse. Cada confirmación es una ventana de análisis, así que los valores más altos requieren un solapamiento mayor."
-          }
+          },
+          "duplicateLimit": "Dos bandas tienen el mismo límite de ocurrencia. Asigne un límite distinto a cada banda."
         },
         "rangeFilter": {
           "title": "Filtro de rango",
@@ -5416,7 +5417,8 @@
         "addBand": "Añadir franja",
         "removeBand": "Eliminar franja {number}",
         "lastBandRequired": "El filtro de rareza activado necesita al menos una franja. Desactiva el filtro para eliminar todas las franjas.",
-        "maxBandsReached": "Puedes configurar como máximo {max} franjas. Elimina una franja para añadir otra."
+        "maxBandsReached": "Puedes configurar como máximo {max} franjas. Elimina una franja para añadir otra.",
+        "disabledReason": "Los ajustes se están cargando o guardando. Se podrán añadir bandas cuando termine."
       },
       "rtsp": {
         "addNewStream": "Agregar nueva transmisión RTSP",

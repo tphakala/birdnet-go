@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Iespējot retuma filtru",
             "helpText": "Reta suga biežāk ir nepareizi noteikta bieži sastopama suga. Ja filtrs ir iespējots, sugai, kuras sastopamības varbūtība ir zem kāda no tālāk norādītajiem diapazoniem, pirms pieņemšanas nepieciešams vismaz tik daudz apstiprinošu noteikšanu. Katrs apstiprinājums ir viens analīzes logs, tāpēc lielākiem skaitļiem nepieciešams lielāks pārklāšanās iestatījums."
-          }
+          },
+          "duplicateLimit": "Divām joslām ir viena un tā pati sastopamības robeža. Katrai joslai norādiet atšķirīgu robežu."
         },
         "rangeFilter": {
           "title": "Areāla filtrs",
@@ -5416,7 +5417,8 @@
         "addBand": "Pievienot diapazonu",
         "removeBand": "Noņemt diapazonu {number}",
         "lastBandRequired": "Iespējotajam retuma filtram nepieciešams vismaz viens diapazons. Lai noņemtu visus diapazonus, izslēdziet filtru.",
-        "maxBandsReached": "Varat konfigurēt ne vairāk kā {max} diapazonus. Noņemiet diapazonu, lai pievienotu jaunu."
+        "maxBandsReached": "Varat konfigurēt ne vairāk kā {max} diapazonus. Noņemiet diapazonu, lai pievienotu jaunu.",
+        "disabledReason": "Iestatījumi tiek ielādēti vai saglabāti. Joslas var pievienot pēc tam."
       },
       "rtsp": {
         "addNewStream": "Pievienot jaunu RTSP straumi",

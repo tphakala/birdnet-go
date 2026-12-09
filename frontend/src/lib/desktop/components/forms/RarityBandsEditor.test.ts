@@ -127,4 +127,13 @@ describe('RarityBandsEditor', () => {
     await fireEvent.click(add);
     expect(onUpdate).not.toHaveBeenCalled();
   });
+
+  it('explains why add is unavailable while the settings are busy', () => {
+    renderEditor({ disabled: true });
+
+    const add = screen.getByRole('button', { name: /addBand/ });
+    expect(add).toHaveAttribute('aria-disabled', 'true');
+    const reason = screen.getByText('components.forms.rarityBands.disabledReason');
+    expect(add.getAttribute('aria-describedby')).toBe(reason.id);
+  });
 });

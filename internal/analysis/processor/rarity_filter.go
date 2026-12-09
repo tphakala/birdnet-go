@@ -5,7 +5,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/tphakala/birdnet-go/internal/classifier"
 	"github.com/tphakala/birdnet-go/internal/conf"
 )
 
@@ -67,11 +66,11 @@ func rarityMinDetections(rf *conf.RarityFilterSettings, occurrenceValid bool, oc
 // effectiveMinDetections returns the confirmation count a pending detection must reach
 // before it is accepted: the false positive filter's count for the item's model,
 // raised to the rarity filter's count when that is higher. The rarity filter never
-// lowers the count, and it skips the bat model, whose species the range filter does
-// not score.
+// lowers the count, and it skips every bat-group model, whose species the range filter
+// does not score.
 func effectiveMinDetections(settings *conf.Settings, item *PendingDetection, baseOverlap time.Duration) minDetectionRequirement {
 	fpCount := MinDetectionsForModel(settings, item.BestModelID, baseOverlap)
-	if item.BestModelID == classifier.RegistryIDBat {
+	if isBatGroupModel(item.BestModelID) {
 		return minDetectionRequirement{count: fpCount}
 	}
 

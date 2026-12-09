@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Ota harvinaisuussuodatin käyttöön",
             "helpText": "Harvinainen laji on todennäköisemmin väärin tunnistettu yleinen laji. Kun suodatin on käytössä, laji, jonka esiintymistodennäköisyys osuu alla olevaan vyöhykkeeseen, tarvitsee vähintään vyöhykkeen määrän vahvistavia havaintoja ennen hyväksymistä. Jokainen vahvistus on yksi analyysi-ikkuna, joten suuremmat määrät vaativat suuremman päällekkäisyysasetuksen."
-          }
+          },
+          "duplicateLimit": "Kahdella vyöhykkeellä on sama esiintymisraja. Anna jokaiselle vyöhykkeelle eri raja."
         },
         "rangeFilter": {
           "title": "Aluesuodatin",
@@ -5416,7 +5417,8 @@
         "addBand": "Lisää vyöhyke",
         "removeBand": "Poista vyöhyke {number}",
         "lastBandRequired": "Käytössä oleva harvinaisuussuodatin tarvitsee vähintään yhden vyöhykkeen. Poista suodatin käytöstä poistaaksesi kaikki vyöhykkeet.",
-        "maxBandsReached": "Voit määrittää enintään {max} vyöhykettä. Poista vyöhyke lisätäksesi uuden."
+        "maxBandsReached": "Voit määrittää enintään {max} vyöhykettä. Poista vyöhyke lisätäksesi uuden.",
+        "disabledReason": "Asetuksia ladataan tai tallennetaan. Vyöhykkeitä voi lisätä, kun se on valmis."
       },
       "rtsp": {
         "addNewStream": "Lisää uusi RTSP-striimi",

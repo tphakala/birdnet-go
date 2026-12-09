@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Enable rarity filter",
             "helpText": "Rare species are more likely to be a misidentified common species. When enabled, a species whose occurrence probability falls under a band below needs at least that many confirming detections before it is accepted. Each confirmation is one analysis window, so higher counts need a higher overlap setting."
-          }
+          },
+          "duplicateLimit": "Two bands have the same occurrence limit. Give each band a distinct limit."
         },
         "rangeFilter": {
           "title": "Range Filter",
@@ -5416,7 +5417,8 @@
         "addBand": "Add band",
         "removeBand": "Remove band {number}",
         "lastBandRequired": "The enabled rarity filter needs at least one band. Turn the filter off to remove every band.",
-        "maxBandsReached": "You can configure at most {max} bands. Remove a band to add another."
+        "maxBandsReached": "You can configure at most {max} bands. Remove a band to add another.",
+        "disabledReason": "Settings are loading or saving. Bands can be added once that finishes."
       },
       "rtsp": {
         "addNewStream": "Add New RTSP Stream",

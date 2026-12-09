@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Seltenheitsfilter aktivieren",
             "helpText": "Seltene Arten sind eher eine falsch erkannte häufige Art. Wenn aktiviert, benötigt eine Art, deren Vorkommenswahrscheinlichkeit unter einen der folgenden Bereiche fällt, mindestens so viele bestätigende Erkennungen, bevor sie akzeptiert wird. Jede Bestätigung ist ein Analysefenster, daher erfordern höhere Anzahlen eine höhere Überlappung."
-          }
+          },
+          "duplicateLimit": "Zwei Bänder haben dieselbe Vorkommensgrenze. Geben Sie jedem Band eine eigene Grenze."
         },
         "rangeFilter": {
           "title": "Reichweitenfilter",
@@ -5416,7 +5417,8 @@
         "addBand": "Bereich hinzufügen",
         "removeBand": "Bereich {number} entfernen",
         "lastBandRequired": "Der aktivierte Seltenheitsfilter benötigt mindestens einen Bereich. Deaktivieren Sie den Filter, um alle Bereiche zu entfernen.",
-        "maxBandsReached": "Sie können höchstens {max} Bereiche konfigurieren. Entfernen Sie einen Bereich, um einen weiteren hinzuzufügen."
+        "maxBandsReached": "Sie können höchstens {max} Bereiche konfigurieren. Entfernen Sie einen Bereich, um einen weiteren hinzuzufügen.",
+        "disabledReason": "Die Einstellungen werden geladen oder gespeichert. Bänder können danach hinzugefügt werden."
       },
       "rtsp": {
         "addNewStream": "Neuen RTSP-Stream hinzufügen",

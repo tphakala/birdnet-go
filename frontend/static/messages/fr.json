@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Activer le filtre de rareté",
             "helpText": "Une espèce rare est plus souvent une espèce commune mal identifiée. Une fois activé, une espèce dont la probabilité d'occurrence est inférieure à l'une des tranches ci-dessous doit obtenir au moins ce nombre de détections de confirmation avant d'être acceptée. Chaque confirmation correspond à une fenêtre d'analyse ; des nombres plus élevés exigent donc un chevauchement plus important."
-          }
+          },
+          "duplicateLimit": "Deux tranches ont la même limite d'occurrence. Donnez une limite distincte à chaque tranche."
         },
         "rangeFilter": {
           "title": "Filtre de portée",
@@ -5416,7 +5417,8 @@
         "addBand": "Ajouter une tranche",
         "removeBand": "Supprimer la tranche {number}",
         "lastBandRequired": "Le filtre de rareté activé nécessite au moins une tranche. Désactivez le filtre pour supprimer toutes les tranches.",
-        "maxBandsReached": "Vous pouvez configurer au maximum {max} tranches. Supprimez une tranche pour en ajouter une autre."
+        "maxBandsReached": "Vous pouvez configurer au maximum {max} tranches. Supprimez une tranche pour en ajouter une autre.",
+        "disabledReason": "Les paramètres sont en cours de chargement ou d'enregistrement. Vous pourrez ajouter des tranches ensuite."
       },
       "rtsp": {
         "addNewStream": "Ajouter un nouveau flux RTSP",

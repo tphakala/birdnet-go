@@ -44,6 +44,7 @@
   const hintId = $derived(`${id}-hint`);
   const addHelpId = $derived(`${id}-add-help`);
   const removeHelpId = $derived(`${id}-remove-help`);
+  const addBusyId = $derived(`${id}-add-busy`);
 
   // Bands carry no id of their own, so keep a parallel list of stable row keys for
   // {#each}. It is plain (non-reactive) bookkeeping, padded or truncated to the band
@@ -163,12 +164,17 @@
       type="button"
       class="btn btn-sm btn-outline aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
       aria-disabled={!canAdd ? 'true' : undefined}
-      aria-describedby={atMaxBands ? addHelpId : undefined}
+      aria-describedby={atMaxBands ? addHelpId : disabled ? addBusyId : undefined}
       onclick={addBand}
     >
       <Plus class="size-4" aria-hidden="true" />
       {t('components.forms.rarityBands.addBand')}
     </button>
+    {#if disabled && !atMaxBands}
+      <p id={addBusyId} class="mt-1 text-sm text-[var(--color-base-content)]/70">
+        {t('components.forms.rarityBands.disabledReason')}
+      </p>
+    {/if}
     {#if atMaxBands}
       <p id={addHelpId} class="mt-1 text-sm text-[var(--color-base-content)]/70">
         {t('components.forms.rarityBands.maxBandsReached', { max: MAX_BANDS })}

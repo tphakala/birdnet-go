@@ -2641,7 +2641,8 @@
           "enable": {
             "label": "Zeldzaamheidsfilter inschakelen",
             "helpText": "Zeldzame soorten zijn vaker een verkeerd herkende algemene soort. Indien ingeschakeld heeft een soort waarvan de voorkomenskans onder een van de onderstaande klassen valt minstens zoveel bevestigende detecties nodig voordat deze wordt geaccepteerd. Elke bevestiging is één analysevenster, dus hogere aantallen vereisen een hogere overlapinstelling."
-          }
+          },
+          "duplicateLimit": "Twee banden hebben dezelfde voorkomensgrens. Geef elke band een eigen grens."
         },
         "rangeFilter": {
           "title": "Bereik Filter",
@@ -5416,7 +5417,8 @@
         "addBand": "Klasse toevoegen",
         "removeBand": "Klasse {number} verwijderen",
         "lastBandRequired": "Het ingeschakelde zeldzaamheidsfilter heeft minstens één klasse nodig. Schakel het filter uit om alle klassen te verwijderen.",
-        "maxBandsReached": "U kunt maximaal {max} klassen configureren. Verwijder een klasse om een nieuwe toe te voegen."
+        "maxBandsReached": "U kunt maximaal {max} klassen configureren. Verwijder een klasse om een nieuwe toe te voegen.",
+        "disabledReason": "De instellingen worden geladen of opgeslagen. Banden kunnen daarna worden toegevoegd."
       },
       "rtsp": {
         "addNewStream": "Nieuwe RTSP Stream Toevoegen",

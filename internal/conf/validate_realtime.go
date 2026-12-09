@@ -693,9 +693,21 @@ func validateSpeciesConfigSettings(settings *SpeciesSettings) error {
 // validateRarityFilterSettings validates the rarity filter bands and sorts them
 // ascending by MaxOccurrence, so the saved config and the settings UI list them in a
 // predictable order (the runtime lookup picks the tightest matching band and does not
-// depend on order). Bands are sorted even when the filter is disabled; range checks
-// apply only when enabled.
+// depend on order). Bands are sorted, and checked for finite limits, even when the
+// filter is disabled; the other range checks apply only when enabled.
 func validateRarityFilterSettings(settings *RarityFilterSettings) error {
+	// A non-finite limit cannot be sorted or serialized to JSON, so it is refused
+	// whether or not the filter is enabled (the YAML config accepts .nan and .inf).
+	for _, band := range settings.Bands {
+		if math.IsNaN(band.MaxOccurrence) || math.IsInf(band.MaxOccurrence, 0) {
+			return errors.Newf("rarity filter band max occurrence must be a finite number, got %g", band.MaxOccurrence).
+				Category(errors.CategoryValidation).
+				Context("validation_type", "rarity-filter-max-occurrence").
+				Context("max_occurrence", band.MaxOccurrence).
+				Build()
+		}
+	}
+
 	slices.SortStableFunc(settings.Bands, func(a, b RarityBand) int {
 		return cmp.Compare(a.MaxOccurrence, b.MaxOccurrence)
 	})

@@ -115,6 +115,12 @@ func TestEffectiveMinDetections(t *testing.T) {
 		assert.Equal(t, minDetectionRequirement{count: batBase}, got)
 	})
 
+	t.Run("every bat-group model is exempt", func(t *testing.T) {
+		t.Parallel()
+		got := effectiveMinDetections(settings, newItem(classifier.RegistryIDBSGBat, 0.05, true), overlapOf(settings))
+		assert.False(t, got.rarityApplied, "a BSG_BAT detection must not go through the rarity bands")
+	})
+
 	t.Run("never lowers a stricter false positive filter count", func(t *testing.T) {
 		t.Parallel()
 		strict := conf.CloneSettings(settings)

@@ -1,5 +1,14 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
+import { get, type Writable } from 'svelte/store';
+import {
+  rarityFilterSettings as rarityFilterStore,
+  setValidationIssues,
+  type RarityFilterSettings,
+} from '$lib/stores/settings';
+
+// The mocked store is a writable; the real export is read-only.
+const rarityFilterSettings = rarityFilterStore as unknown as Writable<RarityFilterSettings>;
 
 // Page-level coverage for the rarity filter section: the enable checkbox and the
 // band editor must write a complete rarityFilter object back through
@@ -152,5 +161,30 @@ describe('AnalysisSettingsPage rarity filter', () => {
         bands: [...BANDS, { maxOccurrence: 0.5, minDetections: 2 }],
       },
     });
+  });
+
+  it('blocks Save and says why when two bands share an occurrence limit', async () => {
+    const original = get(rarityFilterSettings);
+    rarityFilterSettings.set({
+      enabled: true,
+      bands: [
+        { maxOccurrence: 0.5, minDetections: 2 },
+        { maxOccurrence: 0.5, minDetections: 2 },
+      ],
+    });
+    try {
+      render(AnalysisSettingsPage);
+      await openFiltersTab();
+
+      expect(
+        await screen.findByText('settings.main.sections.rarityFilter.duplicateLimit')
+      ).toBeInTheDocument();
+      const lastIssues = vi.mocked(setValidationIssues).mock.calls.at(-1)?.[1];
+      expect(lastIssues?.get('analysis-rarity-duplicate-limit')).toBe(
+        'settings.main.sections.rarityFilter.duplicateLimit'
+      );
+    } finally {
+      rarityFilterSettings.set(original);
+    }
   });
 });
