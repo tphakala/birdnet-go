@@ -44,77 +44,67 @@ func callExternalMediaEndpoint(t *testing.T, ctrl *Handler) (resp ExternalMediaR
 	return resp, rec.Code
 }
 
-// TestGetExternalMedia_Native tests state 1: running on bare metal (not containerized).
-func TestGetExternalMedia_Native(t *testing.T) {
+// TestGetExternalMedia_States covers bare metal (state 1), a container with the
+// bind-mount wired up and readable (state 2), and a container whose mount exists
+// but cannot be read, which must count as not present and get guidance.
+// State 3, a container without the mount, has its own test below.
+func TestGetExternalMedia_States(t *testing.T) {
 	t.Parallel()
 	t.Attr("component", "system")
 	t.Attr("type", "unit")
 	t.Attr("feature", "external-media")
 
-	_, ctrl := newExternalMediaController(
-		t,
-		func() (string, string) { return "Bare Metal", "" },
-		func(_ string) sysinfo.MountProbeResult {
-			return sysinfo.MountProbeResult{Exists: false, IsMountpoint: false, Readable: false}
+	tests := []struct {
+		name              string
+		env               string
+		probe             sysinfo.MountProbeResult
+		wantContainerized bool
+		wantMountPresent  bool
+		wantGuidance      bool
+	}{
+		{
+			name:  "native has no guidance",
+			env:   "Bare Metal",
+			probe: sysinfo.MountProbeResult{Exists: false, IsMountpoint: false, Readable: false},
 		},
-	)
-
-	resp, code := callExternalMediaEndpoint(t, ctrl)
-
-	assert.Equal(t, http.StatusOK, code)
-	assert.Equal(t, "Bare Metal", resp.Environment)
-	assert.False(t, resp.Containerized)
-	assert.Equal(t, sysinfo.DefaultExternalMountPath, resp.MountPath)
-	assert.Nil(t, resp.Guidance, "guidance should be nil for native environments")
-}
-
-// TestGetExternalMedia_ContainerMountPresent tests state 2: container with the
-// bind-mount wired up and accessible.
-func TestGetExternalMedia_ContainerMountPresent(t *testing.T) {
-	t.Parallel()
-	t.Attr("component", "system")
-	t.Attr("type", "unit")
-	t.Attr("feature", "external-media")
-
-	_, ctrl := newExternalMediaController(
-		t,
-		func() (string, string) { return sysinfo.EnvDocker, "" },
-		func(_ string) sysinfo.MountProbeResult {
-			return sysinfo.MountProbeResult{Exists: true, IsMountpoint: true, Readable: true}
+		{
+			name:              "container with a readable mount has no guidance",
+			env:               sysinfo.EnvDocker,
+			probe:             sysinfo.MountProbeResult{Exists: true, IsMountpoint: true, Readable: true},
+			wantContainerized: true,
+			wantMountPresent:  true,
 		},
-	)
-
-	resp, code := callExternalMediaEndpoint(t, ctrl)
-
-	assert.Equal(t, http.StatusOK, code)
-	assert.Equal(t, sysinfo.EnvDocker, resp.Environment)
-	assert.True(t, resp.Containerized)
-	assert.True(t, resp.MountPresent)
-	assert.Nil(t, resp.Guidance, "guidance should be nil when mount is present")
-}
-
-// TestGetExternalMedia_ContainerMountUnreadable verifies that a mounted but
-// unreadable path is reported as not present, with guidance populated.
-func TestGetExternalMedia_ContainerMountUnreadable(t *testing.T) {
-	t.Parallel()
-	t.Attr("component", "system")
-	t.Attr("type", "unit")
-	t.Attr("feature", "external-media")
-
-	_, ctrl := newExternalMediaController(
-		t,
-		func() (string, string) { return sysinfo.EnvDocker, "" },
-		func(_ string) sysinfo.MountProbeResult {
-			return sysinfo.MountProbeResult{Exists: true, IsMountpoint: true, Readable: false}
+		{
+			name:              "container with an unreadable mount reports it absent",
+			env:               sysinfo.EnvDocker,
+			probe:             sysinfo.MountProbeResult{Exists: true, IsMountpoint: true, Readable: false},
+			wantContainerized: true,
+			wantGuidance:      true,
 		},
-	)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, ctrl := newExternalMediaController(
+				t,
+				func() (string, string) { return tt.env, "" },
+				func(_ string) sysinfo.MountProbeResult { return tt.probe },
+			)
 
-	resp, code := callExternalMediaEndpoint(t, ctrl)
+			resp, code := callExternalMediaEndpoint(t, ctrl)
 
-	assert.Equal(t, http.StatusOK, code)
-	assert.True(t, resp.Containerized)
-	assert.False(t, resp.MountPresent, "an unreadable mount must not be reported as present")
-	require.NotNil(t, resp.Guidance, "guidance must be populated when the mount is not usable")
+			assert.Equal(t, http.StatusOK, code)
+			assert.Equal(t, tt.env, resp.Environment)
+			assert.Equal(t, sysinfo.DefaultExternalMountPath, resp.MountPath)
+			assert.Equal(t, tt.wantContainerized, resp.Containerized)
+			assert.Equal(t, tt.wantMountPresent, resp.MountPresent)
+			if tt.wantGuidance {
+				assert.NotNil(t, resp.Guidance, "guidance must be populated when the mount is not usable")
+			} else {
+				assert.Nil(t, resp.Guidance)
+			}
+		})
+	}
 }
 
 // TestGetExternalMedia_ContainerMountAbsent tests state 3: container without

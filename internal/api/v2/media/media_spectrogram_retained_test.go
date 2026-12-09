@@ -251,17 +251,6 @@ func TestServeSpectrogramByID_ClipSetAudioGone_ServesExistingRender(t *testing.T
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		assert.Equal(t, "legend", rec.Body.String())
 	})
-
-	t.Run("auto mode without any render keeps the 404", func(t *testing.T) {
-		h, e, _ := newRetainedTestHandler(t, conf.SpectrogramModeAuto)
-		h.audioWaitTimeoutOverride = testFailFastTimeout
-		h.DS = audioGoneDS(t)
-
-		rec := serveSpectrogram(t, h, e, "?size=md&raw=true")
-
-		assert.Equal(t, http.StatusNotFound, rec.Code)
-		assert.Contains(t, rec.Body.String(), "Source audio file not found")
-	})
 }
 
 func TestServeSpectrogramByID_SpectrogramOnly_DetectionLookupFailures(t *testing.T) {

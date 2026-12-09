@@ -43,32 +43,11 @@ func newCacheControlTestHandler(t *testing.T, privateMode bool) (*Handler, *echo
 	return h, e, core.SFS.BaseDir()
 }
 
-// TestMediaCacheVisibility pins both branches of the per-request cache-visibility
-// decision that the spectrogram serve paths use to build their Cache-Control
-// header. The value is read via CurrentSettings() so a hot-reload toggle takes
-// effect without a restart; each subtest publishes its own settings snapshot.
-func TestMediaCacheVisibility(t *testing.T) {
-	t.Run("public when Private Mode is off", func(t *testing.T) {
-		h := New(apitest.NewCore(t), nil)
-		assert.Equal(t, "public", h.mediaCacheVisibility(),
-			"media must be publicly cacheable when Private Mode is disabled")
-	})
-
-	t.Run("private when Private Mode is on", func(t *testing.T) {
-		h := New(apitest.NewCore(t, apitest.WithSettingsFunc(func(s *conf.Settings) {
-			s.Security.PrivateMode = true
-		})), nil)
-		assert.Equal(t, "private", h.mediaCacheVisibility(),
-			"media must be marked private so shared caches do not retain it when Private Mode is enabled")
-	})
-}
-
 // TestServeSpectrogramCacheControlHonorsPrivateMode drives the real spectrogram
 // serve path (ServeSpectrogram) and asserts the emitted Cache-Control header, not
-// just the helper's return. This is the end-to-end guard that the visibility token
-// is actually wired into the served response: re-hardcoding "public" at any
-// spectrogram serve site would turn this red in Private Mode, which the pure-helper
-// test above cannot catch.
+// just the helper's return. The setting is read per request, so each case
+// publishes its own settings snapshot. Re-hardcoding "public" at any spectrogram
+// serve site, or in the helper itself, turns this red in Private Mode.
 func TestServeSpectrogramCacheControlHonorsPrivateMode(t *testing.T) {
 	testCases := []struct {
 		name           string
