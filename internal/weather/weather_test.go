@@ -153,12 +153,27 @@ func TestSaveWeatherData_StoresUTCAndLocalDate(t *testing.T) {
 		settings: settings,
 	}
 
-	helsinki, err := time.LoadLocation("Europe/Helsinki")
+	// Intentionally NOT t.Parallel(): mutates time.Local. Create the global
+	// logger first, so a shuffled run cannot build the fallback logger while
+	// time.Local is swapped (it captures time.Local when it is created).
+	_ = getLogger()
+	auckland, err := time.LoadLocation("Pacific/Auckland")
 	require.NoError(t, err)
-	// 01:30 +02:00 on Jan 13 is 23:30 UTC on Jan 12.
-	providerTime := time.Date(2026, 1, 13, 1, 30, 0, 0, helsinki)
+	newYork, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	origLocal := time.Local
+	time.Local = auckland
+	t.Cleanup(func() { time.Local = origLocal })
+
+	// 18:30 in New York on Jan 12 is 23:30 UTC on Jan 12 and 12:30 on Jan 13 in
+	// Auckland (UTC+13 in January). The provider and UTC dates (Jan 12) both
+	// differ from the local date (Jan 13), so the test fails if the date comes
+	// from the provider zone or from UTC.
+	providerTime := time.Date(2026, 1, 12, 18, 30, 0, 0, newYork)
 	wantUTC := providerTime.UTC()
-	wantLocalDate := wantUTC.In(time.Local).Format(time.DateOnly)
+	const wantLocalDate = "2026-01-13"
+	require.NotEqual(t, wantLocalDate, wantUTC.Format(time.DateOnly), "precondition: UTC date must differ from the local date")
+	require.NotEqual(t, wantLocalDate, providerTime.Format(time.DateOnly), "precondition: provider date must differ from the local date")
 
 	data := createTestWeatherData(t, func(d *WeatherData) {
 		d.Time = providerTime
@@ -1068,7 +1083,9 @@ func TestFetchAndSave_SuccessResetsBackoff(t *testing.T) {
 	// First call fails: sets backoff
 	err := service.fetchAndSave(t.Context())
 	require.Error(t, err)
-	assert.True(t, service.backoff.shouldSkip(), "Should be in backoff after failure")
+	_, failures, inBackoff := service.backoff.snapshot()
+	require.True(t, inBackoff, "precondition: a failure must start a backoff")
+	require.Equal(t, 1, failures, "precondition: the failure must be counted")
 
 	// Manually clear the backoff time so the next call proceeds
 	// (simulating the backoff period elapsing)
@@ -1076,10 +1093,15 @@ func TestFetchAndSave_SuccessResetsBackoff(t *testing.T) {
 	service.backoff.nextAllowedFetchTime = time.Time{}
 	service.backoff.mu.Unlock()
 
-	// Second call succeeds: should reset backoff
+	// Second call succeeds: should reset the failure count, not just the
+	// backoff time the test cleared above.
 	err = service.fetchAndSave(t.Context())
 	require.NoError(t, err)
-	assert.False(t, service.backoff.shouldSkip(), "Backoff should be cleared after success")
+	_, failures, inBackoff = service.backoff.snapshot()
+	assert.Zero(t, failures, "a success must reset the consecutive failure count")
+	assert.False(t, inBackoff, "a success must leave the service out of backoff")
+	ok, msg := service.Status()
+	assert.True(t, ok, msg)
 
 	mockDB.AssertExpectations(t)
 }

@@ -101,29 +101,28 @@ func TestWundergroundProvider_TimeParsing(t *testing.T) {
 			"Expected: %v, Got: %v", expectedTime, data.Time)
 }
 
-// TestWundergroundProvider_FetchWeather_ImperialConfigIgnored verifies that even
-// when the user configures Units="e" (imperial), the provider still requests metric
-// from the API and parses temperature correctly. This is a regression test for #2662.
-func TestWundergroundProvider_FetchWeather_ImperialConfigIgnored(t *testing.T) {
+// TestWundergroundProvider_FetchWeather_AlwaysRequestsMetricUnits pins that the
+// request asks for metric units even when the user configured imperial ("e"),
+// because the response mapping assumes metric values. Regression test for #2662.
+func TestWundergroundProvider_FetchWeather_AlwaysRequestsMetricUnits(t *testing.T) {
 	setupHTTPMock(t)
 
-	registerWundergroundResponder(t, http.StatusOK, wundergroundSuccessResponse())
+	var gotUnits string
+	httpmock.RegisterResponder("GET", wundergroundURLPattern,
+		func(req *http.Request) (*http.Response, error) {
+			gotUnits = req.URL.Query().Get("units")
+			return httpmock.NewStringResponse(http.StatusOK, wundergroundSuccessResponse()), nil
+		})
 
 	provider := NewWundergroundProvider(nil)
 	settings := createTestSettings(t, "wunderground", func(s *conf.Settings) {
 		s.Realtime.Weather.Wunderground.Units = "e" // User configured imperial
 	})
 
-	data, err := provider.FetchWeather(t.Context(), settings)
+	_, err := provider.FetchWeather(t.Context(), settings)
 
 	require.NoError(t, err)
-	assertWeatherDataBasics(t, data)
-
-	// Temperature must still be correct — the provider always requests metric
-	// regardless of the configured Units value
-	assert.InDelta(t, 15.0, data.Temperature.Current, 0.1)
-	assert.InDelta(t, 9.0*KmhToMs, data.Wind.Speed, 0.1)
-	assert.Equal(t, 1013, data.Pressure)
+	assert.Equal(t, "m", gotUnits, "the request must ask for metric units")
 }
 
 func TestWundergroundProvider_FetchWeather_NoAPIKey(t *testing.T) {
@@ -447,14 +446,6 @@ func TestValidateWundergroundConfig(t *testing.T) {
 			},
 			wantErr: true,
 			errMsg:  "invalid",
-		},
-		{
-			name: "units_field_ignored",
-			setupFunc: func(s *conf.Settings) {
-				// Units in settings are ignored; we always request metric from the API.
-				s.Realtime.Weather.Wunderground.Units = "e"
-			},
-			wantErr: false,
 		},
 	}
 

@@ -95,7 +95,7 @@ func TestWundergroundProvider_TransportError_DoesNotLeakAPIKey(t *testing.T) {
 	setupHTTPMock(t)
 	logs := logtest.CaptureBuffer(t)
 
-	httpmock.RegisterResponder("GET", `=~^https://api\.weather\.com/v2/pws/observations/current`,
+	httpmock.RegisterResponder("GET", wundergroundURLPattern,
 		httpmock.NewErrorResponder(errors.NewStd("simulated transport failure")))
 
 	provider := NewWundergroundProvider(nil)
