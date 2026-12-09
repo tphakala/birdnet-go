@@ -7,6 +7,8 @@
 
 package species
 
+import "time"
+
 // SetCurrentYearForTesting sets the current year for in-package tests only.
 //
 // This method bypasses the normal year tracking logic and directly manipulates the internal
@@ -27,4 +29,25 @@ func (t *SpeciesTracker) IsSeasonMapInitialized(season string) bool {
 	}
 
 	return t.speciesBySeason != nil && t.speciesBySeason[season] != nil
+}
+
+// isWarming reports whether the background load started by
+// InitFromDatabaseAsync is still in flight.
+func (t *SpeciesTracker) isWarming() bool {
+	return t.warming.Load()
+}
+
+// speciesCount returns the number of species in the lifetime map.
+func (t *SpeciesTracker) speciesCount() int {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return len(t.speciesFirstSeen)
+}
+
+// cleanupOldNotificationRecords removes in-memory notification records older
+// than the suppression window and returns how many it removed.
+func (t *SpeciesTracker) cleanupOldNotificationRecords(currentTime time.Time) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.cleanupOldNotificationRecordsLocked(currentTime)
 }

@@ -7,8 +7,8 @@ package species
 // January 1 reset.
 //
 // WARNING: this method is guard-free (it has no testing.Testing() tripwire,
-// unlike the test-only methods in testing_test.go) because it must be reachable
-// from cross-package test-support code (speciestest). Do NOT call it from
+// unlike speciestest.SetCurrentYearForTesting, which wraps it) because it must
+// be reachable from cross-package test-support code (speciestest). Do NOT call it from
 // production code: it manipulates the internal currentYear field directly and
 // misuse leads to inconsistent tracking data.
 func (t *SpeciesTracker) SetCurrentYearOverride(year int) {

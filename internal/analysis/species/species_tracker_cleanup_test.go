@@ -372,7 +372,7 @@ func TestCleanupOldNotificationRecords_CriticalReliability(t *testing.T) {
 			beforeCount := len(tracker.notificationLastSent)
 
 			// Perform cleanup
-			cleaned := tracker.CleanupOldNotificationRecords(tt.currentTime)
+			cleaned := tracker.cleanupOldNotificationRecords(tt.currentTime)
 
 			// Verify cleanup count
 			assert.Equal(t, tt.expectedCleaned, cleaned,

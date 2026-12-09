@@ -19,9 +19,8 @@ import (
 // Constants for better maintainability and avoiding magic numbers
 const (
 	// Cache configuration
-	defaultCacheTTL        = 30 * time.Second // Status cache TTL
-	defaultSeasonCacheTTL  = time.Hour        // Season cache TTL
-	defaultCacheExpiredAge = -time.Hour       // Age for marking cache as expired
+	defaultCacheTTL       = 30 * time.Second // Status cache TTL
+	defaultSeasonCacheTTL = time.Hour        // Season cache TTL
 
 	// Capacity hints for map allocations
 	initialSpeciesCapacity = 100 // Initial capacity for species maps
@@ -35,8 +34,8 @@ const (
 	speciesTrackerInitTimeout = 5 * time.Minute
 
 	// notificationPersistTimeout bounds the fire-and-forget notification-history
-	// writes (save/cleanup) so a stuck SQLite write cannot leak a goroutine
-	// indefinitely. These are small local upsert/delete operations.
+	// saves so a stuck SQLite write cannot leak a goroutine indefinitely. These
+	// are small local upserts.
 	notificationPersistTimeout = 30 * time.Second
 
 	// Time calculations
@@ -77,9 +76,8 @@ const (
 	inactiveNoveltyValue        = -1    // Sentinel used when no novelty episode is active
 
 	// Cache management
-	maxStatusCacheSize           = 1000 // Maximum number of species to cache
-	targetCacheSize              = 800  // Target size after cleanup (80% of max)
-	cacheCleanupIntervalMultiple = 10   // Cleanup runs every cacheTTL * this multiplier
+	targetCacheSize              = 800 // Cache size LRU eviction trims down to
+	cacheCleanupIntervalMultiple = 10  // Cleanup runs every cacheTTL * this multiplier
 
 	// Retention periods
 	lifetimeRetentionYears = 10 // How long to keep lifetime data
@@ -214,7 +212,8 @@ type SpeciesTracker struct {
 	cachedSeasonOrder []string
 
 	// Goroutine lifecycle management for graceful shutdown
-	// Tracks in-flight async database operations (notification persistence/cleanup)
+	// Tracks in-flight async database work (notification-history saves and the
+	// background historical load)
 	asyncOpsWg sync.WaitGroup
 
 	// warming is true while the background historical load started by
@@ -227,9 +226,9 @@ type SpeciesTracker struct {
 	//
 	// Guarded methods (suppress while warming): GetSpeciesStatus,
 	// GetBatchSpeciesStatus, UpdateSpecies, IsNewSpecies, CheckAndUpdateSpecies,
-	// CheckAndUpdateSpeciesWithNovelty, GetSpeciesCount. The notification
-	// helpers (ShouldSuppressNotification, RecordNotificationSent) are
-	// intentionally NOT guarded: they are only reached from the new-species
+	// CheckAndUpdateSpeciesWithNovelty. The notification helpers
+	// (ShouldSuppressNotification, RecordNotificationSent) are intentionally
+	// NOT guarded: they are only reached from the new-species
 	// notification branch, which the suppressed isNew already prevents during
 	// warm-up, so they cannot run mid-load.
 	warming atomic.Bool
@@ -348,31 +347,6 @@ func newTrackerFromSettingsAt(ds SpeciesDatastore, settings *conf.SpeciesTrackin
 	}
 
 	return tracker
-}
-
-// GetWindowDays returns the configured window for new species
-func (t *SpeciesTracker) GetWindowDays() int {
-	return t.windowDays
-}
-
-// GetSpeciesCount returns the number of tracked species
-func (t *SpeciesTracker) GetSpeciesCount() int {
-	// During the background warm-up load the maps are still being populated and
-	// the background goroutine holds t.mu; report 0 without blocking.
-	if t.warming.Load() {
-		return 0
-	}
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return len(t.speciesFirstSeen)
-}
-
-// IsWarming reports whether the background historical load started by
-// InitFromDatabaseAsync is still in flight. While warming, new-species status is
-// suppressed so the tracker never reports a spurious "new species" from an
-// not-yet-populated database load. Intended for tests and diagnostics.
-func (t *SpeciesTracker) IsWarming() bool {
-	return t.warming.Load()
 }
 
 // InitFromDatabaseAsync runs the historical load in the background so it does not
