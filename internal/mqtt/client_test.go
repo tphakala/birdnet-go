@@ -119,11 +119,7 @@ func TestConnectCancelledWhileWaitingForBrokerReturnsCanceled(t *testing.T) {
 	go func() { connectErr <- c.Connect(ctx) }()
 
 	// Once the listener has accepted, the attempt is waiting on the handshake.
-	select {
-	case <-accepted:
-	case <-time.After(listenerWaitBound):
-		require.FailNow(t, "Connect never reached the listener")
-	}
+	requireAccepted(t, accepted, "Connect never reached the listener")
 	cancel()
 
 	var err error
@@ -704,25 +700,26 @@ func TestCalculateCancelTimeout(t *testing.T) {
 
 // TestPerformConnectionAttempt tests the connection attempt functionality
 func TestPerformConnectionAttempt(t *testing.T) {
-	silentBroker, _ := startSilentListener(t)
-
 	tests := []struct {
 		name        string
-		setupConfig func(*Config)
+		silent      bool // the row connects to a silent listener
+		setupConfig func(cfg *Config, silentBroker string)
 		errorSubstr string
 	}{
 		{
 			name:        "Invalid broker URL",
-			setupConfig: func(config *Config) { config.Broker = "invalid://malformed-url" },
+			setupConfig: func(cfg *Config, _ string) { cfg.Broker = "invalid://malformed-url" },
 			errorSubstr: "network Error",
 		},
 		{
 			// The listener never answers, so the attempt fails on the short
-			// connect timeout.
-			name: "Connection timeout",
-			setupConfig: func(config *Config) {
-				config.Broker = silentBroker
-				config.ConnectTimeout = shortConnectTimeout
+			// connect timeout after the handshake has started.
+			name:   "Connection timeout",
+			silent: true,
+			setupConfig: func(cfg *Config, silentBroker string) {
+				cfg.Broker = silentBroker
+				cfg.ConnectTimeout = shortConnectTimeout
+				cfg.DisconnectTimeout = fastDisconnectTimeout
 			},
 			errorSubstr: "timeout",
 		},
@@ -730,7 +727,12 @@ func TestPerformConnectionAttempt(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := newTestClient(t, tt.setupConfig)
+			var silentBroker string
+			var accepted <-chan struct{}
+			if tt.silent {
+				silentBroker, accepted = startSilentListener(t)
+			}
+			c := newTestClient(t, func(cfg *Config) { tt.setupConfig(cfg, silentBroker) })
 			testLog := GetLogger().With(
 				logger.String("broker", c.config.Broker),
 				logger.String("client_id", c.config.ClientID))
@@ -741,6 +743,11 @@ func TestPerformConnectionAttempt(t *testing.T) {
 			err = c.performConnectionAttempt(t.Context(), paho.NewClient(opts), testLog)
 			require.Error(t, err, "Expected error but got nil")
 			assert.Contains(t, strings.ToLower(err.Error()), strings.ToLower(tt.errorSubstr), "Error message mismatch")
+			if tt.silent {
+				// The timeout must come from a stalled handshake, not from an
+				// attempt that never dialed.
+				requireAccepted(t, accepted, "The connection attempt never reached the listener")
+			}
 		})
 	}
 }
@@ -762,21 +769,30 @@ func TestConnectWithOptions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
+			broker, accepted := startSilentListener(t)
 			c := newTestClient(t, func(cfg *Config) {
-				cfg.Broker = refusedBroker
+				cfg.Broker = broker
 				cfg.ReconnectCooldown = longCooldown
-				cfg.ConnectTimeout = refusedConnectTimeout
+				cfg.ConnectTimeout = shortConnectTimeout
+				cfg.DisconnectTimeout = fastDisconnectTimeout
 			})
 			c.lastConnAttempt = time.Now()
 
-			// The broker refuses every connect, so both rows fail; only the
-			// manual one may fail on the cooldown.
+			// The listener never answers, so both rows fail: the manual one
+			// on the cooldown before dialing, the automatic one on the
+			// connect timeout after reaching the listener.
 			err := c.connectWithOptions(t.Context(), tt.isAutoReconnect)
-			require.Error(t, err, "Connect to a refused port should fail")
+			require.Error(t, err, "Connect to a silent listener should fail")
 			if !tt.isAutoReconnect {
 				assert.Contains(t, err.Error(), cooldownRejectedMsg)
+				select {
+				case <-accepted:
+					assert.Fail(t, "A manual connect inside the cooldown should not dial the broker")
+				default:
+				}
 			} else {
 				assert.NotContains(t, err.Error(), cooldownRejectedMsg, "Automatic reconnect should skip the cooldown")
+				requireAccepted(t, accepted, "Automatic reconnect never reached the listener")
 			}
 		})
 	}

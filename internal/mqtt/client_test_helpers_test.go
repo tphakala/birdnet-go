@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
-	"github.com/tphakala/birdnet-go/internal/observability"
+	"github.com/tphakala/birdnet-go/internal/observability/metrics"
 )
 
 const (
@@ -61,12 +62,15 @@ func newTestClient(t *testing.T, configure func(*Config)) *client {
 		configure(&config)
 	}
 
-	metrics, err := observability.NewMetrics()
+	// A fresh registry gives the client its own counters without the
+	// process-wide setup that observability.NewMetrics performs, so parallel
+	// tests and synctest bubbles share no global state through the fixture.
+	mqttMetrics, err := metrics.NewMQTTMetrics(prometheus.NewRegistry())
 	require.NoError(t, err)
 
 	c := &client{
 		config:        config,
-		metrics:       metrics.MQTT,
+		metrics:       mqttMetrics,
 		reconnectStop: make(chan struct{}),
 	}
 
@@ -131,4 +135,15 @@ func startSilentListener(t *testing.T) (broker string, accepted <-chan struct{})
 	})
 
 	return "tcp://" + ln.Addr().String(), acceptedCh
+}
+
+// requireAccepted fails the test unless the silent listener behind accepted
+// receives a connection within listenerWaitBound.
+func requireAccepted(t *testing.T, accepted <-chan struct{}, msg string) {
+	t.Helper()
+	select {
+	case <-accepted:
+	case <-time.After(listenerWaitBound):
+		require.FailNow(t, msg)
+	}
 }
