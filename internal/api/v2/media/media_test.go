@@ -1695,6 +1695,10 @@ func TestAudioConcurrentRangeRequests(t *testing.T) {
 		// unsatisfiableProbeLen is how much of the file's start a 416 body is
 		// searched for.
 		unsatisfiableProbeLen = 64
+		// openRangeStart starts an open-ended range inside the file, and
+		// unsatisfiableRangeStart starts one past its end.
+		openRangeStart          = fileDataSize - 1000
+		unsatisfiableRangeStart = fileDataSize * 10
 	)
 
 	// Arrange
@@ -1721,8 +1725,8 @@ func TestAudioConcurrentRangeRequests(t *testing.T) {
 		{"bytes=100-199", http.StatusPartialContent, fileBytes[100:200]},
 		{"bytes=-100", http.StatusPartialContent, fileBytes[len(fileBytes)-100:]},
 		{"bytes=0-0", http.StatusPartialContent, fileBytes[:1]},
-		{"bytes=99000-", http.StatusPartialContent, fileBytes[99000:]},
-		{"bytes=999999-", http.StatusRequestedRangeNotSatisfiable, nil},
+		{fmt.Sprintf("bytes=%d-", openRangeStart), http.StatusPartialContent, fileBytes[openRangeStart:]},
+		{fmt.Sprintf("bytes=%d-", unsatisfiableRangeStart), http.StatusRequestedRangeNotSatisfiable, nil},
 		{"bytes=invalid", http.StatusRequestedRangeNotSatisfiable, nil},
 	}
 
