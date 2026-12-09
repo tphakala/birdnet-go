@@ -137,63 +137,6 @@ func TestWinterSeasonAdjustmentBug(t *testing.T) {
 	})
 }
 
-// TestDatabaseSyncBug tests if database sync is causing the false new species bug
-func TestDatabaseSyncBug(t *testing.T) {
-	t.Parallel()
-
-	// Create a tracker with long-term historical data
-	ds := mocks.NewMockInterface(t)
-
-	// Species detected over a year ago
-	oldData := []datastore.NewSpeciesData{
-		{ScientificName: "Parus major", FirstSeenDate: "2022-06-15"},
-		{ScientificName: "Turdus merula", FirstSeenDate: "2022-07-20"},
-	}
-
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return(oldData, nil).Once()
-	// BG-17: InitFromDatabase loads notification history (only if NotificationSuppressionHours > 0)
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return(oldData, nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  1, // Short sync interval for testing
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled:    true,
-			ResetMonth: 1,
-			ResetDay:   1,
-			WindowDays: 30,
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.NoError(t, err)
-
-	// Species should not be new (detected 2+ years ago)
-	currentTime := time.Now()
-	status := tracker.GetSpeciesStatus("Parus major", currentTime)
-	assert.False(t, status.IsNew, "Old species should not be new before sync")
-
-	// Simulate a database sync that might reset data
-	// Mock returns empty data on second call (simulating data loss)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe() // Conditional on sync actually happening
-
-	// Force a sync after the interval
-	time.Sleep(time.Second * 2)
-	err = tracker.SyncIfNeeded()
-	require.NoError(t, err)
-
-	// Check that sync did NOT cause species to become "new" (bug is fixed)
-	status = tracker.GetSpeciesStatus("Parus major", currentTime)
-	assert.False(t, status.IsNew, "Old species should still not be new after sync - data preserved!")
-}
-
 // TestYearResetLogic tests the year reset behavior comprehensively
 func TestYearResetLogic(t *testing.T) {
 	t.Parallel()

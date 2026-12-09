@@ -1019,25 +1019,6 @@ func TestPruneOldEntriesComprehensive(t *testing.T) {
 
 // TestConcurrentOperationsStress tests heavy concurrent usage
 func TestConcurrentOperationsStress(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping stress test in short mode")
-	}
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase now loads notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: RecordNotificationSent saves to database (called in case 7)
-	ds.On("SaveNotificationHistory", mock.Anything, mock.AnythingOfType("*datastore.NotificationHistory")).
-		Return(nil).Maybe()
-	// BG-17: CleanupOldNotificationRecords deletes from database (called in PruneOldEntries)
-	ds.On("DeleteExpiredNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return(int64(0), nil).Maybe()
-
 	settings := &conf.SpeciesTrackingSettings{
 		Enabled:                      true,
 		NewSpeciesWindowDays:         14,
@@ -1055,9 +1036,9 @@ func TestConcurrentOperationsStress(t *testing.T) {
 		},
 	}
 
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.NoError(t, err)
+	// A nil datastore keeps the test in memory: RecordNotificationSent skips
+	// persistence when ds is nil, and PruneOldEntries never uses it.
+	tracker := NewTrackerFromSettings(nil, settings)
 
 	var wg sync.WaitGroup
 	numGoroutines := 20

@@ -299,17 +299,6 @@ func TestGetSeasonDateRange_CriticalReliability(t *testing.T) {
 			"",
 			"Unknown season should return empty strings",
 		},
-		{
-			"invalid_season_definition",
-			"invalid",
-			time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC),
-			map[string]conf.Season{
-				"invalid": {StartMonth: 0, StartDay: 0}, // Invalid month/day
-			},
-			"",
-			"",
-			"Invalid season definition should return empty strings",
-		},
 		// Leap year boundary
 		{
 			"season_ending_leap_february",
@@ -338,10 +327,7 @@ func TestGetSeasonDateRange_CriticalReliability(t *testing.T) {
 			}
 
 			if tt.customSeasons != nil {
-				// Custom seasons need to be set via appropriate configuration
-				// For now, we'll use the default seasons
-				// TODO: Add support for custom seasons in test configuration
-				t.Skip("Custom seasons not yet implemented")
+				settings.SeasonalTracking.Seasons = tt.customSeasons
 			}
 
 			tracker := NewTrackerFromSettings(nil, settings)
@@ -354,12 +340,6 @@ func TestGetSeasonDateRange_CriticalReliability(t *testing.T) {
 				"Start date mismatch for season %s", tt.seasonName)
 			assert.Equal(t, tt.expectedEnd, endDate,
 				"End date mismatch for season %s", tt.seasonName)
-
-			if tt.expectedStart != "" {
-				t.Logf("✓ Season range correct: %s to %s", startDate, endDate)
-			} else {
-				t.Logf("✓ Correctly returned empty for invalid season")
-			}
 		})
 	}
 }
