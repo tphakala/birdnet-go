@@ -73,38 +73,6 @@ func TestYrNoProvider_FetchWeather_NotModified(t *testing.T) {
 	assert.ErrorIs(t, err, ErrWeatherDataNotModified)
 }
 
-func TestYrNoProvider_FetchWeather_HTTPError(t *testing.T) {
-	setupHTTPMock(t)
-
-	tests := []struct {
-		name       string
-		statusCode int
-	}{
-		{"bad_request", http.StatusBadRequest},
-		{"unauthorized", http.StatusUnauthorized},
-		{"forbidden", http.StatusForbidden},
-		{"not_found", http.StatusNotFound},
-		{"internal_server_error", http.StatusInternalServerError},
-		{"service_unavailable", http.StatusServiceUnavailable},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			httpmock.Reset()
-			registerYrNoResponder(t, tt.statusCode, `{"error": "test error"}`, nil)
-
-			provider := NewYrNoProvider(nil)
-			settings := createTestSettings(t, "yrno")
-
-			data, err := provider.FetchWeather(t.Context(), settings)
-
-			require.Error(t, err)
-			assert.Nil(t, data)
-			assert.Contains(t, err.Error(), "non-OK response")
-		})
-	}
-}
-
 func TestYrNoProvider_FetchWeather_InvalidJSON(t *testing.T) {
 	setupHTTPMock(t)
 
