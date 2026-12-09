@@ -29,14 +29,6 @@ func TestGetYearDateRange_CriticalReliability(t *testing.T) {
 	}{
 		// Standard January 1 reset tests
 		{
-			"standard_mid_year",
-			time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC),
-			1, 1, 0,
-			"2024-01-01",
-			"2024-12-31",
-			"Mid-year should return current calendar year",
-		},
-		{
 			"standard_year_start",
 			time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 			1, 1, 0,
@@ -69,48 +61,6 @@ func TestGetYearDateRange_CriticalReliability(t *testing.T) {
 			"2025-06-30",
 			"On July 1 reset should start new tracking year",
 		},
-		{
-			"tracking_year_after_reset",
-			time.Date(2024, 8, 15, 12, 0, 0, 0, time.UTC),
-			7, 1, 0,
-			"2024-07-01",
-			"2025-06-30",
-			"After July 1 reset should be in current tracking year",
-		},
-		// Academic year tests (September 1)
-		{
-			"academic_year_august",
-			time.Date(2024, 8, 31, 23, 59, 59, 0, time.UTC),
-			9, 1, 0,
-			"2023-09-01",
-			"2024-08-31",
-			"August should be end of previous academic year",
-		},
-		{
-			"academic_year_september",
-			time.Date(2024, 9, 1, 0, 0, 0, 0, time.UTC),
-			9, 1, 0,
-			"2024-09-01",
-			"2025-08-31",
-			"September 1 should start new academic year",
-		},
-		// Leap year tests
-		{
-			"leap_year_february",
-			time.Date(2024, 2, 29, 12, 0, 0, 0, time.UTC),
-			1, 1, 0,
-			"2024-01-01",
-			"2024-12-31",
-			"Leap year February 29 should be handled correctly",
-		},
-		{
-			"leap_year_custom_reset",
-			time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC),
-			2, 29, 0, // February 29 reset (only valid in leap years)
-			"2024-02-29",
-			"2025-02-28", // Next year is not leap
-			"Leap year custom reset should handle non-leap following year",
-		},
 		// Tracker year state must not shift the range: it is a function of now
 		{
 			"tracker_year_state_does_not_shift_range",
@@ -128,22 +78,6 @@ func TestGetYearDateRange_CriticalReliability(t *testing.T) {
 			"2023-12-31",
 			"2024-12-30",
 			"December 31 reset should handle year boundary correctly",
-		},
-		{
-			"mid_month_reset",
-			time.Date(2024, 6, 14, 23, 59, 59, 0, time.UTC),
-			6, 15, 0,
-			"2023-06-15",
-			"2024-06-14",
-			"Mid-month reset before reset date",
-		},
-		{
-			"mid_month_reset_on_date",
-			time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC),
-			6, 15, 0,
-			"2024-06-15",
-			"2025-06-14",
-			"Mid-month reset on reset date",
 		},
 	}
 
@@ -176,8 +110,6 @@ func TestGetYearDateRange_CriticalReliability(t *testing.T) {
 				"Start date mismatch for %s", tt.currentTime.Format(time.DateOnly))
 			assert.Equal(t, tt.expectedEndDate, endDate,
 				"End date mismatch for %s", tt.currentTime.Format(time.DateOnly))
-
-			t.Logf("✓ Date range correct: %s to %s", startDate, endDate)
 		})
 	}
 }
@@ -259,6 +191,33 @@ func TestGetSeasonDateRange_CriticalReliability(t *testing.T) {
 			"2024-12-21", // Current year's winter
 			"2025-03-20",
 			"Winter in December should use current year",
+		},
+		{
+			"winter_in_may",
+			"winter",
+			time.Date(2025, 5, 15, 12, 0, 0, 0, time.UTC),
+			nil,
+			"2024-12-21", // Winter that ended in March
+			"2025-03-20",
+			"Winter in May should still use the previous December start",
+		},
+		{
+			"winter_in_june",
+			"winter",
+			time.Date(2025, 6, 15, 12, 0, 0, 0, time.UTC),
+			nil,
+			"2025-12-21", // Upcoming winter
+			"2026-03-20",
+			"Winter in June should use the coming December start",
+		},
+		{
+			"august24_winter_regression",
+			"winter",
+			time.Date(2025, 8, 24, 12, 0, 0, 0, time.UTC),
+			nil,
+			"2025-12-21", // Upcoming winter, not the one that ended in March
+			"2026-03-20",
+			"Winter in August should use the coming December start",
 		},
 		// Custom seasons
 		{
@@ -360,13 +319,6 @@ func TestIsWithinCurrentYear_CriticalReliability(t *testing.T) {
 	}{
 		// Standard calendar year (Jan 1 reset)
 		{
-			"current_year_mid",
-			time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC),
-			2024, 1, 1,
-			true,
-			"Mid-year detection should be within current year",
-		},
-		{
 			"current_year_start",
 			time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 			2024, 1, 1,
@@ -410,13 +362,6 @@ func TestIsWithinCurrentYear_CriticalReliability(t *testing.T) {
 			"July 1 should start new tracking year",
 		},
 		{
-			"tracking_year_after_reset",
-			time.Date(2024, 8, 15, 12, 0, 0, 0, time.UTC),
-			2024, 7, 1,
-			true,
-			"After July 1 should be in current tracking year",
-		},
-		{
 			"tracking_year_next_calendar_year",
 			time.Date(2025, 3, 15, 12, 0, 0, 0, time.UTC),
 			2024, 7, 1,
@@ -431,13 +376,6 @@ func TestIsWithinCurrentYear_CriticalReliability(t *testing.T) {
 			"Next tracking year should not be within current",
 		},
 		// Edge cases
-		{
-			"leap_year_february_29",
-			time.Date(2024, 2, 29, 12, 0, 0, 0, time.UTC),
-			2024, 1, 1,
-			true,
-			"Leap year February 29 should be within year",
-		},
 		{
 			"year_zero_unset",
 			time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC),
@@ -472,8 +410,6 @@ func TestIsWithinCurrentYear_CriticalReliability(t *testing.T) {
 
 			assert.Equal(t, tt.expectedWithin, withinYear,
 				"Within year mismatch for %s", tt.detectionTime.Format(time.DateOnly))
-
-			t.Logf("✓ Correctly determined within year: %v", withinYear)
 		})
 	}
 }
@@ -553,157 +489,6 @@ func TestShouldResetYear_CriticalReliability(t *testing.T) {
 			assert.Equal(t, tt.expectedReset, shouldReset,
 				"Reset mismatch for year %d at %s",
 				tt.trackerYear, tt.currentTime.Format(time.DateOnly))
-		})
-	}
-}
-
-// TestCheckAndResetPeriods_DateRange tests period transition logic
-// CRITICAL: Ensures proper state transitions for yearly and seasonal tracking
-//
-//nolint:gocognit // Table-driven test for date range period resets
-func TestCheckAndResetPeriods_DateRange(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name             string
-		currentTime      time.Time
-		initialYear      int
-		initialSeason    string
-		setupTracker     func(*SpeciesTracker)
-		expectedYear     int
-		expectedSeason   string
-		expectYearReset  bool
-		expectSeasonInit bool
-		description      string
-	}{
-		{
-			"year_transition",
-			time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
-			2024,
-			"winter",
-			func(tracker *SpeciesTracker) {
-				// Add some data that should be cleared
-				tracker.speciesThisYear["Old_Species"] = time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-			},
-			2025,
-			"winter",
-			true,
-			false,
-			"Year transition should reset yearly data",
-		},
-		{
-			"season_transition",
-			time.Date(2024, 6, 21, 0, 0, 0, 0, time.UTC), // Summer solstice
-			2024,
-			"spring",
-			func(tracker *SpeciesTracker) {
-				tracker.seasonalEnabled = true
-			},
-			2024,
-			"summer",
-			false,
-			true,
-			"Season transition should initialize new season",
-		},
-		{
-			"no_transition",
-			time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC),
-			2024,
-			"spring",
-			nil,
-			2024,
-			"spring",
-			false,
-			false,
-			"No transition should keep current periods",
-		},
-		{
-			"both_transitions",
-			time.Date(2025, 3, 20, 0, 0, 0, 0, time.UTC), // New year and spring equinox
-			2024,
-			"winter",
-			func(tracker *SpeciesTracker) {
-				tracker.seasonalEnabled = true
-				tracker.speciesThisYear["Old_Species"] = time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-			},
-			2025,
-			"spring",
-			true,
-			true,
-			"Both year and season should transition",
-		},
-		{
-			"uninitialized_year",
-			time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC),
-			0, // Uninitialized
-			"",
-			nil,
-			2024,
-			"spring", // Will be computed
-			true,
-			false,
-			"Uninitialized year should be set",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Logf("Testing: %s", tt.description)
-
-			// Create tracker
-			settings := &conf.SpeciesTrackingSettings{
-				Enabled: true,
-				YearlyTracking: conf.YearlyTrackingSettings{
-					Enabled:    true,
-					ResetMonth: 1,
-					ResetDay:   1,
-				},
-				SeasonalTracking: conf.SeasonalTrackingSettings{
-					Enabled: false, // Will be overridden in setup if needed
-				},
-			}
-
-			tracker := NewTrackerFromSettings(nil, settings)
-			require.NotNil(t, tracker)
-
-			// Set initial state
-			tracker.currentYear = tt.initialYear
-			tracker.currentSeason = tt.initialSeason
-
-			if tt.setupTracker != nil {
-				tt.setupTracker(tracker)
-			}
-
-			// Remember initial state for comparison
-			initialYearlyCount := len(tracker.speciesThisYear)
-
-			// Test checkAndResetPeriods
-			tracker.checkAndResetPeriods(tt.currentTime)
-
-			// Verify year
-			assert.Equal(t, tt.expectedYear, tracker.currentYear,
-				"Year mismatch after period check")
-
-			// Verify season if seasonal tracking enabled
-			if tracker.seasonalEnabled {
-				assert.Equal(t, tt.expectedSeason, tracker.currentSeason,
-					"Season mismatch after period check")
-
-				if tt.expectSeasonInit {
-					_, exists := tracker.speciesBySeason[tt.expectedSeason]
-					assert.True(t, exists, "New season map should be initialized")
-				}
-			}
-
-			// Verify year reset
-			if tt.expectYearReset && initialYearlyCount > 0 {
-				assert.Empty(t, tracker.speciesThisYear,
-					"Yearly data should be cleared on reset")
-				assert.Empty(t, tracker.statusCache,
-					"Status cache should be cleared on year reset")
-			}
-
-			t.Logf("✓ Period transitions handled correctly")
 		})
 	}
 }

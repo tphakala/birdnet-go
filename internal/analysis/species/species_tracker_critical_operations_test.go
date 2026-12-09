@@ -69,15 +69,15 @@ func TestCheckAndResetPeriods_CriticalReliability(t *testing.T) {
 			"Season should transition from spring to summer on June 21",
 		},
 		{
-			"season_transition_winter_to_spring",
-			time.Date(2024, 3, 21, 12, 0, 0, 0, time.UTC),
+			"both_transitions",
+			time.Date(2025, 3, 20, 0, 0, 0, 0, time.UTC), // New tracking year and spring equinox
 			2024,
 			"winter",
 			true, true,
 			1, 1,
-			false, true,
+			true, true, // Year resets and season changes in one call
 			"spring",
-			"Season should transition from winter to spring on March 21",
+			"Both year and season should transition",
 		},
 		{
 			"custom_year_reset_date",
