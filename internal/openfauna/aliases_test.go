@@ -65,14 +65,6 @@ func TestCanonicalName(t *testing.T) {
 	}
 }
 
-// TestAliasCountNonZero guards against the embedded artifact going missing or
-// failing to parse. The specific aliases are asserted by name in TestCanonicalName,
-// so this only needs a populated map, not a brittle exact size.
-func TestAliasCountNonZero(t *testing.T) {
-	t.Parallel()
-	require.NotZero(t, AliasCount(), "embedded alias map should be populated")
-}
-
 // TestCanonicalName_EmbeddedMapIsSingleHop guards the single-lookup contract: no
 // alias target is itself an alias key, so CanonicalName is idempotent and canonical
 // keys do not depend on how many times a caller resolves a name.

@@ -135,7 +135,6 @@ func TestResolver_SlowPath_Embedded(t *testing.T) {
 	// An empty working set: every Resolve below takes the on-demand path.
 	r := NewResolver()
 	require.NoError(t, r.Rebuild(nil, "fi"))
-	assert.Equal(t, "fi", r.Locale())
 
 	// Erithacus rubecula resolves through the on-demand Lookup in fi; enOnlySpecies
 	// through the per-species English fallback. Both results are memoized.
@@ -157,10 +156,10 @@ func TestResolver_UnresolvableAndNonexistentSpecies_Embedded(t *testing.T) {
 
 	r := NewResolver()
 	require.NoError(t, r.Rebuild([]string{unresolvableSpecies}, "en"), "an index with no translations is still valid")
-	assert.Equal(t, "en", r.Locale())
 
 	st := r.cur.Load()
 	require.NotNil(t, st)
+	assert.Equal(t, "en", st.locale)
 	cached, ok := st.cache.Load(normalizeName(unresolvableSpecies))
 	assert.True(t, ok, "an unresolvable working-set species must be pre-seeded as a known miss")
 	assert.Empty(t, cached)
@@ -179,7 +178,6 @@ func TestResolver_NilAndZeroValue_NoPanic(t *testing.T) {
 
 	var nilR *Resolver
 	assert.Empty(t, nilR.Resolve("Turdus merula", ""))
-	assert.Empty(t, nilR.Locale())
 	_, ok := nilR.ResolveLocal("Turdus merula")
 	assert.False(t, ok)
 	assert.Empty(t, nilR.ResolveLocalizedBatch([]string{"Turdus merula"}))
@@ -187,7 +185,6 @@ func TestResolver_NilAndZeroValue_NoPanic(t *testing.T) {
 	// A freshly constructed resolver (no Rebuild yet) resolves nothing.
 	r := NewResolver()
 	assert.Empty(t, r.Resolve("Turdus merula", ""))
-	assert.Empty(t, r.Locale())
 	_, ok = r.ResolveLocal("Turdus merula")
 	assert.False(t, ok)
 	assert.Empty(t, r.ResolveLocalizedBatch([]string{"Turdus merula"}))
@@ -298,7 +295,7 @@ func TestResolver_ConcurrentResolveDuringRebuild_NoRace(t *testing.T) {
 func TestMissingFromIndex(t *testing.T) {
 	t.Parallel()
 	// Index keys are stored normalized (lowercased/trimmed) by BuildIndex.
-	active := &Index{locale: "fi", names: map[string]string{"parus major": "talitiainen"}}
+	active := &Index{names: map[string]string{"parus major": "talitiainen"}}
 	missing := missingFromIndex(
 		[]string{"Parus major", "Corvus corax", "Apus apus", "Corvus corax", "corvus corax"}, active)
 	assert.Equal(t, []string{"Corvus corax", "Apus apus"}, missing)
@@ -311,7 +308,7 @@ func TestClassifyMissing(t *testing.T) {
 	t.Parallel()
 	// English has Corvus corax but not Accipiter gentilis (a taxonomy-reclassified
 	// miss: OpenFauna carries fi/en only under the new name Astur gentilis).
-	en := &Index{locale: "en", names: map[string]string{"corvus corax": "Northern Raven"}}
+	en := &Index{names: map[string]string{"corvus corax": "Northern Raven"}}
 
 	enFallback, unresolved := classifyMissing([]string{"Corvus corax", "Accipiter gentilis"}, en)
 

@@ -26,14 +26,13 @@ const (
 )
 
 // TestBuildIndex_Embedded builds one sparse index over the embedded dataset and checks the
-// locale filter, the species filter, case-insensitive keys and queries, and the attached
-// metadata. The literal names are dataset facts.
+// locale filter, the species filter, and case-insensitive keys and queries. The literal
+// names are dataset facts.
 func TestBuildIndex_Embedded(t *testing.T) {
 	t.Parallel()
 
 	ix, err := BuildIndex([]string{"  TURDUS MERULA  ", "Barbastella barbastellus"}, "fi")
 	require.NoError(t, err)
-	assert.Equal(t, "fi", ix.Locale())
 
 	bird, ok := ix.CommonName("turdus merula")
 	require.True(t, ok, "a case/space-varying index entry and query must still resolve")
@@ -44,23 +43,6 @@ func TestBuildIndex_Embedded(t *testing.T) {
 
 	_, ok = ix.CommonName("Erithacus rubecula")
 	assert.False(t, ok, "sparse index must not contain a species it did not request")
-	_, ok = ix.Meta("Erithacus rubecula")
-	assert.False(t, ok)
-
-	m, ok := ix.Meta("Turdus Merula")
-	require.True(t, ok, "metadata lookup is case-insensitive")
-	assert.Equal(t, "Aves", m.Class)
-	assert.Equal(t, "Turdidae", m.Family)
-}
-
-func TestBuildIndex_EmptyInput_NoError(t *testing.T) {
-	t.Parallel()
-
-	ix, err := BuildIndex(nil, "fi")
-	require.NoError(t, err)
-	assert.Equal(t, "fi", ix.Locale())
-	_, ok := ix.CommonName("Turdus merula")
-	assert.False(t, ok)
 }
 
 func TestLookup_Embedded(t *testing.T) {
@@ -69,17 +51,6 @@ func TestLookup_Embedded(t *testing.T) {
 	name, ok := Lookup("  turdus MERULA  ", "fi")
 	require.True(t, ok, "Lookup must match case-insensitively and trim whitespace")
 	assert.Equal(t, "mustarastas", name, "Lookup must honor its locale argument")
-}
-
-func TestLookupMeta_Embedded(t *testing.T) {
-	t.Parallel()
-
-	m, ok := LookupMeta("TURDUS MERULA")
-	require.True(t, ok, "LookupMeta must match case-insensitively")
-	assert.Equal(t, "Turdidae", m.Family)
-
-	_, ok = LookupMeta(nonexistentSpecies)
-	assert.False(t, ok)
 }
 
 func TestDataVersion_Embedded(t *testing.T) {
@@ -125,59 +96,6 @@ func TestNilIndex_MethodsDoNotPanic(t *testing.T) {
 	name, ok := ix.CommonName("Turdus merula")
 	assert.False(t, ok)
 	assert.Empty(t, name)
-
-	m, ok := ix.Meta("Turdus merula")
-	assert.False(t, ok)
-	assert.Empty(t, m.Family)
-
-	assert.Empty(t, ix.Locale())
-}
-
-// TestDecodeMetadataRows_MapsTaxonomyPerRecord proves the JSON Lines decoder maps
-// the nested taxonomy, ignores keys it does not read (links, media, and a
-// hypothetical future key), and does not leak one record's taxonomy into the next
-// record that has none.
-func TestDecodeMetadataRows_MapsTaxonomyPerRecord(t *testing.T) {
-	t.Parallel()
-
-	jsonl := `{"scientific_name":"Turdus merula","taxonomy":{"class":"Aves","order":"Passeriformes","family":"Turdidae","family_common":"Thrushes"},"links":{"wikipedia":{"id":"Q25234"}},"media":[{"url":"https://m/1"}],"future_key":{"a":1}}` + "\n" +
-		`{"scientific_name":"Bare species"}` + "\n" +
-		`{"scientific_name":"Class only","taxonomy":{"class":"Mammalia"}}` + "\n"
-
-	var order []string
-	got := map[string]Meta{}
-	err := decodeMetadataRows(strings.NewReader(jsonl), func(sci string, m Meta) error {
-		order = append(order, sci)
-		got[sci] = m
-		return nil
-	})
-	require.NoError(t, err)
-
-	assert.Equal(t, []string{"Turdus merula", "Bare species", "Class only"}, order)
-	assert.Equal(t, Meta{Class: "Aves", Order: "Passeriformes", Family: "Turdidae", FamilyCommon: "Thrushes"}, got["Turdus merula"])
-	assert.Equal(t, Meta{}, got["Bare species"], "a record without taxonomy must not inherit the previous record's")
-	assert.Equal(t, Meta{Class: "Mammalia"}, got["Class only"])
-}
-
-// TestDecodeMetadataRows_RejectsBadRecords proves a corrupt artifact is an error
-// rather than a silently shorter dataset.
-func TestDecodeMetadataRows_RejectsBadRecords(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name  string
-		jsonl string
-	}{
-		{"missing scientific_name", `{"taxonomy":{"class":"Aves"}}` + "\n"},
-		{"truncated mid-record", `{"scientific_name":"Turdus merula","taxonomy":{"class":"Av`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			err := decodeMetadataRows(strings.NewReader(tt.jsonl), func(string, Meta) error { return nil })
-			require.Error(t, err)
-		})
-	}
 }
 
 // TestLookupScientificNames_Embedded reverse-resolves localized common names in one pass:

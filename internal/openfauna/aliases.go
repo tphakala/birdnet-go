@@ -25,7 +25,7 @@ import (
 // geomodel uses (for example a renamed BirdNET+ genus), not only a legacy name.
 //
 // The map is small (a few hundred entries), so it is parsed once on first use and
-// kept in memory, unlike the large streaming translation/metadata artifacts.
+// kept in memory, unlike the large streaming translations artifact.
 
 type aliasPair struct {
 	legacy    string
@@ -93,13 +93,6 @@ func CanonicalName(scientific string) string {
 	// form as an aliased one (callers lowercasing the result for lookup keys must
 	// not have "  Spilopelia senegalensis  " miss the species it equals).
 	return strings.TrimSpace(scientific)
-}
-
-// AliasCount returns the number of taxonomic aliases loaded from the embedded
-// dataset. It is intended for startup logging and tests, not a hot path.
-func AliasCount() int {
-	aliasOnce.Do(loadAliases)
-	return len(aliasMap)
 }
 
 // ExpandScientificCodeMap adds species codes to codeMap (scientific name -> code)
