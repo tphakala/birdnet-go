@@ -548,13 +548,14 @@ func TestServeSpectrogramRawParameter(t *testing.T) {
 }
 
 // TestServeAudioByID tests the ServeAudioByID handler: the body, the
-// Content-Type for each audio extension, the Content-Disposition and
-// Accept-Ranges headers, and the 404 for an unknown note.
+// Content-Type for WAV, FLAC, MP3, M4A and Ogg clips, the Content-Disposition
+// and Accept-Ranges headers, and the 404 for an unknown note.
 func TestServeAudioByID(t *testing.T) {
 	e, controller, tempDir := setupMediaTestEnvironment(t)
 
 	// Every 200 row checks the headers iOS Safari needs (Accept-Ranges and an
-	// inline disposition) and that Content-Type follows the file extension.
+	// inline disposition); the rows with a known extension also check that
+	// Content-Type follows it.
 	tests := []struct {
 		name                string
 		filename            string // clip path the datastore returns; empty for an unknown note
