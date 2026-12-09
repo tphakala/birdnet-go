@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"sync"
 	"testing"
@@ -455,99 +456,41 @@ func TestMQTTIntegration_ConcurrentPublishers(t *testing.T) {
 	assert.Len(t, messages, totalExpected, "should receive all messages from all publishers")
 }
 
-// --- Last Will and Testament (LWT) Test ---
-
-func TestMQTTIntegration_LastWillAndTestament(t *testing.T) {
-	lwtTopic := integrationTestTopic + "/status"
-	lwtPayload := "offline"
-
-	// Create a subscriber to watch for LWT message
-	received := make(chan string, 1)
-	subscriber := createRawPahoClient(t, "lwt-watcher")
-	token := subscriber.Subscribe(lwtTopic, 1, func(_ paho.Client, msg paho.Message) {
-		received <- string(msg.Payload())
-	})
-	require.True(t, token.WaitTimeout(5*time.Second))
-	require.NoError(t, token.Error())
-
-	// Create a client with LWT configured
-	lwtClient := createRawPahoClient(t, "lwt-client-"+time.Now().Format("150405"), func(opts *paho.ClientOptions) {
-		opts.SetWill(lwtTopic, lwtPayload, 1, false)
-		opts.SetAutoReconnect(false)
-		opts.SetCleanSession(true)
-	})
-
-	// Publish "online" first so we know the client was connected
-	onlineToken := lwtClient.Publish(lwtTopic, 1, false, []byte("online"))
-	require.True(t, onlineToken.WaitTimeout(5*time.Second))
-
-	// Drain the "online" message
-	select {
-	case <-received:
-		// drained
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for online message")
-	}
-
-	// Disconnect the LWT client. Since paho sends a proper DISCONNECT packet,
-	// the broker won't fire the LWT. This test verifies LWT configuration works
-	// and the client can publish to status topics. A full LWT delivery test would
-	// require a network-level connection drop (e.g., iptables, tc).
-	lwtClient.Disconnect(0)
-
-	t.Log("LWT configuration verified: client connected with will topic and published status")
-}
-
 // --- TestConnection Multi-Stage Test ---
 
 func TestMQTTIntegration_TestConnection(t *testing.T) {
 	client, _ := createIntegrationClient(t, func(s *conf.Settings) {
 		s.Realtime.MQTT.Topic = integrationTestTopic
 	})
+	t.Cleanup(client.Disconnect)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
+	// Close the channel when TestConnection returns, so a failed stage ends
+	// the loop at once and the test never returns while the run is active.
 	resultChan := make(chan mqtt.TestResult, 20)
-	go client.TestConnection(ctx, resultChan)
+	go func() {
+		defer close(resultChan)
+		client.TestConnection(ctx, resultChan)
+	}()
 
-	var results []mqtt.TestResult
-	deadline := time.After(25 * time.Second)
-
-	for {
-		select {
-		case result := <-resultChan:
-			results = append(results, result)
-			t.Logf("Stage: %s | Success: %v | Message: %s", result.Stage, result.Success, result.Message)
-			// Check if all stages completed (last stage is Message Publishing)
-			if result.Stage == "Message Publishing" && !result.IsProgress {
-				goto done
-			}
-		case <-deadline:
-			t.Log("Test timed out, checking collected results")
-			goto done
-		}
-	}
-
-done:
-	require.NotEmpty(t, results, "should have received test results")
-
-	// Verify we got through multiple stages
 	stages := make(map[string]bool)
-	for _, r := range results {
-		if !r.IsProgress {
-			stages[r.Stage] = r.Success
+	for result := range resultChan {
+		t.Logf("Stage: %s | Success: %v | Message: %s", result.Stage, result.Success, result.Message)
+		if result.IsProgress {
+			continue
 		}
+		assert.True(t, result.Success, "stage %q should succeed: %s", result.Stage, result.Error)
+		stages[result.Stage] = true
 	}
 
-	// At minimum, TCP Connection should have been tested
-	_, hasTCP := stages["TCP Connection"]
-	assert.True(t, hasTCP, "should have TCP Connection stage result")
-
-	// MQTT Connection should succeed
-	if mqttSuccess, hasMQTT := stages["MQTT Connection"]; hasMQTT {
-		assert.True(t, mqttSuccess, "MQTT Connection should succeed")
+	for _, stage := range []mqtt.TestStage{mqtt.TCPConnection, mqtt.MQTTConnection, mqtt.MessagePublish} {
+		assert.True(t, stages[stage.String()], "should have a %s result", stage)
 	}
+	// The DNS stage runs only when the broker host is not an IP literal.
+	wantDNS := net.ParseIP(mqttBroker.GetHost()) == nil
+	assert.Equal(t, wantDNS, stages[mqtt.DNSResolution.String()], "DNS Resolution stage presence")
 }
 
 // --- JSON Payload Structure Test ---

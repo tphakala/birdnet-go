@@ -372,15 +372,16 @@ func TestRemoveDiscovery(t *testing.T) {
 	sources := []datastore.AudioSource{
 		{ID: "source1", DisplayName: "Source 1"},
 		{ID: "source2", DisplayName: "Source 2"},
+		// The "default" source cleans up stale discovery entries from before
+		// the source registry fix (GitHub #2948).
+		{ID: "default", DisplayName: "Default"},
 	}
 
 	err := publisher.RemoveDiscovery(ctx, sources)
 	require.NoError(t, err, "Failed to remove discovery")
 
-	// Verify bridge removal (empty payload)
-	bridgeTopic := "homeassistant/binary_sensor/test-node/status/config"
-	assert.Contains(t, mock.publishedMessages, bridgeTopic)
-	assert.Empty(t, mock.publishedMessages[bridgeTopic], "Bridge removal should publish empty payload")
+	// Verify bridge removal (empty retained payload)
+	mock.assertRetainedRemoval(t, "homeassistant/binary_sensor/test-node/status/config")
 
 	// Verify sensor removal for each source
 	// Note: When DisplayName is set, it's used for entity IDs instead of source.ID
@@ -389,30 +390,9 @@ func TestRemoveDiscovery(t *testing.T) {
 		sourceID := SanitizeID(source.DisplayName) // Use DisplayName since it's set
 		for _, sensorType := range AllSensorTypes {
 			objectID := nodeID + "_" + sourceID + "_" + sensorType
-			topic := "homeassistant/sensor/" + nodeID + "/" + objectID + "/config"
-			assert.Contains(t, mock.publishedMessages, topic, "Expected removal topic not found: %s", topic)
-			assert.Empty(t, mock.publishedMessages[topic], "Removal should publish empty payload")
+			mock.assertRetainedRemoval(t, "homeassistant/sensor/"+nodeID+"/"+objectID+"/config")
 		}
 	}
-}
-
-// TestDiscoveryConfigDefaults verifies default configuration values.
-func TestDiscoveryConfigDefaults(t *testing.T) {
-	t.Parallel()
-
-	config := DiscoveryConfig{
-		DiscoveryPrefix: "homeassistant",
-		BaseTopic:       "birdnet",
-		DeviceName:      "BirdNET-Go",
-		NodeID:          "my-node",
-		Version:         "1.2.3",
-	}
-
-	assert.Equal(t, "homeassistant", config.DiscoveryPrefix)
-	assert.Equal(t, "birdnet", config.BaseTopic)
-	assert.Equal(t, "BirdNET-Go", config.DeviceName)
-	assert.Equal(t, "my-node", config.NodeID)
-	assert.Equal(t, "1.2.3", config.Version)
 }
 
 // TestPublishDiscoveryErrorHandling verifies error handling during discovery publishing.
@@ -894,35 +874,6 @@ func TestShortenDisplayName(t *testing.T) {
 				"Result rune count should never exceed maxDisplayNameLength")
 		})
 	}
-}
-
-// TestRemoveDiscovery_CleansUpDefaultSource verifies that RemoveDiscovery publishes
-// empty retained payloads for all sensor types of the "default" source, cleaning up
-// stale discovery entries from before the source registry fix (GitHub #2948).
-func TestRemoveDiscovery_CleansUpDefaultSource(t *testing.T) {
-	t.Parallel()
-
-	mock := newMockPublisher()
-	config := &DiscoveryConfig{
-		DiscoveryPrefix: "homeassistant",
-		BaseTopic:       "birdnet",
-		DeviceName:      "BirdNET-Go",
-		NodeID:          "test",
-		Version:         "1.0.0",
-	}
-	publisher := NewDiscoveryPublisher(mock, config)
-
-	// Pre-populate a message to verify it gets removed
-	mock.publishedMessages["homeassistant/sensor/test/test_Default_species/config"] = `{"name":"test"}`
-
-	defaultSource := []datastore.AudioSource{{ID: "default", DisplayName: "Default"}}
-	require.NoError(t, publisher.RemoveDiscovery(t.Context(), defaultSource))
-
-	// Verify empty payloads were published to all sensor topics for "Default" sourceID
-	assert.Empty(t, mock.publishedMessages["homeassistant/sensor/test/test_Default_species/config"])
-	assert.Empty(t, mock.publishedMessages["homeassistant/sensor/test/test_Default_confidence/config"])
-	assert.Empty(t, mock.publishedMessages["homeassistant/sensor/test/test_Default_scientific_name/config"])
-	assert.Empty(t, mock.publishedMessages["homeassistant/sensor/test/test_Default_sound_level/config"])
 }
 
 // TestDiscovery_StatusTopicsUseStatusTopic verifies that the bridge state topic

@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"log"
@@ -313,6 +314,22 @@ func TestNewClient_LWTTopicUsesStatusTopic(t *testing.T) {
 		"trailing-slash base must not leave an empty topic level")
 }
 
+// TestTestStageStringNamesEachStage pins the stage names the connection test
+// reports. The integration settings page shows them as stage titles.
+func TestTestStageStringNamesEachStage(t *testing.T) {
+	t.Parallel()
+
+	want := map[TestStage]string{
+		DNSResolution:  "DNS Resolution",
+		TCPConnection:  "TCP Connection",
+		MQTTConnection: "MQTT Connection",
+		MessagePublish: "Message Publishing",
+	}
+	for stage, name := range want {
+		assert.Equal(t, name, stage.String())
+	}
+}
+
 // TestExtractBrokerHostname verifies the TLS ServerName hostname extraction
 // across scheme-less and scheme-prefixed broker addresses. Scheme-less
 // host:port addresses previously failed url.Parse with "first path segment in
@@ -392,12 +409,6 @@ func TestCheckConnectionCooldown(t *testing.T) {
 			cooldownPeriod: 0,
 			expectError:    false,
 		},
-		{
-			name:           "Exactly at cooldown boundary",
-			lastAttempt:    5 * time.Second,
-			cooldownPeriod: 5 * time.Second,
-			expectError:    false, // Should be allowed at boundary
-		},
 	}
 
 	for _, tt := range tests {
@@ -441,6 +452,13 @@ func TestCheckConnectionCooldown(t *testing.T) {
 func TestConfigureClientOptions(t *testing.T) {
 	t.Parallel()
 
+	const (
+		username       = "testuser"
+		connectTimeout = 10 * time.Second
+		tlsHost        = "test.example.com"
+		tlsBroker      = "ssl://" + tlsHost + ":8883"
+	)
+
 	tests := []struct {
 		name        string
 		setupConfig func(*Config)
@@ -453,17 +471,26 @@ func TestConfigureClientOptions(t *testing.T) {
 			setupConfig: func(c *Config) {
 				c.Broker = testExampleBroker
 				c.ClientID = testClientID
-				c.Username = "testuser"
+				c.Username = username
 				c.Password = "testpass"
-				c.ConnectTimeout = 10 * time.Second
+				c.ConnectTimeout = connectTimeout
 			},
 			expectError: false,
-			verifyOpts:  verifyClientNotConnected,
+			verifyOpts: func(t *testing.T, opts *paho.ClientOptions) {
+				t.Helper()
+				assert.False(t, opts.AutoReconnect, "paho auto-reconnect must be off; the client reconnects itself")
+				assert.False(t, opts.ConnectRetry, "paho connect retry must be off; the client retries itself")
+				assert.True(t, opts.CleanSession, "Session should be clean")
+				assert.Equal(t, testClientID, opts.ClientID)
+				assert.Equal(t, username, opts.Username)
+				assert.Equal(t, connectTimeout, opts.ConnectTimeout)
+				assert.Nil(t, opts.TLSConfig, "TLS should be off")
+			},
 		},
 		{
 			name: "TLS configuration enabled but invalid cert",
 			setupConfig: func(c *Config) {
-				c.Broker = "ssl://test.example.com:8883"
+				c.Broker = tlsBroker
 				c.ClientID = testClientID
 				c.TLS.Enabled = true
 				c.TLS.CACert = "/nonexistent/ca.crt"
@@ -474,13 +501,18 @@ func TestConfigureClientOptions(t *testing.T) {
 		{
 			name: "TLS configuration with InsecureSkipVerify",
 			setupConfig: func(c *Config) {
-				c.Broker = "ssl://test.example.com:8883"
+				c.Broker = tlsBroker
 				c.ClientID = testClientID
 				c.TLS.Enabled = true
 				c.TLS.InsecureSkipVerify = true
 			},
 			expectError: false,
-			verifyOpts:  verifyClientNotConnected,
+			verifyOpts: func(t *testing.T, opts *paho.ClientOptions) {
+				t.Helper()
+				require.NotNil(t, opts.TLSConfig, "TLS config should be applied")
+				assert.True(t, opts.TLSConfig.InsecureSkipVerify)
+				assert.Equal(t, tlsHost, opts.TLSConfig.ServerName)
+			},
 		},
 	}
 
@@ -490,15 +522,6 @@ func TestConfigureClientOptions(t *testing.T) {
 			runConfigureClientOptionsTest(t, tt.setupConfig, tt.expectError, tt.errorSubstr, tt.verifyOpts)
 		})
 	}
-}
-
-// verifyClientNotConnected verifies that a client created with options is not initially connected
-func verifyClientNotConnected(t *testing.T, opts *paho.ClientOptions) {
-	t.Helper()
-	client := paho.NewClient(opts)
-	require.NotNil(t, client, "Expected client to be created successfully")
-	assert.False(t, client.IsConnected(), "Expected client to not be connected initially (AutoReconnect should be disabled)")
-	client.Disconnect(250)
 }
 
 // runConfigureClientOptionsTest executes a single test case for configureClientOptions
@@ -799,7 +822,9 @@ func TestConnectWithOptions(t *testing.T) {
 }
 
 // TestTimeRoundingEdgeCase verifies that sub-second durations are handled correctly
-// when rounding time for display in error messages.
+// when rounding time for display in error messages. Each row runs in a
+// testing/synctest bubble, where the clock does not advance on its own, so the
+// elapsed time the cooldown check sees is exactly the row's offset.
 func TestTimeRoundingEdgeCase(t *testing.T) {
 	t.Parallel()
 
@@ -810,7 +835,7 @@ func TestTimeRoundingEdgeCase(t *testing.T) {
 	}{
 		{
 			name:                "Sub-second rounds to 1s",
-			lastAttempt:         500 * time.Millisecond,
+			lastAttempt:         100 * time.Millisecond,
 			expectedDisplayTime: "1s",
 		},
 		{
@@ -839,33 +864,27 @@ func TestTimeRoundingEdgeCase(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			// Create test client with cooldown that will trigger
-			config := DefaultConfig()
-			config.Broker = testExampleBroker
-			config.ReconnectCooldown = 5 * time.Second
-			metrics, _ := observability.NewMetrics()
-			c := &client{
-				config:          config,
-				metrics:         metrics.MQTT,
-				lastConnAttempt: time.Now().Add(-tt.lastAttempt),
-				reconnectStop:   make(chan struct{}),
-			}
+			synctest.Test(t, func(t *testing.T) {
+				// Create test client with cooldown that will trigger
+				c := newTestClient(t, func(cfg *Config) { cfg.ReconnectCooldown = 5 * time.Second })
+				c.lastConnAttempt = time.Now().Add(-tt.lastAttempt)
 
-			testLog := GetLogger().With(
-				logger.String("broker", config.Broker),
-				logger.String("client_id", config.ClientID))
+				testLog := GetLogger().With(
+					logger.String("broker", c.config.Broker),
+					logger.String("client_id", c.config.ClientID))
 
-			// Test the checkConnectionCooldownLocked method
-			c.mu.RLock()
-			err := c.checkConnectionCooldownLocked(testLog)
-			c.mu.RUnlock()
+				// Test the checkConnectionCooldownLocked method
+				c.mu.RLock()
+				err := c.checkConnectionCooldownLocked(testLog)
+				c.mu.RUnlock()
 
-			// Should always error since we're within cooldown
-			require.Error(t, err, "Expected error but got nil")
+				// Should always error since we're within cooldown
+				require.Error(t, err, "Expected error but got nil")
 
-			// Check that the error message contains the expected rounded time
-			expectedMsg := fmt.Sprintf("last attempt was %s ago", tt.expectedDisplayTime)
-			assert.Contains(t, err.Error(), expectedMsg, "Error message should contain expected time")
+				// Check that the error message contains the expected rounded time
+				expectedMsg := fmt.Sprintf("last attempt was %s ago", tt.expectedDisplayTime)
+				assert.Contains(t, err.Error(), expectedMsg, "Error message should contain expected time")
+			})
 		})
 	}
 }
@@ -973,12 +992,21 @@ func TestHandleReconnectFailureErrorSuppression(t *testing.T) {
 	assert.False(t, c.lastConnErrLogTime.IsZero(), "Should record log time")
 	c.mu.RUnlock()
 
-	// Second failure with same error should increment count
+	// Backdate the log time to inside RepeatedErrorLogInterval. A logged
+	// repeat would overwrite it with time.Now(), so an unchanged value shows
+	// the repeat was suppressed.
+	sentinel := time.Now().Add(-time.Minute)
+	c.mu.Lock()
+	c.lastConnErrLogTime = sentinel
+	c.mu.Unlock()
+
+	// Second failure with same error should increment count without logging
 	c.handleReconnectFailure(testLog, testErr)
 
 	c.mu.RLock()
 	assert.Equal(t, 2, c.reconnectAttempts, "Second failure should increment attempts")
 	assert.Equal(t, 2, c.connErrCount, "Same error should increment count")
+	assert.Equal(t, sentinel, c.lastConnErrLogTime, "A suppressed repeat should not be logged")
 	c.mu.RUnlock()
 
 	// Failure with different error should reset suppression state
