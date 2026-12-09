@@ -68,45 +68,6 @@ func TestCleanupExpiredCacheComprehensive(t *testing.T) {
 		assert.NotContains(t, tracker.statusCache, "species3")
 	})
 
-	t.Run("cleanup with LRU eviction", func(t *testing.T) {
-		ds := mocks.NewMockInterface(t)
-		settings := &conf.SpeciesTrackingSettings{
-			Enabled: true,
-		}
-
-		tracker := NewTrackerFromSettings(ds, settings)
-		tracker.cacheTTL = 1 * time.Hour // Long TTL
-
-		now := time.Now()
-		// Add 1500 cache entries (exceeds maxCacheSize of 1000)
-		for i := range 1500 {
-			species := fmt.Sprintf("species_%d", i)
-			tracker.statusCache[species] = cachedSpeciesStatus{
-				status:    SpeciesStatus{IsNew: i%2 == 0},
-				timestamp: now.Add(time.Duration(-i) * time.Second), // Older entries have older timestamps
-			}
-		}
-
-		// Run cleanup with force=true to bypass recent check
-		tracker.cleanupExpiredCacheWithForce(now, true)
-
-		// Should keep only 800 entries (80% of maxCacheSize)
-		assert.LessOrEqual(t, len(tracker.statusCache), 800)
-
-		// Verify that newer entries are kept
-		// Species_0 to species_799 should be kept (newest)
-		for i := range 800 {
-			species := fmt.Sprintf("species_%d", i)
-			assert.Contains(t, tracker.statusCache, species, "Newer entry should be kept")
-		}
-
-		// Species_1000+ should be removed (oldest)
-		for i := 1000; i < 1500; i++ {
-			species := fmt.Sprintf("species_%d", i)
-			assert.NotContains(t, tracker.statusCache, species, "Older entry should be removed")
-		}
-	})
-
 	t.Run("cleanup updates lastCacheCleanup", func(t *testing.T) {
 		ds := mocks.NewMockInterface(t)
 		settings := &conf.SpeciesTrackingSettings{

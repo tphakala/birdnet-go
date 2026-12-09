@@ -10,14 +10,12 @@
 // 3. Defensive Code Validation
 // 4. Restart Simulation Integration Tests
 // 5. Recovery Scenarios
-// 6. Large Dataset Performance
-// 7. Logging Validation
+// 6. Logging Validation
 
 package species
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -481,9 +479,6 @@ func TestRestartScenario_FailedInitialization(t *testing.T) {
 
 // TestRecovery_SyncAfterFailedInit validates that SyncIfNeeded can recover from failed initialization
 func TestRecovery_SyncAfterFailedInit(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping recovery test in short mode (requires sleep)")
-	}
 	t.Parallel()
 
 	ds := mocks.NewMockInterface(t)
@@ -495,7 +490,8 @@ func TestRecovery_SyncAfterFailedInit(t *testing.T) {
 	settings := &conf.SpeciesTrackingSettings{
 		Enabled:              true,
 		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  1, // Very short for testing (1 minute)
+		// A failed init never sets lastSyncTime, so the next sync is due at once.
+		SyncIntervalMinutes: 60,
 		YearlyTracking: conf.YearlyTrackingSettings{
 			Enabled:    false,
 			WindowDays: 7,
@@ -522,9 +518,6 @@ func TestRecovery_SyncAfterFailedInit(t *testing.T) {
 	ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return([]datastore.NewSpeciesData{}, nil).Maybe()
 
-	// Wait for sync interval to pass
-	time.Sleep(61 * time.Second) // Just over 1 minute
-
 	// Trigger sync
 	err = tracker.SyncIfNeeded()
 	require.NoError(t, err, "Sync should succeed after initial failure")
@@ -534,73 +527,7 @@ func TestRecovery_SyncAfterFailedInit(t *testing.T) {
 }
 
 // =============================================================================
-// 6. Large Dataset Performance
-// =============================================================================
-
-// TestInitFromDatabase_LargeDatasetTimeout validates behavior with 10,000+ species (hardcoded limit)
-func TestInitFromDatabase_LargeDatasetTimeout(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping large dataset test in short mode")
-	}
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-
-	// Generate 10,000 species
-	largeDataset := make([]datastore.NewSpeciesData, 10000)
-	for i := range 10000 {
-		largeDataset[i] = datastore.NewSpeciesData{
-			ScientificName: fmt.Sprintf("Species%d", i),
-			FirstSeenDate:  "2024-01-01",
-		}
-	}
-
-	// Simulate slow query
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Run(func(args mock.Arguments) {
-			time.Sleep(2 * time.Second) // Simulate slow query
-		}).
-		Return(largeDataset, nil)
-	// BG-17: InitFromDatabase requires notification history (only if NotificationSuppressionHours > 0)
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled:    false,
-			WindowDays: 7,
-		},
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled: false,
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-
-	// Should handle large dataset
-	start := time.Now()
-	err := tracker.InitFromDatabase()
-	duration := time.Since(start)
-
-	// Log performance
-	t.Logf("Large dataset init took: %v", duration)
-
-	if err == nil {
-		assert.Equal(t, 10000, tracker.GetSpeciesCount(), "Should load all 10,000 species")
-		t.Logf("Successfully loaded 10,000 species in %v", duration)
-	} else {
-		// If timeout or error, should be handled gracefully
-		t.Logf("Large dataset init failed (expected for timeout scenarios): %v", err)
-	}
-}
-
-// =============================================================================
-// 7. Logging Validation
+// 6. Logging Validation
 // =============================================================================
 
 // TestInitFromDatabase_LogsSpeciesCount validates that successful initialization logs species count

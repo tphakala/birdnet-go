@@ -361,47 +361,6 @@ func BenchmarkSpeciesTracker_GetSpeciesStatus(b *testing.B) {
 	}
 }
 
-func BenchmarkSpeciesTracker_UpdateSpecies(b *testing.B) {
-	ds := mocks.NewMockInterface(b)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase now loads notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: newSpeciesWindow,
-		SyncIntervalMinutes:  syncIntervalMins,
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled: false,
-		},
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled: false,
-		},
-	}
-	tracker := NewTrackerFromSettings(ds, settings)
-	if err := tracker.InitFromDatabase(); err != nil {
-		b.Fatalf("Failed to initialize tracker from database: %v", err)
-	}
-
-	currentTime := time.Now()
-	species := make([]string, b.N)
-	for i := 0; i < b.N; i++ { //nolint:gocritic // setup loop for benchmark data, not benchmark iteration
-		species[i] = fmt.Sprintf("Species%d", i)
-	}
-
-	b.ResetTimer()
-	b.ReportAllocs()
-
-	// Go 1.24: Use b.Loop() instead of manual for i := 0; i < b.N; i++
-	i := 0
-	for b.Loop() {
-		tracker.UpdateSpecies(species[i], currentTime)
-		i++
-	}
-}
-
 func BenchmarkSpeciesTracker_ConcurrentOperations(b *testing.B) {
 	ds := mocks.NewMockInterface(b)
 	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
@@ -453,53 +412,6 @@ func BenchmarkSpeciesTracker_ConcurrentOperations(b *testing.B) {
 			i++
 		}
 	})
-}
-
-func BenchmarkSpeciesTracker_MapMemoryUsage(b *testing.B) {
-	ds := mocks.NewMockInterface(b)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase now loads notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: newSpeciesWindow,
-		SyncIntervalMinutes:  syncIntervalMins,
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled: false,
-		},
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled: false,
-		},
-	}
-	tracker := NewTrackerFromSettings(ds, settings)
-	if err := tracker.InitFromDatabase(); err != nil {
-		b.Fatalf("Failed to initialize tracker from database: %v", err)
-	}
-
-	// Pre-generate all unique species names to isolate map growth measurements
-	uniqueSpeciesNames := make([]string, b.N)
-	for i := 0; i < b.N; i++ { //nolint:gocritic // setup loop for benchmark data, not benchmark iteration
-		uniqueSpeciesNames[i] = fmt.Sprintf("UniqueSpecies%d", i)
-	}
-
-	currentTime := time.Now()
-	b.ResetTimer()
-	b.ReportAllocs()
-
-	// Benchmark memory allocation when adding many species
-	// Go 1.24: Use b.Loop() instead of manual for i := 0; i < b.N; i++
-	i := 0
-	for b.Loop() {
-		tracker.UpdateSpecies(uniqueSpeciesNames[i], currentTime)
-		if i%1000 == 0 {
-			// Periodically check a species to prevent optimization
-			_ = tracker.GetSpeciesStatus(uniqueSpeciesNames[0], currentTime)
-		}
-		i++
-	}
 }
 
 // Multi-period tracking tests

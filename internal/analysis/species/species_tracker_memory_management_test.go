@@ -206,6 +206,36 @@ func TestCleanupExpiredCache_CriticalReliability(t *testing.T) {
 			}
 		})
 	}
+
+	// LRU eviction must drop the oldest entries. Every entry is younger than the
+	// TTL, so only eviction can remove one; species_0 is the newest.
+	t.Run("over_limit_evicts_oldest", func(t *testing.T) {
+		tracker := NewTrackerFromSettings(nil, &conf.SpeciesTrackingSettings{Enabled: true})
+		tracker.cacheTTL = time.Hour
+		currentTime := time.Now()
+		const total = 1500
+		for i := range total {
+			tracker.statusCache[fmt.Sprintf("species_%d", i)] = cachedSpeciesStatus{
+				timestamp: currentTime.Add(-time.Duration(i) * time.Second),
+			}
+		}
+
+		tracker.cleanupExpiredCacheWithForce(currentTime, true)
+
+		var evictedNewest, keptOldest []string
+		for i := range total {
+			key := fmt.Sprintf("species_%d", i)
+			_, kept := tracker.statusCache[key]
+			switch {
+			case i < targetCacheSize && !kept:
+				evictedNewest = append(evictedNewest, key)
+			case i >= targetCacheSize && kept:
+				keptOldest = append(keptOldest, key)
+			}
+		}
+		assert.Empty(t, evictedNewest, "newest entries should survive eviction")
+		assert.Empty(t, keptOldest, "oldest entries should be evicted")
+	})
 }
 
 // TestCacheLRUEviction_CriticalReliability tests LRU eviction under memory pressure
