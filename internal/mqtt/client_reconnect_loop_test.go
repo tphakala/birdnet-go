@@ -4,13 +4,14 @@
 package mqtt
 
 import (
+	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	paho "github.com/eclipse/paho.mqtt.golang"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tphakala/birdnet-go/internal/observability"
 )
 
 // stubPahoClient reports a fixed connection state. Only IsConnected is
@@ -22,37 +23,6 @@ type stubPahoClient struct {
 
 func (s *stubPahoClient) IsConnected() bool { return s.connected }
 
-// newReconnectLoopTestClient builds a client whose reconnect delay is long
-// enough that the armed timer never fires during the test, so assertions
-// observe the armed state rather than racing a real connection attempt.
-func newReconnectLoopTestClient(t *testing.T) *client {
-	t.Helper()
-
-	metrics, err := observability.NewMetrics()
-	require.NoError(t, err)
-
-	config := DefaultConfig()
-	config.Broker = testExampleBroker
-	config.ClientID = testClientID
-	config.ReconnectDelay = time.Hour
-
-	c := &client{
-		config:        config,
-		metrics:       metrics.MQTT,
-		reconnectStop: make(chan struct{}),
-	}
-
-	t.Cleanup(func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.reconnectTimer != nil {
-			c.reconnectTimer.Stop()
-		}
-	})
-
-	return c
-}
-
 // TestStartReconnectLoopArmsRetryAfterFailedInitialConnect covers the gap that
 // left MQTT dead for the whole process run: paho only invokes the
 // connection-lost handler for connections that succeeded at least once, so a
@@ -60,7 +30,7 @@ func newReconnectLoopTestClient(t *testing.T) *client {
 func TestStartReconnectLoopArmsRetryAfterFailedInitialConnect(t *testing.T) {
 	t.Parallel()
 
-	c := newReconnectLoopTestClient(t)
+	c := newTestClient(t, nil)
 
 	before := time.Now()
 	c.StartReconnectLoop()
@@ -80,7 +50,7 @@ func TestStartReconnectLoopArmsRetryAfterFailedInitialConnect(t *testing.T) {
 func TestStartReconnectLoopSuppressesPublishes(t *testing.T) {
 	t.Parallel()
 
-	c := newReconnectLoopTestClient(t)
+	c := newTestClient(t, nil)
 	c.StartReconnectLoop()
 
 	ctx := t.Context()
@@ -101,7 +71,7 @@ func TestStartReconnectLoopSuppressesPublishes(t *testing.T) {
 func TestStartReconnectLoopAfterDisconnectDoesNotArm(t *testing.T) {
 	t.Parallel()
 
-	c := newReconnectLoopTestClient(t)
+	c := newTestClient(t, nil)
 
 	c.mu.Lock()
 	close(c.reconnectStop)
@@ -121,7 +91,7 @@ func TestStartReconnectLoopAfterDisconnectDoesNotArm(t *testing.T) {
 func TestStartReconnectLoopOnConnectedClientIsNoOp(t *testing.T) {
 	t.Parallel()
 
-	c := newReconnectLoopTestClient(t)
+	c := newTestClient(t, nil)
 
 	// A real paho client backed by a live broker is unnecessary here: the guard
 	// reads internalClient.IsConnected(), so a stub that reports connected is
@@ -146,7 +116,7 @@ func TestStartReconnectLoopOnConnectedClientIsNoOp(t *testing.T) {
 func TestStartReconnectLoopPreservesExistingOutageState(t *testing.T) {
 	t.Parallel()
 
-	c := newReconnectLoopTestClient(t)
+	c := newTestClient(t, nil)
 
 	outageStart := time.Now().Add(-5 * time.Minute)
 	c.mu.Lock()
@@ -163,4 +133,43 @@ func TestStartReconnectLoopPreservesExistingOutageState(t *testing.T) {
 	assert.Equal(t, outageStart, c.disconnectedSince, "Should keep the original outage start time")
 	assert.True(t, c.publishSuppressed, "Should not reset suppression and re-log")
 	assert.Equal(t, int64(42), c.suppressedPublishCount, "Should keep the suppressed publish count")
+}
+
+// TestReconnectLoopDoublesDelayAfterEachFailedAttempt verifies the backoff
+// schedule of the reconnect loop: the first retry waits ReconnectDelay, and
+// each failed retry schedules the next one after twice the previous delay
+// (checked for the first three attempts).
+// The TLS CA file is missing, so every attempt fails while building the client
+// options, before any DNS lookup or dial.
+func TestReconnectLoopDoublesDelayAfterEachFailedAttempt(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		c := newTestClient(t, func(cfg *Config) {
+			cfg.ReconnectDelay = time.Second
+			cfg.TLS.Enabled = true
+			cfg.TLS.CACert = filepath.Join(t.TempDir(), "missing-ca.pem")
+		})
+
+		// step advances the fake clock by d and checks the attempt count once
+		// every goroutine the timer started has settled.
+		step := func(d time.Duration, want int, msg string) {
+			time.Sleep(d)
+			synctest.Wait()
+			c.mu.RLock()
+			defer c.mu.RUnlock()
+			assert.Equal(t, want, c.reconnectAttempts, msg)
+		}
+
+		c.StartReconnectLoop()
+
+		step(time.Second-time.Nanosecond, 0, "No attempt before ReconnectDelay")
+		step(time.Nanosecond, 1, "First attempt at ReconnectDelay")
+		step(2*time.Second-time.Nanosecond, 1, "No second attempt before twice ReconnectDelay")
+		step(time.Nanosecond, 2, "Second attempt after twice ReconnectDelay")
+		step(4*time.Second-time.Nanosecond, 2, "No third attempt before four times ReconnectDelay")
+		step(time.Nanosecond, 3, "Third attempt after four times ReconnectDelay")
+
+		c.Disconnect()
+	})
 }
