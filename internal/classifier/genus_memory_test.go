@@ -300,33 +300,3 @@ func BenchmarkSearchFamily(b *testing.B) {
 		_ = db.SearchFamily("strig")
 	}
 }
-
-// BenchmarkMemoryFootprint measures memory footprint of loaded database
-func BenchmarkMemoryFootprint(b *testing.B) {
-	b.ReportAllocs()
-
-	// Force GC before measurement
-	runtime.GC()
-	var m1 runtime.MemStats
-	runtime.ReadMemStats(&m1)
-
-	// Load database
-	db, err := LoadTaxonomyDatabase()
-	require.NoError(b, err, "Failed to load database")
-
-	// Force GC after loading
-	runtime.GC()
-	var m2 runtime.MemStats
-	runtime.ReadMemStats(&m2)
-
-	heapIncrease := m2.HeapAlloc - m1.HeapAlloc
-
-	b.ReportMetric(float64(heapIncrease), "heap-bytes")
-	b.ReportMetric(float64(heapIncrease)/(1024*1024), "heap-MB")
-
-	// Keep reference to prevent early GC
-	_ = db
-
-	b.Logf("Taxonomy database heap footprint: %d bytes (%.2f MB)",
-		heapIncrease, float64(heapIncrease)/(1024*1024))
-}
