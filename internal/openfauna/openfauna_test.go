@@ -89,7 +89,7 @@ func TestDecodeTranslationRows_NoReuseRecordAliasing(t *testing.T) {
 	assert.Equal(t, "OtherCommonNameLongerToForceOverwrite199", stored["Other species 199"])
 }
 
-func TestNilIndex_MethodsDoNotPanic(t *testing.T) {
+func TestNilIndex_CommonNameDoesNotPanic(t *testing.T) {
 	t.Parallel()
 
 	var ix *Index // e.g. a caller that ignored a BuildIndex error
