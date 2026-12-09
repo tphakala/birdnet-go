@@ -123,15 +123,12 @@ func TestSpectrogramHTTPError_SourceErrorStatus(t *testing.T) {
 		{"invalid options is a server fault", errors.New(render.ErrInvalidOptions).Component("spectrogram").Category(errors.CategoryValidation).Build(), http.StatusInternalServerError, genericMsg, ""},
 		{"not ready wins over an undecodable cause", notReadyErr, http.StatusServiceUnavailable, notReadyMsg, "2"},
 	}
-	e := echo.New()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", http.NoBody), rec)
-			_ = h.spectrogramHTTPError(c, productionWrap(tt.err))
-			assert.Equal(t, tt.code, rec.Code)
-			assert.Contains(t, rec.Body.String(), tt.msg)
-			assert.Equal(t, tt.retryAfter, rec.Header().Get("Retry-After"))
+			code, body, retryAfter := requestSpectrogramStatus(t, h, productionWrap(tt.err))
+			assert.Equal(t, tt.code, code)
+			assert.Contains(t, body, tt.msg)
+			assert.Equal(t, tt.retryAfter, retryAfter)
 		})
 	}
 }

@@ -67,7 +67,7 @@ func assertAudioClipResponse(t *testing.T, rec *httptest.ResponseRecorder, expec
 }
 
 // assertAudioHeaders validates audio response headers for iOS Safari compatibility.
-func assertAudioHeaders(t *testing.T, rec *httptest.ResponseRecorder, expectedContentType, expectedDisposition string, shouldHaveAcceptRanges bool) {
+func assertAudioHeaders(t *testing.T, rec *httptest.ResponseRecorder, expectedContentType, expectedDisposition string) {
 	t.Helper()
 	if expectedContentType != "" {
 		assert.Equal(t, expectedContentType, rec.Header().Get("Content-Type"))
@@ -75,9 +75,7 @@ func assertAudioHeaders(t *testing.T, rec *httptest.ResponseRecorder, expectedCo
 	if expectedDisposition != "" {
 		assert.Equal(t, expectedDisposition, rec.Header().Get("Content-Disposition"))
 	}
-	if shouldHaveAcceptRanges {
-		assert.Equal(t, "bytes", rec.Header().Get("Accept-Ranges"))
-	}
+	assert.Equal(t, "bytes", rec.Header().Get("Accept-Ranges"))
 }
 
 const testAudioAsyncTimeout = 5 * time.Second
@@ -444,8 +442,7 @@ func TestServeAudio_AlternateExtensionFallback(t *testing.T) {
 	createTestAudioFile(t, filepath.Join(tempDir, "drifted.flac"))
 
 	// The request (mirroring a stored clip_name) names .mp3, which does not exist.
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v2/media/audio/drifted.mp3", http.NoBody))
+	rec := getURL(e, "/api/v2/media/audio/drifted.mp3")
 
 	assert.Equal(t, http.StatusOK, rec.Code,
 		"the actual on-disk file must be served instead of a 404")
@@ -644,7 +641,7 @@ func TestServeAudioByID(t *testing.T) {
 			if tc.expectedStatus == http.StatusOK {
 				require.NoError(t, handlerErr)
 				assert.Equal(t, tc.content, rec.Body.String())
-				assertAudioHeaders(t, rec, tc.expectedContentType, tc.expectedDisposition, true)
+				assertAudioHeaders(t, rec, tc.expectedContentType, tc.expectedDisposition)
 			}
 		})
 	}
@@ -1205,7 +1202,7 @@ func TestServeAudioByIDWaitsForEncodingPreservesHeaders(t *testing.T) {
 	requireAudioHandlerSuccess(t, handlerErr)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assertAudioHeaders(t, rec, MimeTypeWAV,
-		"inline; filename*=UTF-8''turdus_migratorius_88p_20260724T143045.wav", true)
+		"inline; filename*=UTF-8''turdus_migratorius_88p_20260724T143045.wav")
 }
 
 // TestServeAudioClipReturns503AfterTimeout verifies that the server returns 503
