@@ -2642,7 +2642,8 @@
             "label": "Enable rarity filter",
             "helpText": "Rare species are more likely to be a misidentified common species. When enabled, a species whose occurrence probability falls under a band below needs at least that many confirming detections before it is accepted. Each confirmation is one analysis window, so higher counts need a higher overlap setting."
           },
-          "duplicateLimit": "Two bands have the same occurrence limit. Give each band a distinct limit."
+          "duplicateLimit": "Two bands have the same occurrence limit. Give each band a distinct limit.",
+          "noBands": "The rarity filter is on but has no bands. Add at least one band or turn the filter off."
         },
         "rangeFilter": {
           "title": "Range Filter",

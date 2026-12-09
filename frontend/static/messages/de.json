@@ -2642,7 +2642,8 @@
             "label": "Seltenheitsfilter aktivieren",
             "helpText": "Seltene Arten sind eher eine falsch erkannte häufige Art. Wenn aktiviert, benötigt eine Art, deren Vorkommenswahrscheinlichkeit unter einen der folgenden Bereiche fällt, mindestens so viele bestätigende Erkennungen, bevor sie akzeptiert wird. Jede Bestätigung ist ein Analysefenster, daher erfordern höhere Anzahlen eine höhere Überlappung."
           },
-          "duplicateLimit": "Zwei Bänder haben dieselbe Vorkommensgrenze. Geben Sie jedem Band eine eigene Grenze."
+          "duplicateLimit": "Zwei Bänder haben dieselbe Vorkommensgrenze. Geben Sie jedem Band eine eigene Grenze.",
+          "noBands": "Der Seltenheitsfilter ist aktiv, hat aber keine Bänder. Fügen Sie mindestens ein Band hinzu oder schalten Sie den Filter aus."
         },
         "rangeFilter": {
           "title": "Reichweitenfilter",

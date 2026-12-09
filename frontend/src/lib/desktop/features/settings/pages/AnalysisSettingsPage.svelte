@@ -511,7 +511,13 @@
   const DYNAMIC_MIN_ISSUE_KEY = 'analysis-dynamic-threshold-min-above-trigger';
   // The server also rejects two rarity bands with the same occurrence limit.
   const RARITY_DUPLICATE_ISSUE_KEY = 'analysis-rarity-duplicate-limit';
-  const VALIDATION_ISSUE_KEYS = [DYNAMIC_MIN_ISSUE_KEY, RARITY_DUPLICATE_ISSUE_KEY];
+  // The server rejects an enabled rarity filter that has no bands.
+  const RARITY_EMPTY_ISSUE_KEY = 'analysis-rarity-no-bands';
+  const VALIDATION_ISSUE_KEYS = [
+    DYNAMIC_MIN_ISSUE_KEY,
+    RARITY_DUPLICATE_ISSUE_KEY,
+    RARITY_EMPTY_ISSUE_KEY,
+  ];
   let dynamicMinError = $derived(
     dynamicThreshold.enabled && dynamicThreshold.min > dynamicThreshold.trigger
       ? t('analysis.dynamicThreshold.minAboveTrigger')
@@ -524,10 +530,16 @@
       ? t('settings.main.sections.rarityFilter.duplicateLimit')
       : undefined;
   });
+  let rarityEmptyError = $derived.by(() =>
+    rarityFilter.enabled && rarityFilter.bands.length === 0
+      ? t('settings.main.sections.rarityFilter.noBands')
+      : undefined
+  );
   $effect(() => {
     const issues = new Map<string, string>();
     if (dynamicMinError) issues.set(DYNAMIC_MIN_ISSUE_KEY, dynamicMinError);
     if (rarityDuplicateError) issues.set(RARITY_DUPLICATE_ISSUE_KEY, rarityDuplicateError);
+    if (rarityEmptyError) issues.set(RARITY_EMPTY_ISSUE_KEY, rarityEmptyError);
     setValidationIssues(VALIDATION_ISSUE_KEYS, issues);
   });
   onDestroy(() => setValidationIssues(VALIDATION_ISSUE_KEYS, new Map()));
@@ -2847,9 +2859,9 @@
                 onUpdate={bands => updateRarityFilter({ bands })}
                 disabled={store.isLoading || store.isSaving}
               />
-              {#if rarityDuplicateError}
+              {#if rarityDuplicateError || rarityEmptyError}
                 <p class="mt-2 text-sm text-[var(--text-error)]" role="alert">
-                  {rarityDuplicateError}
+                  {rarityDuplicateError ?? rarityEmptyError}
                 </p>
               {/if}
             </div>

@@ -2048,6 +2048,7 @@ export type TranslationKey =
   | 'settings.main.sections.rarityFilter.enable.label'
   | 'settings.main.sections.rarityFilter.enable.helpText'
   | 'settings.main.sections.rarityFilter.duplicateLimit'
+  | 'settings.main.sections.rarityFilter.noBands'
   | 'settings.main.sections.rangeFilter.title'
   | 'settings.main.sections.rangeFilter.description'
   | 'settings.main.sections.rangeFilter.stationLocation.label'

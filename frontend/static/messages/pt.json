@@ -2642,7 +2642,8 @@
             "label": "Ativar filtro de raridade",
             "helpText": "Uma espécie rara é mais provavelmente uma espécie comum mal identificada. Quando ativado, uma espécie cuja probabilidade de ocorrência fica abaixo de uma das faixas seguintes precisa de pelo menos esse número de detecções de confirmação antes de ser aceita. Cada confirmação é uma janela de análise, por isso valores mais altos exigem uma sobreposição maior."
           },
-          "duplicateLimit": "Duas faixas têm o mesmo limite de ocorrência. Atribua um limite diferente a cada faixa."
+          "duplicateLimit": "Duas faixas têm o mesmo limite de ocorrência. Atribua um limite diferente a cada faixa.",
+          "noBands": "O filtro de raridade está ativado mas não tem faixas. Adicione pelo menos uma faixa ou desative o filtro."
         },
         "rangeFilter": {
           "title": "Filtro de alcance",

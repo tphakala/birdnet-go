@@ -2642,7 +2642,8 @@
             "label": "Włącz filtr rzadkości",
             "helpText": "Rzadki gatunek częściej okazuje się błędnie rozpoznanym gatunkiem pospolitym. Po włączeniu gatunek, którego prawdopodobieństwo występowania mieści się poniżej jednego z poniższych przedziałów, potrzebuje co najmniej tylu potwierdzających wykryć, zanim zostanie zaakceptowany. Każde potwierdzenie to jedno okno analizy, więc wyższe wartości wymagają większego nakładania."
           },
-          "duplicateLimit": "Dwa pasma mają ten sam próg występowania. Nadaj każdemu pasmu inny próg."
+          "duplicateLimit": "Dwa pasma mają ten sam próg występowania. Nadaj każdemu pasmu inny próg.",
+          "noBands": "Filtr rzadkości jest włączony, ale nie ma żadnych przedziałów. Dodaj co najmniej jeden przedział lub wyłącz filtr."
         },
         "rangeFilter": {
           "title": "Filtr Zasięgu",

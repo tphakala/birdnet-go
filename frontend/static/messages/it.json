@@ -2642,7 +2642,8 @@
             "label": "Attiva filtro rarità",
             "helpText": "Una specie rara è più spesso una specie comune identificata in modo errato. Se attivo, una specie la cui probabilità di presenza rientra sotto una delle fasce seguenti richiede almeno quel numero di rilevamenti di conferma prima di essere accettata. Ogni conferma è una finestra di analisi, quindi valori più alti richiedono una sovrapposizione maggiore."
           },
-          "duplicateLimit": "Due fasce hanno lo stesso limite di occorrenza. Assegna un limite diverso a ogni fascia."
+          "duplicateLimit": "Due fasce hanno lo stesso limite di occorrenza. Assegna un limite diverso a ogni fascia.",
+          "noBands": "Il filtro di rarità è attivo ma non ha fasce. Aggiungi almeno una fascia o disattiva il filtro."
         },
         "rangeFilter": {
           "title": "Filtro Intervallo",

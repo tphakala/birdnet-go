@@ -2642,7 +2642,8 @@
             "label": "Zeldzaamheidsfilter inschakelen",
             "helpText": "Zeldzame soorten zijn vaker een verkeerd herkende algemene soort. Indien ingeschakeld heeft een soort waarvan de voorkomenskans onder een van de onderstaande klassen valt minstens zoveel bevestigende detecties nodig voordat deze wordt geaccepteerd. Elke bevestiging is één analysevenster, dus hogere aantallen vereisen een hogere overlapinstelling."
           },
-          "duplicateLimit": "Twee banden hebben dezelfde voorkomensgrens. Geef elke band een eigen grens."
+          "duplicateLimit": "Twee banden hebben dezelfde voorkomensgrens. Geef elke band een eigen grens.",
+          "noBands": "Het zeldzaamheidsfilter staat aan maar heeft geen banden. Voeg minstens één band toe of zet het filter uit."
         },
         "rangeFilter": {
           "title": "Bereik Filter",

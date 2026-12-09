@@ -2642,7 +2642,8 @@
             "label": "Activar filtro de rareza",
             "helpText": "Una especie rara tiene más probabilidades de ser una especie común mal identificada. Si se activa, una especie cuya probabilidad de presencia queda por debajo de una de las franjas siguientes necesita al menos ese número de detecciones de confirmación antes de aceptarse. Cada confirmación es una ventana de análisis, así que los valores más altos requieren un solapamiento mayor."
           },
-          "duplicateLimit": "Dos bandas tienen el mismo límite de ocurrencia. Asigne un límite distinto a cada banda."
+          "duplicateLimit": "Dos bandas tienen el mismo límite de ocurrencia. Asigne un límite distinto a cada banda.",
+          "noBands": "El filtro de rareza está activado pero no tiene franjas. Añada al menos una franja o desactive el filtro."
         },
         "rangeFilter": {
           "title": "Filtro de rango",

@@ -2642,7 +2642,8 @@
             "label": "Aktivér sjældenhedsfilter",
             "helpText": "Sjældne arter er oftere en fejlidentificeret almindelig art. Når filteret er aktiveret, skal en art, hvis forekomstsandsynlighed falder under et interval nedenfor, have mindst så mange bekræftende detektioner, før den accepteres. Hver bekræftelse er ét analysevindue, så højere antal kræver en højere overlapindstilling."
           },
-          "duplicateLimit": "To bånd har samme forekomstgrænse. Giv hvert bånd en forskellig grænse."
+          "duplicateLimit": "To bånd har samme forekomstgrænse. Giv hvert bånd en forskellig grænse.",
+          "noBands": "Sjældenhedsfiltret er slået til, men har ingen bånd. Tilføj mindst ét bånd, eller slå filteret fra."
         },
         "rangeFilter": {
           "title": "Områdefilter",

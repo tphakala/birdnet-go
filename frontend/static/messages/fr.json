@@ -2642,7 +2642,8 @@
             "label": "Activer le filtre de rareté",
             "helpText": "Une espèce rare est plus souvent une espèce commune mal identifiée. Une fois activé, une espèce dont la probabilité d'occurrence est inférieure à l'une des tranches ci-dessous doit obtenir au moins ce nombre de détections de confirmation avant d'être acceptée. Chaque confirmation correspond à une fenêtre d'analyse ; des nombres plus élevés exigent donc un chevauchement plus important."
           },
-          "duplicateLimit": "Deux tranches ont la même limite d'occurrence. Donnez une limite distincte à chaque tranche."
+          "duplicateLimit": "Deux tranches ont la même limite d'occurrence. Donnez une limite distincte à chaque tranche.",
+          "noBands": "Le filtre de rareté est activé mais n'a aucune tranche. Ajoutez au moins une tranche ou désactivez le filtre."
         },
         "rangeFilter": {
           "title": "Filtre de portée",

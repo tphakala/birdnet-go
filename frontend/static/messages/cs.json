@@ -2642,7 +2642,8 @@
             "label": "Povolit filtr vzácnosti",
             "helpText": "Vzácný druh je častěji chybně určený běžný druh. Je-li filtr povolen, druh, jehož pravděpodobnost výskytu spadá pod některé z níže uvedených pásem, potřebuje před přijetím alespoň tolik potvrzujících detekcí. Každé potvrzení je jedno okno analýzy, takže vyšší počty vyžadují vyšší nastavení překryvu."
           },
-          "duplicateLimit": "Dvě pásma mají stejný limit výskytu. Každému pásmu dejte jiný limit."
+          "duplicateLimit": "Dvě pásma mají stejný limit výskytu. Každému pásmu dejte jiný limit.",
+          "noBands": "Filtr vzácnosti je zapnutý, ale nemá žádná pásma. Přidejte alespoň jedno pásmo nebo filtr vypněte."
         },
         "rangeFilter": {
           "title": "Filtr výskytu",
