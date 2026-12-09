@@ -82,7 +82,7 @@ Which models take part is set per registry entry (`rangeFilterCompat`): v2.4 use
 
 - BirdNET v2.4 label files for every supported locale are embedded (`data/labels/V2.4`, named `BirdNET_GLOBAL_6K_V2.4_Labels_<locale>.txt`); `GetLabelFileData` falls back to English when a locale is missing. Labels use the `ScientificName_CommonName` form. The other models read the label file installed with them.
 - The orchestrator is the only writer of the process-wide species name index (`internal/speciesindex`). It rebuilds the index from the union of all loaded models' labels on model load, unload, reload, range filter rebuild and locale change. Other packages read `SpeciesIndex().Snapshot()` without locks.
-- `internal/openfauna` is the first name resolver in the chain: it maps scientific names to common names in many locales and carries taxonomy metadata. `taxonomy*.go` provides eBird species codes and multilingual names from the geomodel taxonomy.
+- `internal/openfauna` is the first name resolver in the chain: it maps scientific names to common names in many locales and maps legacy scientific names to canonical ones. `taxonomy*.go` provides eBird species codes and multilingual names from the geomodel taxonomy.
 
 ## Results, overlap and cadence
 
