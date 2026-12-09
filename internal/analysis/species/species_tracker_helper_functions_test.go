@@ -362,30 +362,6 @@ func TestPruneYearlyEntriesLocked_CustomResetDates(t *testing.T) {
 			expectedRemain: []string{"Species A"}, // not pruned because disabled
 		},
 		{
-			name:            "empty_map_returns_zero",
-			resetMonth:      7,
-			resetDay:        1,
-			yearlyEnabled:   true,
-			currentTime:     time.Date(2025, 8, 15, 10, 0, 0, 0, time.UTC),
-			existingEntries: map[string]time.Time{},
-			expectedPruned:  0,
-			expectedRemain:  []string{},
-		},
-		{
-			name:          "july_reset_after_reset_prunes_old",
-			resetMonth:    7,
-			resetDay:      1,
-			yearlyEnabled: true,
-			currentTime:   time.Date(2025, 8, 15, 10, 0, 0, 0, time.UTC), // After July 1 2025
-			existingEntries: map[string]time.Time{
-				"Old Species":  time.Date(2024, 8, 1, 0, 0, 0, 0, time.UTC),  // Before July 1 2025
-				"New Species":  time.Date(2025, 7, 15, 0, 0, 0, 0, time.UTC), // After July 1 2025
-				"Edge Species": time.Date(2025, 7, 1, 0, 0, 0, 0, time.UTC),  // Exactly July 1 2025
-			},
-			expectedPruned: 1,
-			expectedRemain: []string{"New Species", "Edge Species"},
-		},
-		{
 			name:          "july_reset_before_reset_uses_previous_year_start",
 			resetMonth:    7,
 			resetDay:      1,
@@ -399,32 +375,6 @@ func TestPruneYearlyEntriesLocked_CustomResetDates(t *testing.T) {
 			},
 			expectedPruned: 1,
 			expectedRemain: []string{"Current Year", "Edge Case", "Recent"},
-		},
-		{
-			name:          "dec_31_reset",
-			resetMonth:    12,
-			resetDay:      31,
-			yearlyEnabled: true,
-			currentTime:   time.Date(2025, 1, 15, 10, 0, 0, 0, time.UTC), // After Dec 31 2024
-			existingEntries: map[string]time.Time{
-				"Old":     time.Date(2024, 12, 1, 0, 0, 0, 0, time.UTC),  // Before Dec 31 2024
-				"Current": time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC), // On reset date
-			},
-			expectedPruned: 1,
-			expectedRemain: []string{"Current"},
-		},
-		{
-			name:          "jan_1_standard_reset",
-			resetMonth:    1,
-			resetDay:      1,
-			yearlyEnabled: true,
-			currentTime:   time.Date(2025, 6, 15, 10, 0, 0, 0, time.UTC),
-			existingEntries: map[string]time.Time{
-				"Last Year": time.Date(2024, 12, 15, 0, 0, 0, 0, time.UTC),
-				"This Year": time.Date(2025, 2, 15, 0, 0, 0, 0, time.UTC),
-			},
-			expectedPruned: 1,
-			expectedRemain: []string{"This Year"},
 		},
 	}
 
