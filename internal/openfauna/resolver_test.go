@@ -405,17 +405,17 @@ func TestCapJoinSpecies(t *testing.T) {
 // summary and a WARN naming each working-set species OpenFauna cannot localize, so an
 // INFO-level support dump can pinpoint a "wrong name" report. English is the active
 // locale, so the rebuild makes one dataset pass. "Gibberish nonexistus" is synthetic,
-// so it stays unresolved across dataset refreshes. Not parallel: it swaps the global
-// logger.
+// so it stays unresolved across dataset refreshes. The capture is at INFO, so a record
+// moved to debug fails. Not parallel: it swaps the global logger.
 func TestRebuild_LogsUnresolvedSpecies(t *testing.T) {
 	const unresolvable = "Gibberish nonexistus"
-	out := logtest.Capture(t, func() {
-		require.NoError(t, NewResolver().Rebuild([]string{"Turdus merula", unresolvable}, "en"))
-	})
+	buf := logtest.CaptureBufferAt(t, slog.LevelInfo)
+	require.NoError(t, NewResolver().Rebuild([]string{"Turdus merula", unresolvable}, "en"))
+	out := buf.String()
 
 	assert.Contains(t, out, "openfauna name resolver rebuilt", "INFO rebuild summary must be logged")
 	assert.Contains(t, out, "unresolved=1", "INFO summary must count the unresolvable species")
-	assert.Contains(t, out, "openfauna could not localize", "WARN diagnostic must fire for unresolved species")
+	assert.Contains(t, out, `level=WARN msg="openfauna could not localize`, "WARN diagnostic must fire for unresolved species")
 	assert.Contains(t, out, unresolvable, "WARN must name the unresolvable species")
 	assert.NotContains(t, out, "Turdus merula", "a species resolved in the active locale must not be flagged")
 }
