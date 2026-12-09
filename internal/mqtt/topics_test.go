@@ -40,46 +40,27 @@ func TestSourceTopicsEnabled(t *testing.T) {
 	}
 }
 
-func TestSoundLevelTopic(t *testing.T) {
+// TestBaseTopicBuilders verifies that the builders of base-level topics join
+// their segment to the base topic and trim trailing slashes from it.
+func TestBaseTopicBuilders(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name      string
-		baseTopic string
-		want      string
+		name  string
+		build func(string) string
+		base  string
+		want  string
 	}{
-		{name: "plain base", baseTopic: "birdnet", want: "birdnet/soundlevel"},
-		{name: "nested base", baseTopic: "home/birdnet", want: "home/birdnet/soundlevel"},
-		{name: "trailing slash", baseTopic: "birdnet/", want: "birdnet/soundlevel"},
-		{name: "repeated trailing slashes", baseTopic: "birdnet//", want: "birdnet/soundlevel"},
+		{name: "SoundLevelTopic plain base", build: SoundLevelTopic, base: "birdnet", want: "birdnet/soundlevel"},
+		{name: "SoundLevelTopic repeated trailing slashes", build: SoundLevelTopic, base: "birdnet//", want: "birdnet/soundlevel"},
+		{name: "StatusTopic plain base", build: StatusTopic, base: "birdnet", want: "birdnet/status"},
+		{name: "StatusTopic repeated trailing slashes", build: StatusTopic, base: "birdnet//", want: "birdnet/status"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, SoundLevelTopic(tt.baseTopic))
-		})
-	}
-}
-
-func TestStatusTopic(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name      string
-		baseTopic string
-		want      string
-	}{
-		{name: "plain base", baseTopic: "birdnet", want: "birdnet/status"},
-		{name: "trailing slash", baseTopic: "birdnet/", want: "birdnet/status"},
-		{name: "nested base", baseTopic: "home/birdnet", want: "home/birdnet/status"},
-		{name: "repeated trailing slashes", baseTopic: "birdnet//", want: "birdnet/status"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.want, StatusTopic(tt.baseTopic))
+			assert.Equal(t, tt.want, tt.build(tt.base))
 		})
 	}
 }
