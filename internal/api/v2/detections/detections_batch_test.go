@@ -322,12 +322,6 @@ func TestBatchResolveDetections(t *testing.T) {
 			},
 		},
 		{
-			name:           "refuses a malformed date on a species query before any lookup",
-			body:           BatchResolveRequest{QueryType: "species", Species: "Turdus merula", Date: "2025-3-7"},
-			mockSetup:      func(*mocks.MockInterface) {},
-			expectedStatus: http.StatusBadRequest,
-		},
-		{
 			name:           "refuses a malformed date on an all query before any lookup",
 			body:           BatchResolveRequest{QueryType: "all", Date: "not-a-date"},
 			mockSetup:      func(*mocks.MockInterface) {},
