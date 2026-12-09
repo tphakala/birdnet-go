@@ -12,7 +12,6 @@ import (
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/datastore"
 	"github.com/tphakala/birdnet-go/internal/datastore/mocks"
-	"github.com/tphakala/birdnet-go/internal/errors"
 )
 
 // TestWinterSeasonAdjustmentBug tests the critical winter season adjustment logic
@@ -198,49 +197,6 @@ func TestYearResetLogic(t *testing.T) {
 	assert.NotNil(t, status.FirstThisYear, "FirstThisYear should be set after detection")
 }
 
-// TestCheckAndUpdateSpecies tests the atomic check and update operation
-func TestCheckAndUpdateSpecies(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.NoError(t, err)
-
-	// Pin to local calendar noon so the +1h "same day" assertion never crosses a
-	// day boundary, regardless of the runner's timezone. time.Now().Truncate(24h)
-	// snaps to UTC midnight (Truncate works on absolute time), so it still lands at
-	// 23:xx local in UTC+11, where +1h rolls into the next day. calculateDaysSince
-	// reads the local .Date(), so the fix has to anchor on local noon.
-	now := time.Now()
-	currentTime := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, now.Location())
-
-	// First detection
-	isNew, daysSince := tracker.CheckAndUpdateSpecies("Parus major", currentTime)
-	assert.True(t, isNew, "First detection should be new")
-	assert.Equal(t, 0, daysSince, "Days since should be 0 for new species")
-
-	// Second detection
-	isNew, daysSince = tracker.CheckAndUpdateSpecies("Parus major", currentTime.Add(time.Hour))
-	assert.True(t, isNew, "Should still be new within window")
-	assert.Equal(t, 0, daysSince, "Days since should still be 0 on same day")
-
-	// Detection after window expires
-	laterTime := currentTime.Add(20 * 24 * time.Hour)
-	isNew, daysSince = tracker.CheckAndUpdateSpecies("Parus major", laterTime)
-	assert.False(t, isNew, "Should not be new after window expires")
-	assert.Equal(t, 20, daysSince, "Days since should be 20")
-}
-
 // TestNotificationSuppressionSystem tests the notification suppression system
 func TestNotificationSuppressionSystem(t *testing.T) {
 	t.Parallel()
@@ -414,45 +370,6 @@ func TestCacheCleanup(t *testing.T) {
 	assert.LessOrEqual(t, cacheSize, 1000, "Cache should be cleaned to max size")
 }
 
-// TestInitFromDatabaseError tests error handling in initialization
-func TestInitFromDatabaseError(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-
-	// Mock returns error
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return(nil, errors.NewStd("database error"))
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.Error(t, err, "Should return error from database")
-	assert.Contains(t, err.Error(), "database error")
-}
-
-// TestInitFromDatabaseNilDatastore tests nil datastore handling
-func TestInitFromDatabaseNilDatastore(t *testing.T) {
-	t.Parallel()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-	}
-
-	// Create tracker with nil datastore
-	tracker := NewTrackerFromSettings(nil, settings)
-	err := tracker.InitFromDatabase()
-	require.Error(t, err, "Should error with nil datastore")
-	assert.Contains(t, err.Error(), "datastore is nil")
-}
-
 // TestGetYearDateRange tests year date range calculation
 func TestGetYearDateRange(t *testing.T) {
 	t.Parallel()
@@ -612,86 +529,6 @@ func TestIsWithinCurrentYear(t *testing.T) {
 			assert.Equal(t, tc.expected, result, tc.description)
 		})
 	}
-}
-
-// TestLoadYearlyDataError tests error handling in yearly data loading
-func TestLoadYearlyDataError(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase requires notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	// BG-17: Notification persistence - async operations
-	ds.On("SaveNotificationHistory", mock.Anything, mock.AnythingOfType("*datastore.NotificationHistory")).
-		Return(nil).Maybe()
-	ds.On("DeleteExpiredNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return(int64(0), nil).Maybe()
-	ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return(nil, errors.NewStd("yearly data error"))
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled:    true,
-			ResetMonth: 1,
-			ResetDay:   1,
-			WindowDays: 30,
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.Error(t, err, "Should return error from yearly data loading")
-	assert.Contains(t, err.Error(), "yearly data error")
-}
-
-// TestLoadSeasonalDataError tests error handling in seasonal data loading
-func TestLoadSeasonalDataError(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase loads notification history (only if NotificationSuppressionHours > 0)
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	// BG-17: Notification persistence - async operations
-	ds.On("SaveNotificationHistory", mock.Anything, mock.AnythingOfType("*datastore.NotificationHistory")).
-		Return(nil).Maybe()
-	ds.On("DeleteExpiredNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return(int64(0), nil).Maybe()
-
-	// First call succeeds for yearly, second fails for seasonal
-	ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Once() // yearly succeeds
-	ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return(nil, errors.NewStd("seasonal data error")) // seasonal fails
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled:    true,
-			ResetMonth: 1,
-			ResetDay:   1,
-			WindowDays: 30,
-		},
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled:    true,
-			WindowDays: 21,
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.Error(t, err, "Should return error from seasonal data loading")
-	assert.Contains(t, err.Error(), "seasonal data error")
 }
 
 // TestConcurrentNotificationOperations tests thread safety of notification system

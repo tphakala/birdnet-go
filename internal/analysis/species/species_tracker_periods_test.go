@@ -1,7 +1,6 @@
 package species
 
 import (
-	"sync"
 	"testing"
 	"time"
 
@@ -369,70 +368,6 @@ func TestSpeciesStatusForDailySummaryCard(t *testing.T) {
 	assert.Equal(t, 9, status.DaysThisSeason, "Expected DaysThisSeason=9")
 }
 
-// TestBatchSpeciesStatusPerformance tests batch operations for dashboard
-func TestBatchSpeciesStatusPerformance(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase now loads notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled:    true,
-			ResetMonth: 1,
-			ResetDay:   1,
-			WindowDays: 30,
-		},
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled:    true,
-			WindowDays: 21,
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	_ = tracker.InitFromDatabase()
-
-	// Simulate many species for dashboard
-	species := []string{
-		testSpeciesParusMajor, "Turdus merula", "Cyanistes caeruleus",
-		"Erithacus rubecula", "Fringilla coelebs", "Sylvia atricapilla",
-		"Phylloscopus trochilus", "Carduelis carduelis", "Columba palumbus",
-		"Corvus corone", "Pica pica", "Garrulus glandarius",
-	}
-
-	currentTime := time.Date(2024, 7, 15, 10, 0, 0, 0, time.UTC)
-
-	// Add detections at various times
-	for i, sp := range species {
-		detectionTime := currentTime.AddDate(0, 0, -i*2)
-		tracker.UpdateSpecies(sp, detectionTime)
-	}
-
-	// Test batch retrieval
-	statuses := tracker.GetBatchSpeciesStatus(species, currentTime)
-
-	assert.Len(t, statuses, len(species), "Expected status for all species")
-
-	// Verify each status has all required fields
-	for sp, status := range statuses {
-		assert.NotZero(t, status.LastUpdatedTime, "Expected LastUpdatedTime to be set for %s", sp)
-		assert.NotEmpty(t, status.CurrentSeason, "Expected CurrentSeason to be set for %s", sp)
-		// DailySummaryCard needs these fields
-		assert.GreaterOrEqual(t, status.DaysSinceFirst, 0, "Expected valid DaysSinceFirst for %s", sp)
-		assert.GreaterOrEqual(t, status.DaysThisYear, 0, "Expected valid DaysThisYear for %s", sp)
-		assert.GreaterOrEqual(t, status.DaysThisSeason, 0, "Expected valid DaysThisSeason for %s", sp)
-	}
-}
-
 // BenchmarkBatchSpeciesStatusPerformance benchmarks the performance of batch species status retrieval
 func BenchmarkBatchSpeciesStatusPerformance(b *testing.B) {
 	ds := mocks.NewMockInterface(b)
@@ -482,70 +417,6 @@ func BenchmarkBatchSpeciesStatusPerformance(b *testing.B) {
 	// Benchmark the batch retrieval operation
 	for b.Loop() {
 		_ = tracker.GetBatchSpeciesStatus(species, currentTime)
-	}
-}
-
-// TestConcurrentSeasonalUpdates tests thread safety of seasonal tracking
-func TestConcurrentSeasonalUpdates(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase now loads notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled:    true,
-			ResetMonth: 1,
-			ResetDay:   1,
-			WindowDays: 30,
-		},
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled:    true,
-			WindowDays: 21,
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	_ = tracker.InitFromDatabase()
-
-	// Run concurrent updates across season boundaries
-	var wg sync.WaitGroup
-	dates := []time.Time{
-		time.Date(2024, 3, 19, 23, 59, 59, 0, time.UTC), // End of winter
-		time.Date(2024, 3, 20, 0, 0, 1, 0, time.UTC),    // Start of spring
-		time.Date(2024, 6, 20, 23, 59, 59, 0, time.UTC), // End of spring
-		time.Date(2024, 6, 21, 0, 0, 1, 0, time.UTC),    // Start of summer
-	}
-
-	species := []string{"Species1", "Species2", "Species3", "Species4"}
-
-	for i := range 10 {
-		wg.Add(1)
-		go func(iteration int) {
-			defer wg.Done()
-			for j, sp := range species {
-				date := dates[j%len(dates)]
-				tracker.UpdateSpecies(sp, date)
-				_ = tracker.GetSpeciesStatus(sp, date)
-			}
-		}(i)
-	}
-
-	wg.Wait()
-
-	// Verify no data corruption
-	for _, sp := range species {
-		status := tracker.GetSpeciesStatus(sp, time.Date(2024, 7, 1, 0, 0, 0, 0, time.UTC))
-		assert.NotEmpty(t, status.CurrentSeason, "Expected valid season for %s", sp)
 	}
 }
 

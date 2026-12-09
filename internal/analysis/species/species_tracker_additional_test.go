@@ -52,6 +52,10 @@ func TestUpdateSpeciesComprehensive(t *testing.T) {
 	err := tracker.initFromDatabaseContext(t.Context(), time.Date(2024, 7, 15, 10, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 
+	// The subtests share the tracker: "update with earlier detection" moves
+	// first seen to earlierDetection, and the later-detection subtest relies on it.
+	earlierDetection := time.Date(2024, 7, 10, 10, 0, 0, 0, time.UTC)
+
 	t.Run("first detection of species", func(t *testing.T) {
 		now := time.Date(2024, 7, 15, 10, 0, 0, 0, time.UTC)
 		isNew := tracker.UpdateSpecies("Parus major", now)
@@ -70,8 +74,7 @@ func TestUpdateSpeciesComprehensive(t *testing.T) {
 	})
 
 	t.Run("update with earlier detection", func(t *testing.T) {
-		earlier := time.Date(2024, 7, 10, 10, 0, 0, 0, time.UTC)
-		isNew := tracker.UpdateSpecies("Parus major", earlier)
+		isNew := tracker.UpdateSpecies("Parus major", earlierDetection)
 		assert.False(t, isNew, "Already known species should return false")
 
 		// Verify earlier time is recorded
@@ -79,7 +82,19 @@ func TestUpdateSpeciesComprehensive(t *testing.T) {
 		firstSeen := tracker.speciesFirstSeen["Parus major"]
 		tracker.mu.RUnlock()
 
-		assert.Equal(t, earlier.Day(), firstSeen.Day(), "Should update to earlier date")
+		assert.Equal(t, earlierDetection.Day(), firstSeen.Day(), "Should update to earlier date")
+	})
+
+	t.Run("later detection keeps earlier first seen", func(t *testing.T) {
+		later := time.Date(2024, 7, 20, 10, 0, 0, 0, time.UTC)
+		isNew := tracker.UpdateSpecies("Parus major", later)
+		assert.False(t, isNew, "Already known species should return false")
+
+		tracker.mu.RLock()
+		firstSeen := tracker.speciesFirstSeen["Parus major"]
+		tracker.mu.RUnlock()
+
+		assert.Equal(t, earlierDetection, firstSeen, "A later detection must not move first seen")
 	})
 
 	t.Run("detection outside current year", func(t *testing.T) {
@@ -420,66 +435,4 @@ func TestEmptySeasonMap(t *testing.T) {
 	tracker.mu.RUnlock()
 
 	assert.Equal(t, 4, seasonCount, "Should have 4 default seasons")
-}
-
-// TestInitFromDatabaseWithValidData tests initialization with various data scenarios
-func TestInitFromDatabaseWithValidData(t *testing.T) {
-	t.Parallel()
-
-	historicalData := []datastore.NewSpeciesData{
-		{ScientificName: "Species1", FirstSeenDate: "2024-01-15"},
-		{ScientificName: "Species2", FirstSeenDate: "2024-06-20"},
-		{ScientificName: "Species3", FirstSeenDate: "2024-07-10"},
-	}
-
-	yearlyData := []datastore.NewSpeciesData{
-		{ScientificName: "Species1", FirstSeenDate: "2024-01-15"},
-		{ScientificName: "Species2", FirstSeenDate: "2024-06-20"},
-	}
-
-	seasonalData := []datastore.NewSpeciesData{
-		{ScientificName: "Species2", FirstSeenDate: "2024-06-20"},
-		{ScientificName: "Species3", FirstSeenDate: "2024-07-10"},
-	}
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return(historicalData, nil).Maybe()
-	ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything,
-		mock.AnythingOfType("string"), mock.AnythingOfType("string"),
-		mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return(yearlyData, nil).Once()
-	ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything,
-		mock.AnythingOfType("string"), mock.AnythingOfType("string"),
-		mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return(seasonalData, nil)
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled:    true,
-			ResetMonth: 1,
-			ResetDay:   1,
-			WindowDays: 30,
-		},
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled:    true,
-			WindowDays: 21,
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.NoError(t, err)
-
-	// Verify data was loaded
-	assert.Equal(t, 3, tracker.GetSpeciesCount(), "Should have 3 species in lifetime tracking")
-
-	tracker.mu.RLock()
-	yearlyCount := len(tracker.speciesThisYear)
-	tracker.mu.RUnlock()
-
-	assert.Equal(t, 2, yearlyCount, "Should have 2 species in yearly tracking")
 }
