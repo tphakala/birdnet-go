@@ -36,31 +36,34 @@ func TestLookupCommonNames_FinnishTranslationForKnownSpecies(t *testing.T) {
 func TestLookupCommonNames_EnglishFallbackForUntranslatedLocale(t *testing.T) {
 	t.Parallel()
 
-	// Puffinus newelli has an English common name but no Finnish translation.
-	// The function must fall back to the English name rather than returning empty.
-	// This exercises the eff != localeFallback && loc == localeFallback branch in
-	// lookupCommonNamesEffective.
-	en := LookupCommonNames([]string{"Puffinus newelli"}, "en")
-	require.Contains(t, en, "Puffinus newelli", "English name must exist for this species")
-	require.NotEmpty(t, en["Puffinus newelli"], "English name must be non-empty")
-
-	got := LookupCommonNames([]string{"Puffinus newelli"}, "fi")
-	require.Contains(t, got, "Puffinus newelli")
-	assert.Equal(t, en["Puffinus newelli"], got["Puffinus newelli"],
-		"species with no Finnish translation must resolve to its English common name")
+	// enOnlySpecies has no fi row, so its name comes from the English branch of
+	// lookupCommonNamesEffective (eff != localeFallback && loc == localeFallback).
+	got := LookupCommonNames([]string{enOnlySpecies}, "fi")
+	assert.Equal(t, map[string]string{enOnlySpecies: enOnlyName}, got)
 }
 
 func TestResolver_ResolveLocalizedBatch_UsesBuiltLocale(t *testing.T) {
 	t.Parallel()
 
-	r := NewResolver()
-	require.NoError(t, r.Rebuild([]string{"Turdus merula"}, "fi"))
-
-	// A scientific-only secondary-model species NOT in the working set must still
-	// resolve through the cold-path batch (one dataset pass at the built locale).
-	got := r.ResolveLocalizedBatch([]string{"Barbastella barbastellus"})
-	require.Contains(t, got, "Barbastella barbastellus")
-	assert.Equal(t, "mopsilepakko", got["Barbastella barbastellus"])
+	// A scientific-only bat label outside the working set must resolve at the locale the
+	// resolver was built for, English included. An empty working set publishes each state
+	// without a dataset pass; only the batch scans.
+	tests := []struct {
+		locale string
+		want   string
+	}{
+		{"fi", "mopsilepakko"},
+		{"en", "Western Barbastelle"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.locale, func(t *testing.T) {
+			t.Parallel()
+			r := NewResolver()
+			require.NoError(t, r.Rebuild(nil, tt.locale))
+			got := r.ResolveLocalizedBatch([]string{"Barbastella barbastellus"})
+			assert.Equal(t, map[string]string{"Barbastella barbastellus": tt.want}, got)
+		})
+	}
 }
 
 func TestResolver_ResolveLocalizedBatch_NilResolverSafe(t *testing.T) {

@@ -1,16 +1,17 @@
 package openfauna
 
 import (
-	"bytes"
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/tphakala/birdnet-go/internal/logger"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 )
 
 // TestMapLocale_Table pins the birdnet-go -> openfauna locale mapping. Results are
@@ -125,33 +126,21 @@ func TestResolver_OutOfSetSpecies_OnDemandFallback_Embedded(t *testing.T) {
 func TestResolver_UntranslatedLocale_FallsBackToEnglish_Embedded(t *testing.T) {
 	t.Parallel()
 
-	// "it" is a sparse locale in the dataset; Erithacus rubecula has no Italian
-	// translation but does have English, so Resolve must fall back to the English
-	// common name rather than returning empty.
-	const sci = "Erithacus rubecula"
-	enName, hasEn := Lookup(sci, "en")
-	require.True(t, hasEn)
-
+	// enOnlySpecies is in the working set but has no fi row, so Rebuild builds an
+	// English index for it and pre-seeds the English name into the cache: it resolves,
+	// and counts as a local hit, without a per-species dataset scan.
 	r := NewResolver()
-	require.NoError(t, r.Rebuild([]string{sci}, "it"))
-	assert.Equal(t, "it", r.Locale())
+	require.NoError(t, r.Rebuild([]string{enOnlySpecies}, "fi"))
+	st := r.cur.Load()
+	require.NotNil(t, st)
+	_, inFi := st.index.names[normalizeName(enOnlySpecies)]
+	require.False(t, inFi, "precondition: %s must have no fi row; pick another English-only species", enOnlySpecies)
 
-	got := r.Resolve(sci, "")
-	if itName, hasIt := Lookup(sci, "it"); hasIt {
-		// Stay correct if upstream later adds the Italian translation.
-		assert.Equal(t, itName, got)
-	} else {
-		assert.Equal(t, enName, got,
-			"a species untranslated in the active locale must fall back to the English common name")
-
-		// The English fallback for an untranslated working-set species is pre-seeded
-		// at Rebuild, so it resolves from the cache without a per-species dataset scan.
-		st := r.cur.Load()
-		require.NotNil(t, st)
-		cached, ok := st.cache.Load(normalizeName(sci))
-		assert.True(t, ok, "untranslated working-set species must be pre-seeded into the cache")
-		assert.Equal(t, enName, cached)
-	}
+	// ResolveLocal never runs the slow path, so a hit before any Resolve proves the pre-seed.
+	name, ok := r.ResolveLocal(enOnlySpecies)
+	assert.True(t, ok, "an English fallback must be pre-seeded as a local hit")
+	assert.Equal(t, enOnlyName, name)
+	assert.Equal(t, enOnlyName, r.Resolve(enOnlySpecies, ""))
 }
 
 func TestResolver_EnglishLocale_PreseedsUntranslatedAsMiss_Embedded(t *testing.T) {
@@ -238,42 +227,102 @@ func TestResolver_NilAndZeroValue_NoPanic(t *testing.T) {
 	assert.Empty(t, r.Locale())
 }
 
+// Inputs of TestResolver_ConcurrentResolveDuringRebuild_NoRace. raceLocale is the first
+// locale of the locale-sorted dataset and raceSpecies are among its first rows, so a
+// slow-path Lookup for them stops after a few rows and the test makes no full pass.
+const (
+	raceLocale = "af"
+	// raceReaders resolve concurrently with the swaps and with each other.
+	raceReaders = 2
+	// raceMinSwaps and raceMinReads keep the writer swapping until the readers have
+	// run alongside it, so the overlap does not depend on goroutine scheduling.
+	raceMinSwaps = 50
+	raceMinReads = 200
+	// raceSwapBudget bounds the swap loop. A healthy run needs well under a second; a
+	// slow-path regression or dataset drift fails at the budget instead of spinning
+	// until the package timeout.
+	raceSwapBudget = 10 * time.Second
+)
+
+var raceSpecies = []string{"Accipiter badius", "Accipiter melanoleucus", "Accipiter minullus", "Accipiter ovampensis"}
+
+// TestResolver_ConcurrentResolveDuringRebuild_NoRace fails under -race if the state swap
+// is not atomic, a published state is changed in place, or the lookup cache is not safe
+// for concurrent use. Empty working sets keep every Rebuild free of dataset passes.
+// Not parallel: Rebuild logs one INFO line per call, so the test swaps the global
+// logger for a WARN-level capture to keep thousands of swaps out of the test output.
 func TestResolver_ConcurrentResolveDuringRebuild_NoRace(t *testing.T) {
-	t.Parallel()
+	logtest.CaptureBufferAt(t, slog.LevelWarn)
+	for _, sci := range raceSpecies {
+		_, ok := Lookup(sci, raceLocale)
+		require.True(t, ok, "precondition: %s must have an %s row near the start of the dataset; pick species from the first %s rows",
+			sci, raceLocale, raceLocale)
+	}
 
-	r := NewResolver()
-	require.NoError(t, r.Rebuild([]string{"Turdus merula"}, "fi"))
-
-	// Keep iteration counts modest: every Rebuild and every on-demand Lookup
-	// (Erithacus is out of the working set) streams the whole embedded dataset,
-	// which is slow under -race. This is plenty to trip the detector if the
-	// atomic swap or the per-state cache were unsafe.
-	locales := []string{"fi", "de", "en", "fr"}
-	set := []string{"Turdus merula", "Erithacus rubecula"}
-
-	var wg sync.WaitGroup
-	errCh := make(chan error, 1)
-	wg.Go(func() {
-		for i := range 10 {
-			if err := r.Rebuild(set, locales[i%len(locales)]); err != nil {
-				errCh <- err
-				return
+	swapsOverlapped := t.Run("resolve during swaps", func(t *testing.T) {
+		r := NewResolver()
+		require.NoError(t, r.Rebuild(nil, raceLocale))
+		var reads atomic.Int64
+		done := make(chan struct{})
+		var wg sync.WaitGroup
+		for k := range raceReaders {
+			wg.Go(func() {
+				for i := k; ; i += raceReaders {
+					select {
+					case <-done:
+						return
+					default:
+					}
+					sci := raceSpecies[i%len(raceSpecies)]
+					_ = r.Resolve(sci, "")
+					_, _ = r.ResolveLocal(sci)
+					reads.Add(1)
+				}
+			})
+		}
+		// Only reads made after the first swap count, so reads the readers finished
+		// before the writer started cannot satisfy the overlap.
+		deadline := time.Now().Add(raceSwapBudget)
+		var readsAtFirstSwap int64
+		var swapErr error
+		swaps := 0
+		for ; time.Now().Before(deadline) && (swaps < raceMinSwaps || reads.Load()-readsAtFirstSwap < raceMinReads); swaps++ {
+			if swapErr = r.Rebuild(nil, raceLocale); swapErr != nil {
+				break
+			}
+			if swaps == 0 {
+				readsAtFirstSwap = reads.Load()
 			}
 		}
+		overlapped := reads.Load() - readsAtFirstSwap
+		close(done)
+		wg.Wait()
+		// Checked only after the readers stop, so a failed Rebuild cannot leave them spinning.
+		require.NoError(t, swapErr)
+		assert.GreaterOrEqual(t, swaps, raceMinSwaps,
+			"an empty-set Rebuild makes no dataset pass; only %d swaps fit in %v", swaps, raceSwapBudget)
+		assert.GreaterOrEqual(t, overlapped, int64(raceMinReads),
+			"the readers must run alongside the swaps; %d swaps overlapped only %d reads", swaps, overlapped)
 	})
-	for range 4 {
-		wg.Go(func() {
-			for range 50 {
-				_ = r.Resolve("Turdus merula", "")      // index hit (no scan)
-				_ = r.Resolve("Erithacus rubecula", "") // on-demand, memoized per state
-			}
-		})
+	if !swapsOverlapped {
+		return // the cache-fill half would only repeat a slow or broken slow path
 	}
-	wg.Wait()
-	close(errCh)
-	for err := range errCh {
-		require.NoError(t, err, "concurrent Rebuild must not fail")
-	}
+
+	t.Run("concurrent cache fill", func(t *testing.T) {
+		r := NewResolver()
+		require.NoError(t, r.Rebuild(nil, raceLocale))
+		var wg sync.WaitGroup
+		for k := range raceReaders {
+			wg.Go(func() {
+				for i := range raceSpecies {
+					sci := raceSpecies[(i+k)%len(raceSpecies)]
+					_ = r.Resolve(sci, "")
+					_, _ = r.ResolveLocal(sci)
+				}
+			})
+		}
+		wg.Wait()
+	})
 }
 
 // TestResolveLocal_NoSlowPath verifies ResolveLocal serves only in-memory state
@@ -287,13 +336,15 @@ func TestResolveLocal_NoSlowPath(t *testing.T) {
 	// Working-set species: present in the in-memory index.
 	name, ok := r.ResolveLocal("Turdus merula")
 	assert.True(t, ok, "working-set species should resolve from memory")
-	assert.NotEmpty(t, name)
+	assert.Equal(t, "Eurasian Blackbird", name)
 
-	// A species NOT in the working set must report a local miss WITHOUT consulting
-	// the dataset (Resolve would slow-path it; ResolveLocal must not). "Zzz zzz" is
-	// not a real species, so any non-miss would imply an unexpected lookup.
-	_, ok = r.ResolveLocal("Zzz zzz")
+	// A real species outside the working set: Resolve would find it through the slow
+	// path and memoize it; ResolveLocal must report a local miss and leave no entry.
+	const outOfSet = "Erithacus rubecula"
+	_, ok = r.ResolveLocal(outOfSet)
 	assert.False(t, ok, "out-of-working-set species must be a local miss")
+	_, memoized := r.cur.Load().cache.Load(normalizeName(outOfSet))
+	assert.False(t, memoized, "ResolveLocal must not consult the dataset")
 
 	// Nil and pre-Rebuild resolvers are safe.
 	var nilR *Resolver
@@ -350,39 +401,21 @@ func TestCapJoinSpecies(t *testing.T) {
 	assert.Equal(t, "a, b (+1 more)", capJoinSpecies([]string{"a", "b", "c"}, 2))
 }
 
-// TestRebuild_LogsUnresolvedSpecies locks the diagnostic wiring (not just the helpers):
-// Rebuild must emit the INFO summary and a WARN naming each working-set species
-// OpenFauna cannot localize, so an INFO-level support dump can pinpoint a "wrong name"
-// report. Uses the embedded dataset: "Turdus merula" resolves in fi, while the synthetic
-// binomial "Gibberish nonexistus" is absent from every locale including the English
-// fallback, so it stays unresolved regardless of dataset refreshes (a real species can be
-// backfilled upstream and resolve later). Not parallel: mutates the global logger.
+// TestRebuild_LogsUnresolvedSpecies locks the diagnostic wiring: Rebuild logs the INFO
+// summary and a WARN naming each working-set species OpenFauna cannot localize, so an
+// INFO-level support dump can pinpoint a "wrong name" report. English is the active
+// locale, so the rebuild makes one dataset pass. "Gibberish nonexistus" is synthetic,
+// so it stays unresolved across dataset refreshes. The capture is at INFO, so a record
+// moved to debug fails. Not parallel: it swaps the global logger.
 func TestRebuild_LogsUnresolvedSpecies(t *testing.T) {
-	var buf bytes.Buffer
-	capture := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
-	cl, err := logger.NewCentralLogger(
-		&logger.LoggingConfig{
-			Console:       &logger.ConsoleOutput{Enabled: false},
-			FileOutput:    &logger.FileOutput{Enabled: false},
-			ModuleOutputs: logger.DisabledModuleOutputs(),
-			DefaultLevel:  "debug",
-		},
-		capture,
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = cl.Close() })
-
-	prev := logger.Global()
-	logger.SetGlobal(cl)
-	t.Cleanup(func() { logger.SetGlobal(prev) })
-
-	r := NewResolver()
-	require.NoError(t, r.Rebuild([]string{"Turdus merula", "Gibberish nonexistus"}, "fi"))
-
+	const unresolvable = "Gibberish nonexistus"
+	buf := logtest.CaptureBufferAt(t, slog.LevelInfo)
+	require.NoError(t, NewResolver().Rebuild([]string{"Turdus merula", unresolvable}, "en"))
 	out := buf.String()
+
 	assert.Contains(t, out, "openfauna name resolver rebuilt", "INFO rebuild summary must be logged")
 	assert.Contains(t, out, "unresolved=1", "INFO summary must count the unresolvable species")
-	assert.Contains(t, out, "openfauna could not localize", "WARN diagnostic must fire for unresolved species")
-	assert.Contains(t, out, "Gibberish nonexistus", "WARN must name the unresolvable species")
+	assert.Contains(t, out, `level=WARN msg="openfauna could not localize`, "WARN diagnostic must fire for unresolved species")
+	assert.Contains(t, out, unresolvable, "WARN must name the unresolvable species")
 	assert.NotContains(t, out, "Turdus merula", "a species resolved in the active locale must not be flagged")
 }

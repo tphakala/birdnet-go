@@ -35,10 +35,10 @@ func TestBuildLocaleDictionaryFromStream_SparseLocaleEnglishFallback(t *testing.
 	require.NoError(t, err)
 
 	want := map[string]string{
-		"Barbastella barbastellus": "mopsilepakko",       // target locale wins
-		"Strix aluco":              "lehtopöllö",          // target locale wins
-		"Turdus merula":            "Common Blackbird",    // English fallback (no fi)
-		"Perca fluviatilis":        "European Perch",      // English fallback (secondary-model/Perch label)
+		"Barbastella barbastellus": "mopsilepakko",     // target locale wins
+		"Strix aluco":              "lehtopöllö",       // target locale wins
+		"Turdus merula":            "Common Blackbird", // English fallback (no fi)
+		"Perca fluviatilis":        "European Perch",   // English fallback (a scientific-only Perch label)
 	}
 	assert.Equal(t, want, got)
 
@@ -79,32 +79,14 @@ Turdus merula,fi,Mustarastas
 	assert.Equal(t, "Mustarastas", got["Turdus merula"])
 }
 
-// TestBuildLocaleDictionary_RealDataset exercises the public entry against the
-// embedded dataset and confirms the locale-mapping reuse (fi resolves to fi, nb
-// resolves to the "no" macrolanguage dataset).
+// TestBuildLocaleDictionary_RealDataset exercises the public entry against the embedded
+// dataset: the UI code nb must be mapped (through the nb -> no alias) before the real
+// translation stream is read, or no Norwegian row would match.
 func TestBuildLocaleDictionary_RealDataset(t *testing.T) {
 	t.Parallel()
 
-	fi, err := BuildLocaleDictionary("fi")
-	require.NoError(t, err)
-	assert.Greater(t, len(fi), 1000, "Finnish dictionary should cover the bulk of the dataset")
-	assert.Equal(t, "mopsilepakko", fi["Barbastella barbastellus"],
-		"the canonical bat example must resolve to its Finnish name")
-
-	// nb must resolve through the nb->no alias to the Norwegian dataset, not English.
 	nb, err := BuildLocaleDictionary("nb")
 	require.NoError(t, err)
-	assert.Greater(t, len(nb), 1000)
-	en, err := BuildLocaleDictionary("en")
-	require.NoError(t, err)
-	// At least one species should carry a Norwegian name distinct from English,
-	// proving nb did not silently fall back to the English dataset.
-	differs := false
-	for sci, nbName := range nb {
-		if enName, ok := en[sci]; ok && enName != nbName {
-			differs = true
-			break
-		}
-	}
-	assert.True(t, differs, "nb dictionary must contain Norwegian names, not English")
+	assert.Greater(t, len(nb), 1000, "the dictionary should cover the bulk of the dataset")
+	assert.Equal(t, "bredøre", nb["Barbastella barbastellus"], "a Norwegian name, not the English fallback")
 }
