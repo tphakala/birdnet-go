@@ -129,8 +129,7 @@ func TestMQTTIntegration_ConnectRejectsCooldown(t *testing.T) {
 	require.NoError(t, err)
 	client.Disconnect()
 
-	// Try connecting again immediately — should be rejected by cooldown
-	time.Sleep(1 * time.Second) // Short wait but within cooldown
+	// Try connecting again immediately: should be rejected by cooldown
 	err = client.Connect(ctx)
 	require.Error(t, err, "rapid reconnect should be rejected by cooldown")
 	assert.Contains(t, err.Error(), "connection attempt too recent")
@@ -191,7 +190,7 @@ func TestMQTTIntegration_PublishWhileDisconnected(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	// Don't connect — publish should fail
+	// Don't connect: publish should fail
 	err := client.Publish(ctx, "test/topic", "payload")
 	require.Error(t, err, "publish without connection should fail")
 }
@@ -212,9 +211,6 @@ func TestMQTTIntegration_PublishWithRetain(t *testing.T) {
 	// Publish with retain
 	err = client.PublishWithRetain(ctx, retainTopic, payload, true)
 	require.NoError(t, err)
-
-	// Give broker time to store
-	time.Sleep(200 * time.Millisecond)
 
 	// New subscriber should receive the retained message
 	received := make(chan string, 1)
@@ -493,7 +489,7 @@ func TestMQTTIntegration_LastWillAndTestament(t *testing.T) {
 		t.Fatal("timed out waiting for online message")
 	}
 
-	// Disconnect the LWT client — since paho sends a proper DISCONNECT packet,
+	// Disconnect the LWT client. Since paho sends a proper DISCONNECT packet,
 	// the broker won't fire the LWT. This test verifies LWT configuration works
 	// and the client can publish to status topics. A full LWT delivery test would
 	// require a network-level connection drop (e.g., iptables, tc).
@@ -647,7 +643,7 @@ func TestMQTTIntegration_ClearRetainedMessages(t *testing.T) {
 	case <-received:
 		t.Fatal("should not receive retained messages after clearing")
 	case <-time.After(1 * time.Second):
-		// Expected — no retained messages
+		// Expected: no retained messages
 	}
 }
 
@@ -746,7 +742,7 @@ func TestMQTTIntegration_Unsubscribe(t *testing.T) {
 
 	publisher := createRawPahoClient(t, "unsub-pub")
 
-	// Publish before unsubscribe — should receive
+	// Publish before unsubscribe: should receive
 	pubToken := publisher.Publish(topic, 1, false, []byte("before-unsub"))
 	require.True(t, pubToken.WaitTimeout(5*time.Second))
 
@@ -762,7 +758,7 @@ func TestMQTTIntegration_Unsubscribe(t *testing.T) {
 	require.True(t, unsubToken.WaitTimeout(5*time.Second))
 	require.NoError(t, unsubToken.Error())
 
-	// Publish after unsubscribe — should NOT receive
+	// Publish after unsubscribe: should NOT receive
 	pubToken = publisher.Publish(topic, 1, false, []byte("after-unsub"))
 	require.True(t, pubToken.WaitTimeout(5*time.Second))
 
@@ -770,6 +766,6 @@ func TestMQTTIntegration_Unsubscribe(t *testing.T) {
 	case msg := <-received:
 		t.Fatalf("should not receive message after unsubscribe, got: %s", msg)
 	case <-time.After(1 * time.Second):
-		// Expected — no message received
+		// Expected: no message received
 	}
 }

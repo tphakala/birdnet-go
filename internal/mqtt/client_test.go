@@ -5,7 +5,6 @@ package mqtt
 import (
 	"context"
 	"fmt"
-	"math/rand/v2"
 	"net"
 	"os"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	paho "github.com/eclipse/paho.mqtt.golang"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,345 +61,6 @@ func isLocalBrokerAvailable() bool {
 	return true
 }
 
-// Add debug logging helper
-func debugLog(t *testing.T, format string, args ...any) {
-	t.Helper()
-	msg := fmt.Sprintf(format, args...)
-	log.Printf("[DEBUG] %s", msg)
-	t.Logf("[DEBUG] %s", msg)
-}
-
-// retryWithTimeout attempts an operation with retries until it succeeds or times out
-func retryWithTimeout(timeout time.Duration, operation func() error) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout) //nolint:gocritic // non-test helper without *testing.T parameter
-	defer cancel()
-
-	backoff := 100 * time.Millisecond
-	maxBackoff := 2 * time.Second
-	var lastErr error
-	attempts := 0
-
-	for {
-		attempts++
-		if err := operation(); err != nil {
-			lastErr = err
-			log.Printf("[DEBUG] Retry attempt %d failed: %v", attempts, err)
-			// Exponential backoff with jitter (Go 1.22+ math/rand/v2)
-			jitter := time.Duration(rand.Int64N(int64(backoff / 2))) // #nosec G404 -- weak randomness acceptable for test backoff jitter, not security-critical
-			sleepTime := backoff + jitter
-			log.Printf("[DEBUG] Sleeping for %v before next retry", sleepTime)
-
-			timer := time.NewTimer(sleepTime)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return fmt.Errorf("operation timed out after %v and %d attempts, last error: %w", timeout, attempts, lastErr)
-			case <-timer.C:
-				// Continue with next retry
-			}
-
-			backoff *= 2
-			if backoff > maxBackoff {
-				backoff = maxBackoff
-			}
-			continue
-		}
-		log.Printf("[DEBUG] Operation succeeded after %d attempts", attempts)
-		return nil
-	}
-}
-
-// TestMQTTClient runs a suite of tests for the MQTT client implementation.
-// It covers basic functionality, error handling, reconnection scenarios, and metrics collection.
-func TestMQTTClient(t *testing.T) {
-	t.Parallel()
-	broker := getBrokerAddress()
-	if broker == "" {
-		//nolint:misspell // "mosquitto" is the correct spelling for the MQTT broker software
-		t.Skip("No MQTT broker available for testing. Set MQTT_TEST_BROKER env var or ensure mosquitto is running on localhost:1883")
-		return
-	}
-
-	if broker == localTestBroker {
-		//nolint:misspell // "mosquitto" is the correct spelling for the MQTT broker software
-		t.Log("Using local MQTT broker. Please ensure mosquitto is running on localhost:1883")
-	} else {
-		t.Logf("Using remote MQTT broker: %s", broker)
-	}
-
-	t.Run("Basic Functionality", testBasicFunctionality)
-	t.Run("Incorrect Broker Address", testIncorrectBrokerAddress)
-	t.Run("Connection Loss Before Publish", testConnectionLossBeforePublish)
-	t.Run("Publish While Disconnected", testPublishWhileDisconnected)
-	t.Run("Reconnection With Backoff", testReconnectionWithBackoff)
-	t.Run("Metrics Collection", testMetricsCollection)
-	t.Run("Context Cancellation", testContextCancellation)
-	t.Run("Timeout Handling", testTimeoutHandling)
-	t.Run("DNS Resolution", testDNSResolutionForTest)
-}
-
-// testBasicFunctionality verifies the basic operations of the MQTT client:
-// connection, publishing a message, and disconnection.
-func testBasicFunctionality(t *testing.T) {
-	t.Parallel()
-	debugLog(t, "Starting Basic Functionality test")
-	broker := getBrokerAddress()
-	if broker == "" {
-		t.Skip("No MQTT broker available")
-		return
-	}
-
-	mqttClient, _ := createTestClient(t, broker)
-
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-
-	debugLog(t, "Attempting initial connection")
-	// Try to connect with shorter timeout for tests
-	err := mqttClient.Connect(ctx)
-	require.NoError(t, err, "Failed to connect to MQTT broker")
-
-	require.True(t, mqttClient.IsConnected(), "Client is not connected after successful connection")
-	debugLog(t, "Successfully connected to broker")
-
-	// Try to publish
-	debugLog(t, "Attempting to publish message")
-	err = mqttClient.Publish(ctx, testTopic, "Hello, MQTT!")
-	if err != nil {
-		debugLog(t, "Warning: Publish failed: %v", err)
-		t.Logf("Warning: Publish failed, this might be due to broker limitations: %v", err)
-		// Don't fail the test as some brokers may have restrictions
-	}
-	debugLog(t, "Successfully published message")
-
-	debugLog(t, "Waiting for message processing")
-	time.Sleep(1 * time.Second)
-
-	debugLog(t, "Disconnecting client")
-	mqttClient.Disconnect()
-
-	assert.False(t, mqttClient.IsConnected(), "Client is still connected after disconnection")
-	debugLog(t, "Basic Functionality test completed")
-}
-
-// testIncorrectBrokerAddress checks the client's behavior when provided with invalid broker addresses.
-func testIncorrectBrokerAddress(t *testing.T) {
-	t.Run("Unresolvable Hostname", func(t *testing.T) {
-		testInvalidBrokerConnection(t, "tcp://unresolvable.invalid:1883", verifyDNSError)
-	})
-
-	t.Run("Invalid IP Address", func(t *testing.T) {
-		testInvalidBrokerConnection(t, "tcp://256.0.0.1:1883", verifyNetworkError)
-	})
-}
-
-// testInvalidBrokerConnection tests connection to an invalid broker and verifies the error
-func testInvalidBrokerConnection(t *testing.T, broker string, verifyErr func(*testing.T, error)) {
-	t.Helper()
-	mqttClient, _ := createTestClient(t, broker)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-
-	err := mqttClient.Connect(ctx)
-	require.Error(t, err, "Expected connection to fail with invalid broker address")
-	verifyErr(t, err)
-	assert.False(t, mqttClient.IsConnected(), "Client reports connected status with invalid broker address")
-}
-
-// verifyDNSError verifies that the error is a DNS resolution error
-func verifyDNSError(t *testing.T, err error) {
-	t.Helper()
-	var dnsErr *net.DNSError
-	require.ErrorAs(t, err, &dnsErr, "Expected DNS resolution error")
-	assert.True(t, dnsErr.IsNotFound || strings.Contains(dnsErr.Error(), "server misbehaving"),
-		"Expected 'host not found' or 'server misbehaving' DNS error, got: %v", dnsErr)
-}
-
-// verifyNetworkError verifies that the error is either a DNS or net.Error
-func verifyNetworkError(t *testing.T, err error) {
-	t.Helper()
-	_, isDNSErr := errors.AsType[*net.DNSError](err)
-	_, isNetErr := errors.AsType[net.Error](err)
-	assert.True(t, isDNSErr || isNetErr,
-		"Expected either a DNS error or a net.Error, got: %v", err)
-}
-
-// testConnectionLossBeforePublish simulates a scenario where the connection is lost before
-// attempting to publish a message. It verifies that the publish operation fails and
-// the client reports as disconnected after the connection loss.
-func testConnectionLossBeforePublish(t *testing.T) {
-	debugLog(t, "Starting Connection Loss Before Publish test")
-	broker := getBrokerAddress()
-	if broker == "" {
-		t.Skip("No MQTT broker available")
-		return
-	}
-	mqttClient, _ := createTestClient(t, broker)
-
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-
-	debugLog(t, "Attempting initial connection")
-	err := mqttClient.Connect(ctx)
-	require.NoError(t, err, "Failed to connect to MQTT broker")
-	debugLog(t, "Successfully connected to broker")
-
-	debugLog(t, "Simulating connection loss")
-	mqttClient.Disconnect()
-
-	debugLog(t, "Attempting to publish after disconnect")
-	err = mqttClient.Publish(ctx, testTopic, "Hello after reconnect!")
-	require.Error(t, err, "Expected publish to fail after connection loss")
-	debugLog(t, "Publish failed as expected with error: %v", err)
-
-	debugLog(t, "Waiting for potential reconnection attempts")
-	time.Sleep(5 * time.Second)
-
-	assert.False(t, mqttClient.IsConnected(), "Client should not be connected after forced disconnection")
-	debugLog(t, "Connection Loss Before Publish test completed")
-}
-
-// testPublishWhileDisconnected attempts to publish a message while the client is disconnected.
-// It verifies that the publish operation fails when the client is not connected to a broker.
-func testPublishWhileDisconnected(t *testing.T) {
-	debugLog(t, "Starting Publish While Disconnected test")
-	broker := getBrokerAddress()
-	if broker == "" {
-		t.Skip("No MQTT broker available")
-		return
-	}
-	mqttClient, _ := createTestClient(t, broker)
-
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-
-	debugLog(t, "Attempting to publish without connecting")
-	err := mqttClient.Publish(ctx, testTopic, "This should fail")
-	require.Error(t, err, "Expected publish to fail when not connected")
-	debugLog(t, "Publish failed as expected with error: %v", err)
-	debugLog(t, "Publish While Disconnected test completed")
-}
-
-// testReconnectionWithBackoff verifies the client's reconnection behavior with a backoff mechanism.
-// It simulates a connection loss, attempts an immediate reconnection (which should fail due to cooldown),
-// waits for the cooldown period, and then attempts another reconnection which should succeed.
-func testReconnectionWithBackoff(t *testing.T) {
-	debugLog(t, "Starting Reconnection With Backoff test")
-	broker := getBrokerAddress()
-	if broker == "" {
-		t.Skip("No MQTT broker available")
-		return
-	}
-	mqttClient, _ := createTestClient(t, broker)
-
-	// Use longer timeout for reconnection test as it needs to connect twice
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-
-	debugLog(t, "Attempting initial connection")
-	// Create a shorter timeout for individual connection attempts
-	connectCtx, connectCancel := context.WithTimeout(ctx, 20*time.Second)
-	defer connectCancel()
-	err := mqttClient.Connect(connectCtx)
-	require.NoError(t, err, "Failed to connect to MQTT broker")
-	debugLog(t, "Successfully connected to broker")
-
-	debugLog(t, "Simulating connection loss")
-	mqttClient.Disconnect()
-
-	debugLog(t, "Waiting short period before reconnection attempt")
-	time.Sleep(2 * time.Second)
-
-	debugLog(t, "Attempting immediate reconnection (should fail due to cooldown)")
-	// Use short timeout for the expected failure
-	failCtx, failCancel := context.WithTimeout(ctx, 5*time.Second)
-	defer failCancel()
-	err = mqttClient.Connect(failCtx)
-	require.Error(t, err, "Expected reconnection to fail due to cooldown")
-	debugLog(t, "Immediate reconnection failed as expected with error: %v", err)
-
-	debugLog(t, "Waiting for cooldown period")
-	time.Sleep(3 * time.Second)
-
-	debugLog(t, "Attempting reconnection after cooldown")
-	// Create new timeout for second connection
-	reconnectCtx, reconnectCancel := context.WithTimeout(ctx, 20*time.Second)
-	defer reconnectCancel()
-	err = mqttClient.Connect(reconnectCtx)
-	require.NoError(t, err, "Failed to reconnect after cooldown")
-
-	require.True(t, mqttClient.IsConnected(), "Client failed to reconnect after simulated connection loss")
-	debugLog(t, "Successfully reconnected after cooldown")
-	debugLog(t, "Reconnection With Backoff test completed")
-}
-
-// testMetricsCollection checks the collection and accuracy of various metrics related to
-// MQTT client operations, including connection status, message delivery, and error counts.
-func testMetricsCollection(t *testing.T) {
-	debugLog(t, "Starting Metrics Collection test")
-	broker := getBrokerAddress()
-	if broker == "" {
-		t.Skip("No MQTT broker available")
-		return
-	}
-	mqttClient, metrics := createTestClient(t, broker)
-
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-
-	// Connect with retries
-	debugLog(t, "Attempting to connect with retries")
-	err := retryWithTimeout(15*time.Second, func() error {
-		return mqttClient.Connect(ctx)
-	})
-	require.NoError(t, err, "Failed to connect to MQTT broker after retries")
-
-	// Check initial connection status with retry
-	debugLog(t, "Checking initial connection status")
-	var connectionStatus float64
-	err = retryWithTimeout(5*time.Second, func() error {
-		connectionStatus = getGaugeValue(t, metrics.MQTT.ConnectionStatus)
-		debugLog(t, "Current connection status: %v", connectionStatus)
-		if connectionStatus != 1 {
-			return fmt.Errorf("connection status not 1")
-		}
-		return nil
-	})
-	require.NoError(t, err, "Initial connection status metric incorrect. Expected 1, got %v", connectionStatus)
-
-	// Publish with retries
-	debugLog(t, "Attempting to publish message")
-	err = retryWithTimeout(10*time.Second, func() error {
-		return mqttClient.Publish(ctx, testTopic, "Test message")
-	})
-	require.NoError(t, err, "Failed to publish message after retries")
-
-	debugLog(t, "Waiting for metrics to update")
-	time.Sleep(2 * time.Second)
-
-	// Check metrics
-	messagesDelivered := getCounterValue(t, metrics.MQTT.MessagesDelivered)
-	debugLog(t, "Messages delivered metric: %v", messagesDelivered)
-	assert.InDelta(t, 1.0, messagesDelivered, 0.0001, "Messages delivered metric incorrect")
-
-	// Check message size metric
-	messageSize := getHistogramValue(t, metrics.MQTT.MessageSize)
-	expectedSize := float64(len("Test message"))
-	assert.InDelta(t, expectedSize, messageSize, 0.0001, "Message size metric incorrect")
-
-	// Disconnect and check connection status
-	mqttClient.Disconnect()
-	time.Sleep(time.Second) // Allow time for metric to update
-	connectionStatus = getGaugeValue(t, metrics.MQTT.ConnectionStatus)
-	assert.InDelta(t, 0.0, connectionStatus, 0.0001, "Connection status metric after disconnection incorrect")
-
-	// Log other metrics for informational purposes
-	t.Logf("Error count: %v", getCounterVecValue(t, metrics.MQTT.Errors))
-	t.Logf("Reconnect attempts: %v", getCounterValue(t, metrics.MQTT.ReconnectAttempts))
-	t.Logf("Publish latency: %v", getHistogramValue(t, metrics.MQTT.PublishLatency))
-	debugLog(t, "Metrics Collection test completed")
-}
-
 // Add this helper function to get Histogram values
 func getHistogramValue(t *testing.T, histogram prometheus.Histogram) float64 {
 	t.Helper()
@@ -409,192 +70,176 @@ func getHistogramValue(t *testing.T, histogram prometheus.Histogram) float64 {
 	return metric.Histogram.GetSampleSum()
 }
 
-// Helper function to get the value of a Gauge metric
-func getGaugeValue(t *testing.T, gauge prometheus.Gauge) float64 {
-	t.Helper()
-	var metric dto.Metric
-	err := gauge.Write(&metric)
-	require.NoError(t, err, "Failed to write metric")
-	return *metric.Gauge.Value
+// TestPublishWithoutConnectionFails verifies that Publish on a client that
+// never connected returns an error rather than dropping the message silently,
+// before and after an explicit Disconnect.
+func TestPublishWithoutConnectionFails(t *testing.T) {
+	t.Parallel()
+
+	mqttClient, _ := createTestClient(t, refusedBroker)
+
+	err := mqttClient.Publish(t.Context(), testTopic, "payload")
+	require.Error(t, err, "Publish without a connection should fail")
+
+	mqttClient.Disconnect()
+	err = mqttClient.Publish(t.Context(), testTopic, "payload")
+	require.Error(t, err, "Publish after Disconnect should fail")
 }
 
-// Helper function to get the value of a Counter metric
-func getCounterValue(t *testing.T, counter prometheus.Counter) float64 {
-	t.Helper()
-	var metric dto.Metric
-	err := counter.Write(&metric)
-	require.NoError(t, err, "Failed to write metric")
-	return *metric.Counter.Value
+// TestPublishWithCancelledContextReturnsCanceled verifies that Publish checks
+// its context first and reports the cancellation, not a connection error.
+func TestPublishWithCancelledContextReturnsCanceled(t *testing.T) {
+	t.Parallel()
+
+	mqttClient, _ := createTestClient(t, refusedBroker)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := mqttClient.Publish(ctx, testTopic, "payload")
+	require.ErrorIs(t, err, context.Canceled, "Publish with a cancelled context should return context.Canceled")
 }
 
-func getCounterVecValue(t *testing.T, counterVec *prometheus.CounterVec) float64 {
-	t.Helper()
-	// Get all metric families
-	metricFamilies, err := prometheus.DefaultGatherer.Gather()
-	require.NoError(t, err, "Failed to gather metrics")
+// TestConnectCancelledWhileWaitingForBrokerReturnsCanceled verifies that
+// cancelling the context while the MQTT handshake is in flight aborts Connect
+// with context.Canceled instead of waiting for the connect timeout.
+func TestConnectCancelledWhileWaitingForBrokerReturnsCanceled(t *testing.T) {
+	t.Parallel()
 
-	// Find the metric family for this counter vec
-	for _, mf := range metricFamilies {
-		if mf.GetName() == "mqtt_errors_total" {
-			totalValue := 0.0
-			for _, metric := range mf.GetMetric() {
-				totalValue += metric.GetCounter().GetValue()
-			}
-			return totalValue
-		}
-	}
-	return 0.0
-}
+	broker, accepted := startSilentListener(t)
+	c := newTestClient(t, func(cfg *Config) {
+		cfg.Broker = broker
+		cfg.DisconnectTimeout = fastDisconnectTimeout
+	})
 
-// testContextCancellation verifies that the client properly handles context cancellation
-func testContextCancellation(t *testing.T) {
-	t.Run("Connect Cancellation", testConnectCancellation)
-	t.Run("Publish Cancellation", testPublishCancellation)
-}
-
-// testConnectCancellation verifies that connection can be cancelled via context
-func testConnectCancellation(t *testing.T) {
-	debugLog(t, "Starting Connect Cancellation test")
-	mqttClient, _ := createTestClient(t, "tcp://10.255.255.1:1883")
-
-	ctxConnect, cancelConnect := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancelConnect()
-
-	ctxCancel, cancelFunc := context.WithCancel(ctxConnect)
-	defer cancelFunc()
-
-	connectErrChan := make(chan error, 1)
-	go func() { connectErrChan <- mqttClient.Connect(ctxCancel) }()
-
-	time.Sleep(100 * time.Millisecond)
-	cancelFunc()
-
-	err := waitForConnectError(t, connectErrChan, ctxConnect)
-	verifyContextCancellationError(t, err, mqttClient)
-	debugLog(t, "Connect Cancellation test completed")
-}
-
-// waitForConnectError waits for the connection error or test timeout
-func waitForConnectError(t *testing.T, errChan <-chan error, testCtx context.Context) error {
-	t.Helper()
-	select {
-	case err := <-errChan:
-		return err
-	case <-testCtx.Done():
-		require.Fail(t, "Test timed out waiting for connect to return after cancellation")
-		return nil
-	}
-}
-
-// verifyContextCancellationError verifies the error from a cancelled context
-func verifyContextCancellationError(t *testing.T, err error, client Client) {
-	t.Helper()
-	require.Error(t, err, "Expected connection to fail due to context cancellation, but it succeeded")
-	assert.True(t, errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded),
-		"Expected context.Canceled or context.DeadlineExceeded, got: %v", err)
-	assert.False(t, client.IsConnected(), "Client should not be connected after cancellation")
-}
-
-// testPublishCancellation verifies that publish can be cancelled via context
-func testPublishCancellation(t *testing.T) {
-	broker := getBrokerAddress()
-	if broker == "" {
-		t.Skip("No MQTT broker available")
-		return
-	}
-	mqttClient, _ := createTestClient(t, broker)
-
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	err := mqttClient.Connect(ctx)
-	require.NoError(t, err, "Failed to connect to MQTT broker")
+	connectErr := make(chan error, 1)
+	go func() { connectErr <- c.Connect(ctx) }()
 
-	publishCtx, publishCancel := context.WithCancel(t.Context())
-	publishCancel() // Cancel immediately before publish
+	// Once the listener has accepted, the attempt is waiting on the handshake.
+	select {
+	case <-accepted:
+	case <-time.After(listenerWaitBound):
+		require.FailNow(t, "Connect never reached the listener")
+	}
+	cancel()
 
-	err = mqttClient.Publish(publishCtx, testTopic, "This should fail")
-	require.Error(t, err, "Expected publish to fail due to context cancellation")
-	assert.ErrorIs(t, err, context.Canceled, "Expected context.Canceled error")
+	var err error
+	select {
+	case err = <-connectErr:
+	case <-time.After(listenerWaitBound):
+		require.FailNow(t, "Connect did not return after its context was cancelled")
+	}
+
+	require.ErrorIs(t, err, context.Canceled, "Connect should report the cancellation")
+	assert.False(t, c.IsConnected(), "Client should not be connected after a cancelled connect")
 }
 
-// testTimeoutHandling verifies that the client properly handles various timeout scenarios
-func testTimeoutHandling(t *testing.T) {
-	t.Run("Connect Timeout", func(t *testing.T) {
-		debugLog(t, "Starting Connect Timeout test")
-		// Use a blackhole IP address to force a connection timeout
-		mqttClient, _ := createTestClient(t, "tcp://192.0.2.1:1883") // TEST-NET-1 address, guaranteed to be unreachable
+// TestConnectUnresolvableHostReturnsDNSError verifies that a failed broker
+// lookup reaches the caller as a *net.DNSError through the error wrapping.
+func TestConnectUnresolvableHostReturnsDNSError(t *testing.T) {
+	t.Parallel()
 
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		defer cancel()
+	mqttClient, _ := createTestClient(t, emptyHostBroker)
 
-		debugLog(t, "Attempting connection to unreachable address")
-		start := time.Now()
-		err := mqttClient.Connect(ctx)
-		duration := time.Since(start)
-
-		debugLog(t, "Connection attempt completed in %v with error: %v", duration, err)
-
-		require.Error(t, err, "Expected connection to fail due to timeout")
-
-		assert.Less(t, duration, 5*time.Second, "Connection attempt took too long, timeout not working properly")
-
-		// Check if the error is timeout related
-		assert.True(t, errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "timeout"),
-			"Expected timeout error, got: %v", err)
-		debugLog(t, "Connect Timeout test completed")
-	})
-
-	t.Run("Publish Timeout", func(t *testing.T) {
-		broker := getBrokerAddress()
-		if broker == "" {
-			t.Skip("No MQTT broker available")
-			return
-		}
-		mqttClient, _ := createTestClient(t, broker)
-
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		defer cancel()
-
-		err := mqttClient.Connect(ctx)
-		require.NoError(t, err, "Failed to connect to MQTT broker")
-
-		// Force disconnect to simulate network issues
-		mqttClient.Disconnect()
-
-		// Use a short context timeout for publish
-		publishCtx, publishCancel := context.WithTimeout(t.Context(), 2*time.Second)
-		defer publishCancel()
-
-		start := time.Now()
-		err = mqttClient.Publish(publishCtx, testTopic, "This should timeout")
-		duration := time.Since(start)
-
-		require.Error(t, err, "Expected publish to fail due to timeout")
-
-		assert.Less(t, duration, 5*time.Second, "Publish attempt took too long, timeout not working properly")
-	})
+	err := mqttClient.Connect(t.Context())
+	require.Error(t, err, "Connect to an unresolvable host should fail")
+	dnsErr, ok := errors.AsType[*net.DNSError](err)
+	require.True(t, ok, "Expected a *net.DNSError, got: %v", err)
+	assert.True(t, dnsErr.IsNotFound, "Expected a host not found error, got: %v", dnsErr)
+	assert.False(t, mqttClient.IsConnected(), "Client should not be connected after a failed lookup")
 }
 
-// testDNSResolutionForTest verifies that the client properly handles DNS resolution scenarios
-func testDNSResolutionForTest(t *testing.T) {
-	t.Run("DNS Resolution Timeout", func(t *testing.T) {
-		mqttClient, _ := createTestClient(t, "tcp://very-long-non-existent-domain-name.com:1883")
+// TestConnectRejectsRetryWithinCooldown verifies that a failed connect starts
+// the manual reconnect cooldown, so an immediate retry is rejected without
+// another attempt against an unreachable broker, and that the rejected retry
+// does not restart the cooldown.
+func TestConnectRejectsRetryWithinCooldown(t *testing.T) {
+	t.Parallel()
 
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-
-		start := time.Now()
-		err := mqttClient.Connect(ctx)
-		duration := time.Since(start)
-
-		require.Error(t, err, "Expected connection to fail due to DNS resolution failure")
-
-		var dnsErr *net.DNSError
-		require.ErrorAs(t, err, &dnsErr, "Expected DNS error")
-
-		assert.Less(t, duration, 15*time.Second, "DNS resolution took too long, timeout not working properly")
+	c := newTestClient(t, func(cfg *Config) {
+		cfg.Broker = refusedBroker
+		cfg.ReconnectCooldown = longCooldown
+		cfg.ConnectTimeout = refusedConnectTimeout
 	})
+
+	err := c.Connect(t.Context())
+	require.Error(t, err, "Connect to a refused port should fail")
+	require.NotContains(t, err.Error(), cooldownRejectedMsg, "The first attempt should not hit the cooldown")
+
+	c.mu.RLock()
+	firstAttempt := c.lastConnAttempt
+	c.mu.RUnlock()
+	require.False(t, firstAttempt.IsZero(), "The failed attempt should be recorded")
+
+	err = c.Connect(t.Context())
+	require.Error(t, err, "A retry inside the cooldown should fail")
+	assert.Contains(t, err.Error(), cooldownRejectedMsg)
+
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	assert.Equal(t, firstAttempt, c.lastConnAttempt, "A rejected retry should not restart the cooldown")
+}
+
+// TestConnectAfterDisconnectReenablesReconnectLoop verifies that a Connect
+// after Disconnect reopens the reconnect stop channel, so the reconnect loop
+// can be armed again for the new session.
+func TestConnectAfterDisconnectReenablesReconnectLoop(t *testing.T) {
+	t.Parallel()
+
+	c := newTestClient(t, func(cfg *Config) {
+		cfg.Broker = refusedBroker
+		cfg.ReconnectCooldown = 0
+		cfg.ConnectTimeout = refusedConnectTimeout
+	})
+
+	require.Error(t, c.Connect(t.Context()), "Connect to a refused port should fail")
+	c.Disconnect()
+	require.Error(t, c.Connect(t.Context()), "Connect to a refused port should fail")
+
+	c.StartReconnectLoop()
+
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	assert.NotNil(t, c.reconnectTimer, "Should arm the reconnect timer after a new Connect")
+}
+
+// TestMetricsTrackConnectionAndPublish verifies the connection gauge, the
+// delivered message counter and the message size histogram against a real
+// broker.
+func TestMetricsTrackConnectionAndPublish(t *testing.T) {
+	t.Parallel()
+
+	broker := getBrokerAddress()
+	if broker == "" {
+		//nolint:misspell // "mosquitto" is the correct spelling for the MQTT broker software
+		t.Skip("No MQTT broker available for testing. Set MQTT_TEST_BROKER env var or ensure mosquitto is running on localhost:1883")
+	}
+
+	mqttClient, metrics := createTestClient(t, broker)
+	ctx := t.Context()
+
+	require.NoError(t, mqttClient.Connect(ctx), "Failed to connect to MQTT broker")
+	t.Cleanup(mqttClient.Disconnect)
+	require.True(t, mqttClient.IsConnected(), "Client should be connected after a successful Connect")
+
+	// paho runs the OnConnect handler, which sets the gauge, in its own goroutine.
+	require.Eventually(t, func() bool {
+		return testutil.ToFloat64(metrics.MQTT.ConnectionStatus) == 1
+	}, brokerWaitBound, brokerPollInterval, "Connection status gauge should reach 1")
+
+	const payload = "Test message"
+	require.NoError(t, mqttClient.Publish(ctx, testTopic, payload), "Publish should succeed")
+	assert.InDelta(t, 1.0, testutil.ToFloat64(metrics.MQTT.MessagesDelivered), 0.0001,
+		"Messages delivered metric incorrect")
+	assert.InDelta(t, float64(len(payload)), getHistogramValue(t, metrics.MQTT.MessageSize), 0.0001,
+		"Message size metric incorrect")
+
+	mqttClient.Disconnect()
+	assert.InDelta(t, 0.0, testutil.ToFloat64(metrics.MQTT.ConnectionStatus), 0.0001,
+		"Connection status gauge should be 0 after Disconnect")
 }
 
 // sanitizeClientID ensures the client ID is valid for MQTT brokers
@@ -737,7 +382,7 @@ func TestCheckConnectionCooldown(t *testing.T) {
 			lastAttempt:         1 * time.Second, // Recent
 			cooldownPeriod:      5 * time.Second,
 			expectError:         true,
-			expectedErrorSubstr: "connection attempt too recent",
+			expectedErrorSubstr: cooldownRejectedMsg,
 		},
 		{
 			name:           "Attempt just after cooldown period",
@@ -908,7 +553,7 @@ func TestPerformDNSResolution(t *testing.T) {
 	}{
 		{
 			name:        "Valid hostname resolution",
-			broker:      "tcp://example.com:1883",
+			broker:      "tcp://localhost:1883",
 			expectError: false,
 		},
 		{
@@ -933,12 +578,6 @@ func TestPerformDNSResolution(t *testing.T) {
 			name:        "Scheme-less IPv6 (no DNS needed)",
 			broker:      "[::1]:1883",
 			expectError: false,
-		},
-		{
-			name:        "Invalid hostname",
-			broker:      "tcp://this-hostname-does-not-exist.invalid:1883",
-			expectError: true,
-			errorSubstr: "no such host",
 		},
 		{
 			name:        "Invalid broker URL format",
@@ -1065,139 +704,44 @@ func TestCalculateCancelTimeout(t *testing.T) {
 
 // TestPerformConnectionAttempt tests the connection attempt functionality
 func TestPerformConnectionAttempt(t *testing.T) {
-	// Network-heavy; avoid parallelism to reduce flakes
+	silentBroker, _ := startSilentListener(t)
+
 	tests := []struct {
-		name         string
-		setupConfig  func(*Config)
-		expectError  bool
-		errorSubstr  string
-		shortContext bool // Use short context timeout for cancellation test
+		name        string
+		setupConfig func(*Config)
+		errorSubstr string
 	}{
 		{
 			name:        "Invalid broker URL",
 			setupConfig: func(config *Config) { config.Broker = "invalid://malformed-url" },
-			expectError: true, errorSubstr: "network Error",
+			errorSubstr: "network Error",
 		},
 		{
+			// The listener never answers, so the attempt fails on the short
+			// connect timeout.
 			name: "Connection timeout",
 			setupConfig: func(config *Config) {
-				config.Broker = "tcp://192.0.2.1:1883"
-				config.ConnectTimeout = 100 * time.Millisecond
+				config.Broker = silentBroker
+				config.ConnectTimeout = shortConnectTimeout
 			},
-			expectError: true, errorSubstr: "timeout",
-		},
-		{
-			name: "Context cancelled",
-			setupConfig: func(config *Config) {
-				config.Broker = "tcp://192.0.2.1:1883"
-				config.ConnectTimeout = 5 * time.Second
-			},
-			expectError: true, errorSubstr: "context", shortContext: true,
+			errorSubstr: "timeout",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			runPerformConnectionAttemptTest(t, tt.setupConfig, tt.expectError, tt.errorSubstr, tt.shortContext)
+			c := newTestClient(t, tt.setupConfig)
+			testLog := GetLogger().With(
+				logger.String("broker", c.config.Broker),
+				logger.String("client_id", c.config.ClientID))
+
+			opts, err := c.configureClientOptions(testLog)
+			require.NoError(t, err, "configureClientOptions should succeed")
+
+			err = c.performConnectionAttempt(t.Context(), paho.NewClient(opts), testLog)
+			require.Error(t, err, "Expected error but got nil")
+			assert.Contains(t, strings.ToLower(err.Error()), strings.ToLower(tt.errorSubstr), "Error message mismatch")
 		})
-	}
-}
-
-// runPerformConnectionAttemptTest executes a single test case for performConnectionAttempt
-func runPerformConnectionAttemptTest(t *testing.T, setupConfig func(*Config), expectError bool, errorSubstr string, shortContext bool) {
-	t.Helper()
-	config := DefaultConfig()
-	setupConfig(&config)
-	metrics, _ := observability.NewMetrics()
-	c := &client{config: config, metrics: metrics.MQTT, reconnectStop: make(chan struct{})}
-	defer c.Disconnect()
-
-	testLog := GetLogger().With(
-		logger.String("broker", config.Broker),
-		logger.String("client_id", config.ClientID))
-
-	timeout := 2 * time.Second
-	if shortContext {
-		timeout = 50 * time.Millisecond
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), timeout)
-	defer cancel()
-
-	opts, optsErr := c.configureClientOptions(testLog)
-	if optsErr != nil {
-		verifyConnectionAttemptError(t, optsErr, expectError, errorSubstr)
-		return
-	}
-
-	clientToConnect := paho.NewClient(opts)
-	err := c.performConnectionAttempt(ctx, clientToConnect, testLog)
-	verifyConnectionAttemptError(t, err, expectError, errorSubstr)
-}
-
-// verifyConnectionAttemptError verifies the error result of a connection attempt
-func verifyConnectionAttemptError(t *testing.T, err error, expectError bool, errorSubstr string) {
-	t.Helper()
-	if expectError {
-		require.Error(t, err, "Expected error but got nil")
-		assert.Contains(t, strings.ToLower(err.Error()), strings.ToLower(errorSubstr), "Error message mismatch")
-	} else {
-		assert.NoError(t, err, "Expected no error")
-	}
-}
-
-// connectWithOptionsTestCase defines a test case for TestConnectWithOptions
-type connectWithOptionsTestCase struct {
-	name            string
-	isAutoReconnect bool
-	lastAttempt     time.Duration
-	cooldownPeriod  time.Duration
-	expectError     bool
-	errorSubstr     string
-}
-
-// setupConnectWithOptionsClient creates a test client for connectWithOptions tests
-func setupConnectWithOptionsClient(broker string, cooldownPeriod, lastAttempt time.Duration) *client {
-	config := DefaultConfig()
-	config.Broker = broker
-	config.ReconnectCooldown = cooldownPeriod
-	config.ConnectTimeout = 2 * time.Second
-	metrics, _ := observability.NewMetrics()
-	return &client{
-		config:          config,
-		metrics:         metrics.MQTT,
-		lastConnAttempt: time.Now().Add(-lastAttempt),
-		reconnectStop:   make(chan struct{}),
-	}
-}
-
-// runConnectWithOptionsTest executes a single connectWithOptions test case
-func runConnectWithOptionsTest(t *testing.T, tc connectWithOptionsTestCase) {
-	t.Helper()
-
-	broker := getBrokerAddress()
-	if broker == "" {
-		t.Skip("No MQTT broker available")
-		return
-	}
-
-	c := setupConnectWithOptionsClient(broker, tc.cooldownPeriod, tc.lastAttempt)
-	defer c.Disconnect()
-
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-
-	err := c.connectWithOptions(ctx, tc.isAutoReconnect)
-	verifyConnectWithOptionsResult(t, err, tc.expectError, tc.errorSubstr)
-}
-
-// verifyConnectWithOptionsResult verifies the result of a connectWithOptions call
-func verifyConnectWithOptionsResult(t *testing.T, err error, expectError bool, errorSubstr string) {
-	t.Helper()
-	if expectError {
-		require.Error(t, err, "Expected error but got nil")
-		assert.Contains(t, err.Error(), errorSubstr, "Error message mismatch")
-	} else {
-		assert.NoError(t, err, "Expected no error")
 	}
 }
 
@@ -1206,42 +750,34 @@ func verifyConnectWithOptionsResult(t *testing.T, err error, expectError bool, e
 func TestConnectWithOptions(t *testing.T) {
 	t.Parallel()
 
-	tests := []connectWithOptionsTestCase{
-		{
-			name:            "Manual connection respects cooldown",
-			isAutoReconnect: false,
-			lastAttempt:     2 * time.Second,
-			cooldownPeriod:  5 * time.Second,
-			expectError:     true,
-			errorSubstr:     "connection attempt too recent",
-		},
-		{
-			name:            "Automatic reconnect bypasses cooldown",
-			isAutoReconnect: true,
-			lastAttempt:     2 * time.Second,
-			cooldownPeriod:  5 * time.Second,
-			expectError:     false,
-		},
-		{
-			name:            "Manual connection after cooldown",
-			isAutoReconnect: false,
-			lastAttempt:     6 * time.Second,
-			cooldownPeriod:  5 * time.Second,
-			expectError:     false,
-		},
-		{
-			name:            "Automatic reconnect with no cooldown",
-			isAutoReconnect: true,
-			lastAttempt:     0,
-			cooldownPeriod:  5 * time.Second,
-			expectError:     false,
-		},
+	tests := []struct {
+		name            string
+		isAutoReconnect bool
+	}{
+		{name: "Manual connection respects cooldown", isAutoReconnect: false},
+		{name: "Automatic reconnect bypasses cooldown", isAutoReconnect: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			runConnectWithOptionsTest(t, tt)
+
+			c := newTestClient(t, func(cfg *Config) {
+				cfg.Broker = refusedBroker
+				cfg.ReconnectCooldown = longCooldown
+				cfg.ConnectTimeout = refusedConnectTimeout
+			})
+			c.lastConnAttempt = time.Now()
+
+			// The broker refuses every connect, so both rows fail; only the
+			// manual one may fail on the cooldown.
+			err := c.connectWithOptions(t.Context(), tt.isAutoReconnect)
+			require.Error(t, err, "Connect to a refused port should fail")
+			if !tt.isAutoReconnect {
+				assert.Contains(t, err.Error(), cooldownRejectedMsg)
+			} else {
+				assert.NotContains(t, err.Error(), cooldownRejectedMsg, "Automatic reconnect should skip the cooldown")
+			}
 		})
 	}
 }
@@ -1591,18 +1127,7 @@ func TestPublishSuppressionWhileDisconnected(t *testing.T) {
 	t.Run("onConnectionLost sets disconnected state", func(t *testing.T) {
 		t.Parallel()
 
-		localMetrics, localErr := observability.NewMetrics()
-		require.NoError(t, localErr)
-
-		localConfig := DefaultConfig()
-		localConfig.Broker = testExampleBroker
-		localConfig.ClientID = testClientID
-
-		tc := &client{
-			config:        localConfig,
-			metrics:       localMetrics.MQTT,
-			reconnectStop: make(chan struct{}),
-		}
+		tc := newTestClient(t, nil)
 
 		// Simulate connection loss
 		tc.onConnectionLost(nil, errors.NewStd("connection refused"))
