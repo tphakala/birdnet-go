@@ -90,6 +90,7 @@ func TestServeSpectrogramByID_BatTokenTransition(t *testing.T) {
 		h, e, root := newRetainedTestHandler(t, conf.SpectrogramModeAuto)
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "2026", "01"), 0o750))
 		writeToneWAV(t, filepath.Join(root, "2026", "01", "a.wav"), batClipRate, batClipSeconds, batToneHz)
+		ageFile(t, filepath.Join(root, "2026", "01", "a.wav"))
 		writeRetainedFile(t, root, batBird514, "bird")
 		writeRetainedFile(t, root, batV2File, "old 0-128 kHz render")
 		writeRetainedFile(t, root, batLegacyFile, "older render")
@@ -144,6 +145,7 @@ func TestServeSpectrogramByID_BatTokenTransition(t *testing.T) {
 
 	t.Run("clip vanished with only bat-v2 and sr answers 404", func(t *testing.T) {
 		h, e, root := newRetainedTestHandler(t, conf.SpectrogramModeAuto)
+		h.audioWaitTimeoutOverride = testFailFastTimeout
 		writeRetainedFile(t, root, batV2File, "bat-v2 render")
 		h.DS = batDS(t)
 
@@ -163,6 +165,7 @@ func newModelLookupFailsHandler(t *testing.T, mode string) (*Handler, *echo.Echo
 	h, e, root := newRetainedTestHandler(t, mode)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "2026", "01"), 0o750))
 	writeToneWAV(t, filepath.Join(root, "2026", "01", "a.wav"), batClipRate, batClipSeconds, batToneHz)
+	ageFile(t, filepath.Join(root, "2026", "01", "a.wav"))
 	ds := mocks.NewMockInterface(t)
 	ds.EXPECT().GetNoteClipPath(retainedNoteID).Return(retainedClipName, nil).Maybe()
 	ds.EXPECT().Get(retainedNoteID).Return(datastore.Note{ClipName: retainedClipName}, nil).Maybe()
