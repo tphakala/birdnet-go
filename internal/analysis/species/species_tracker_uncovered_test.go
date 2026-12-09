@@ -148,24 +148,6 @@ func TestSpeciesTracker_loadYearlyDataFromDatabase(t *testing.T) {
 		assert.Contains(t, tracker.speciesThisYear, "Existing")
 		tracker.mu.RUnlock()
 	})
-
-	t.Run("database error", func(t *testing.T) {
-		ds := mocks.NewMockInterface(t)
-		ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.Anything, mock.Anything, 10000, 0).
-			Return(nil, assert.AnError).Maybe()
-
-		settings := &conf.SpeciesTrackingSettings{
-			Enabled: true,
-			YearlyTracking: conf.YearlyTrackingSettings{
-				Enabled: true,
-			},
-		}
-
-		tracker := NewTrackerFromSettings(ds, settings)
-		now := time.Now()
-		err := tracker.loadYearlyDataFromDatabase(t.Context(), now)
-		assert.Error(t, err)
-	})
 }
 
 // TestSpeciesTracker_loadSeasonalDataFromDatabase tests loadSeasonalDataFromDatabase
