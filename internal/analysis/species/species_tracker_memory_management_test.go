@@ -55,6 +55,8 @@ func TestCleanupExpiredCache_CriticalReliability(t *testing.T) {
 		{name: "no_expired_entries", validEntries: 50, forceCleanup: true, expectedRemaining: 50, expectValidKept: true},
 		// 1200 entries trigger LRU eviction down to the target size
 		{name: "over_limit_triggers_lru", expiredEntries: 100, validEntries: 1100, forceCleanup: true, expectedRemaining: targetCacheSize},
+		// One entry over the target is the smallest cache that is evicted
+		{name: "one_over_target_evicts_one", validEntries: targetCacheSize + 1, forceCleanup: true, expectedRemaining: targetCacheSize},
 		{name: "empty_cache", forceCleanup: true},
 		// Without force, a cleanup that ran recently is skipped
 		{name: "skip_cleanup_if_recent", expiredEntries: 50, validEntries: 50, expectedRemaining: 100},
