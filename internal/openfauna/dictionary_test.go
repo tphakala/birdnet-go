@@ -28,39 +28,38 @@ Strix aluco,fi,lehtopöllö
 Myotis daubentonii,de,Wasserfledermaus
 `
 
+// TestBuildLocaleDictionaryFromStream_SparseLocaleEnglishFallback folds the active
+// locale over English: a target-locale name wins, English fills the rest, and a species
+// with neither is absent. With English active, the English rows alone make the dictionary.
 func TestBuildLocaleDictionaryFromStream_SparseLocaleEnglishFallback(t *testing.T) {
 	t.Parallel()
 
-	got, err := buildLocaleDictionaryFromStream(fixtureStream(t, dictFixtureCSV), "fi")
-	require.NoError(t, err)
-
-	want := map[string]string{
-		"Barbastella barbastellus": "mopsilepakko",     // target locale wins
-		"Strix aluco":              "lehtopöllö",       // target locale wins
-		"Turdus merula":            "Common Blackbird", // English fallback (no fi)
-		"Perca fluviatilis":        "European Perch",   // English fallback (a scientific-only Perch label)
+	tests := []struct {
+		eff  string
+		want map[string]string
+	}{
+		{"fi", map[string]string{
+			"Barbastella barbastellus": "mopsilepakko",     // target locale wins
+			"Strix aluco":              "lehtopöllö",       // target locale wins
+			"Turdus merula":            "Common Blackbird", // English fallback (no fi)
+			"Perca fluviatilis":        "European Perch",   // English fallback (a scientific-only Perch label)
+		}},
+		{"en", map[string]string{
+			"Barbastella barbastellus": "Western Barbastelle",
+			"Strix aluco":              "Tawny Owl",
+			"Turdus merula":            "Common Blackbird",
+			"Perca fluviatilis":        "European Perch",
+		}},
 	}
-	assert.Equal(t, want, got)
-
-	// A label present only in a non-target, non-English locale (a scientific-only
-	// label as far as fi+en are concerned) must NOT leak into the dictionary.
-	_, present := got["Myotis daubentonii"]
-	assert.False(t, present, "species without a fi or en name must be absent")
-}
-
-func TestBuildLocaleDictionaryFromStream_EnglishLocaleIsSelfContained(t *testing.T) {
-	t.Parallel()
-
-	got, err := buildLocaleDictionaryFromStream(fixtureStream(t, dictFixtureCSV), "en")
-	require.NoError(t, err)
-
-	want := map[string]string{
-		"Barbastella barbastellus": "Western Barbastelle",
-		"Strix aluco":              "Tawny Owl",
-		"Turdus merula":            "Common Blackbird",
-		"Perca fluviatilis":        "European Perch",
+	for _, tt := range tests {
+		t.Run(tt.eff, func(t *testing.T) {
+			t.Parallel()
+			got, err := buildLocaleDictionaryFromStream(fixtureStream(t, dictFixtureCSV), tt.eff)
+			require.NoError(t, err)
+			// Myotis daubentonii has only a de row, so it must not leak into either dictionary.
+			assert.Equal(t, tt.want, got)
+		})
 	}
-	assert.Equal(t, want, got)
 }
 
 func TestBuildLocaleDictionaryFromStream_SkipsEmptyCommonNames(t *testing.T) {

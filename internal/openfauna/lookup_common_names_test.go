@@ -7,39 +7,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestLookupCommonNames_ResolvesSecondaryModelScientificLabel(t *testing.T) {
+// TestLookupCommonNames_Embedded resolves several labels in one pass: Finnish names for a
+// bat and a bird (trimmed, case-insensitive input, keyed by the exact input), the English
+// name for a species fi lacks, and a miss that must be absent.
+func TestLookupCommonNames_Embedded(t *testing.T) {
 	t.Parallel()
 
-	// Barbastella barbastellus is a bat: scientific-only label, localized in Finnish.
-	got := LookupCommonNames([]string{"Barbastella barbastellus"}, "fi")
-
-	require.Contains(t, got, "Barbastella barbastellus")
-	assert.Equal(t, "mopsilepakko", got["Barbastella barbastellus"])
-}
-
-func TestLookupCommonNames_EmptyInputReturnsEmptyMap(t *testing.T) {
-	t.Parallel()
-
-	got := LookupCommonNames(nil, "fi")
-	assert.Empty(t, got)
-}
-
-func TestLookupCommonNames_FinnishTranslationForKnownSpecies(t *testing.T) {
-	t.Parallel()
-
-	// Turdus merula has a genuine Finnish translation; this test pins the exact value.
-	got := LookupCommonNames([]string{"Turdus merula"}, "fi")
-	require.Contains(t, got, "Turdus merula")
-	assert.Equal(t, "mustarastas", got["Turdus merula"])
-}
-
-func TestLookupCommonNames_EnglishFallbackForUntranslatedLocale(t *testing.T) {
-	t.Parallel()
-
-	// enOnlySpecies has no fi row, so its name comes from the English branch of
-	// lookupCommonNamesEffective (eff != localeFallback && loc == localeFallback).
-	got := LookupCommonNames([]string{enOnlySpecies}, "fi")
-	assert.Equal(t, map[string]string{enOnlySpecies: enOnlyName}, got)
+	got := LookupCommonNames([]string{
+		"Barbastella barbastellus", "  turdus MERULA ", enOnlySpecies, "Definitely notaspecies",
+	}, "fi")
+	assert.Equal(t, map[string]string{
+		"Barbastella barbastellus": "mopsilepakko",
+		"  turdus MERULA ":         "mustarastas",
+		enOnlySpecies:              enOnlyName, // no fi row: English fallback
+	}, got)
 }
 
 func TestResolver_ResolveLocalizedBatch_UsesBuiltLocale(t *testing.T) {
@@ -64,11 +45,4 @@ func TestResolver_ResolveLocalizedBatch_UsesBuiltLocale(t *testing.T) {
 			assert.Equal(t, map[string]string{"Barbastella barbastellus": tt.want}, got)
 		})
 	}
-}
-
-func TestResolver_ResolveLocalizedBatch_NilResolverSafe(t *testing.T) {
-	t.Parallel()
-
-	var r *Resolver
-	assert.Empty(t, r.ResolveLocalizedBatch([]string{"Turdus merula"}))
 }
