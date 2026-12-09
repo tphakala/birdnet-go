@@ -32,6 +32,23 @@ func TestLoadTaxonomyDatabase(t *testing.T) {
 		len(db.Genera), len(db.Families), len(db.SpeciesIndex))
 }
 
+// TestLoadTaxonomyDatabase_ReturnsSharedInstance checks that the embedded
+// database is decoded once and shared. A fresh decode per call costs about
+// 150 ms per API test core under -race and keeps a second copy in production
+// memory.
+func TestLoadTaxonomyDatabase_ReturnsSharedInstance(t *testing.T) {
+	t.Parallel()
+	t.Attr("component", "birdnet-genus")
+	t.Attr("category", "loader")
+
+	first, err := LoadTaxonomyDatabase()
+	require.NoError(t, err, "Failed to load taxonomy database")
+	second, err := LoadTaxonomyDatabase()
+	require.NoError(t, err, "Failed to load taxonomy database")
+
+	assert.Same(t, first, second, "Expected every call to return the shared database")
+}
+
 // TestGetGenusByScientificName tests genus lookup by scientific name
 func TestGetGenusByScientificName(t *testing.T) {
 	t.Parallel()
@@ -965,12 +982,14 @@ func BenchmarkLookupGenusByScientificName(b *testing.B) {
 	}
 }
 
-// BenchmarkLoadTaxonomyDatabase benchmarks database loading
+// BenchmarkLoadTaxonomyDatabase measures one decode of the embedded JSON. It
+// calls the unexported loader because LoadTaxonomyDatabase returns the shared
+// instance after the first call.
 func BenchmarkLoadTaxonomyDatabase(b *testing.B) {
 	b.ReportAllocs()
 
 	for b.Loop() {
-		db, err := LoadTaxonomyDatabase()
+		db, err := loadTaxonomyDatabase()
 		require.NoError(b, err, "Failed to load database")
 		require.NotNil(b, db, "Expected non-nil database")
 	}
