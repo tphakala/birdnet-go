@@ -140,5 +140,5 @@ func TestConcurrentOperationsStress(t *testing.T) {
 	wg.Wait()
 
 	// Verify tracker is still in consistent state
-	assert.Positive(t, tracker.GetSpeciesCount(), "Should have tracked some species")
+	assert.Positive(t, tracker.speciesCount(), "Should have tracked some species")
 }

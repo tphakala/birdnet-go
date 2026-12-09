@@ -387,11 +387,18 @@ func TestIntegration_EmptyAndNullDates(t *testing.T) {
 	err = tracker.InitFromDatabase()
 	require.NoError(t, err)
 
-	// Verify only valid species was loaded
-	assert.Equal(t, 1, tracker.GetSpeciesCount(), "Should only load species with valid dates")
+	checkTime := time.Date(2024, 7, 20, 10, 0, 0, 0, time.UTC)
+
+	// Verify only the valid species was loaded: the one with an empty date has
+	// no history, so it reports the read time as its first sighting. A stored
+	// row would report its stored midnight date instead.
+	invalid := tracker.GetSpeciesStatus("Invalid species", checkTime)
+	assert.Equal(t, 0, invalid.DaysSinceFirst, "Species with an empty date should not be loaded")
+	assert.True(t, invalid.FirstSeenTime.Equal(checkTime),
+		"Species with an empty date should not be loaded, got first seen %v", invalid.FirstSeenTime)
 
 	// Check that we can get status for the valid species
-	checkTime := time.Date(2024, 7, 20, 10, 0, 0, 0, time.UTC)
 	status := tracker.GetSpeciesStatus("Valid species", checkTime)
+	assert.Equal(t, 5, status.DaysSinceFirst, "Valid species should be loaded with its first-seen date")
 	assert.True(t, status.IsNew, "Valid species should be marked as new")
 }

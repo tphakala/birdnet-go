@@ -55,7 +55,7 @@ func TestInitFromDatabaseAsyncSuppressesNewSpeciesWhileWarming(t *testing.T) {
 	tracker := NewTrackerFromSettings(ds, asyncTestSettings())
 	tracker.InitFromDatabaseAsync()
 
-	require.True(t, tracker.IsWarming(), "tracker must be warming immediately after async init starts")
+	require.True(t, tracker.isWarming(), "tracker must be warming immediately after async init starts")
 
 	detectionTime := time.Date(2024, 10, 21, 10, 0, 0, 0, time.UTC)
 
@@ -75,12 +75,12 @@ func TestInitFromDatabaseAsyncSuppressesNewSpeciesWhileWarming(t *testing.T) {
 
 	// Let the background load complete.
 	close(unblock)
-	require.Eventually(t, func() bool { return !tracker.IsWarming() }, 2*time.Second, 10*time.Millisecond,
+	require.Eventually(t, func() bool { return !tracker.isWarming() }, 2*time.Second, 10*time.Millisecond,
 		"tracker must leave the warming state after the load completes")
 
 	// After load: the species loaded from the database (first seen 20 days before
 	// the detection, outside the 14-day window) is known, not new.
-	assert.Equal(t, 1, tracker.GetSpeciesCount(), "loaded historical species must be present after warm-up")
+	assert.Equal(t, 1, tracker.speciesCount(), "loaded historical species must be present after warm-up")
 	isNew, days := tracker.CheckAndUpdateSpecies("Branta canadensis", detectionTime)
 	assert.False(t, isNew, "known species must not be flagged new after the load completes")
 	assert.Equal(t, 20, days, "days-since-first must reflect the loaded historical first-seen date")
@@ -101,7 +101,7 @@ func TestInitFromDatabaseAsyncGoesLiveOnError(t *testing.T) {
 	tracker := NewTrackerFromSettings(ds, asyncTestSettings())
 	tracker.InitFromDatabaseAsync()
 
-	require.Eventually(t, func() bool { return !tracker.IsWarming() }, 2*time.Second, 10*time.Millisecond,
+	require.Eventually(t, func() bool { return !tracker.isWarming() }, 2*time.Second, 10*time.Millisecond,
 		"tracker must leave the warming state even when the load fails")
 
 	// Live again: a never-before-seen species is now correctly flagged new.
@@ -133,7 +133,7 @@ func TestInitFromDatabaseAsyncCloseCancelsLoad(t *testing.T) {
 
 	tracker := NewTrackerFromSettings(ds, asyncTestSettings())
 	tracker.InitFromDatabaseAsync()
-	require.True(t, tracker.IsWarming())
+	require.True(t, tracker.isWarming())
 
 	// Close must cancel the load's context and return promptly, not block until
 	// the (otherwise indefinite) scan finishes.
@@ -148,5 +148,5 @@ func TestInitFromDatabaseAsyncCloseCancelsLoad(t *testing.T) {
 		t.Fatal("Close did not return promptly; the background load was not cancelled")
 	}
 
-	assert.False(t, tracker.IsWarming(), "tracker must leave the warming state after Close cancels the load")
+	assert.False(t, tracker.isWarming(), "tracker must leave the warming state after Close cancels the load")
 }

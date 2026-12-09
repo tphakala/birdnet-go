@@ -81,7 +81,7 @@ func TestLoadLifetimeDataFromDatabase_CriticalReliability(t *testing.T) {
 			now := time.Now()
 			require.NoError(t, tracker.loadLifetimeDataFromDatabase(t.Context(), now))
 
-			assert.Equal(t, tt.expectedCount, tracker.GetSpeciesCount())
+			assert.Equal(t, tt.expectedCount, tracker.speciesCount())
 			for species, date := range tt.expectedFirstSeen {
 				assert.Equal(t, date, tracker.GetSpeciesStatus(species, now).FirstSeenTime.Format(time.DateOnly),
 					"first seen of %s", species)
@@ -169,7 +169,7 @@ func TestSyncIfNeeded_CriticalReliability(t *testing.T) {
 
 			require.NoError(t, tracker.SyncIfNeeded())
 
-			assert.Equal(t, tt.expectedCount, tracker.GetSpeciesCount())
+			assert.Equal(t, tt.expectedCount, tracker.speciesCount())
 			assert.Contains(t, tracker.speciesFirstSeen, initialSpecies,
 				"loaded species must survive the sync attempt")
 		})

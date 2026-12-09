@@ -65,7 +65,7 @@ func TestCorrectBehaviorWithInitialization(t *testing.T) {
 	require.NoError(t, err, "InitFromDatabase should succeed")
 
 	// Verify tracker loaded data
-	assert.Equal(t, 1, tracker.GetSpeciesCount(), "Tracker should have loaded 1 species from database")
+	assert.Equal(t, 1, tracker.speciesCount(), "Tracker should have loaded 1 species from database")
 
 	// Detect the species again (today - 20 days after first detection)
 	detectionTime := time.Date(2024, 10, 21, 10, 0, 0, 0, time.UTC)
@@ -114,7 +114,7 @@ func TestInitFromDatabase_GetNewSpeciesDetectionsError(t *testing.T) {
 	require.ErrorContains(t, err, "database connection failed", "Error should wrap the query error")
 
 	// Tracker should have empty map
-	assert.Equal(t, 0, tracker.GetSpeciesCount(), "Tracker should have empty map after failed init")
+	assert.Equal(t, 0, tracker.speciesCount(), "Tracker should have empty map after failed init")
 
 	// Subsequent detection should treat as new (bug behavior)
 	detectionTime := time.Now()
@@ -161,7 +161,7 @@ func TestInitFromDatabase_EmptyDatabaseResults(t *testing.T) {
 	require.NoError(t, err, "InitFromDatabase should succeed even with empty results")
 
 	// Tracker should have empty map
-	assert.Equal(t, 0, tracker.GetSpeciesCount(), "Tracker should have empty map when DB returns no data")
+	assert.Equal(t, 0, tracker.speciesCount(), "Tracker should have empty map when DB returns no data")
 }
 
 // =============================================================================
@@ -201,7 +201,7 @@ func TestLoadLifetimeData_PreservesExistingDataOnEmptyResults(t *testing.T) {
 	tracker := NewTrackerFromSettings(ds, settings)
 	err := tracker.InitFromDatabase()
 	require.NoError(t, err)
-	assert.Equal(t, 2, tracker.GetSpeciesCount(), "Should have loaded 2 species")
+	assert.Equal(t, 2, tracker.speciesCount(), "Should have loaded 2 species")
 
 	// Second call: Return empty (simulates DB issue)
 	ds.On("GetNewSpeciesDetections", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
@@ -215,7 +215,7 @@ func TestLoadLifetimeData_PreservesExistingDataOnEmptyResults(t *testing.T) {
 	require.NoError(t, err, "InitFromDatabase should succeed")
 
 	// Should STILL have 2 species (defensive code preserved data)
-	assert.Equal(t, 2, tracker.GetSpeciesCount(),
+	assert.Equal(t, 2, tracker.speciesCount(),
 		"Defensive code should preserve existing data when DB returns empty")
 }
 
@@ -253,7 +253,7 @@ func TestLoadLifetimeData_ReplacesDataOnNewResults(t *testing.T) {
 	tracker := NewTrackerFromSettings(ds, settings)
 	err := tracker.InitFromDatabase()
 	require.NoError(t, err)
-	assert.Equal(t, 2, tracker.GetSpeciesCount(), "Should have loaded 2 species")
+	assert.Equal(t, 2, tracker.speciesCount(), "Should have loaded 2 species")
 
 	// Species3 is not in the database yet, so its status is new; the read
 	// also caches that status. A fixed read time keeps the window check
@@ -273,7 +273,7 @@ func TestLoadLifetimeData_ReplacesDataOnNewResults(t *testing.T) {
 	require.NoError(t, err, "InitFromDatabase should succeed")
 
 	// Should now have 3 species
-	assert.Equal(t, 3, tracker.GetSpeciesCount(), "Should update to 3 species when DB returns new data")
+	assert.Equal(t, 3, tracker.speciesCount(), "Should update to 3 species when DB returns new data")
 
 	// The reload drops cached statuses, so the same read now sees the loaded history
 	assert.False(t, tracker.GetSpeciesStatus("Species3", now).IsNew, "Species3 should not be new after the reload")
@@ -311,7 +311,7 @@ func TestRecovery_SyncAfterFailedInit(t *testing.T) {
 
 	err := tracker.InitFromDatabase()
 	require.Error(t, err, "Initial init should fail")
-	assert.Equal(t, 0, tracker.GetSpeciesCount(), "Tracker should be empty after failed init")
+	assert.Equal(t, 0, tracker.speciesCount(), "Tracker should be empty after failed init")
 
 	// Subsequent calls succeed
 	ds.On("GetNewSpeciesDetections", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
@@ -329,5 +329,5 @@ func TestRecovery_SyncAfterFailedInit(t *testing.T) {
 	require.NoError(t, err, "Sync should succeed after initial failure")
 
 	// Should now have data
-	assert.Equal(t, 1, tracker.GetSpeciesCount(), "After sync, tracker should recover and load data")
+	assert.Equal(t, 1, tracker.speciesCount(), "After sync, tracker should recover and load data")
 }

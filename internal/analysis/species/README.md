@@ -170,9 +170,6 @@ ShouldSuppressNotification(scientificName string, currentTime time.Time) bool
 
 // Record that notification was sent (persists to database - BG-17 fix)
 RecordNotificationSent(scientificName string, sentTime time.Time)
-
-// Cleanup old notification records (memory + database - BG-17 fix)
-CleanupOldNotificationRecords(currentTime time.Time) int
 ```
 
 **BG-17 Fix**: Notification suppression state is now persisted to the database via the `notification_histories` table. This prevents duplicate "new species" notifications after application restarts. The state is automatically loaded during `InitFromDatabase()` and saved asynchronously when notifications are sent.
@@ -193,11 +190,8 @@ notification window.
 SyncIfNeeded() error
 
 // Prune old entries to prevent unbounded growth
+// (also drops in-memory notification records older than the suppression window)
 PruneOldEntries() int
-
-// Get statistics
-GetSpeciesCount() int
-GetWindowDays() int
 
 // Cleanup resources
 Close() error
@@ -206,13 +200,12 @@ Close() error
 ### Testing Helpers
 
 ```go
-// Testing-only methods (DO NOT USE IN PRODUCTION)
+// Test-only helpers (DO NOT USE IN PRODUCTION).
+// Other packages use speciestest.SetCurrentYearForTesting(tb, tracker, year)
+// and speciestest.InitFromDatabaseAt(tb, tracker, now); in-package tests have
+// these from testing_test.go:
 SetCurrentYearForTesting(year int)
-SetCurrentSeasonForTesting(season string)
-ExpireCacheForTesting(scientificName string)
-ClearCacheForTesting()
 IsSeasonMapInitialized(season string) bool
-GetSeasonMapCount(season string) int
 ```
 
 ## Internal Architecture
@@ -231,8 +224,8 @@ All public methods use read-write mutex for safe concurrent access:
 - **Purpose**: Avoid expensive status calculations
 - **TTL**: 30 seconds (default)
 - **Invalidation**: On species update, year change
-- **Cleanup**: Periodic LRU eviction when size > 1000 entries
-- **Size Limit**: Max 1000 entries, target 800 after cleanup
+- **Cleanup**: Periodic cleanup of expired entries, then LRU eviction when size > 800 entries
+- **Size Limit**: Trimmed back to 800 entries at each periodic cleanup; the cache can grow past that between cleanups
 
 **Season Cache**:
 
@@ -423,7 +416,7 @@ go func() {
 ### Scalability
 
 - **Memory**: O(n) where n = number of unique species
-- **Cache size**: Limited to 1000 entries with LRU eviction
+- **Cache size**: Trimmed back to 800 entries by LRU eviction at each periodic cleanup
 - **Concurrent access**: Thread-safe with RWMutex
 - **Database load**: Configurable sync interval reduces load
 
@@ -532,7 +525,6 @@ const (
     defaultSeasonCacheTTL                = time.Hour
     defaultNotificationSuppressionWindow = 168 * time.Hour // 7 days
     initialSpeciesCapacity               = 100
-    maxStatusCacheSize                   = 1000
     targetCacheSize                      = 800
 )
 ```
@@ -1359,7 +1351,7 @@ The package uses the centralized logger:
 // Use debug level for verbose output
 log := GetLogger()
 log.Debug("debugging tracker state",
-    logger.Int("species_count", tracker.GetSpeciesCount()))
+    logger.Bool("is_new", tracker.IsNewSpecies(scientificName)))
 ```
 
 ### Use Race Detector Output

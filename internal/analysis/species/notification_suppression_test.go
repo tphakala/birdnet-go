@@ -85,7 +85,7 @@ func TestNotificationSuppression(t *testing.T) {
 	tracker.RecordNotificationSent("Old Species", oldTime)
 
 	// Run cleanup
-	cleaned := tracker.CleanupOldNotificationRecords(now)
+	cleaned := tracker.cleanupOldNotificationRecords(now)
 	require.Equal(t, 1, cleaned, "Expected to clean 1 old record")
 
 	// Old species should not suppress (because it was cleaned up)
@@ -140,7 +140,7 @@ func TestNotificationSuppressionThreadSafety(t *testing.T) {
 	// Goroutine 3: Cleanup
 	go func() {
 		for range 10 {
-			tracker.CleanupOldNotificationRecords(now)
+			tracker.cleanupOldNotificationRecords(now)
 		}
 		done <- true
 	}()

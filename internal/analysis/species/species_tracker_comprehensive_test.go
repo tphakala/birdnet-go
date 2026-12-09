@@ -2,7 +2,6 @@ package species
 
 import (
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 
@@ -104,8 +103,6 @@ func TestNotificationSuppressionWithNegativeValue(t *testing.T) {
 		Return([]datastore.NewSpeciesData{}, nil).Maybe()
 	ds.On("SaveNotificationHistory", mock.Anything, mock.AnythingOfType("*datastore.NotificationHistory")).
 		Return(nil).Maybe()
-	ds.On("DeleteExpiredNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return(int64(0), nil).Maybe()
 
 	settings := &conf.SpeciesTrackingSettings{
 		Enabled:                      true,
@@ -122,58 +119,4 @@ func TestNotificationSuppressionWithNegativeValue(t *testing.T) {
 	tracker.mu.Unlock()
 
 	assert.Equal(t, 168*time.Hour, suppressionWindow, "Negative value should use default 168 hours")
-}
-
-// TestConcurrentNotificationOperations tests thread safety of notification system
-func TestConcurrentNotificationOperations(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase now loads notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	// BG-17: Notification persistence - async operations
-	ds.On("SaveNotificationHistory", mock.Anything, mock.AnythingOfType("*datastore.NotificationHistory")).
-		Return(nil).Maybe()
-	ds.On("DeleteExpiredNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return(int64(0), nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:                      true,
-		NewSpeciesWindowDays:         14,
-		SyncIntervalMinutes:          60,
-		NotificationSuppressionHours: 24,
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.NoError(t, err)
-
-	var wg sync.WaitGroup
-	species := []string{"Species1", "Species2", "Species3", "Species4", "Species5"}
-	currentTime := time.Now()
-
-	// Run concurrent notification operations
-	for i := range 10 {
-		wg.Add(1)
-		go func(id int) {
-			defer wg.Done()
-			for j := range 100 {
-				speciesName := species[j%len(species)]
-				switch id % 3 {
-				case 0:
-					tracker.RecordNotificationSent(speciesName, currentTime)
-				case 1:
-					_ = tracker.ShouldSuppressNotification(speciesName, currentTime)
-				default:
-					_ = tracker.CleanupOldNotificationRecords(currentTime)
-				}
-			}
-		}(i)
-	}
-
-	wg.Wait()
-	// Test passes if no race conditions or panics occurred
 }
