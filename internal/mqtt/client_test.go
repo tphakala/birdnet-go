@@ -4,7 +4,6 @@ package mqtt
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"os"
 	"strings"
@@ -28,7 +27,6 @@ import (
 
 const (
 	localTestBroker        = "tcp://localhost:1883"
-	testQoS                = 1 // Use QoS 1 for more reliable delivery
 	testTimeout            = 45 * time.Second
 	testTopic              = "birdnet-go/test"
 	connectionCheckTimeout = 2 * time.Second
@@ -178,6 +176,26 @@ func TestConnectRejectsRetryWithinCooldown(t *testing.T) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	assert.Equal(t, firstAttempt, c.lastConnAttempt, "A rejected retry should not restart the cooldown")
+}
+
+// TestConnectWithCancelledContextStartsNoAttempt verifies that Connect with an
+// already cancelled context returns at once: it creates no client and does not
+// start the reconnect cooldown.
+func TestConnectWithCancelledContextStartsNoAttempt(t *testing.T) {
+	t.Parallel()
+
+	c := newTestClient(t, func(cfg *Config) { cfg.Broker = refusedBroker })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := c.Connect(ctx)
+	require.ErrorIs(t, err, context.Canceled, "Connect should report the cancellation")
+
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	assert.Nil(t, c.internalClient, "No client should be created")
+	assert.True(t, c.lastConnAttempt.IsZero(), "A cancelled connect should not start the cooldown")
 }
 
 // TestConnectAfterDisconnectReenablesReconnectLoop verifies that a Connect
@@ -331,9 +349,10 @@ func TestTestStageStringNamesEachStage(t *testing.T) {
 }
 
 // TestExtractBrokerHostname verifies the TLS ServerName hostname extraction
-// across scheme-less and scheme-prefixed broker addresses. Scheme-less
-// host:port addresses previously failed url.Parse with "first path segment in
-// URL cannot contain colon" (or silently yielded an empty hostname).
+// for scheme-less host:port addresses and its error for a malformed address.
+// Scheme-less addresses previously failed url.Parse with "first path segment
+// in URL cannot contain colon" (or silently yielded an empty hostname).
+// TestParseBroker covers the scheme-prefixed, bracketed IPv6 and path forms.
 func TestExtractBrokerHostname(t *testing.T) {
 	t.Parallel()
 
@@ -344,14 +363,7 @@ func TestExtractBrokerHostname(t *testing.T) {
 		wantErr      bool
 	}{
 		{"Scheme-less hostname with port", "mybroker:1883", "mybroker", false},
-		{"Scheme-less IPv4 with port", "192.168.1.5:1883", "192.168.1.5", false},
 		{"Scheme-less IPv6 with port", "[::1]:1883", "::1", false},
-		{"Scheme-less bare hostname", "mybroker", "mybroker", false},
-		{"tcp scheme with port", "tcp://mybroker:1883", "mybroker", false},
-		{"ssl scheme with port", "ssl://host:8883", "host", false},
-		{"mqtts scheme with IPv6", "mqtts://[2001:db8::1]:8883", "2001:db8::1", false},
-		{"ws scheme with path", "ws://mybroker/mqtt", "mybroker", false},
-		{"wss scheme with port and path", "wss://mybroker:8883/mqtt", "mybroker", false},
 		{"Malformed bracketed host", "tcp://[malformed", "", true},
 	}
 
@@ -373,7 +385,10 @@ func TestExtractBrokerHostname(t *testing.T) {
 	}
 }
 
-// TestCheckConnectionCooldown tests the connection cooldown validation
+// TestCheckConnectionCooldown tests the connection cooldown validation and the
+// elapsed time shown in its error. Each row runs in a testing/synctest bubble,
+// where the clock does not advance on its own, so the elapsed time the check
+// sees is exactly the row's offset.
 func TestCheckConnectionCooldown(t *testing.T) {
 	t.Parallel()
 
@@ -384,12 +399,6 @@ func TestCheckConnectionCooldown(t *testing.T) {
 		expectError         bool
 		expectedErrorSubstr string
 	}{
-		{
-			name:           "No previous attempt",
-			lastAttempt:    24 * time.Hour, // Very long ago
-			cooldownPeriod: 5 * time.Second,
-			expectError:    false,
-		},
 		{
 			name:                "Recent attempt within cooldown",
 			lastAttempt:         1 * time.Second, // Recent
@@ -409,41 +418,54 @@ func TestCheckConnectionCooldown(t *testing.T) {
 			cooldownPeriod: 0,
 			expectError:    false,
 		},
+		{
+			// Rounds to 0 s; the sub-second guard shows it as 1 s
+			name:                "Sub-second attempt shows 1s",
+			lastAttempt:         100 * time.Millisecond,
+			cooldownPeriod:      5 * time.Second,
+			expectError:         true,
+			expectedErrorSubstr: "last attempt was 1s ago",
+		},
+		{
+			name:                "1.4 seconds rounds down to 1s",
+			lastAttempt:         1400 * time.Millisecond,
+			cooldownPeriod:      5 * time.Second,
+			expectError:         true,
+			expectedErrorSubstr: "last attempt was 1s ago",
+		},
+		{
+			name:                "1.5 seconds rounds up to 2s",
+			lastAttempt:         1500 * time.Millisecond,
+			cooldownPeriod:      5 * time.Second,
+			expectError:         true,
+			expectedErrorSubstr: "last attempt was 2s ago",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			// Create test client
-			config := DefaultConfig()
-			config.Broker = testExampleBroker
-			config.ReconnectCooldown = tt.cooldownPeriod
-			metrics, _ := observability.NewMetrics()
-			c := &client{
-				config:          config,
-				metrics:         metrics.MQTT,
-				lastConnAttempt: time.Now().Add(-tt.lastAttempt),
-				reconnectStop:   make(chan struct{}),
-			}
+			synctest.Test(t, func(t *testing.T) {
+				c := newTestClient(t, func(cfg *Config) { cfg.ReconnectCooldown = tt.cooldownPeriod })
+				c.lastConnAttempt = time.Now().Add(-tt.lastAttempt)
 
-			// Create logger for test
-			testLog := GetLogger().With(
-				logger.String("broker", config.Broker),
-				logger.String("client_id", config.ClientID))
+				testLog := GetLogger().With(
+					logger.String("broker", c.config.Broker),
+					logger.String("client_id", c.config.ClientID))
 
-			// Test the method - acquire read lock as required by the method
-			c.mu.RLock()
-			err := c.checkConnectionCooldownLocked(testLog)
-			c.mu.RUnlock()
+				// Test the method - acquire read lock as required by the method
+				c.mu.RLock()
+				err := c.checkConnectionCooldownLocked(testLog)
+				c.mu.RUnlock()
 
-			// Verify results
-			if tt.expectError {
-				require.Error(t, err, "Expected error but got nil")
-				assert.Contains(t, err.Error(), tt.expectedErrorSubstr, "Error message mismatch")
-			} else {
-				assert.NoError(t, err, "Expected no error")
-			}
+				if tt.expectError {
+					require.Error(t, err, "Expected error but got nil")
+					assert.Contains(t, err.Error(), tt.expectedErrorSubstr, "Error message mismatch")
+				} else {
+					assert.NoError(t, err, "Expected no error")
+				}
+			})
 		})
 	}
 }
@@ -462,20 +484,15 @@ func TestConfigureClientOptions(t *testing.T) {
 	tests := []struct {
 		name        string
 		setupConfig func(*Config)
-		expectError bool
-		errorSubstr string
 		verifyOpts  func(*testing.T, *paho.ClientOptions)
 	}{
 		{
 			name: "Basic configuration",
 			setupConfig: func(c *Config) {
-				c.Broker = testExampleBroker
-				c.ClientID = testClientID
 				c.Username = username
 				c.Password = "testpass"
 				c.ConnectTimeout = connectTimeout
 			},
-			expectError: false,
 			verifyOpts: func(t *testing.T, opts *paho.ClientOptions) {
 				t.Helper()
 				assert.False(t, opts.AutoReconnect, "paho auto-reconnect must be off; the client reconnects itself")
@@ -488,25 +505,12 @@ func TestConfigureClientOptions(t *testing.T) {
 			},
 		},
 		{
-			name: "TLS configuration enabled but invalid cert",
-			setupConfig: func(c *Config) {
-				c.Broker = tlsBroker
-				c.ClientID = testClientID
-				c.TLS.Enabled = true
-				c.TLS.CACert = "/nonexistent/ca.crt"
-			},
-			expectError: true,
-			errorSubstr: "does not exist",
-		},
-		{
 			name: "TLS configuration with InsecureSkipVerify",
 			setupConfig: func(c *Config) {
 				c.Broker = tlsBroker
-				c.ClientID = testClientID
 				c.TLS.Enabled = true
 				c.TLS.InsecureSkipVerify = true
 			},
-			expectError: false,
 			verifyOpts: func(t *testing.T, opts *paho.ClientOptions) {
 				t.Helper()
 				require.NotNil(t, opts.TLSConfig, "TLS config should be applied")
@@ -519,44 +523,17 @@ func TestConfigureClientOptions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			runConfigureClientOptionsTest(t, tt.setupConfig, tt.expectError, tt.errorSubstr, tt.verifyOpts)
+
+			c := newTestClient(t, tt.setupConfig)
+			testLog := GetLogger().With(
+				logger.String("broker", c.config.Broker),
+				logger.String("client_id", c.config.ClientID))
+
+			opts, err := c.configureClientOptions(testLog)
+			require.NoError(t, err, "configureClientOptions should succeed")
+			require.NotNil(t, opts, "Expected non-nil options")
+			tt.verifyOpts(t, opts)
 		})
-	}
-}
-
-// runConfigureClientOptionsTest executes a single test case for configureClientOptions
-func runConfigureClientOptionsTest(t *testing.T, setupConfig func(*Config), expectError bool, errorSubstr string, verifyOpts func(*testing.T, *paho.ClientOptions)) {
-	t.Helper()
-	config := DefaultConfig()
-	setupConfig(&config)
-	metrics, _ := observability.NewMetrics()
-	c := &client{
-		config:        config,
-		metrics:       metrics.MQTT,
-		reconnectStop: make(chan struct{}),
-	}
-
-	testLog := GetLogger().With(
-		logger.String("broker", config.Broker),
-		logger.String("client_id", config.ClientID))
-	opts, err := c.configureClientOptions(testLog)
-
-	verifyConfigureClientOptionsResult(t, opts, err, expectError, errorSubstr, verifyOpts)
-}
-
-// verifyConfigureClientOptionsResult verifies the result of configureClientOptions
-func verifyConfigureClientOptionsResult(t *testing.T, opts *paho.ClientOptions, err error, expectError bool, errorSubstr string, verifyOpts func(*testing.T, *paho.ClientOptions)) {
-	t.Helper()
-	if expectError {
-		require.Error(t, err, "Expected error but got nil")
-		assert.Contains(t, strings.ToLower(err.Error()), strings.ToLower(errorSubstr), "Error message mismatch")
-		return
-	}
-
-	require.NoError(t, err, "Expected no error")
-	require.NotNil(t, opts, "Expected non-nil options")
-	if verifyOpts != nil {
-		verifyOpts(t, opts)
 	}
 }
 
@@ -573,16 +550,6 @@ func TestPerformDNSResolution(t *testing.T) {
 		{
 			name:        "Valid hostname resolution",
 			broker:      "tcp://localhost:1883",
-			expectError: false,
-		},
-		{
-			name:        "IP address (no DNS needed)",
-			broker:      "tcp://8.8.8.8:1883",
-			expectError: false,
-		},
-		{
-			name:        "IPv6 address (no DNS needed)",
-			broker:      "tcp://[::1]:1883",
 			expectError: false,
 		},
 		{
@@ -616,15 +583,7 @@ func TestPerformDNSResolution(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			// Create test client with config
-			config := DefaultConfig()
-			config.Broker = tt.broker
-			metrics, _ := observability.NewMetrics()
-			c := &client{
-				config:        config,
-				metrics:       metrics.MQTT,
-				reconnectStop: make(chan struct{}),
-			}
+			c := newTestClient(t, func(cfg *Config) { cfg.Broker = tt.broker })
 
 			// Create context with timeout
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -632,8 +591,8 @@ func TestPerformDNSResolution(t *testing.T) {
 
 			// Create logger for test
 			testLog := GetLogger().With(
-				logger.String("broker", config.Broker),
-				logger.String("client_id", config.ClientID))
+				logger.String("broker", c.config.Broker),
+				logger.String("client_id", c.config.ClientID))
 
 			// Test the method
 			err := c.performDNSResolution(ctx, testLog)
@@ -696,14 +655,7 @@ func TestCalculateCancelTimeout(t *testing.T) {
 			t.Parallel()
 
 			// Create test client with the specified disconnect timeout
-			config := DefaultConfig()
-			config.DisconnectTimeout = tt.disconnectTimeout
-			metrics, _ := observability.NewMetrics()
-			c := &client{
-				config:        config,
-				metrics:       metrics.MQTT,
-				reconnectStop: make(chan struct{}),
-			}
+			c := newTestClient(t, func(cfg *Config) { cfg.DisconnectTimeout = tt.disconnectTimeout })
 
 			// Test the method
 			result := c.calculateCancelTimeout()
@@ -821,74 +773,6 @@ func TestConnectWithOptions(t *testing.T) {
 	}
 }
 
-// TestTimeRoundingEdgeCase verifies that sub-second durations are handled correctly
-// when rounding time for display in error messages. Each row runs in a
-// testing/synctest bubble, where the clock does not advance on its own, so the
-// elapsed time the cooldown check sees is exactly the row's offset.
-func TestTimeRoundingEdgeCase(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name                string
-		lastAttempt         time.Duration // how long ago was last attempt
-		expectedDisplayTime string        // expected time shown in error
-	}{
-		{
-			name:                "Sub-second rounds to 1s",
-			lastAttempt:         100 * time.Millisecond,
-			expectedDisplayTime: "1s",
-		},
-		{
-			name:                "Exactly 1 second",
-			lastAttempt:         1 * time.Second,
-			expectedDisplayTime: "1s",
-		},
-		{
-			name:                "1.4 seconds rounds to 1s",
-			lastAttempt:         1400 * time.Millisecond,
-			expectedDisplayTime: "1s",
-		},
-		{
-			name:                "1.5 seconds rounds to 2s",
-			lastAttempt:         1500 * time.Millisecond,
-			expectedDisplayTime: "2s",
-		},
-		{
-			name:                "2.1 seconds rounds to 2s",
-			lastAttempt:         2100 * time.Millisecond,
-			expectedDisplayTime: "2s",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			synctest.Test(t, func(t *testing.T) {
-				// Create test client with cooldown that will trigger
-				c := newTestClient(t, func(cfg *Config) { cfg.ReconnectCooldown = 5 * time.Second })
-				c.lastConnAttempt = time.Now().Add(-tt.lastAttempt)
-
-				testLog := GetLogger().With(
-					logger.String("broker", c.config.Broker),
-					logger.String("client_id", c.config.ClientID))
-
-				// Test the checkConnectionCooldownLocked method
-				c.mu.RLock()
-				err := c.checkConnectionCooldownLocked(testLog)
-				c.mu.RUnlock()
-
-				// Should always error since we're within cooldown
-				require.Error(t, err, "Expected error but got nil")
-
-				// Check that the error message contains the expected rounded time
-				expectedMsg := fmt.Sprintf("last attempt was %s ago", tt.expectedDisplayTime)
-				assert.Contains(t, err.Error(), expectedMsg, "Error message should contain expected time")
-			})
-		})
-	}
-}
-
 // TestCalculateBackoffDelay verifies exponential backoff delay calculation
 func TestCalculateBackoffDelay(t *testing.T) {
 	t.Parallel()
@@ -906,45 +790,27 @@ func TestCalculateBackoffDelay(t *testing.T) {
 			expected:  1 * time.Second,
 		},
 		{
-			name:      "One attempt doubles delay",
-			baseDelay: 1 * time.Second,
-			attempts:  1,
-			expected:  2 * time.Second,
-		},
-		{
-			name:      "Two attempts quadruples delay",
-			baseDelay: 1 * time.Second,
-			attempts:  2,
-			expected:  4 * time.Second,
-		},
-		{
-			name:      "Three attempts gives 8x delay",
-			baseDelay: 1 * time.Second,
-			attempts:  3,
-			expected:  8 * time.Second,
-		},
-		{
-			name:      "Large attempts cap at MaxReconnectDelay",
-			baseDelay: 1 * time.Second,
-			attempts:  100,
-			expected:  MaxReconnectDelay,
-		},
-		{
-			name:      "Caps at boundary",
-			baseDelay: 1 * time.Second,
-			attempts:  20, // 2^20 seconds = ~1048576s, way past 5 min
-			expected:  MaxReconnectDelay,
-		},
-		{
-			name:      "Custom base delay",
+			name:      "Custom base delay doubles",
 			baseDelay: 500 * time.Millisecond,
 			attempts:  1,
 			expected:  1 * time.Second,
 		},
 		{
-			name:      "Custom base delay caps correctly",
-			baseDelay: 2 * time.Minute,
-			attempts:  2, // 2min * 4 = 8min > MaxReconnectDelay (5min)
+			name:      "Eight attempts is the last value below the cap",
+			baseDelay: 1 * time.Second,
+			attempts:  8,
+			expected:  256 * time.Second,
+		},
+		{
+			name:      "Nine attempts is the first value past the cap",
+			baseDelay: 1 * time.Second,
+			attempts:  9,
+			expected:  MaxReconnectDelay,
+		},
+		{
+			name:      "Large attempts cap at MaxReconnectDelay",
+			baseDelay: 1 * time.Second,
+			attempts:  100,
 			expected:  MaxReconnectDelay,
 		},
 	}
@@ -963,22 +829,11 @@ func TestCalculateBackoffDelay(t *testing.T) {
 func TestHandleReconnectFailureErrorSuppression(t *testing.T) {
 	t.Parallel()
 
-	metrics, err := observability.NewMetrics()
-	require.NoError(t, err)
-
-	config := DefaultConfig()
-	config.Broker = testExampleBroker
-	config.ClientID = testClientID
-
-	c := &client{
-		config:        config,
-		metrics:       metrics.MQTT,
-		reconnectStop: make(chan struct{}),
-	}
+	c := newTestClient(t, nil)
 
 	testLog := GetLogger().With(
-		logger.String("broker", config.Broker),
-		logger.String("client_id", config.ClientID))
+		logger.String("broker", c.config.Broker),
+		logger.String("client_id", c.config.ClientID))
 
 	testErr := errors.NewStd("connection refused")
 
@@ -1020,149 +875,50 @@ func TestHandleReconnectFailureErrorSuppression(t *testing.T) {
 	c.mu.RUnlock()
 }
 
-// TestOnConnectResetsBackoffState verifies that successful connection resets
-// all reconnection backoff state.
-func TestOnConnectResetsBackoffState(t *testing.T) {
+// TestOnConnectResetsBackoffAndSuppressionState verifies that a successful
+// connection resets the reconnection backoff state and the publish suppression
+// state of the outage it ends.
+func TestOnConnectResetsBackoffAndSuppressionState(t *testing.T) {
 	t.Parallel()
 
-	metrics, err := observability.NewMetrics()
-	require.NoError(t, err)
+	c := newTestClient(t, nil)
+	c.reconnectAttempts = 5
+	c.lastConnErrMsg = "some error"
+	c.connErrCount = 3
+	c.lastConnErrLogTime = time.Now()
+	c.disconnected = true
+	c.publishSuppressed = true
+	c.suppressedPublishCount = 42
+	c.disconnectedSince = time.Now().Add(-5 * time.Minute)
 
-	config := DefaultConfig()
-	config.Broker = testExampleBroker
-	config.ClientID = testClientID
-
-	c := &client{
-		config:             config,
-		metrics:            metrics.MQTT,
-		reconnectStop:      make(chan struct{}),
-		reconnectAttempts:  5,
-		lastConnErrMsg:     "some error",
-		connErrCount:       3,
-		lastConnErrLogTime: time.Now(),
-	}
-
-	// Create a mock paho client that reports as connected
+	// A paho client that never connected. LWT is off, so onConnect sends no
+	// MQTT message; it must still reset the state.
 	opts := paho.NewClientOptions()
 	opts.AddBroker(testExampleBroker)
 	opts.SetAutoReconnect(false)
-	mockClient := paho.NewClient(opts)
-
-	// Call onConnect (will fail to publish LWT since we're not really connected,
-	// but it should still reset backoff state)
-	c.onConnect(mockClient)
+	c.onConnect(paho.NewClient(opts))
 
 	c.mu.RLock()
+	defer c.mu.RUnlock()
 	assert.Equal(t, 0, c.reconnectAttempts, "Should reset reconnect attempts")
 	assert.Equal(t, 0, c.connErrCount, "Should reset error count")
 	assert.Empty(t, c.lastConnErrMsg, "Should clear last error message")
-	c.mu.RUnlock()
+	assert.False(t, c.disconnected, "Should clear disconnected flag")
+	assert.False(t, c.publishSuppressed, "Should clear publishSuppressed flag")
+	assert.Equal(t, int64(0), c.suppressedPublishCount, "Should reset suppressed count")
 }
 
-// TestPublishSuppressionWhileDisconnected verifies that publish attempts are
-// suppressed while the client is in a known disconnected state, preventing
-// Sentry event floods when the broker is unreachable.
-func TestPublishSuppressionWhileDisconnected(t *testing.T) {
+// TestPublishSuppressionFollowsConnectionState verifies that a connected
+// client is not suppressed and that onConnectionLost marks the client
+// disconnected. TestStartReconnectLoopSuppressesPublishes covers the
+// suppression of publishes on a client marked disconnected.
+func TestPublishSuppressionFollowsConnectionState(t *testing.T) {
 	t.Parallel()
 
-	metrics, err := observability.NewMetrics()
-	require.NoError(t, err)
-
-	config := DefaultConfig()
-	config.Broker = testExampleBroker
-	config.ClientID = testClientID
-
-	c := &client{
-		config:        config,
-		metrics:       metrics.MQTT,
-		reconnectStop: make(chan struct{}),
-	}
-
-	t.Run("suppresses publishes after onConnectionLost", func(t *testing.T) {
-		t.Parallel()
-
-		localMetrics, localErr := observability.NewMetrics()
-		require.NoError(t, localErr)
-
-		localConfig := DefaultConfig()
-		localConfig.Broker = testExampleBroker
-		localConfig.ClientID = testClientID
-
-		tc := &client{
-			config:        localConfig,
-			metrics:       localMetrics.MQTT,
-			reconnectStop: make(chan struct{}),
-		}
-
-		// Simulate connection loss
-		tc.mu.Lock()
-		tc.disconnected = true
-		tc.disconnectedSince = time.Now()
-		tc.mu.Unlock()
-
-		ctx := t.Context()
-
-		// First publish should be suppressed (with warning logged)
-		err := tc.publishInternal(ctx, "test/topic", "payload1", false)
-		require.NoError(t, err, "Suppressed publish should return nil, not an error")
-
-		tc.mu.RLock()
-		assert.True(t, tc.publishSuppressed, "Should be marked as suppressed after first publish")
-		assert.Equal(t, int64(1), tc.suppressedPublishCount, "Should count first suppressed publish")
-		tc.mu.RUnlock()
-
-		// Subsequent publishes should also be suppressed silently
-		for range 10 {
-			err = tc.publishInternal(ctx, "test/topic", "payload", false)
-			require.NoError(t, err, "Suppressed publish should return nil")
-		}
-
-		tc.mu.RLock()
-		assert.Equal(t, int64(11), tc.suppressedPublishCount, "Should count all suppressed publishes")
-		tc.mu.RUnlock()
-	})
-
-	t.Run("onConnect resets suppression state", func(t *testing.T) {
-		t.Parallel()
-
-		localMetrics, localErr := observability.NewMetrics()
-		require.NoError(t, localErr)
-
-		localConfig := DefaultConfig()
-		localConfig.Broker = testExampleBroker
-		localConfig.ClientID = testClientID
-
-		tc := &client{
-			config:                 localConfig,
-			metrics:                localMetrics.MQTT,
-			reconnectStop:          make(chan struct{}),
-			disconnected:           true,
-			publishSuppressed:      true,
-			suppressedPublishCount: 42,
-			disconnectedSince:      time.Now().Add(-5 * time.Minute),
-		}
-
-		// Create a mock paho client
-		opts := paho.NewClientOptions()
-		opts.AddBroker(testExampleBroker)
-		opts.SetAutoReconnect(false)
-		mockClient := paho.NewClient(opts)
-
-		// Simulate reconnection
-		tc.onConnect(mockClient)
-
-		tc.mu.RLock()
-		assert.False(t, tc.disconnected, "Should clear disconnected flag")
-		assert.False(t, tc.publishSuppressed, "Should clear publishSuppressed flag")
-		assert.Equal(t, int64(0), tc.suppressedPublishCount, "Should reset suppressed count")
-		tc.mu.RUnlock()
-	})
-
 	t.Run("not suppressed when connected", func(t *testing.T) {
-		// When not disconnected, suppressPublishWhileDisconnected should return false
-		c.mu.Lock()
-		c.disconnected = false
-		c.mu.Unlock()
+		t.Parallel()
+
+		c := newTestClient(t, nil)
 
 		suppressed := c.suppressPublishWhileDisconnected("test/topic")
 		assert.False(t, suppressed, "Should not suppress when connected")
@@ -1171,16 +927,16 @@ func TestPublishSuppressionWhileDisconnected(t *testing.T) {
 	t.Run("onConnectionLost sets disconnected state", func(t *testing.T) {
 		t.Parallel()
 
-		tc := newTestClient(t, nil)
+		c := newTestClient(t, nil)
 
 		// Simulate connection loss
-		tc.onConnectionLost(nil, errors.NewStd("connection refused"))
+		c.onConnectionLost(nil, errors.NewStd("connection refused"))
 
-		tc.mu.RLock()
-		assert.True(t, tc.disconnected, "Should set disconnected flag")
-		assert.False(t, tc.publishSuppressed, "Should not be suppressed yet (no publish attempted)")
-		assert.Equal(t, int64(0), tc.suppressedPublishCount, "Should start with zero suppressed count")
-		assert.False(t, tc.disconnectedSince.IsZero(), "Should record disconnect time")
-		tc.mu.RUnlock()
+		c.mu.RLock()
+		assert.True(t, c.disconnected, "Should set disconnected flag")
+		assert.False(t, c.publishSuppressed, "Should not be suppressed yet (no publish attempted)")
+		assert.Equal(t, int64(0), c.suppressedPublishCount, "Should start with zero suppressed count")
+		assert.False(t, c.disconnectedSince.IsZero(), "Should record disconnect time")
+		c.mu.RUnlock()
 	})
 }

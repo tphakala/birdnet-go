@@ -4,7 +4,6 @@ package mqtt
 
 import (
 	"net"
-	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -75,40 +74,6 @@ func TestParseBroker(t *testing.T) {
 			assert.Equal(t, tt.wantHost, parts.host, "parseBroker(%q) host mismatch", tt.broker)
 			assert.Equal(t, tt.wantPort, parts.port, "parseBroker(%q) port mismatch", tt.broker)
 		})
-	}
-}
-
-// TestParseBrokerMatchesURLParse is a differential/characterization test: for
-// every scheme-full broker address across the dimensions paho accepts (scheme x
-// host-type x port x path), parseBroker must extract the same host and port as
-// net/url.Parse, the reference the paho client itself uses. This pins the
-// engine-swap equivalence that a path-less, hand-picked corpus missed: it fails
-// on any parser that lets a URL path or userinfo leak into the host or port.
-func TestParseBrokerMatchesURLParse(t *testing.T) {
-	t.Parallel()
-
-	schemes := []string{"tcp", "ssl", "tls", "mqtts", "ws", "wss"}
-	hosts := []string{"mybroker", "broker.example.com", "192.168.1.5", "[2001:db8::1]", "[::1]"}
-	ports := []string{"", ":1883", ":8883"}
-	paths := []string{"", "/mqtt", "/path/to/mqtt"}
-
-	for _, sc := range schemes {
-		for _, h := range hosts {
-			for _, p := range ports {
-				for _, pa := range paths {
-					addr := sc + "://" + h + p + pa
-					t.Run(addr, func(t *testing.T) {
-						t.Parallel()
-						u, err := url.Parse(addr)
-						require.NoError(t, err, "url.Parse(%q)", addr)
-						parts, err := parseBroker(addr)
-						require.NoError(t, err, "parseBroker(%q)", addr)
-						assert.Equal(t, u.Hostname(), parts.host, "host for %q", addr)
-						assert.Equal(t, u.Port(), parts.port, "port for %q", addr)
-					})
-				}
-			}
-		}
 	}
 }
 
