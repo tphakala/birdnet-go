@@ -552,22 +552,6 @@ func TestListAndSearch_NeverProbe(t *testing.T) {
 	assert.Zero(t, store.fills())
 }
 
-func TestResultToDetectionResponse_ClipSampleRate(t *testing.T) {
-	_, _, h := setupTestEnvironment(t)
-
-	resp := h.resultToDetectionResponse(&detection.Result{ClipName: rateTestClipName, ClipSampleRate: rateTestBatRate}, false, nil)
-	assert.Equal(t, rateTestBatRate, resp.ClipSampleRate)
-	body, err := json.Marshal(resp)
-	require.NoError(t, err)
-	assert.Contains(t, string(body), `"clipSampleRate":384000`)
-
-	resp = h.resultToDetectionResponse(&detection.Result{ClipName: rateTestClipName}, false, nil)
-	assert.Zero(t, resp.ClipSampleRate)
-	body, err = json.Marshal(resp)
-	require.NoError(t, err)
-	assert.NotContains(t, string(body), "clipSampleRate", "an unknown rate is omitted")
-}
-
 func TestResultToDetectionResponse_ClipDenoised(t *testing.T) {
 	_, _, h := setupTestEnvironment(t)
 

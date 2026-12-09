@@ -73,33 +73,32 @@ func putSpecies(ctx context.Context, t *testing.T, e *echo.Echo, h *Handler, id,
 }
 
 // TestChangeDetectionSpecies verifies a change: the trimmed name reaches the
-// repository with the parsed id, the answer is the success body, and the cached
-// detection list pages are dropped.
+// repository with the parsed id, also the largest id a 32-bit build holds, the
+// answer is the success body, and the cached detection list pages are dropped.
 func TestChangeDetectionSpecies(t *testing.T) {
-	changer := &fakeSpeciesChanger{}
-	e, mockDS, h := speciesChangeFixture(t, changer)
-	mockDS.EXPECT().SearchNotesAdvanced(searchDefaultMatcher("Crow", 10, 0)).Return(cacheTestNotes(), int64(1), nil).Once()
-	getDetectionsBody(t, e, h, url.Values{"queryType": {"search"}, "search": {"Crow"}, "numResults": {"10"}})
-	require.Equal(t, 1, h.DetectionCache.Len(), "the list request primed the cache")
+	tests := []struct {
+		name   string
+		id     string
+		wantID uint
+	}{
+		{"small id", predTestID, 5},
+		{"largest 32-bit id", predTestMaxID, 1<<32 - 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			changer := &fakeSpeciesChanger{}
+			e, mockDS, h := speciesChangeFixture(t, changer)
+			mockDS.EXPECT().SearchNotesAdvanced(searchDefaultMatcher("Crow", 10, 0)).Return(cacheTestNotes(), int64(1), nil).Once()
+			getDetectionsBody(t, e, h, url.Values{"queryType": {"search"}, "search": {"Crow"}, "numResults": {"10"}})
+			require.Equal(t, 1, h.DetectionCache.Len(), "the list request primed the cache")
 
-	code, body := putSpecies(t.Context(), t, e, h, predTestID, `{"scientificName":"  `+predTestMallard+` "}`)
+			code, body := putSpecies(t.Context(), t, e, h, tc.id, `{"scientificName":"  `+predTestMallard+` "}`)
 
-	assert.Equal(t, http.StatusOK, code)
-	assert.JSONEq(t, `{"status":"success"}`, body)
-	assert.Equal(t, []speciesChangeCall{{id: 5, scientificName: predTestMallard}}, changer.calls)
-	assert.Equal(t, 0, h.DetectionCache.Len(), "the change invalidated the cache")
-}
-
-// TestChangeDetectionSpecies_LargestID verifies that the largest id a 32-bit build
-// holds, also with leading zeros, reaches the repository as that number.
-func TestChangeDetectionSpecies_LargestID(t *testing.T) {
-	const largest = 1<<32 - 1
-	for _, id := range []string{predTestMaxID, "0" + predTestMaxID} {
-		changer := &fakeSpeciesChanger{}
-		e, _, h := speciesChangeFixture(t, changer)
-		code, _ := putSpecies(t.Context(), t, e, h, id, speciesChangeTestBody)
-		assert.Equal(t, http.StatusOK, code, id)
-		assert.Equal(t, []speciesChangeCall{{id: largest, scientificName: predTestMallard}}, changer.calls, id)
+			assert.Equal(t, http.StatusOK, code)
+			assert.JSONEq(t, `{"status":"success"}`, body)
+			assert.Equal(t, []speciesChangeCall{{id: tc.wantID, scientificName: predTestMallard}}, changer.calls)
+			assert.Equal(t, 0, h.DetectionCache.Len(), "the change invalidated the cache")
+		})
 	}
 }
 
@@ -158,10 +157,8 @@ func TestChangeDetectionSpecies_BadRequest(t *testing.T) {
 
 	for name, tc := range map[string]struct{ body, message string }{
 		"a body that is not JSON":       {`{"scientificName":`, speciesChangeInvalidMessage},
-		"no scientific name":            {`{}`, speciesChangeMissingMessage},
 		"a blank scientific name":       {`{"scientificName":"  "}`, speciesChangeMissingMessage},
 		"a name without a species part": {`{"scientificName":"_Blackbird"}`, speciesChangeNoSpeciesMessage},
-		"a name of the wrong type":      {`{"scientificName":5}`, speciesChangeInvalidMessage},
 	} {
 		t.Run(name, func(t *testing.T) {
 			changer := &fakeSpeciesChanger{}

@@ -129,17 +129,30 @@ func TestAttachModelContributions_ReadFailureLeavesFieldOut(t *testing.T) {
 		assert.Nil(t, dets[2].ModelContributions)
 	})
 
-	for name, err := range map[string]error{
-		"database error":    errors.NewStd("boom"),
-		"deadline exceeded": context.DeadlineExceeded,
-		"canceled":          context.Canceled,
+	// A read cut short by its context is logged at debug, any other failure at warn.
+	for name, tc := range map[string]struct {
+		err      error
+		wantWarn bool
+	}{
+		"database error":    {errors.NewStd("boom"), true},
+		"deadline exceeded": {context.DeadlineExceeded, false},
+		"canceled":          {context.Canceled, false},
 	} {
 		t.Run(name+" leaves the field out", func(t *testing.T) {
-			h.contributions = &fakeContributionReader{rows: map[uint][]*entities.DetectionModelContribution{5: {row}}, err: err}
+			h.contributions = &fakeContributionReader{rows: map[uint][]*entities.DetectionModelContribution{5: {row}}, err: tc.err}
+			rec := newLevelRecorder()
+			h.APILogger = rec
 			dets := newDetections()
 			h.attachModelContributions(t.Context(), dets)
 			for i := range dets {
 				assert.Nil(t, dets[i].ModelContributions)
+			}
+			if tc.wantWarn {
+				assert.NotEmpty(t, rec.warns, "logged at warn")
+				assert.Empty(t, rec.debugs, "nothing at debug")
+			} else {
+				assert.NotEmpty(t, rec.debugs, "logged at debug")
+				assert.Empty(t, rec.warns, "nothing at warn")
 			}
 		})
 	}
