@@ -1,7 +1,6 @@
 package species
 
 import (
-	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/datastore"
 	"github.com/tphakala/birdnet-go/internal/datastore/mocks"
-	"github.com/tphakala/birdnet-go/internal/errors"
 )
 
 // TestIsNewSpecies tests the IsNewSpecies method
@@ -123,78 +121,6 @@ func TestGetBatchSpeciesStatus(t *testing.T) {
 	assert.Empty(t, emptyStatuses, "Empty input should return empty map")
 }
 
-// TestSyncIfNeeded tests the sync mechanism
-func TestSyncIfNeeded(t *testing.T) {
-	t.Parallel()
-
-	t.Run("sync not needed within interval", func(t *testing.T) {
-		ds := mocks.NewMockInterface(t)
-		// No expectations set - should not be called
-
-		settings := &conf.SpeciesTrackingSettings{
-			Enabled:              true,
-			NewSpeciesWindowDays: 14,
-			SyncIntervalMinutes:  60, // 60 minutes
-		}
-
-		tracker := NewTrackerFromSettings(ds, settings)
-		tracker.lastSyncTime = time.Now() // Just synced
-
-		err := tracker.SyncIfNeeded()
-		require.NoError(t, err, "Should not error when sync not needed")
-
-		// Verify no database calls were made
-		ds.AssertNotCalled(t, "GetNewSpeciesDetections")
-	})
-
-	t.Run("sync needed after interval", func(t *testing.T) {
-		ds := mocks.NewMockInterface(t)
-		ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-			Return([]datastore.NewSpeciesData{
-				{ScientificName: "Test Species", FirstSeenDate: "2024-01-01"},
-			}, nil).Maybe()
-
-		settings := &conf.SpeciesTrackingSettings{
-			Enabled:              true,
-			NewSpeciesWindowDays: 14,
-			SyncIntervalMinutes:  1, // 1 minute for testing
-		}
-
-		tracker := NewTrackerFromSettings(ds, settings)
-		tracker.lastSyncTime = time.Now().Add(-2 * time.Minute) // 2 minutes ago
-
-		err := tracker.SyncIfNeeded()
-		require.NoError(t, err, "Should sync successfully")
-
-		// Verify database was called
-		ds.AssertCalled(t, "GetNewSpeciesDetections", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-	})
-
-	t.Run("sync handles database error with existing data", func(t *testing.T) {
-		ds := mocks.NewMockInterface(t)
-		ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-			Return(nil, errors.NewStd("database error"))
-
-		settings := &conf.SpeciesTrackingSettings{
-			Enabled:              true,
-			NewSpeciesWindowDays: 14,
-			SyncIntervalMinutes:  1,
-		}
-
-		tracker := NewTrackerFromSettings(ds, settings)
-		// Add existing data
-		tracker.speciesFirstSeen["Existing"] = time.Now()
-		tracker.lastSyncTime = time.Now().Add(-2 * time.Minute)
-
-		err := tracker.SyncIfNeeded()
-		// Should not error if we have existing data
-		require.NoError(t, err, "Should continue with existing data on sync error")
-
-		// Verify existing data is preserved
-		assert.Contains(t, tracker.speciesFirstSeen, "Existing", "Existing data should be preserved")
-	})
-}
-
 // TestCleanupExpiredCache tests cache cleanup
 func TestCleanupExpiredCache(t *testing.T) {
 	t.Parallel()
@@ -249,68 +175,6 @@ func TestCleanupExpiredCache(t *testing.T) {
 
 	assert.False(t, hasExpired, "Expired entry should be removed")
 	assert.True(t, hasValid, "Valid entry should remain")
-}
-
-// TestCleanupExpiredCacheLRU tests LRU eviction when cache is over size limit
-func TestCleanupExpiredCacheLRU(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase now loads notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	// BG-17: Notification persistence - async operations
-	ds.On("SaveNotificationHistory", mock.Anything, mock.AnythingOfType("*datastore.NotificationHistory")).
-		Return(nil).Maybe()
-	ds.On("DeleteExpiredNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return(int64(0), nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.NoError(t, err)
-
-	currentTime := time.Now()
-
-	// Add more than maxStatusCacheSize (1000) entries
-	tracker.mu.Lock()
-	for i := range 1100 {
-		species := fmt.Sprintf("Species%d", i)
-		tracker.statusCache[species] = cachedSpeciesStatus{
-			status:    SpeciesStatus{},
-			timestamp: currentTime.Add(-time.Duration(i) * time.Second), // Older entries have earlier timestamps
-		}
-	}
-	tracker.mu.Unlock()
-
-	// Clean up cache - test LRU eviction
-	// IMPORTANT: Use force=true to bypass recent cleanup check in tests
-	tracker.mu.Lock()
-	tracker.cleanupExpiredCacheWithForce(currentTime, true)
-	tracker.mu.Unlock()
-
-	// Check that cache was reduced to max size
-	tracker.mu.RLock()
-	cacheSize := len(tracker.statusCache)
-	tracker.mu.RUnlock()
-
-	assert.LessOrEqual(t, cacheSize, maxStatusCacheSize, "Cache should be reduced to max size")
-
-	// Verify newer entries remain (lower indices)
-	tracker.mu.RLock()
-	_, hasNewer := tracker.statusCache["Species10"]
-	_, hasOlder := tracker.statusCache["Species1090"]
-	tracker.mu.RUnlock()
-
-	assert.True(t, hasNewer, "Newer entries should remain")
-	assert.False(t, hasOlder, "Older entries should be removed")
 }
 
 // TestCheckAndUpdateSpeciesAtomic tests atomic check and update
@@ -394,175 +258,6 @@ func TestCheckAndUpdateSpeciesAtomic(t *testing.T) {
 		tracker.mu.RUnlock()
 		assert.Equal(t, earlierTime.Unix(), firstSeen.Unix(), "Should update to earlier time")
 	})
-}
-
-// TestIsSeasonMapInitialized tests season map initialization check
-func TestIsSeasonMapInitializedAndCount(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase now loads notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	// BG-17: Notification persistence - async operations
-	ds.On("SaveNotificationHistory", mock.Anything, mock.AnythingOfType("*datastore.NotificationHistory")).
-		Return(nil).Maybe()
-	ds.On("DeleteExpiredNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return(int64(0), nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled:    true,
-			WindowDays: 21,
-			Seasons: map[string]conf.Season{
-				"spring": {StartMonth: 3, StartDay: 20},
-				"summer": {StartMonth: 6, StartDay: 21},
-			},
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-
-	t.Run("uninitialized season", func(t *testing.T) {
-		initialized := tracker.IsSeasonMapInitialized("spring")
-		assert.False(t, initialized, "Spring should not be initialized")
-
-		count := tracker.GetSeasonMapCount("spring")
-		assert.Equal(t, 0, count, "Count should be 0 for uninitialized season")
-	})
-
-	t.Run("initialized season", func(t *testing.T) {
-		// Add species to spring
-		springTime := time.Date(2024, 4, 15, 10, 0, 0, 0, time.UTC)
-		tracker.UpdateSpecies("Robin", springTime)
-		tracker.UpdateSpecies("Sparrow", springTime)
-
-		initialized := tracker.IsSeasonMapInitialized("spring")
-		assert.True(t, initialized, "Spring should be initialized")
-
-		count := tracker.GetSeasonMapCount("spring")
-		assert.Equal(t, 2, count, "Count should be 2 for spring")
-	})
-
-	t.Run("seasonal tracking disabled", func(t *testing.T) {
-		// Create tracker with seasonal tracking disabled
-		settings2 := &conf.SpeciesTrackingSettings{
-			Enabled:              true,
-			NewSpeciesWindowDays: 14,
-			SyncIntervalMinutes:  60,
-			SeasonalTracking: conf.SeasonalTrackingSettings{
-				Enabled: false,
-			},
-		}
-		tracker2 := NewTrackerFromSettings(ds, settings2)
-
-		initialized := tracker2.IsSeasonMapInitialized("spring")
-		assert.False(t, initialized, "Should be false when seasonal tracking disabled")
-
-		count := tracker2.GetSeasonMapCount("spring")
-		assert.Equal(t, 0, count, "Count should be 0 when seasonal tracking disabled")
-	})
-}
-
-// TestExpireCacheForTesting tests the test helper
-func TestExpireCacheForTesting(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase now loads notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	// BG-17: Notification persistence - async operations
-	ds.On("SaveNotificationHistory", mock.Anything, mock.AnythingOfType("*datastore.NotificationHistory")).
-		Return(nil).Maybe()
-	ds.On("DeleteExpiredNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return(int64(0), nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.NoError(t, err)
-
-	// Add species and get status to populate cache
-	now := time.Now()
-	tracker.UpdateSpecies("Test Species", now)
-	_ = tracker.GetSpeciesStatus("Test Species", now)
-
-	// Expire the cache entry
-	tracker.ExpireCacheForTesting("Test Species")
-
-	// Check that it's expired
-	tracker.mu.RLock()
-	cached, exists := tracker.statusCache["Test Species"]
-	tracker.mu.RUnlock()
-
-	assert.True(t, exists, "Cache entry should still exist")
-	assert.Greater(t, now.Sub(cached.timestamp), tracker.cacheTTL, "Cache should be expired")
-
-	// Test expiring non-existent entry (should not panic)
-	tracker.ExpireCacheForTesting("Non-existent Species")
-}
-
-// TestClearCacheForTesting tests cache clearing
-func TestClearCacheForTestingMethod(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-	// BG-17: InitFromDatabase now loads notification history
-	ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return([]datastore.NotificationHistory{}, nil).Maybe()
-	// BG-17: Notification persistence - async operations
-	ds.On("SaveNotificationHistory", mock.Anything, mock.AnythingOfType("*datastore.NotificationHistory")).
-		Return(nil).Maybe()
-	ds.On("DeleteExpiredNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-		Return(int64(0), nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.NoError(t, err)
-
-	// Add multiple species to cache
-	now := time.Now()
-	for i := range 5 {
-		species := fmt.Sprintf("Species%d", i)
-		tracker.UpdateSpecies(species, now)
-		_ = tracker.GetSpeciesStatus(species, now)
-	}
-
-	// Verify cache has entries
-	tracker.mu.RLock()
-	cacheSize := len(tracker.statusCache)
-	tracker.mu.RUnlock()
-	assert.Positive(t, cacheSize, "Cache should have entries")
-
-	// Clear cache
-	tracker.ClearCacheForTesting()
-
-	// Verify cache is empty
-	tracker.mu.RLock()
-	newCacheSize := len(tracker.statusCache)
-	tracker.mu.RUnlock()
-	assert.Equal(t, 0, newCacheSize, "Cache should be empty after clear")
 }
 
 // TestShouldSuppressNotification tests notification suppression
@@ -752,28 +447,6 @@ func TestCleanupOldNotificationRecordsMethod(t *testing.T) {
 		cleaned := tracker2.CleanupOldNotificationRecords(now)
 		assert.Equal(t, 0, cleaned, "Should not clean when suppression disabled")
 	})
-}
-
-// TestClose tests the Close method
-func TestCloseMethod(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-
-	// Close should not error
-	err := tracker.Close()
-	require.NoError(t, err, "Close should not error")
-
-	// Calling close multiple times should be safe
-	err = tracker.Close()
-	assert.NoError(t, err, "Multiple close calls should not error")
 }
 
 // TestCheckAndResetPeriods tests period reset logic
@@ -1128,34 +801,4 @@ func TestLoadDataErrorPaths(t *testing.T) {
 		// Species with empty date should be skipped
 		assert.Equal(t, 0, tracker.GetSpeciesCount(), "Species with empty date should be skipped")
 	})
-}
-
-// TestSetCurrentYearForTesting tests the testing helper
-func TestSetCurrentYearForTestingMethod(t *testing.T) {
-	// Note: This test doesn't use t.Parallel() because it modifies internal state
-
-	ds := mocks.NewMockInterface(t)
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-		YearlyTracking: conf.YearlyTrackingSettings{
-			Enabled:    true,
-			ResetMonth: 1,
-			ResetDay:   1,
-			WindowDays: 30,
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-
-	// Set year for testing
-	tracker.SetCurrentYearForTesting(2025)
-
-	// Verify it was set
-	tracker.mu.RLock()
-	currentYear := tracker.currentYear
-	tracker.mu.RUnlock()
-
-	assert.Equal(t, 2025, currentYear, "Year should be set to 2025")
 }

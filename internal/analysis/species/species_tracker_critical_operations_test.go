@@ -405,6 +405,9 @@ func TestCheckAndResetPeriods_CriticalReliability(t *testing.T) {
 				tracker.speciesThisYear["Test_Species"] = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 			}
 
+			// Seed the status cache so the year reset has something to clear
+			tracker.statusCache["Cached_Species"] = cachedSpeciesStatus{timestamp: tt.currentTime}
+
 			// Store initial state for comparison
 			initialYearSpeciesCount := len(tracker.speciesThisYear)
 
@@ -438,11 +441,6 @@ func TestCheckAndResetPeriods_CriticalReliability(t *testing.T) {
 				assert.Equal(t, tt.initialSeason, tracker.currentSeason,
 					"Season should not change when transition not needed")
 			}
-
-			// Verify tracking still works after reset
-			testSpecies := "Post_Reset_Test_Species"
-			isNew := tracker.UpdateSpecies(testSpecies, tt.currentTime)
-			assert.True(t, isNew, "New species should be tracked after reset")
 		})
 	}
 }

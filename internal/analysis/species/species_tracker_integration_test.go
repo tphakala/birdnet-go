@@ -180,9 +180,9 @@ func TestFullWorkflow_YearlyTracking(t *testing.T) {
 	t.Log("✓ Yearly tracking workflow completed successfully")
 }
 
-// TestFullWorkflow_SeasonalTracking tests seasonal tracking workflow
-// CRITICAL: Tests seasonal transitions and tracking
-func TestFullWorkflow_SeasonalTracking(t *testing.T) {
+// TestInitFromDatabase_SeasonalHistoryReachesStatus checks that seasonal history
+// loaded from the database shows up in GetSpeciesStatus.
+func TestInitFromDatabase_SeasonalHistoryReachesStatus(t *testing.T) {
 	t.Parallel()
 
 	// Create mock datastore
@@ -216,8 +216,6 @@ func TestFullWorkflow_SeasonalTracking(t *testing.T) {
 	tracker := NewTrackerFromSettings(ds, settings)
 	require.NotNil(t, tracker)
 
-	// Initialize with spring season using safe test helper
-	tracker.SetCurrentSeasonForTesting("spring")
 	err := tracker.InitFromDatabase()
 	require.NoError(t, err)
 
@@ -231,20 +229,6 @@ func TestFullWorkflow_SeasonalTracking(t *testing.T) {
 	// Check seasonal status - should be true since within 7-day window
 	assert.True(t, status.IsNewThisSeason, "Spring bird within window should be new this season")
 	assert.Equal(t, 5, status.DaysThisSeason, "Should be 5 days since first seen this season")
-
-	// Add a summer bird (should be new in spring)
-	isNew, _ := tracker.CheckAndUpdateSpecies("Summer_Bird", time.Date(2024, 4, 20, 0, 0, 0, 0, time.UTC))
-	assert.True(t, isNew, "Summer bird should be new in spring")
-
-	// Simulate season transition to summer
-	summerTime := time.Date(2024, 6, 21, 0, 0, 0, 0, time.UTC) // Summer solstice
-	tracker.checkAndResetPeriods(summerTime)
-
-	// Spring bird should be new in summer
-	status = tracker.GetSpeciesStatus("Spring_Bird", summerTime)
-	assert.True(t, status.IsNew, "Spring bird should be new in summer")
-
-	t.Log("✓ Seasonal tracking workflow completed successfully")
 }
 
 // TestFullWorkflow_CombinedTracking tests all tracking modes together

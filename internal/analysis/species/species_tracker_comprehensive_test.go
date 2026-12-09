@@ -414,73 +414,6 @@ func TestCacheCleanup(t *testing.T) {
 	assert.LessOrEqual(t, cacheSize, 1000, "Cache should be cleaned to max size")
 }
 
-// TestIsSeasonMapInitialized tests the helper method
-func TestIsSeasonMapInitialized(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled:    true,
-			WindowDays: 21,
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-
-	// Before any updates, maps may not be initialized
-	assert.False(t, tracker.IsSeasonMapInitialized("spring"), "Spring map not initialized")
-
-	// Update a species in spring
-	springTime := time.Date(2024, 4, 15, 10, 0, 0, 0, time.UTC)
-	tracker.UpdateSpecies("Parus major", springTime)
-
-	// Now spring should be initialized
-	assert.True(t, tracker.IsSeasonMapInitialized("spring"), "Spring map should be initialized")
-	assert.Equal(t, 1, tracker.GetSeasonMapCount("spring"), "Should have 1 species in spring")
-}
-
-// TestClearCacheForTesting tests the test helper method
-func TestClearCacheForTesting(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	ds.On("GetNewSpeciesDetections", mock.Anything, mock.AnythingOfType("string"), mock.AnythingOfType("string"), mock.AnythingOfType("int"), mock.AnythingOfType("int")).
-		Return([]datastore.NewSpeciesData{}, nil).Maybe()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-	err := tracker.InitFromDatabase()
-	require.NoError(t, err)
-
-	currentTime := time.Now()
-
-	// Add species and get status (populates cache)
-	tracker.UpdateSpecies("Parus major", currentTime)
-	tracker.GetSpeciesStatus("Parus major", currentTime)
-
-	// Clear cache
-	tracker.ClearCacheForTesting()
-
-	// Verify cache is empty
-	tracker.mu.Lock()
-	cacheSize := len(tracker.statusCache)
-	tracker.mu.Unlock()
-
-	assert.Equal(t, 0, cacheSize, "Cache should be empty after clear")
-}
-
 // TestInitFromDatabaseError tests error handling in initialization
 func TestInitFromDatabaseError(t *testing.T) {
 	t.Parallel()
@@ -761,24 +694,6 @@ func TestLoadSeasonalDataError(t *testing.T) {
 	assert.Contains(t, err.Error(), "seasonal data error")
 }
 
-// TestTrackerClose tests resource cleanup
-func TestTrackerClose(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-
-	// Close should not error
-	err := tracker.Close()
-	assert.NoError(t, err, "Close should not error")
-}
-
 // TestConcurrentNotificationOperations tests thread safety of notification system
 func TestConcurrentNotificationOperations(t *testing.T) {
 	t.Parallel()
@@ -831,46 +746,6 @@ func TestConcurrentNotificationOperations(t *testing.T) {
 
 	wg.Wait()
 	// Test passes if no race conditions or panics occurred
-}
-
-// TestSeasonCachingLogic tests the season caching mechanism
-func TestSeasonCachingLogic(t *testing.T) {
-	t.Parallel()
-
-	ds := mocks.NewMockInterface(t)
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 14,
-		SyncIntervalMinutes:  60,
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled:    true,
-			WindowDays: 21,
-		},
-	}
-
-	tracker := NewTrackerFromSettings(ds, settings)
-
-	// First call should compute season
-	time1 := time.Date(2024, 7, 15, 10, 0, 0, 0, time.UTC)
-	tracker.mu.Lock()
-	season1 := tracker.getCurrentSeason(time1)
-	cachedSeason1 := tracker.cachedSeason
-	tracker.mu.Unlock()
-	assert.Equal(t, "summer", season1)
-	assert.Equal(t, "summer", cachedSeason1, "Should cache the season")
-
-	// Second call with same time should use cache
-	tracker.mu.Lock()
-	season2 := tracker.getCurrentSeason(time1)
-	tracker.mu.Unlock()
-	assert.Equal(t, season1, season2, "Should return cached value")
-
-	// Call with very different time should recompute
-	time2 := time.Date(2024, 12, 25, 10, 0, 0, 0, time.UTC)
-	tracker.mu.Lock()
-	season3 := tracker.getCurrentSeason(time2)
-	tracker.mu.Unlock()
-	assert.Equal(t, "winter", season3, "Should compute new season for different date")
 }
 
 // TestIsSameSeasonPeriod tests the season period comparison

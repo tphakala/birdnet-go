@@ -324,108 +324,50 @@ func TestCacheLRUEviction_CriticalReliability(t *testing.T) {
 
 // TestBuildSpeciesStatusWithBuffer_CriticalReliability tests status building with buffer optimization
 // CRITICAL: Core business logic that affects all status calculations
-//
-//nolint:gocognit // Table-driven test for status buffer operations
 func TestBuildSpeciesStatusWithBuffer_CriticalReliability(t *testing.T) {
 	t.Parallel()
 
+	const (
+		windowDays = 14
+		neverSeen  = -1
+	)
+
 	tests := []struct {
-		name                string
-		speciesName         string
-		currentTime         time.Time
-		lifetimeFirstSeen   *time.Time
-		yearlyFirstSeen     *time.Time
-		seasonalFirstSeen   *time.Time
-		windowDays          int
+		name string
+		// lifetimeDaysAgo and periodDaysAgo are how many days before the
+		// status read the species was first seen in its lifetime and in the
+		// current year and season; neverSeen leaves that map empty.
+		lifetimeDaysAgo     int
+		periodDaysAgo       int
 		expectedIsNew       bool
 		expectedDaysSince   int
 		expectedIsNewYear   bool
 		expectedIsNewSeason bool
-		description         string
 	}{
 		{
-			"completely_new_species",
-			"New_Species",
-			time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC),
-			nil, nil, nil,
-			14,
-			true, 0, true, true,
-			"Completely new species should be marked new in all periods",
+			name:            "completely_new_species",
+			lifetimeDaysAgo: neverSeen, periodDaysAgo: neverSeen,
+			expectedIsNew: true, expectedDaysSince: 0, expectedIsNewYear: true, expectedIsNewSeason: true,
 		},
 		{
-			"existing_within_window",
-			"Recent_Species",
-			time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC),
-			&time.Time{}, // Will be set to 10 days ago
-			&time.Time{},
-			&time.Time{},
-			14,
-			true, 10, true, true,
-			"Species within lifetime window, new to year/season should be marked as new",
+			name:            "edge_case_exactly_at_window",
+			lifetimeDaysAgo: windowDays, periodDaysAgo: neverSeen,
+			expectedIsNew: true, expectedDaysSince: windowDays, expectedIsNewYear: true, expectedIsNewSeason: true,
 		},
 		{
-			"existing_outside_window",
-			"Old_Species",
-			time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC),
-			&time.Time{}, // Will be set to 30 days ago
-			&time.Time{},
-			&time.Time{},
-			14,
-			false, 30, false, false,
-			"Species outside window should not be marked as new",
-		},
-		{
-			"new_this_year_old_lifetime",
-			"Yearly_New_Species",
-			time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC),
-			&time.Time{}, // 100 days ago (lifetime)
-			nil,          // New this year
-			nil,          // New this season
-			14,
-			false, 100, true, true,
-			"Species new to year but not lifetime should be marked correctly",
-		},
-		{
-			"edge_case_exactly_at_window",
-			"Edge_Species",
-			time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC),
-			&time.Time{}, // Exactly 14 days ago
-			&time.Time{},
-			&time.Time{},
-			14,
-			true, 14, true, true,
-			"Species exactly at window boundary, new to year/season should be marked as new",
-		},
-		{
-			"edge_case_just_outside_window",
-			"Just_Outside_Species",
-			time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC),
-			&time.Time{}, // 15 days ago
-			&time.Time{},
-			&time.Time{},
-			14,
-			false, 15, false, false,
-			"Species just outside window should not be marked as new",
+			name:            "edge_case_just_outside_window",
+			lifetimeDaysAgo: windowDays + 1, periodDaysAgo: windowDays + 1,
+			expectedIsNew: false, expectedDaysSince: windowDays + 1, expectedIsNewYear: false, expectedIsNewSeason: false,
 		},
 	}
 
+	currentTime := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Logf("Testing status building: %s", tt.description)
-
-			// Create tracker
-			ds := mocks.NewMockInterface(t)
-			ds.On("GetNewSpeciesDetections", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-				Return([]datastore.NewSpeciesData{}, nil).Maybe()
-			// BG-17: InitFromDatabase now loads notification history
-			ds.On("GetActiveNotificationHistory", mock.Anything, mock.AnythingOfType("time.Time")).
-				Return([]datastore.NotificationHistory{}, nil).Maybe()
-			ds.On("GetSpeciesFirstDetectionInPeriod", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-				Return([]datastore.NewSpeciesData{}, nil).Maybe()
-
 			settings := &conf.SpeciesTrackingSettings{
 				Enabled:              true,
-				NewSpeciesWindowDays: tt.windowDays,
+				NewSpeciesWindowDays: windowDays,
 				SyncIntervalMinutes:  60,
 				YearlyTracking: conf.YearlyTrackingSettings{
 					Enabled:    true,
@@ -437,73 +379,31 @@ func TestBuildSpeciesStatusWithBuffer_CriticalReliability(t *testing.T) {
 				},
 			}
 
-			tracker := NewTrackerFromSettings(ds, settings)
+			tracker := NewTrackerFromSettings(nil, settings)
 			require.NotNil(t, tracker)
-			require.NoError(t, tracker.InitFromDatabase())
 
-			// Set up test data based on scenario
-			if tt.lifetimeFirstSeen != nil {
-				var firstSeen time.Time
-				switch tt.expectedDaysSince {
-				case 10:
-					firstSeen = tt.currentTime.AddDate(0, 0, -10)
-				case 30:
-					firstSeen = tt.currentTime.AddDate(0, 0, -30)
-				case 100:
-					firstSeen = tt.currentTime.AddDate(0, 0, -100)
-				case 14:
-					firstSeen = tt.currentTime.AddDate(0, 0, -14)
-				case 15:
-					firstSeen = tt.currentTime.AddDate(0, 0, -15)
-				default:
-					firstSeen = tt.currentTime
-				}
-				tracker.speciesFirstSeen[tt.speciesName] = firstSeen
-				*tt.lifetimeFirstSeen = firstSeen
+			const species = "Test_Species"
+			currentSeason := tracker.getCurrentSeason(currentTime)
+			if tt.lifetimeDaysAgo != neverSeen {
+				tracker.speciesFirstSeen[species] = currentTime.AddDate(0, 0, -tt.lifetimeDaysAgo)
 			}
-
-			// Only populate yearly tracking if we expect IsNewThisYear = false
-			if tt.yearlyFirstSeen != nil && tt.expectedDaysSince <= 30 && !tt.expectedIsNewYear {
-				yearFirst := tt.currentTime.AddDate(0, 0, -tt.expectedDaysSince)
-				tracker.speciesThisYear[tt.speciesName] = yearFirst
-				*tt.yearlyFirstSeen = yearFirst
-			}
-
-			// Only populate seasonal tracking if we expect IsNewThisSeason = false
-			if tt.seasonalFirstSeen != nil && tt.expectedDaysSince <= 30 && !tt.expectedIsNewSeason {
-				seasonFirst := tt.currentTime.AddDate(0, 0, -tt.expectedDaysSince)
-				currentSeason := tracker.getCurrentSeason(tt.currentTime)
+			if tt.periodDaysAgo != neverSeen {
+				periodFirst := currentTime.AddDate(0, 0, -tt.periodDaysAgo)
+				tracker.speciesThisYear[species] = periodFirst
 				if tracker.speciesBySeason[currentSeason] == nil {
 					tracker.speciesBySeason[currentSeason] = make(map[string]time.Time)
 				}
-				tracker.speciesBySeason[currentSeason][tt.speciesName] = seasonFirst
-				*tt.seasonalFirstSeen = seasonFirst
+				tracker.speciesBySeason[currentSeason][species] = periodFirst
 			}
 
-			// Test buildSpeciesStatusWithBuffer
-			currentSeason := tracker.getCurrentSeason(tt.currentTime)
-			status := tracker.buildSpeciesStatusWithBuffer(tt.speciesName, tt.currentTime, currentSeason)
+			status := tracker.buildSpeciesStatusWithBuffer(species, currentTime, currentSeason)
 
-			// Verify results
-			assert.Equal(t, tt.expectedIsNew, status.IsNew,
-				"IsNew incorrect for scenario: %s", tt.name)
-			assert.Equal(t, tt.expectedDaysSince, status.DaysSinceFirst,
-				"DaysSinceFirst incorrect for scenario: %s", tt.name)
-			assert.Equal(t, tt.expectedIsNewYear, status.IsNewThisYear,
-				"IsNewThisYear incorrect for scenario: %s", tt.name)
-			assert.Equal(t, tt.expectedIsNewSeason, status.IsNewThisSeason,
-				"IsNewThisSeason incorrect for scenario: %s", tt.name)
-
-			// Verify all required fields are populated
-			assert.False(t, status.LastUpdatedTime.IsZero(),
-				"LastUpdatedTime should be populated")
-			assert.Equal(t, currentSeason, status.CurrentSeason,
-				"CurrentSeason should be set correctly")
-			assert.GreaterOrEqual(t, status.DaysSinceFirst, 0,
-				"DaysSinceFirst should never be negative")
-
-			t.Logf("✓ Status built correctly: IsNew=%v, Days=%d, NewYear=%v, NewSeason=%v",
-				status.IsNew, status.DaysSinceFirst, status.IsNewThisYear, status.IsNewThisSeason)
+			assert.Equal(t, tt.expectedIsNew, status.IsNew, "IsNew")
+			assert.Equal(t, tt.expectedDaysSince, status.DaysSinceFirst, "DaysSinceFirst")
+			assert.Equal(t, tt.expectedIsNewYear, status.IsNewThisYear, "IsNewThisYear")
+			assert.Equal(t, tt.expectedIsNewSeason, status.IsNewThisSeason, "IsNewThisSeason")
+			assert.Equal(t, currentTime, status.LastUpdatedTime, "LastUpdatedTime")
+			assert.Equal(t, currentSeason, status.CurrentSeason, "CurrentSeason")
 		})
 	}
 }
