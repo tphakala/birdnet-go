@@ -99,6 +99,7 @@ func TestGenerateSpectrogramFromRel_NativeNeedsNoBinaries(t *testing.T) {
 			absAudio := filepath.Join(tmp, relAudio)
 			require.NoError(t, os.MkdirAll(filepath.Dir(absAudio), 0o750))
 			write(t, absAudio, toneBytes(nativeGateClipRate, nativeGateClipSeconds, fixtureToneHz, fixtureAmp))
+			ageFile(t, absAudio) // settled: no stability wait
 
 			const width = SpectrogramSizeLg
 			_, _, _, relSpec := buildSpectrogramPaths(relAudio, width, true, "", "", "")

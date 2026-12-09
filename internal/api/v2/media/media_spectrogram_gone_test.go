@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -109,9 +110,14 @@ func responseReason(t *testing.T, rec *httptest.ResponseRecorder) string {
 }
 
 func TestServeSpectrogramByID_MissingSourceWaitsOnlyWhileClipCanAppear(t *testing.T) {
+	// A failed queue entry created inside a bubble keeps its 30 s retention timer on
+	// the stopped bubble clock, so it is never evicted; clear what this test left.
+	t.Cleanup(spectrogramQueue.Clear)
 	tests := []struct {
-		name       string
-		note       datastore.Note
+		name string
+		// age is how long ago the detection completed; zero means the note has no
+		// capture times.
+		age        time.Duration
 		files      map[string]string
 		query      string
 		wantFast   bool
@@ -121,14 +127,14 @@ func TestServeSpectrogramByID_MissingSourceWaitsOnlyWhileClipCanAppear(t *testin
 	}{
 		{
 			name:       "old detection with no render answers at once",
-			note:       goneNote(goneTestOldAge),
+			age:        goneTestOldAge,
 			wantFast:   true,
 			wantCode:   http.StatusNotFound,
 			wantReason: spectrogramReasonSourceMissing,
 		},
 		{
 			name:     "old detection still serves a kept render at once",
-			note:     goneNote(goneTestOldAge),
+			age:      goneTestOldAge,
 			files:    map[string]string{"2026/01/a_1026px-legend.png": "legend"},
 			wantFast: true,
 			wantCode: http.StatusOK,
@@ -136,7 +142,7 @@ func TestServeSpectrogramByID_MissingSourceWaitsOnlyWhileClipCanAppear(t *testin
 		},
 		{
 			name:       "sr request with only a substitute render is not served it",
-			note:       goneNote(goneTestOldAge),
+			age:        goneTestOldAge,
 			files:      map[string]string{"2026/01/a_1026px-legend.png": "legend"},
 			query:      goneTestQuery + "&sr=48000",
 			wantFast:   true,
@@ -145,26 +151,25 @@ func TestServeSpectrogramByID_MissingSourceWaitsOnlyWhileClipCanAppear(t *testin
 		},
 		{
 			name:       "recent detection keeps the wait and is then pending",
-			note:       goneNote(goneTestRecentAge),
+			age:        goneTestRecentAge,
 			wantCode:   http.StatusNotFound,
 			wantReason: spectrogramReasonSourcePending,
 		},
 		{
 			name:       "unknown capture times keep the wait",
-			note:       datastore.Note{ClipName: retainedClipName},
 			wantCode:   http.StatusNotFound,
 			wantReason: spectrogramReasonSourcePending,
 		},
 		{
 			name:       "fresh export temp file keeps the wait",
-			note:       goneNote(goneTestOldAge),
+			age:        goneTestOldAge,
 			files:      map[string]string{"2026/01/a.wav.1234.1.temp": "encoding"},
 			wantCode:   http.StatusNotFound,
 			wantReason: spectrogramReasonSourcePending,
 		},
 		{
 			name:       "clip under another extension keeps the wait",
-			note:       goneNote(goneTestOldAge),
+			age:        goneTestOldAge,
 			files:      map[string]string{"2026/01/a.flac": "audio"},
 			wantCode:   http.StatusNotFound,
 			wantReason: spectrogramReasonSourcePending,
@@ -181,13 +186,26 @@ func TestServeSpectrogramByID_MissingSourceWaitsOnlyWhileClipCanAppear(t *testin
 			for rel, content := range tt.files {
 				writeRetainedFile(t, root, rel, content)
 			}
-			h.DS = goneDS(t, &tt.note)
-
 			query := goneTestQuery
 			if tt.query != "" {
 				query = tt.query
 			}
-			rec, elapsed := serveSpectrogramTimed(t, h, e, query)
+			var rec *httptest.ResponseRecorder
+			var elapsed time.Duration
+			synctest.Test(t, func(t *testing.T) {
+				// The note and the files are dated on the bubble clock (it starts in
+				// 2000), so a fresh temp file is fresh by the bubble's time.
+				note := datastore.Note{ClipName: retainedClipName}
+				if tt.age > 0 {
+					note = goneNote(tt.age)
+				}
+				h.DS = goneDS(t, &note)
+				for rel := range tt.files {
+					now := time.Now()
+					require.NoError(t, os.Chtimes(filepath.Join(root, rel), now, now))
+				}
+				rec, elapsed = serveSpectrogramTimed(t, h, e, query)
+			})
 
 			require.Equal(t, tt.wantCode, rec.Code, rec.Body.String())
 			if tt.wantFast {

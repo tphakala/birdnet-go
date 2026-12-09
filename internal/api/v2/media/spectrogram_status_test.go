@@ -228,6 +228,7 @@ func TestSpectrogramEndpoints_RejectOutOfRangeWidthBeforeWork(t *testing.T) {
 	e, h, tempDir := setupMediaTestEnvironment(t)
 
 	writeToneWAV(t, fixturePath(tempDir, sourceName), 48000, 1, fixtureToneHz)
+	ageFile(t, fixturePath(tempDir, sourceName))
 	mockDS := mocks.NewMockInterface(t)
 	mockDS.On("Get", "30").Return(datastore.Note{}, errors.NewStd("not found")).Maybe()
 	mockDS.On("GetNoteClipPath", "30").Return(sourceName, nil).Maybe()

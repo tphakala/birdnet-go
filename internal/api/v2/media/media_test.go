@@ -259,7 +259,8 @@ func TestServeAudioClip(t *testing.T) {
 				req.Header.Set("Range", tc.rangeHeader)
 			}
 			rec := httptest.NewRecorder()
-			e.ServeHTTP(rec, req)
+			// The missing-file row waits out audioGracePeriod; the bubble makes it fake time.
+			synctest.Test(t, func(t *testing.T) { e.ServeHTTP(rec, req) })
 
 			isSmallFile := tc.filename == smallFilename
 			assertAudioClipResponse(t, rec, tc.expectedStatus, tc.expectedLength, tc.partialContent, isSmallFile)
@@ -276,11 +277,14 @@ func TestServeAudioClip(t *testing.T) {
 func TestServeSpectrogram(t *testing.T) {
 	// Setup test environment with SecureFS rooted in tempDir
 	e, controller, tempDir := setupMediaTestEnvironment(t)
+	// The missing-source row waits for the clip to appear; keep that wait short.
+	controller.audioWaitTimeoutOverride = testFailFastTimeout
 
 	// Create a test audio file within the secure root
 	audioFilename := "audio.wav"
 	audioFilePath := filepath.Join(tempDir, audioFilename)
 	createTestAudioFile(t, audioFilePath)
+	ageFile(t, audioFilePath)
 
 	// --- Simulate Spectrogram Generation (by creating the expected file) ---
 	// This allows testing the "file exists" path without rendering.
@@ -417,11 +421,13 @@ func TestServeAudio_AlternateExtensionFallback(t *testing.T) {
 	require.NoError(t, readErr)
 	assert.NotEmpty(t, body, "the served alternate file must have a non-empty body")
 
-	// A genuinely absent clip (no sibling in any known audio format) still 404s.
-	resp2, err := server.Client().Get(server.URL + "/api/v2/media/audio/nonexistent.mp3")
-	require.NoError(t, err)
-	defer func() { _ = resp2.Body.Close() }()
-	assert.Equal(t, http.StatusNotFound, resp2.StatusCode,
+	// A genuinely absent clip (no sibling in any known audio format) still 404s. It
+	// waits out audioGracePeriod first, so it runs in a bubble on fake time.
+	rec2 := httptest.NewRecorder()
+	synctest.Test(t, func(t *testing.T) {
+		e.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/v2/media/audio/nonexistent.mp3", http.NoBody))
+	})
+	assert.Equal(t, http.StatusNotFound, rec2.Code,
 		"a clip with no on-disk file in any format must still 404")
 }
 
@@ -449,11 +455,9 @@ func TestMediaSecurityScenarios(t *testing.T) {
 		"../../../etc/passwd",
 		"..%2F..%2F..%2Fetc%2Fpasswd", // URL encoded
 		"secure.mp3/../../../etc/passwd",
-		// Filenames SecureFS might reject inherently (depending on OS, less likely with os.Root)
-		"secure.mp3%00.jpg",          // Null byte
-		"CON",                        // Windows reserved name
-		"LPT1",                       // Windows reserved name
-		"secure.mp3:Zone.Identifier", // Windows Alternate Data Stream (less likely relevant)
+		// A null byte, rejected by the clip path check on every platform. Windows
+		// device names and streams are tested in apicore's Windows-only test.
+		"secure.mp3%00.jpg", // Null byte
 	}
 
 	// Test each path traversal attempt

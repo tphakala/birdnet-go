@@ -231,6 +231,7 @@ func audioGoneDS(t *testing.T) *mocks.MockInterface {
 func TestServeSpectrogramByID_ClipSetAudioGone_ServesExistingRender(t *testing.T) {
 	t.Run("auto mode serves the existing render", func(t *testing.T) {
 		h, e, root := newRetainedTestHandler(t, conf.SpectrogramModeAuto)
+		h.audioWaitTimeoutOverride = testFailFastTimeout
 		writeRetainedFile(t, root, "2026/01/a_1026px-legend.png", "legend")
 		h.DS = audioGoneDS(t)
 
@@ -253,6 +254,7 @@ func TestServeSpectrogramByID_ClipSetAudioGone_ServesExistingRender(t *testing.T
 
 	t.Run("auto mode without any render keeps the 404", func(t *testing.T) {
 		h, e, _ := newRetainedTestHandler(t, conf.SpectrogramModeAuto)
+		h.audioWaitTimeoutOverride = testFailFastTimeout
 		h.DS = audioGoneDS(t)
 
 		rec := serveSpectrogram(t, h, e, "?size=md&raw=true")
