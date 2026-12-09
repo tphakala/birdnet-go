@@ -25,9 +25,10 @@ func TestConcurrentAccessUnderLoad(t *testing.T) {
 	t.Parallel()
 
 	const (
-		numGoroutines = 20
-		opsPerWorker  = 50
-		batchSize     = 3
+		numGoroutines       = 20
+		opsPerWorker        = 50
+		batchSize           = 3
+		detectionSpreadDays = 30
 	)
 
 	settings := &conf.SpeciesTrackingSettings{
@@ -47,22 +48,23 @@ func TestConcurrentAccessUnderLoad(t *testing.T) {
 	species := []string{"Species_0", "Species_1", "Species_2", "Species_3", "Species_4"}
 	now := time.Now()
 
+	// Each worker rotates through these operations, so every one runs
+	// concurrently with every other.
+	ops := []func(k int, at time.Time){
+		func(k int, at time.Time) { _, _ = tracker.CheckAndUpdateSpecies(species[k], at) },
+		func(k int, at time.Time) { _ = tracker.GetSpeciesStatus(species[k], at) },
+		func(k int, at time.Time) {
+			_ = tracker.GetBatchSpeciesStatus(species[k:min(k+batchSize, len(species))], at)
+		},
+		func(k int, _ time.Time) { _ = tracker.IsNewSpecies(species[k]) },
+	}
+
 	var wg sync.WaitGroup
 	for g := range numGoroutines {
 		wg.Go(func() {
 			for j := range opsPerWorker {
-				k := (g + j) % len(species)
-				detectionTime := now.Add(-time.Duration(j%30) * 24 * time.Hour)
-				switch (g + j) % 4 {
-				case 0:
-					_, _ = tracker.CheckAndUpdateSpecies(species[k], detectionTime)
-				case 1:
-					_ = tracker.GetSpeciesStatus(species[k], detectionTime)
-				case 2:
-					_ = tracker.GetBatchSpeciesStatus(species[k:min(k+batchSize, len(species))], detectionTime)
-				case 3:
-					_ = tracker.IsNewSpecies(species[k])
-				}
+				detectionTime := now.AddDate(0, 0, -(j % detectionSpreadDays))
+				ops[(g+j)%len(ops)]((g+j)%len(species), detectionTime)
 			}
 		})
 	}
