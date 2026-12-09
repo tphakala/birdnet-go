@@ -9,6 +9,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// enOnlySpecies has an English common name and no Finnish row in the embedded dataset.
+// TestResolver_UntranslatedLocale_FallsBackToEnglish_Embedded asserts that precondition
+// from the fi index, so a dataset refresh that adds a Finnish row fails loudly there
+// instead of leaving the English-fallback tests green without reaching their branch.
+const (
+	enOnlySpecies = "Muscicapa tyrrhenica"
+	enOnlyName    = "Mediterranean Flycatcher"
+)
+
 func TestBuildIndex_FiltersByLocaleAndSet_Embedded(t *testing.T) {
 	t.Parallel()
 
