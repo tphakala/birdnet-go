@@ -455,7 +455,8 @@ func TestMediaSecurityScenarios(t *testing.T) {
 		"../../../etc/passwd",
 		"..%2F..%2F..%2Fetc%2Fpasswd", // URL encoded
 		"secure.mp3/../../../etc/passwd",
-		// Filenames SecureFS might reject inherently (depending on OS, less likely with os.Root)
+		// A null byte, rejected by the clip path check on every platform. Windows
+		// device names and streams are tested in apicore's Windows-only test.
 		"secure.mp3%00.jpg", // Null byte
 	}
 
