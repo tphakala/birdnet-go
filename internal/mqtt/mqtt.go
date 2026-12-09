@@ -1,4 +1,4 @@
-// mqtt.go: Package mqtt provides an abstraction for MQTT client functionality.
+// Package mqtt provides an abstraction for MQTT client functionality.
 package mqtt
 
 import (

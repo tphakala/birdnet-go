@@ -33,7 +33,6 @@ This package serves as the MQTT integration layer for BirdNET-Go, allowing:
 3. **Testing Utilities** (`testing.go`):
    - Provides comprehensive connection testing functionality
    - Supports multi-stage testing (DNS, TCP, MQTT, Publishing)
-   - Includes test mode with artificial delays and failures
    - Implements proper timeout handling for each test stage
 
 4. **Test Suite** (`client_test.go`):
