@@ -136,13 +136,11 @@ func TestResolver_UntranslatedLocale_FallsBackToEnglish_Embedded(t *testing.T) {
 	_, inFi := st.index.names[normalizeName(enOnlySpecies)]
 	require.False(t, inFi, "precondition: %s must have no fi row; pick another English-only species", enOnlySpecies)
 
-	cached, ok := st.cache.Load(normalizeName(enOnlySpecies))
-	assert.True(t, ok, "an English fallback must be pre-seeded into the cache")
-	assert.Equal(t, enOnlyName, cached)
-	assert.Equal(t, enOnlyName, r.Resolve(enOnlySpecies, ""))
+	// ResolveLocal never runs the slow path, so a hit before any Resolve proves the pre-seed.
 	name, ok := r.ResolveLocal(enOnlySpecies)
-	assert.True(t, ok, "a pre-seeded English name is a local hit")
+	assert.True(t, ok, "an English fallback must be pre-seeded as a local hit")
 	assert.Equal(t, enOnlyName, name)
+	assert.Equal(t, enOnlyName, r.Resolve(enOnlySpecies, ""))
 }
 
 func TestResolver_EnglishLocale_PreseedsUntranslatedAsMiss_Embedded(t *testing.T) {
