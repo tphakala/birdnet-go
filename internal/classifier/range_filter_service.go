@@ -538,6 +538,15 @@ func (rfs *rangeFilterService) probableSpecies(date time.Time, week float32, set
 // the matcher that filters them describe one settings snapshot; the scoring and the
 // return values are otherwise exactly those documented on probableSpecies.
 func (rfs *rangeFilterService) probableSpeciesExcluding(date time.Time, week float32, settings *conf.Settings, excluder excludeMatcher) (probableSpecies []SpeciesScore, geomodel *LabelVocabulary, filterActive bool, state *rangeFilterState, err error) {
+	return rfs.probableSpeciesAtThreshold(date, week, settings, excluder, true)
+}
+
+// probableSpeciesAtThreshold is the body of probableSpeciesExcluding. applyThreshold
+// selects the inclusion threshold: true applies BirdNET.RangeFilter.Threshold (the
+// inclusion list), false scores every geomodel species (threshold 0). The occurrence
+// index uses false so a species' rarity band never depends on the inclusion
+// threshold: a user-included species scored below it keeps its genuine geomodel score.
+func (rfs *rangeFilterService) probableSpeciesAtThreshold(date time.Time, week float32, settings *conf.Settings, excluder excludeMatcher, applyThreshold bool) (probableSpecies []SpeciesScore, geomodel *LabelVocabulary, filterActive bool, state *rangeFilterState, err error) {
 	rfs.Debug("Applying range filter")
 
 	// coveredLabels is the classifier label space the loaded backend maps onto: v2.4's
@@ -567,6 +576,9 @@ func (rfs *rangeFilterService) probableSpeciesExcluding(date time.Time, week flo
 			logger.Float64("invalid_value", float64(threshold)),
 			logger.Float64("default_value", 0.01))
 		threshold = 0.01
+	}
+	if !applyThreshold {
+		threshold = occurrenceScoreFloor
 	}
 
 	if week == 0 {
@@ -641,6 +653,19 @@ func (rfs *rangeFilterService) probableSpeciesExcluding(date time.Time, week flo
 	// silently fall into the universal scoring path. Fail safe to "no filter" if it is
 	// ever reached anyway.
 	return failOpenScores(covered, excluder, settings, rfs.debug), nil, false, res.state, nil
+}
+
+// occurrenceScoreFloor is the threshold used when scoring for the occurrence index:
+// zero admits every geomodel species, whatever the inclusion threshold.
+const occurrenceScoreFloor float32 = 0
+
+// occurrenceScores scores targetDate for the occurrence index. Unlike probableSpecies
+// it ignores the inclusion threshold, so a species the user includes despite a
+// below-threshold geomodel score still carries that genuine score.
+func (rfs *rangeFilterService) occurrenceScores(targetDate time.Time, settings *conf.Settings) (scores []SpeciesScore, filterActive bool, state *rangeFilterState, err error) {
+	excluder := newExcludeMatcher(settings.Realtime.Species.Exclude, settings.BirdNET.Locale)
+	scores, _, filterActive, state, err = rfs.probableSpeciesAtThreshold(targetDate, 0.0, settings, excluder, false)
+	return scores, filterActive, state, err
 }
 
 // predictKind classifies the outcome of the shared locked prediction so each caller
@@ -867,7 +892,7 @@ func (rfs *rangeFilterService) getCachedSpeciesScores(targetDate time.Time, sett
 	// separate pre-call loadState, so the write-path genBefore == genNow check reflects the
 	// exact generation the scores were computed against and cannot spuriously reject a valid
 	// cache write when a reload lands between a pre-call sample and the prediction.
-	speciesScores, _, filterActive, rfState, err := rfs.probableSpecies(targetDate, 0.0, settings)
+	speciesScores, filterActive, rfState, err := rfs.occurrenceScores(targetDate, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -950,7 +975,7 @@ func (rfs *rangeFilterService) occurrenceAtTime(species string, detectionTime ti
 	// Fallback on cache miss. Anchor to the local calendar day (matching
 	// getCachedSpeciesScores, which keys on the local DateOnly of detectionTime).
 	day := wallclock.Noon(detectionTime)
-	speciesScores, _, filterActive, _, err := rfs.probableSpecies(day, 0.0, settings)
+	speciesScores, filterActive, _, err := rfs.occurrenceScores(day, settings)
 	if err != nil {
 		rfs.Debug("Error getting probable species for occurrence: %v", err)
 		return 0.0, false

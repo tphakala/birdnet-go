@@ -401,3 +401,20 @@ func TestIndexedOccurrence(t *testing.T) {
 		})
 	}
 }
+
+// TestGetSpeciesOccurrenceAtTime_IncludedBelowThresholdKeepsGenuineScore guards the
+// user-included species whose geomodel score is under the inclusion threshold. The
+// inclusion list holds only a synthetic override row for it, so the occurrence index
+// must be scored independently of the threshold to keep the genuine score.
+func TestGetSpeciesOccurrenceAtTime_IncludedBelowThresholdKeepsGenuineScore(t *testing.T) {
+	const belowThreshold = 0.005 // under the 0.01 inclusion threshold set by the helper
+	o, _ := newAliasedGeomodelBirdNET(t, belowThreshold)
+	settings := o.CurrentSettings()
+	settings.Realtime.Species.Include = []string{aliasCanonicalLabel}
+	at := time.Date(2026, 5, 14, 12, 0, 0, 0, time.Local)
+
+	got, valid := o.GetSpeciesOccurrenceAtTime(aliasCanonicalLabel, at)
+	assert.True(t, valid, "an included species the geomodel scores has a genuine occurrence")
+	assert.InDelta(t, belowThreshold, got, 0.0001,
+		"the genuine geomodel score must be used, not the synthetic override score")
+}
