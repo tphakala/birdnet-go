@@ -172,6 +172,12 @@ func (p *WikipediaGuideProvider) Fetch(ctx context.Context, scientificName strin
 		return nil, NewTransientError(err)
 	}
 
+	// Bound the whole request, body read included. Without a caller deadline the
+	// shared client applies its default timeout inside Do and cancels it when Do
+	// returns, which would abort the body read below with "context canceled".
+	ctx, cancel := context.WithTimeout(ctx, wikipediaTimeout)
+	defer cancel()
+
 	locale := opts.Locale
 	if locale == "" {
 		locale = defaultLocale

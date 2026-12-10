@@ -1,6 +1,7 @@
 package guideprovider
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -69,6 +70,35 @@ func TestWikipediaProvider_FetchSuccess(t *testing.T) {
 	// Deeper headers are flattened, not promoted to "## ".
 	assert.NotContains(t, g.Description, "## Dialects")
 	assert.Contains(t, g.Description, "Dialects")
+}
+
+// TestWikipediaProvider_FetchReadsBodyAfterDoReturns guards the body read against
+// the shared client's default timeout. With no caller deadline, httpclient.Do wraps
+// the request in its own timeout context and cancels it when Do returns, so a body
+// that arrives after the headers would be read on a cancelled request. Fetch must
+// give the request a deadline of its own that lasts through the body read.
+func TestWikipediaProvider_FetchReadsBodyAfterDoReturns(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		// Send the headers now and the body later, so Do returns before the body
+		// has been received.
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		time.Sleep(100 * time.Millisecond)
+		_, _ = w.Write([]byte(sampleWikiResponse))
+	}))
+	t.Cleanup(srv.Close)
+
+	p := newWikipediaTestProvider(t, srv)
+	// context.Background has no deadline, which is the case that triggers the
+	// client's own timeout.
+	g, err := p.Fetch(context.Background(), "Turdus merula", FetchOptions{Locale: "en"})
+	require.NoError(t, err)
+	require.NotNil(t, g)
+	assert.Equal(t, "Common Blackbird", g.CommonName)
 }
 
 // TestWikipediaProvider_UserAgent guards the Wikimedia UA-policy fix: the
