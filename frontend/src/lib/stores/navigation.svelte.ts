@@ -286,7 +286,7 @@ export function createNavigation(): NavigationStore {
   function writeUrl(url: string, mode: 'push' | 'replace' = 'replace'): void {
     if (typeof window === 'undefined') return;
     if (mode === 'push') window.history.pushState(null, '', url);
-    else window.history.replaceState(null, '', url);
+    else window.history.replaceState(window.history.state, '', url);
     syncFromLocation();
   }
 

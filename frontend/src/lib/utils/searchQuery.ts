@@ -103,7 +103,10 @@ export function buildSearchUrl(href: string, query: SearchQuery | null): string 
   if (query) {
     url.searchParams.set(SEARCH_MARKER, '1');
     for (const [key, value] of Object.entries(query)) {
-      if (value !== '' && value !== 'any') {
+      if (
+        value !== '' &&
+        !(value === 'any' && ['verifiedStatus', 'lockedStatus', 'timeOfDay'].includes(key))
+      ) {
         url.searchParams.set(key, String(value));
       }
     }

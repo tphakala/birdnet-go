@@ -26,6 +26,18 @@ describe('search URL state', () => {
     expect(readSearchQuery(url.search)).toEqual(query);
   });
 
+  it('preserves literal any text filters while omitting enum sentinels', () => {
+    const literal = {
+      ...query,
+      species: 'any',
+      deviceFilter: 'any',
+      verifiedStatus: 'any' as const,
+    };
+    const url = new URL(buildSearchUrl('http://localhost/ui/search', literal), 'http://localhost');
+    expect(url.searchParams.has('verifiedStatus')).toBe(false);
+    expect(readSearchQuery(url.search)).toEqual(literal);
+  });
+
   it('distinguishes an unfiltered submitted search from a fresh visit', () => {
     expect(readSearchQuery('')).toBeNull();
     expect(readSearchQuery('?other=keep')).toBeNull();

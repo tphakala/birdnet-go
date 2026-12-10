@@ -4,6 +4,7 @@
   import AudioPlayer from '$lib/desktop/components/media/AudioPlayer.svelte';
   import SpectrogramImage from '$lib/desktop/components/media/SpectrogramImage.svelte';
   import MobileAudioPlayer from '$lib/desktop/components/media/MobileAudioPlayer.svelte';
+  import Skeleton from '$lib/desktop/components/ui/Skeleton.svelte';
   import DatePicker from '$lib/desktop/components/ui/DatePicker.svelte';
   import { handleBirdImageError } from '$lib/desktop/components/ui/image-utils';
   import TimeOfDayIcon, { isTimeOfDay } from '$lib/desktop/components/ui/TimeOfDayIcon.svelte';
@@ -197,6 +198,18 @@
 
   onDestroy(() => searchController?.abort());
 
+  $effect(() => {
+    const path = navigation.currentPath;
+    const search = navigation.currentSearch;
+    untrack(() => {
+      // Reselecting Search keeps this view mounted but pushes a bare URL.
+      // Persist only the applied query; draft form edits must remain unsaved.
+      if (/^\/ui\/search$/.test(path) && !search && submittedQuery) {
+        saveSearchToUrl(submittedQuery);
+      }
+    });
+  });
+
   onMount(() => {
     const searchPath = window.location.pathname;
     restoreSearchFromUrl();
@@ -218,7 +231,10 @@
 
     speciesSearchTerm = query.species;
     dateRange = { start: query.dateStart, end: query.dateEnd };
-    confidenceRange = { min: query.confidenceMin * 100, max: query.confidenceMax * 100 };
+    confidenceRange = {
+      min: Math.round(query.confidenceMin * 100),
+      max: Math.round(query.confidenceMax * 100),
+    };
     verifiedStatus = query.verifiedStatus;
     lockedStatus = query.lockedStatus;
     sourceFilter = query.deviceFilter;
@@ -236,11 +252,7 @@
 
   function saveSearchToUrl(query: SearchQuery | null) {
     try {
-      window.history.replaceState(
-        window.history.state,
-        '',
-        buildSearchUrl(window.location.href, query)
-      );
+      navigation.writeUrl(buildSearchUrl(window.location.href, query));
     } catch (error) {
       // Safari can reject frequent history writes. Searching must still work.
       logger.warn('Failed to save search URL:', error);
@@ -915,7 +927,7 @@
       {/if}
 
       <!-- When no search performed yet -->
-      {#if !formSubmitted}
+      {#if !formSubmitted && !isLoading && !errorMessage}
         <div
           class="mt-6 bg-[var(--color-base-200)] rounded-lg p-4 flex flex-col items-center justify-center min-h-[200px]"
           aria-labelledby="search-results-heading"
@@ -933,16 +945,15 @@
       {/if}
 
       <!-- Loading indicator -->
-      {#if ENABLE_LOADING_SPINNERS && isLoading && formSubmitted}
+      {#if isLoading}
         <div
           class="mt-6 bg-[var(--color-base-200)] rounded-lg p-4 flex flex-col items-center justify-center min-h-[200px]"
           aria-live="polite"
           aria-busy="true"
         >
-          <span
-            class="loading loading-spinner loading-lg text-[var(--text-primary)]"
-            aria-hidden="true"
-          ></span>
+          <Skeleton className="h-8 w-full" />
+          <Skeleton className="h-8 w-full mt-3" />
+          <Skeleton className="h-8 w-full mt-3" />
           <p class="text-[var(--color-base-content)] opacity-50 text-center mt-4">
             {t('search.loadingResults')}
           </p>

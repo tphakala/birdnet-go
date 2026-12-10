@@ -223,6 +223,51 @@ describe('Search navigation state', () => {
     expect(screen.getByRole('textbox')).toHaveValue(species);
   });
 
+  it('preserves only the submitted query on refresh after reselecting Search', async () => {
+    const first = searchTest.render();
+    await fireEvent.input(screen.getByRole('textbox'), { target: { value: species } });
+    await fireEvent.click(screen.getByRole('button', { name: 'common.search' }));
+    await waitForResults();
+    await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Unsubmitted edit' } });
+    await act(() => navigation.navigate('/ui/search'));
+    expect(new URLSearchParams(window.location.search).get('species')).toBe(species);
+    first.unmount();
+    searchTest.render();
+    await waitForResults();
+    expect(screen.getByRole('textbox')).toHaveValue(species);
+  });
+
+  it('shows labelled skeletons while restoring results', async () => {
+    vi.mocked(api.post).mockReturnValueOnce(new Promise(() => {}));
+    window.history.replaceState({}, '', '/ui/search?searched=1');
+    const { container } = searchTest.render();
+    await waitFor(() => expect(screen.getByText('search.loadingResults')).toBeVisible());
+    expect(container.querySelector('[data-skeleton]')).toBeInTheDocument();
+    expect(screen.queryByText('search.noSearchPerformed')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [0.29, 0.57, '29', '57'],
+    [0.123, 0.987, '12', '99'],
+  ])(
+    'restores confidence %s–%s as whole percentages',
+    async (min, max, expectedMin, expectedMax) => {
+      window.history.replaceState(
+        {},
+        '',
+        `/ui/search?searched=1&confidenceMin=${min}&confidenceMax=${max}`
+      );
+      searchTest.render();
+      await waitForResults();
+      expect(screen.getByRole('slider', { name: 'search.fields.confidenceMin' })).toHaveValue(
+        expectedMin
+      );
+      expect(screen.getByRole('slider', { name: 'search.fields.confidenceMax' })).toHaveValue(
+        expectedMax
+      );
+    }
+  );
+
   it('keeps Search usable when the browser rejects a history write', async () => {
     searchTest.render();
     vi.spyOn(window.history, 'replaceState').mockImplementationOnce(() => {
