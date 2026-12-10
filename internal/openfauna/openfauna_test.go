@@ -160,8 +160,9 @@ func TestReverseResolveToScientificSet_Embedded(t *testing.T) {
 func decodeMetaLines(t *testing.T, input string) map[string]Meta {
 	t.Helper()
 	got := map[string]Meta{}
-	for _, line := range strings.Split(input, "\n") {
-		if strings.TrimSpace(line) == "" {
+	for line := range strings.Lines(input) {
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
 		}
 		var rec metadataNameRecord

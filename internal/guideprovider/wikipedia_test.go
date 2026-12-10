@@ -1,7 +1,6 @@
 package guideprovider
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -93,9 +92,9 @@ func TestWikipediaProvider_FetchReadsBodyAfterDoReturns(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	p := newWikipediaTestProvider(t, srv)
-	// context.Background has no deadline, which is the case that triggers the
-	// client's own timeout.
-	g, err := p.Fetch(context.Background(), "Turdus merula", FetchOptions{Locale: "en"})
+	// t.Context has no deadline, which is the case that triggers the client's
+	// own timeout.
+	g, err := p.Fetch(t.Context(), "Turdus merula", FetchOptions{Locale: "en"})
 	require.NoError(t, err)
 	require.NotNil(t, g)
 	assert.Equal(t, "Common Blackbird", g.CommonName)
