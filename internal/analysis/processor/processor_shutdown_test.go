@@ -15,185 +15,86 @@ import (
 	"github.com/tphakala/birdnet-go/internal/conf"
 )
 
+// shutdownTestDeadline is the shutdown context of the deadline tests.
+const shutdownTestDeadline = 5 * time.Second
+
+// TestProcessor_ShutdownWithContext_RespectsDeadline pins that shutdown returns
+// by its context deadline, with no error, while the dynamic threshold flush is
+// still blocked in the datastore, and that a bare processor with every optional
+// component nil shuts down at once. An expired deadline is not reported to the
+// caller: ShutdownWithContext logs it and returns nil.
+//
+// Not parallel: currentSettings() reads the global settings snapshot that other
+// non-parallel tests publish.
 func TestProcessor_ShutdownWithContext_RespectsDeadline(t *testing.T) {
-	t.Parallel()
+	t.Run("hung threshold flush is abandoned at the deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			p, mockDs := newShutdownFlushProcessor(t)
 
-	t.Run("completes_within_short_deadline", func(t *testing.T) {
-		t.Parallel()
+			release := make(chan struct{})
+			releaseFlush := sync.OnceFunc(func() { close(release) })
+			defer releaseFlush()
+			mockDs.batchSaveHook = func(int) error {
+				<-release
+				return nil
+			}
 
-		queue := jobqueue.NewJobQueue()
-		queue.Start()
-		t.Cleanup(func() {
-			// Best-effort cleanup; shutdown test may have already stopped it.
-			_ = queue.Stop()
+			ctx, cancel := context.WithTimeout(t.Context(), shutdownTestDeadline)
+			defer cancel()
+
+			var (
+				shutdownErr error
+				elapsed     time.Duration
+			)
+			done := make(chan struct{})
+			start := time.Now()
+			go func() {
+				defer close(done)
+				shutdownErr = p.ShutdownWithContext(ctx)
+				elapsed = time.Since(start)
+			}()
+
+			time.Sleep(shutdownTestDeadline)
+			synctest.Wait()
+			returned := false
+			select {
+			case <-done:
+				returned = true
+			default:
+			}
+
+			// Let the blocked flush finish so the bubble can end.
+			releaseFlush()
+			<-done
+
+			require.True(t, returned, "shutdown must return at its deadline while the flush is still blocked")
+			require.NoError(t, shutdownErr, "an expired deadline is logged, not returned")
+			assert.Equal(t, shutdownTestDeadline, elapsed)
 		})
-
-		p := &Processor{
-			Settings: &conf.Settings{},
-			JobQueue: queue,
-		}
-
-		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-		defer cancel()
-
-		start := time.Now()
-		err := p.ShutdownWithContext(ctx)
-		elapsed := time.Since(start)
-
-		require.NoError(t, err)
-		assert.Less(t, elapsed, 1*time.Second, "shutdown should complete well within 1s")
 	})
 
-	t.Run("nil_components_no_panic", func(t *testing.T) {
-		t.Parallel()
+	t.Run("bare processor shuts down at once", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			queue := jobqueue.NewJobQueue()
+			queue.Start()
+			t.Cleanup(func() { _ = queue.Stop() })
 
-		queue := jobqueue.NewJobQueue()
-		queue.Start()
-		t.Cleanup(func() {
-			_ = queue.Stop()
+			// Nothing optional is set: the lifecycle cancel funcs, pipeline stats, VAD
+			// gate, discovery debounce timer, MQTT and BirdWeather clients, species
+			// tracker and pre-renderer are all nil.
+			p := &Processor{
+				Settings: &conf.Settings{},
+				JobQueue: queue,
+			}
+
+			ctx, cancel := context.WithTimeout(t.Context(), shutdownTestDeadline)
+			defer cancel()
+
+			start := time.Now()
+			require.NoError(t, p.ShutdownWithContext(ctx))
+			assert.Zero(t, time.Since(start), "an idle shutdown must not wait")
 		})
-
-		// Processor with all optional components nil
-		p := &Processor{
-			Settings: &conf.Settings{},
-			JobQueue: queue,
-			// MqttClient: nil, BwClient: nil, NewSpeciesTracker: nil,
-			// preRenderer: nil, thresholdsCancel: nil, flusherCancel: nil, workerCancel: nil
-		}
-
-		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-		defer cancel()
-
-		// Must not panic
-		err := p.ShutdownWithContext(ctx)
-		require.NoError(t, err)
 	})
-
-	t.Run("context_cancellation_aborts_threshold_flush", func(t *testing.T) {
-		t.Parallel()
-
-		queue := jobqueue.NewJobQueue()
-		queue.Start()
-		t.Cleanup(func() {
-			_ = queue.Stop()
-		})
-
-		p := &Processor{
-			Settings: &conf.Settings{
-				Realtime: conf.RealtimeSettings{
-					DynamicThreshold: conf.DynamicThresholdSettings{
-						Enabled: true,
-					},
-				},
-			},
-			JobQueue:          queue,
-			DynamicThresholds: make(map[string]*DynamicThreshold),
-			pendingResets:     make(map[string]struct{}),
-		}
-
-		// Use a very short deadline; flush should be cut short
-		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		defer cancel()
-
-		start := time.Now()
-		err := p.ShutdownWithContext(ctx)
-		elapsed := time.Since(start)
-
-		require.NoError(t, err)
-		assert.Less(t, elapsed, 2*time.Second,
-			"shutdown with dynamic thresholds enabled should not exceed 2s with a 100ms deadline")
-	})
-
-	t.Run("job_queue_receives_remaining_budget", func(t *testing.T) {
-		t.Parallel()
-
-		queue := jobqueue.NewJobQueue()
-		queue.Start()
-		t.Cleanup(func() {
-			_ = queue.Stop()
-		})
-
-		p := &Processor{
-			Settings: &conf.Settings{},
-			JobQueue: queue,
-		}
-
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		defer cancel()
-
-		err := p.ShutdownWithContext(ctx)
-		require.NoError(t, err)
-	})
-
-	t.Run("expired_context_skips_non_critical_cleanup", func(t *testing.T) {
-		t.Parallel()
-
-		queue := jobqueue.NewJobQueue()
-		queue.Start()
-		t.Cleanup(func() {
-			_ = queue.Stop()
-		})
-
-		p := &Processor{
-			Settings: &conf.Settings{},
-			JobQueue: queue,
-		}
-
-		// Already-cancelled context
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel() // cancel immediately
-
-		err := p.ShutdownWithContext(ctx)
-		require.NoError(t, err)
-	})
-
-	t.Run("no_deadline_uses_default_timeout", func(t *testing.T) {
-		t.Parallel()
-
-		queue := jobqueue.NewJobQueue()
-		queue.Start()
-		t.Cleanup(func() {
-			_ = queue.Stop()
-		})
-
-		p := &Processor{
-			Settings: &conf.Settings{},
-			JobQueue: queue,
-		}
-
-		// t.Context() has no deadline, so this exercises the fallback path
-		start := time.Now()
-		err := p.ShutdownWithContext(t.Context())
-		elapsed := time.Since(start)
-
-		require.NoError(t, err)
-		// With an idle queue, this should complete quickly even with the 30s fallback
-		assert.Less(t, elapsed, 5*time.Second, "idle queue shutdown should complete quickly")
-	})
-}
-
-// TestProcessor_Shutdown_DelegatesToShutdownWithContext verifies that the existing
-// Shutdown() method still works correctly after being refactored to delegate.
-func TestProcessor_Shutdown_DelegatesToShutdownWithContext(t *testing.T) {
-	t.Parallel()
-
-	queue := jobqueue.NewJobQueue()
-	queue.Start()
-	t.Cleanup(func() {
-		_ = queue.Stop()
-	})
-
-	p := &Processor{
-		Settings: &conf.Settings{},
-		JobQueue: queue,
-	}
-
-	start := time.Now()
-	err := p.Shutdown()
-	elapsed := time.Since(start)
-
-	require.NoError(t, err)
-	assert.Less(t, elapsed, 5*time.Second, "Shutdown() on idle processor should complete quickly")
 }
 
 // newShutdownFlushProcessor builds a processor in the state ShutdownWithContext

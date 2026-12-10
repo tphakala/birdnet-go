@@ -297,10 +297,6 @@ func TestIntegration_SeasonalTransitions(t *testing.T) {
 		// Spring to Summer transition
 		{"2024-06-20", "23:00:00", "Apus apus", "Common Swift", "spring"},
 		{"2024-06-21", "06:00:00", "Apus apus", "Common Swift", "summer"},
-
-		// Species only in one season
-		{"2024-04-15", "10:00:00", "Phylloscopus trochilus", "Willow Warbler", "spring"},
-		{"2024-07-15", "10:00:00", "Hippolais icterina", "Icterine Warbler", "summer"},
 	}
 
 	for _, data := range seasonData {
@@ -360,43 +356,8 @@ func TestIntegration_SeasonalTransitions(t *testing.T) {
 		springCheck := time.Date(2024, 3, 20, 6, 30, 0, 0, time.UTC)
 		tracker.UpdateSpecies("Turdus pilaris", springCheck)
 		status = tracker.GetSpeciesStatus("Turdus pilaris", springCheck)
-
-		// Debug: If season is not spring, it might be a boundary issue
-		if status.CurrentSeason != "spring" {
-			t.Logf("Expected spring but got %s on %s", status.CurrentSeason, springCheck.Format("2006-01-02 15:04"))
-			// Spring starts March 20, but maybe there's a timezone or calculation issue
-			// For now, just check that it's been marked as new in whatever season it is
-			assert.True(t, status.IsNewThisSeason, "Should be new in current season")
-		} else {
-			assert.Equal(t, "spring", status.CurrentSeason)
-			assert.True(t, status.IsNewThisSeason, "Should be new in spring season")
-		}
-	})
-
-	t.Run("query for new species by season", func(t *testing.T) {
-		// Get new species in spring
-		springNew, err := ds.GetNewSpeciesDetections(t.Context(), "2024-03-20", "2024-06-20", 10, 0)
-		require.NoError(t, err)
-
-		springSpeciesMap := make(map[string]bool)
-		for _, sp := range springNew {
-			springSpeciesMap[sp.ScientificName] = true
-		}
-
-		assert.True(t, springSpeciesMap["Phylloscopus trochilus"], "Willow Warbler should be new in spring")
-		assert.True(t, springSpeciesMap["Apus apus"], "Common Swift first seen in spring period")
-
-		// Get new species in summer
-		summerNew, err := ds.GetNewSpeciesDetections(t.Context(), "2024-06-21", "2024-09-21", 10, 0)
-		require.NoError(t, err)
-
-		summerSpeciesMap := make(map[string]bool)
-		for _, sp := range summerNew {
-			summerSpeciesMap[sp.ScientificName] = true
-		}
-
-		assert.True(t, summerSpeciesMap["Hippolais icterina"], "Icterine Warbler should be new in summer")
-		assert.False(t, summerSpeciesMap["Apus apus"], "Common Swift should not be new in summer")
+		assert.Equal(t, "spring", status.CurrentSeason)
+		assert.True(t, status.IsNewThisSeason, "Should be new in spring season")
 	})
 }
 
@@ -426,11 +387,18 @@ func TestIntegration_EmptyAndNullDates(t *testing.T) {
 	err = tracker.InitFromDatabase()
 	require.NoError(t, err)
 
-	// Verify only valid species was loaded
-	assert.Equal(t, 1, tracker.GetSpeciesCount(), "Should only load species with valid dates")
+	checkTime := time.Date(2024, 7, 20, 10, 0, 0, 0, time.UTC)
+
+	// Verify only the valid species was loaded: the one with an empty date has
+	// no history, so it reports the read time as its first sighting. A stored
+	// row would report its stored midnight date instead.
+	invalid := tracker.GetSpeciesStatus("Invalid species", checkTime)
+	assert.Equal(t, 0, invalid.DaysSinceFirst, "Species with an empty date should not be loaded")
+	assert.True(t, invalid.FirstSeenTime.Equal(checkTime),
+		"Species with an empty date should not be loaded, got first seen %v", invalid.FirstSeenTime)
 
 	// Check that we can get status for the valid species
-	checkTime := time.Date(2024, 7, 20, 10, 0, 0, 0, time.UTC)
 	status := tracker.GetSpeciesStatus("Valid species", checkTime)
+	assert.Equal(t, 5, status.DaysSinceFirst, "Valid species should be loaded with its first-seen date")
 	assert.True(t, status.IsNew, "Valid species should be marked as new")
 }

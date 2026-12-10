@@ -105,81 +105,6 @@ func buildTestOrchestrator(t *testing.T, settings *conf.Settings, rf interface{ 
 	return o
 }
 
-func TestBuildRangeFilter_PassUnmappedSpecies(t *testing.T) {
-	geoLabels := []string{
-		"Turdus merula_Common Blackbird",
-		"Parus major_Great Tit",
-		"Corvus corax_Northern Raven",
-	}
-
-	classifierLabels := []string{
-		"Turdus merula_Common Blackbird",
-		"Parus major_Great Tit",
-		"Ficedula hypoleuca_Pied Flycatcher", // not in geomodel
-		"Regulus regulus_Goldcrest",          // not in geomodel
-	}
-
-	geoScores := []SpeciesScore{
-		{Score: 0.9, Label: "Turdus merula_Common Blackbird"},
-		{Score: 0.8, Label: "Parus major_Great Tit"},
-	}
-
-	tests := []struct {
-		name              string
-		passUnmapped      bool
-		wantMinSpecies    int
-		wantUnmappedInSet []string
-	}{
-		{
-			name:           "disabled: only geomodel species included",
-			passUnmapped:   false,
-			wantMinSpecies: 2,
-		},
-		{
-			name:           "enabled: unmapped classifier species added",
-			passUnmapped:   true,
-			wantMinSpecies: 4,
-			wantUnmappedInSet: []string{
-				"Ficedula hypoleuca_Pied Flycatcher",
-				"Regulus regulus_Goldcrest",
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := conftest.GetTestSettings()
-			settings.BirdNET.Latitude = 60.0
-			settings.BirdNET.Longitude = 25.0
-			settings.BirdNET.LocationConfigured = true
-			settings.BirdNET.RangeFilter.Threshold = 0.01
-			settings.BirdNET.RangeFilter.PassUnmappedSpecies = tt.passUnmapped
-			settings.BirdNET.Labels = classifierLabels
-			conftest.SetTestSettings(settings)
-			t.Cleanup(func() { conftest.SetTestSettings(nil) })
-
-			rf := &fakeUniversalRangeFilter{
-				geoLabels: geoLabels,
-				scores:    geoScores,
-				rawScores: []float32{0.9, 0.8, 0.3},
-			}
-
-			o := buildTestOrchestrator(t, settings, rf)
-			err := BuildRangeFilter(o)
-			require.NoError(t, err)
-
-			included := conf.GetSettings().GetIncludedSpecies()
-			assert.GreaterOrEqual(t, len(included), tt.wantMinSpecies,
-				"included species count should be at least %d", tt.wantMinSpecies)
-
-			for _, want := range tt.wantUnmappedInSet {
-				assert.Contains(t, included, want,
-					"unmapped species %q should be in included set", want)
-			}
-		})
-	}
-}
-
 // TestBuildRangeFilter_NoV24NoGeomodel_FailsOpenNoBackend is the regression guard for the
 // fail-CLOSED bug the range-filter decoupling fixes: before this change the whole range
 // filter was gated on BirdNET v2.4 being loaded, so an install running Perch v2, BirdNET
@@ -363,7 +288,7 @@ func TestFailOpenScores_ResolvesOverridesAgainstCoveredLabels(t *testing.T) {
 	settings.Realtime.Species.Include = []string{"Common Blackbird"}
 
 	covered := []string{"Turdus merula_Common Blackbird", "Parus major_Great Tit"}
-	excluder := newExcludeMatcher(settings.Realtime.Species.Exclude, settings.BirdNET.Locale)
+	excluder := forwardOnlyExcludeMatcher(settings.Realtime.Species.Exclude...)
 
 	labels := speciesScoreLabels(failOpenScores(covered, excluder, settings, nil))
 
@@ -670,7 +595,9 @@ func TestBuildRangeFilter_LegacyBackend_UncoveredParticipantFailsOpen(t *testing
 			settings.BirdNET.RangeFilter.Threshold = 0.01
 			settings.BirdNET.RangeFilter.PassUnmappedSpecies = passUnmapped
 			settings.BirdNET.Labels = v24Labels
-			settings.Realtime.Species.Exclude = []string{"Pied Flycatcher"}
+			// Pied Flycatcher is a Perch label (dropped by the participant backfill);
+			// Northern Raven is a v2.4 label the legacy default branch scores itself.
+			settings.Realtime.Species.Exclude = []string{"Pied Flycatcher", "Northern Raven"}
 			conftest.SetTestSettings(settings)
 			t.Cleanup(func() { conftest.SetTestSettings(nil) })
 
@@ -685,6 +612,8 @@ func TestBuildRangeFilter_LegacyBackend_UncoveredParticipantFailsOpen(t *testing
 			assert.NotContains(t, included, "Ficedula hypoleuca_Pied Flycatcher",
 				"an excluded participant species must never be included")
 			assert.Contains(t, included, "Turdus merula_Common Blackbird")
+			assert.NotContains(t, included, "Corvus corax_Northern Raven",
+				"an excluded v2.4 species must be dropped by the legacy default branch's own scoring")
 		})
 	}
 }
@@ -787,6 +716,7 @@ func TestUncoveredParticipantSpecies_Table(t *testing.T) {
 		{id: RegistryIDBirdNETV24, labels: v24Labels},
 		{id: RegistryIDPerchV2, labels: perchLabels},
 	}
+	excluder := forwardOnlyExcludeMatcher("Pied Flycatcher")
 
 	tests := []struct {
 		name          string
@@ -811,7 +741,6 @@ func TestUncoveredParticipantSpecies_Table(t *testing.T) {
 
 			rfs := newRangeFilterService(nil)
 			rfs.state.Store(&rangeFilterState{participants: participants, anchoredOnV24: tt.anchoredOnV24})
-			excluder := newExcludeMatcher([]string{"Pied Flycatcher"}, "en-us")
 
 			out := rfs.uncoveredParticipantSpecies(rfs.loadState(), settings, tt.geo, excluder, map[string]bool{})
 			assert.ElementsMatch(t, tt.want, labelsOf(out))
@@ -857,53 +786,13 @@ func TestUncoveredParticipantSpecies_Race(t *testing.T) {
 	wg.Wait()
 }
 
-// TestReload_GeomodelBuildFailure_PreservesLoadedBackend guards the rollback half of the
-// fail-open publish: a reload whose build fails while a backend IS loaded must keep that
-// backend serving and NOT republish a fail-open state (the fail-open publish is gated on
-// cur.backend == nil). Without the gate, a transient reload failure would tear down a
-// working range filter.
-func TestReload_GeomodelBuildFailure_PreservesLoadedBackend(t *testing.T) {
-	settings := conftest.GetTestSettings()
-	settings.BirdNET.Latitude = 60.0
-	settings.BirdNET.Longitude = 25.0
-	settings.BirdNET.LocationConfigured = true
-	settings.BirdNET.Labels = nil
-	// A configured geomodel that cannot build, so the reload errors.
-	settings.BirdNET.RangeFilter.Model = "v3"
-	settings.BirdNET.RangeFilter.ModelPath = ""
-	settings.BirdNET.RangeFilter.LabelsPath = ""
-	conftest.SetTestSettings(settings)
-	t.Cleanup(func() { conftest.SetTestSettings(nil) })
-
-	perchLabels := []string{"Turdus merula_Common Blackbird", "Parus major_Great Tit"}
-	o := &Orchestrator{
-		Settings:  settings,
-		modelsDir: t.TempDir(),
-		models: map[string]*modelEntry{
-			RegistryIDPerchV2: {instance: &mockModelInstance{id: RegistryIDPerchV2, labels: perchLabels, numSpecies: len(perchLabels)}},
-		},
-	}
-	o.settingsAtomic.Store(settings)
-	o.rangeFilter = newRangeFilterService(nil)
-
-	// Pre-load a working backend; the failing reload must preserve it (rollback contract).
-	existing := &fakeUniversalRangeFilter{geoLabels: perchLabels}
-	o.rangeFilter.state.Store(&rangeFilterState{backend: existing, kind: rfKindGeomodelV3, coveredLabels: perchLabels, generation: 7})
-
-	require.Error(t, o.rangeFilter.reload(settings, o.rangeFilterView),
-		"a configured geomodel that cannot build must surface an error")
-	st := o.rangeFilter.loadState()
-	assert.Same(t, existing, st.backend, "a build failure must not discard the loaded backend")
-	assert.Equal(t, rfKindGeomodelV3, st.kind, "the loaded backend's kind must be preserved on rollback")
-	assert.Equal(t, uint64(7), st.generation, "no state republish (no generation bump) when a backend is already loaded")
-}
-
 // TestBuildRangeFilterMatchesProbableSpecies_UniversalDedup guards the shared-path
 // dedup: BuildRangeFilter and GetProbableSpecies now share one locked predict and one
 // scoring tail (scoreProbableSpecies), so the inclusion list BuildRangeFilter persists
 // must be the exact SET of labels GetProbableSpecies returns on the universal geomodel
 // path, including the pass-unmapped backfill. PassUnmappedSpecies is true here to cover
-// the backfill branch the invariance harness (which uses false) does not.
+// the backfill branch the invariance harness (which uses false) does not. The inclusion
+// gate must then accept a mapped and an unmapped species of the persisted list.
 func TestBuildRangeFilterMatchesProbableSpecies_UniversalDedup(t *testing.T) {
 	geoLabels := []string{
 		"Turdus merula_Common Blackbird",
@@ -968,6 +857,13 @@ func TestBuildRangeFilterMatchesProbableSpecies_UniversalDedup(t *testing.T) {
 	slices.Sort(wantLabels)
 	assert.Equal(t, wantLabels, fromBuild,
 		"inclusion list must contain both mapped geomodel species and both unmapped classifier species")
+
+	// The inclusion gate must accept a mapped and an unmapped species of that list.
+	updated := conf.GetSettings()
+	assert.True(t, updated.IsSpeciesIncluded("Turdus merula_Common Blackbird"),
+		"mapped species should be included")
+	assert.True(t, updated.IsSpeciesIncluded("Ficedula hypoleuca_Pied Flycatcher"),
+		"unmapped species should be included when PassUnmappedSpecies is true")
 }
 
 // TestScoreProbableSpecies_ReturnsUnmappedAddedCount pins the pass-unmapped count that
@@ -1012,7 +908,7 @@ func TestScoreProbableSpecies_ReturnsUnmappedAddedCount(t *testing.T) {
 // TestBuildRangeFilter_LegacyBackendFallback covers the build-side legacy path: a
 // non-universal backend (fakeRangeFilter satisfies inference.RangeFilter but not
 // UniversalSpeciesPredictor) drives predict to predictLegacy, so BuildRangeFilter falls
-// back to o.GetProbableSpecies. The universal-path tests never reach this dispatch branch.
+// back to probableSpeciesExcluding. The universal-path tests never reach this dispatch branch.
 func TestBuildRangeFilter_LegacyBackendFallback(t *testing.T) {
 	classifierLabels := []string{
 		"Turdus merula_Common Blackbird",
@@ -1389,45 +1285,6 @@ func TestRangeFilterService_CacheSkippedWhenReloadRacesPrediction(t *testing.T) 
 	_, err = rfs.getCachedSpeciesScores(date, settings)
 	require.NoError(t, err)
 	assert.Equal(t, 1, rfs.speciesCacheLen(), "an uncontended read should cache normally")
-}
-
-func TestBuildRangeFilter_UnmappedSpeciesInIsSpeciesIncluded(t *testing.T) {
-	geoLabels := []string{
-		"Turdus merula_Common Blackbird",
-	}
-	classifierLabels := []string{
-		"Turdus merula_Common Blackbird",
-		"Ficedula hypoleuca_Pied Flycatcher",
-	}
-	geoScores := []SpeciesScore{
-		{Score: 0.9, Label: "Turdus merula_Common Blackbird"},
-	}
-
-	settings := conftest.GetTestSettings()
-	settings.BirdNET.Latitude = 60.0
-	settings.BirdNET.Longitude = 25.0
-	settings.BirdNET.LocationConfigured = true
-	settings.BirdNET.RangeFilter.Threshold = 0.01
-	settings.BirdNET.RangeFilter.PassUnmappedSpecies = true
-	settings.BirdNET.Labels = classifierLabels
-	conftest.SetTestSettings(settings)
-	t.Cleanup(func() { conftest.SetTestSettings(nil) })
-
-	rf := &fakeUniversalRangeFilter{
-		geoLabels: geoLabels,
-		scores:    geoScores,
-		rawScores: []float32{0.9},
-	}
-
-	o := buildTestOrchestrator(t, settings, rf)
-	err := BuildRangeFilter(o)
-	require.NoError(t, err)
-
-	updated := conf.GetSettings()
-	assert.True(t, updated.IsSpeciesIncluded("Turdus merula_Common Blackbird"),
-		"mapped species should be included")
-	assert.True(t, updated.IsSpeciesIncluded("Ficedula hypoleuca_Pied Flycatcher"),
-		"unmapped species should be included when PassUnmappedSpecies is true")
 }
 
 // TestGetWeekForFilter_MonthEndClamp verifies the derived BirdNET week stays in

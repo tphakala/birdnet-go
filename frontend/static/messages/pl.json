@@ -554,6 +554,22 @@
         "notPersistentMessage": "Te ścieżki znajdują się w pamięci masowej, która jest usuwana po ponownym utworzeniu kontenera, na przykład przy aktualizacji obrazu: {paths}. Przypisz do nich wolumin lub katalog hosta w konfiguracji kontenera.",
         "anonymousVolumeTitle": "Dane są przechowywane w anonimowym woluminie kontenera",
         "anonymousVolumeMessage": "Te ścieżki znajdują się w anonimowych woluminach, które środowisko uruchomieniowe kontenera utworzyło, ponieważ nie przypisano żadnego woluminu: {paths}. Kontener uruchomiony od nowa, na przykład poleceniem docker run po aktualizacji obrazu, otrzymuje nowe puste woluminy, więc dane wyglądają na utracone. Przypisz do nich nazwany wolumin lub katalog hosta."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "GPU OpenVINO uległo awarii",
+        "stoppedMessage": "GPU OpenVINO przestało działać, więc BirdNET-Go nie używa go do następnego restartu. Modele ustawione do działania na GPU do tego czasu niczego nie wykrywają. Uruchom BirdNET-Go ponownie, aby znów używać GPU, lub ustaw urządzenie OpenVINO na CPU w Ustawienia > Analiza > Wnioskowanie.",
+        "movedTitle": "GPU OpenVINO uległo awarii, modele przeniesiono na CPU",
+        "movedMessage": "GPU OpenVINO przestało działać, więc BirdNET-Go nie używa go do następnego restartu i przeniósł modele, które na nim działały, na CPU. Wykrywanie trwa nadal. Uruchom BirdNET-Go ponownie, aby znów używać GPU.",
+        "movedPartialMessage": "GPU OpenVINO przestało działać, więc BirdNET-Go nie używa go do następnego restartu. Tych modeli nie udało się przenieść na CPU i do tego czasu niczego nie wykrywają: {models}. Pozostałe modele, które działały na GPU, działają teraz na CPU. Uruchom BirdNET-Go ponownie, aby znów używać GPU."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# model nie jest załadowany} few {# modele nie są załadowane} many {# modeli nie jest załadowanych} other {# modeli nie jest załadowanych}}",
+        "notBuiltMessage": "Te modele są ustawione do działania w OpenVINO, ale ta wersja BirdNET-Go nie ma obsługi OpenVINO, więc nie są załadowane: {models}. Ustaw backend wnioskowania i urządzenie OpenVINO na Automatyczny w Ustawienia > Analiza > Wnioskowanie.",
+        "deviceMissingMessage": "Te modele są ustawione do działania na urządzeniu OpenVINO {device}, którego nie można użyć w tym systemie, więc nie są załadowane: {models}. Wybierz inne urządzenie OpenVINO albo ustaw backend i urządzenie OpenVINO na Automatyczny w Ustawienia > Analiza > Wnioskowanie.",
+        "noDeviceMessage": "Backend wnioskowania jest ustawiony na OpenVINO, ale ten system nie ma urządzenia OpenVINO, które mogłoby uruchomić te modele, więc nie są załadowane: {models}. Ustaw backend na Automatyczny lub ONNX Runtime w Ustawienia > Analiza > Wnioskowanie.",
+        "modelUnsupportedMessage": "Te modele są ustawione do działania w OpenVINO, ale ich pliki modeli nie mogą działać w OpenVINO, więc nie są załadowane: {models}. Zainstaluj ich wariant dla OpenVINO z galerii modeli w Ustawienia > Analiza > Modele albo ustaw backend i urządzenie OpenVINO na Automatyczny w Ustawienia > Analiza > Wnioskowanie.",
+        "loadFailedMessage": "OpenVINO nie mogło załadować tych modeli na urządzeniu {device}, więc nie są załadowane: {models}. Dziennik aplikacji podaje błąd OpenVINO. Wybierz inne urządzenie OpenVINO albo ustaw backend i urządzenie OpenVINO na Automatyczny w Ustawienia > Analiza > Wnioskowanie.",
+        "deviceCheckFailedMessage": "Te modele są ustawione do działania w OpenVINO, ale sprawdzanie urządzeń OpenVINO nie powiodło się lub nie zakończyło się na czas, więc nie są załadowane: {models}. Dziennik aplikacji podaje błąd. Uruchom BirdNET-Go ponownie, aby powtórzyć sprawdzanie, albo ustaw backend i urządzenie OpenVINO na Automatyczny w Ustawienia > Analiza > Wnioskowanie."
       }
     },
     "loading": "Ładowanie powiadomień..."
@@ -918,7 +934,7 @@
         "changed": "Zmieniono gatunek na {species}",
         "changeFailed": "Nie udało się zmienić gatunku. Spróbuj ponownie.",
         "conflict": "Nie można teraz zmienić gatunku: detekcja jest zachowana (zablokowana) lub używany jest stary format bazy danych.",
-        "notKnownHere": "Gatunek {species} nie został jeszcze nigdy wykryty ani przewidziany na tej stacji, więc nie można go jeszcze wybrać.",
+        "unknownSpecies": "Gatunek {species} nie znajduje się już na liście gatunków, więc nie można go wybrać. Zamknij to okno i spróbuj ponownie.",
         "predictionsTitle": "Inne przewidywania",
         "noPredictions": "Model nie zapisał żadnych innych przewidywań dla tego nagrania.",
         "allSpecies": "Wszystkie gatunki",
@@ -2053,7 +2069,9 @@
       "lastSuccessNever": "Brak od załadowania modelu",
       "modelFailingHelp": "{reason} Wypróbuj inną wersję tego modelu w Ustawienia > Analiza > Modele lub sprawdź backend i precyzję widoczne powyżej.",
       "modelFailingReasonNonFinite": "Wszystkie ostatnie analizy nie powiodły się, ponieważ model zwrócił nieprawidłowe wyniki (NaN lub nieskończone), więc niczego nie wykrywa.",
-      "modelFailingReasonError": "Wszystkie ostatnie analizy nie powiodły się, ponieważ wnioskowanie zwróciło błąd, więc model niczego nie wykrywa."
+      "modelFailingReasonError": "Wszystkie ostatnie analizy nie powiodły się, ponieważ wnioskowanie zwróciło błąd, więc model niczego nie wykrywa.",
+      "modelFailingGPUFault": "Wszystkie ostatnie analizy nie powiodły się, ponieważ GPU OpenVINO uległo awarii. Wnioskowanie na GPU jest zatrzymane do restartu BirdNET-Go. Aby to naprawić, ustaw urządzenie OpenVINO na CPU w ustawieniach wnioskowania albo uruchom ponownie BirdNET-Go, aby jeszcze raz spróbować użyć GPU.",
+      "deviceFailed": "{device} (awaria)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -6315,16 +6333,17 @@
       },
       "device": {
         "label": "Urządzenie OpenVINO",
-        "helpText": "Używane dla modeli działających w OpenVINO.",
-        "helpTextMultipleGpus": "Używane dla modeli działających w OpenVINO. To urządzenie ma więcej niż jedno GPU, wybierz to, na którym mają działać modele.",
-        "notDetectedHint": "Nie wykryto wybranego GPU. Modele działają w ONNX Runtime, dopóki nie zostanie wybrane inne urządzenie.",
+        "helpText": "Używane dla modeli działających w OpenVINO. Przy urządzeniu innym niż Automatyczny model, który nie może na nim działać, nie jest ładowany.",
+        "helpTextMultipleGpus": "Używane dla modeli działających w OpenVINO. To urządzenie ma więcej niż jedno GPU, wybierz to, na którym mają działać modele. Przy urządzeniu innym niż Automatyczny model, który nie może na nim działać, nie jest ładowany.",
+        "notDetectedHint": "Nie wykryto wybranego GPU. Modele ustawione na OpenVINO nie są ładowane, dopóki nie zostanie wybrane inne urządzenie.",
         "options": {
           "auto": "Automatyczny",
           "cpu": "CPU",
           "gpu": "GPU",
           "gpuDefault": "Domyślne w OpenVINO: {name}",
           "gpuNamed": "{name} ({type})",
-          "notDetected": "{id} (nie wykryto)"
+          "notDetected": "{id} (nie wykryto)",
+          "failed": "{label} (awaria)"
         },
         "gpuTypes": {
           "integrated": "zintegrowane",
@@ -6334,6 +6353,8 @@
       "reloadNote": "Zmiana backendu lub urządzenia powoduje przeładowanie modeli, więc detekcja wstrzymuje się na kilka sekund.",
       "backendsLoading": "Sprawdzanie, jakie środowiska uruchomieniowe obsługuje to urządzenie.",
       "backendsUnavailable": "Nie udało się odczytać, jakie środowiska uruchomieniowe obsługuje to urządzenie. Backend i urządzenie można zmienić po załadowaniu.",
+      "gpuFailed": "GPU OpenVINO uległo awarii w tym uruchomieniu, więc BirdNET-Go nie używa go do następnego restartu. Ustaw poniżej urządzenie OpenVINO na CPU albo uruchom ponownie BirdNET-Go, aby jeszcze raz spróbować użyć GPU.",
+      "gpuFailedMoved": "GPU OpenVINO uległo awarii w tym uruchomieniu, więc BirdNET-Go nie używa go do następnego restartu. Modele, które na nim działały, są przenoszone na CPU, a powiadomienie wymienia każdy model, którego nie udało się przenieść. Uruchom BirdNET-Go ponownie, aby znów używać GPU.",
       "running": {
         "title": "Aktualnie uruchomione",
         "description": "Środowisko uruchomieniowe i precyzja, z jakimi działa każdy włączony klasyfikator.",

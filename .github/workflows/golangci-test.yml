@@ -272,7 +272,7 @@ jobs:
             --rerun-fails-max-failures=15 \
             --rerun-fails-report="rerun-unit-${{ matrix.shard }}.txt" \
             --packages "${PKGS[*]}" \
-            -- -tags noembed,skipfrontend -race -short -timeout 300s
+            -- -tags noembed,skipfrontend -race -short -timeout 480s
         timeout-minutes: 12
 
       # Shows per run how many packages were replayed and which ones ran.

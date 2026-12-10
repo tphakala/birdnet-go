@@ -187,3 +187,31 @@ func TestNormalizeLocale(t *testing.T) {
 		})
 	}
 }
+
+// TestGetLabelFilename_UnsupportedInput pins that an unknown model version and a
+// locale code outside LocaleCodeMapping are errors with no filename, rather than
+// an empty or partial path.
+func TestGetLabelFilename_UnsupportedInput(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		modelVersion string
+		localeCode   string
+		wantInError  string
+	}{
+		{name: "unknown model version", modelVersion: "INVALID_MODEL", localeCode: "en-us", wantInError: "INVALID_MODEL"},
+		{name: "unknown locale code", modelVersion: "BirdNET_V2.4", localeCode: "invalid-locale", wantInError: "invalid-locale"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			filename, err := GetLabelFilename(tt.modelVersion, tt.localeCode)
+			require.Error(t, err)
+			require.ErrorContains(t, err, tt.wantInError)
+			assert.Empty(t, filename)
+		})
+	}
+}

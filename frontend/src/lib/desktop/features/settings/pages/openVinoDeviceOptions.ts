@@ -21,6 +21,9 @@ const DEVICE_GPU = 'gpu';
 
 /** A concrete GPU id, mirroring conf.IsOVGPUDeviceName in the backend. */
 const CONCRETE_GPU_PATTERN = /^GPU\.(\d+)$/;
+/** birdnet.backend values the explicit-selection rule checks. */
+const BACKEND_OPENVINO = 'openvino';
+const BACKEND_ONNX = 'onnx';
 /** The GPU device class as OpenVINO names it: a lone GPU's id, and the name shown for gpu. */
 const GPU_CLASS_ID = 'GPU';
 /** The id of OpenVINO's default GPU: the lone "GPU", or GPU.0 with several. */
@@ -31,7 +34,7 @@ const GPU_TYPE_DISCRETE = 'discrete';
 
 /** What the device select is built from. */
 export interface OpenVinoDeviceFieldInput {
-  /** backends.openvino of the inference status; undefined until it loads. */
+  /** backends.openvino of the inference status; undefined until it loads. gpuFailed marks every detected GPU as failed. */
   status: OpenVINOBackendStatus | undefined;
   /** The device in the form. */
   selected: string;
@@ -83,6 +86,12 @@ export function openVinoDeviceField(
   const kept = new Set([selected, saved]);
   const hostHasGpu = status?.devices?.some(d => d.toLowerCase().startsWith(DEVICE_GPU)) ?? false;
 
+  // After the GPU fault latch tripped, a detected GPU is shown as failed; an undetected one keeps
+  // its own label.
+  const gpuFailed = status?.gpuFailed === true;
+  const failedLabel = (label: string) =>
+    gpuFailed ? t('analysis.inference.device.options.failed', { label }) : label;
+
   const options: SelectOption[] = [
     { value: DEVICE_AUTO, label: t('analysis.inference.device.options.auto') },
     { value: DEVICE_CPU, label: t('analysis.inference.device.options.cpu') },
@@ -112,7 +121,7 @@ export function openVinoDeviceField(
       value: DEVICE_GPU,
       label: notDetected(DEVICE_GPU)
         ? t('analysis.inference.device.options.notDetected', { id: GPU_CLASS_ID })
-        : t('analysis.inference.device.options.gpu'),
+        : failedLabel(t('analysis.inference.device.options.gpu')),
       description: defaultName
         ? t('analysis.inference.device.options.gpuDefault', { name: defaultName })
         : undefined,
@@ -120,7 +129,11 @@ export function openVinoDeviceField(
   }
 
   const gpuOptions: SelectOption[] = [
-    ...concrete.map(g => ({ value: g.id, label: gpuLabel(g, t), description: g.id })),
+    ...concrete.map(g => ({
+      value: g.id,
+      label: failedLabel(gpuLabel(g, t)),
+      description: g.id,
+    })),
     ...unreported.map(id => ({
       value: id,
       label: notDetected(id) ? t('analysis.inference.device.options.notDetected', { id }) : id,
@@ -134,4 +147,18 @@ export function openVinoDeviceField(
       : t('analysis.inference.device.helpText');
 
   return { options: [...options, ...gpuOptions], helpText };
+}
+
+/**
+ * Reports whether a saved backend and OpenVINO device select OpenVINO explicitly: backend openvino,
+ * or a backend other than onnx with the device cpu, gpu or GPU.<n>. Mirrors the server's
+ * openVINOSelectionExplicit (internal/classifier/model_openvino.go); an explicit selection never
+ * falls back, while any other selection moves models off a failed GPU.
+ */
+export function isExplicitOpenVinoSelection(backend: string, device: string): boolean {
+  if (backend === BACKEND_OPENVINO) return true;
+  return (
+    backend !== BACKEND_ONNX &&
+    (device === DEVICE_CPU || device === DEVICE_GPU || CONCRETE_GPU_PATTERN.test(device))
+  );
 }

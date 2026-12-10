@@ -66,7 +66,7 @@ birdnet:
 
 Setting (**birdnet locale**) controls which translations are used for common names of birds in output. Valid locales are documented here [Supported Languages](guide.md#supported-languages-for-species-labels)
 
-Setting (**birdnet threads**) sets how many CPU threads the TensorFlow Lite runtime may use. With 0, BirdNET-Go picks the count itself: every available thread on most machines, or just the performance cores on CPUs that mix performance and efficiency cores. Otherwise use a value from 1 up to the number of CPU cores; anything higher is reduced to the core count.
+Setting (**birdnet threads**) sets how many CPU threads the inference runtime may use. With 0, BirdNET-Go picks the count itself: every available thread on most machines, or just the performance cores on CPUs that mix performance and efficiency cores. Otherwise use a value from 1 up to the number of CPU cores; anything higher is reduced to the core count.
 
 Setting (**birdnet sensitivity**) controls sigmoid sensitivity of prediction in BirdNET model, valid values are from 0.0 to 1.5, higher value makes model more sensitive.
 
@@ -126,7 +126,7 @@ MySQL and MariaDB are supported only in the LTS releases BirdNET-Go is tested wi
 
 ## BirdWeather support
 
-BirdNET-Go supports BirdWeather API for uploading captured audio clips and BirdNET results to birdweather.com. BirdNET-Go uploads 3 second audio clips to BirdWeather
+BirdNET-Go supports BirdWeather API for uploading captured audio clips and BirdNET results to birdweather.com. BirdNET-Go uploads the analysis window of the model that made the detection, at that model's sample rate: 3 seconds for BirdNET v2.4, 5 seconds for BirdNET v3.0, BirdNET+ v3.0 and Perch v2, and about half a second to one second for the bat models.
 
 For Birdweather API access you need a token which can be requested by email from tim@birdweather.com. You can use following template for token request
 

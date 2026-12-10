@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/notification"
 )
 
@@ -65,7 +66,7 @@ func TestBwClient_CircuitBreaker_OpensAfterConsecutiveFailures(t *testing.T) {
 
 	// Drive the breaker to open by triggering MaxFailures failed detections.
 	for range cfg.MaxFailures {
-		err := client.PostDetection("1", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9)
+		err := client.PostDetection("1", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9, testSoundscapeDuration)
 		require.Error(t, err, "expected upstream 500 to surface as error")
 	}
 
@@ -75,7 +76,7 @@ func TestBwClient_CircuitBreaker_OpensAfterConsecutiveFailures(t *testing.T) {
 	before := hits.Load()
 
 	// Further calls must short-circuit: no HTTP request, error detected as CB-open.
-	err := client.PostDetection("1", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9)
+	err := client.PostDetection("1", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9, testSoundscapeDuration)
 	require.Error(t, err, "call while breaker open must return an error")
 	assert.True(t, isCircuitBreakerOpen(err),
 		"error %v should be recognised as circuit-breaker open", err)
@@ -99,7 +100,7 @@ func TestBwClient_CircuitBreaker_HalfOpenAllowsProbe(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"success":false}`)
 			return
 		}
-		// Probe response — succeed to close the breaker.
+		// Probe response: succeed to close the breaker.
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		_, _ = fmt.Fprint(w, `{"success":true}`)
@@ -112,7 +113,7 @@ func TestBwClient_CircuitBreaker_HalfOpenAllowsProbe(t *testing.T) {
 
 	// Fail enough times to open the breaker.
 	for range cfg.MaxFailures {
-		_ = client.PostDetection("42", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9)
+		_ = client.PostDetection("42", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9, testSoundscapeDuration)
 	}
 	require.Equal(t, notification.StateOpen, client.CircuitBreakerState())
 
@@ -120,7 +121,7 @@ func TestBwClient_CircuitBreaker_HalfOpenAllowsProbe(t *testing.T) {
 	time.Sleep(cfg.Timeout + 20*time.Millisecond)
 
 	// Probe request should succeed and close the breaker again.
-	err := client.PostDetection("42", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9)
+	err := client.PostDetection("42", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9, testSoundscapeDuration)
 	require.NoError(t, err, "probe request should succeed with 201 response")
 	assert.Equal(t, notification.StateClosed, client.CircuitBreakerState(),
 		"breaker should close again after a successful probe")
@@ -131,7 +132,7 @@ func TestBwClient_CircuitBreaker_HalfOpenAllowsProbe(t *testing.T) {
 // transport-level failure (closed connection, hijacked and aborted) must
 // trip the breaker after MaxFailures just like a 5xx response. We use an
 // aborted response because httptest.Server sits behind its own transport
-// which ignores http.Client.Timeout on the real client object — using a
+// which ignores http.Client.Timeout on the real client object; using a
 // forced network error is the most reliable way to exercise this path.
 func TestBwClient_CircuitBreaker_TransportErrorCountsAsFailure(t *testing.T) {
 	t.Parallel()
@@ -156,7 +157,7 @@ func TestBwClient_CircuitBreaker_TransportErrorCountsAsFailure(t *testing.T) {
 	client := newCBTestClient(t, server, cfg)
 
 	for range cfg.MaxFailures {
-		err := client.PostDetection("7", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9)
+		err := client.PostDetection("7", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9, testSoundscapeDuration)
 		require.Error(t, err, "transport error must surface as error from PostDetection")
 	}
 
@@ -189,7 +190,7 @@ func TestBwClient_CircuitBreaker_Nil_OK(t *testing.T) {
 func TestBwClient_CircuitBreaker_MalformedUploadResponseTripsBreaker(t *testing.T) {
 	t.Parallel()
 
-	// Respond with 201 Created but an invalid JSON body — handleHTTPResponse
+	// Respond with 201 Created but an invalid JSON body: handleHTTPResponse
 	// accepts the status code, but parseSoundscapeResponse fails.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -202,23 +203,23 @@ func TestBwClient_CircuitBreaker_MalformedUploadResponseTripsBreaker(t *testing.
 	client := newCBTestClient(t, server, cfg)
 
 	for range cfg.MaxFailures {
-		_, err := client.UploadSoundscape("2024-01-01T00:00:00.000+0000", []byte{0, 0, 0, 0})
+		_, err := client.UploadSoundscape("2024-01-01T00:00:00.000+0000", Soundscape{PCMData: []byte{0, 0, 0, 0}, SampleRate: conf.SampleRate})
 		require.Error(t, err, "malformed response must surface as error")
 	}
 
 	assert.Equal(t, notification.StateOpen, client.CircuitBreakerState(),
-		"parseSoundscapeResponse failures must trip the breaker — otherwise a degraded upstream returning 201s with broken bodies would silently pass the closure")
+		"parseSoundscapeResponse failures must trip the breaker, otherwise a degraded upstream returning 201s with broken bodies would silently pass the closure")
 }
 
 // TestBwClient_CircuitBreaker_NotFoundDoesNotTrip verifies that 422 species
-// validation errors (CategoryNotFound — expected when a non-bird species is
+// validation errors (CategoryNotFound, expected when a non-bird species is
 // sent to BirdWeather) do NOT count toward the breaker. Without this guard
 // we would open the breaker simply because the user configured a non-bird
 // species in their detection list, suppressing legitimate later uploads.
 func TestBwClient_CircuitBreaker_NotFoundDoesNotTrip(t *testing.T) {
 	t.Parallel()
 
-	// Always respond with 422 + species error body — handleHTTPResponse tags
+	// Always respond with 422 + species error body: handleHTTPResponse tags
 	// this as CategoryNotFound.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
@@ -229,11 +230,11 @@ func TestBwClient_CircuitBreaker_NotFoundDoesNotTrip(t *testing.T) {
 	cfg := newCBTestConfig()
 	client := newCBTestClient(t, server, cfg)
 
-	// Post far more than MaxFailures detections — every one returns 422 but
+	// Post far more than MaxFailures detections; every one returns 422 but
 	// the breaker must stay closed because CategoryNotFound errors are
 	// business-logic, not transient failures.
 	for range cfg.MaxFailures * 3 {
-		err := client.PostDetection("n/a", "2024-01-01T00:00:00.000+0000", "Not A Bird", "notabird", 0.9)
+		err := client.PostDetection("n/a", "2024-01-01T00:00:00.000+0000", "Not A Bird", "notabird", 0.9, testSoundscapeDuration)
 		require.Error(t, err, "422 species validation must still surface as an error to the caller")
 	}
 
@@ -291,10 +292,10 @@ func TestBwClient_Status(t *testing.T) {
 			// Drive circuit breaker to desired state via failures.
 			if tt.cbState == notification.StateOpen || tt.cbState == notification.StateHalfOpen {
 				for range cfg.MaxFailures {
-					_ = client.PostDetection("1", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9)
+					_ = client.PostDetection("1", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9, testSoundscapeDuration)
 				}
 				// One more to trigger the open state.
-				_ = client.PostDetection("1", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9)
+				_ = client.PostDetection("1", "2024-01-01T00:00:00.000+0000", "Great Tit", "Parus major", 0.9, testSoundscapeDuration)
 				assert.Equal(t, notification.StateOpen, client.CircuitBreakerState())
 
 				if tt.cbState == notification.StateHalfOpen {

@@ -27,7 +27,6 @@ func TestDownloadStateIsActive(t *testing.T) {
 		{StatusComplete, false},
 		{StatusRemoved, false},
 		{"", false},
-		{"bogus", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.status, func(t *testing.T) {

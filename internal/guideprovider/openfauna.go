@@ -12,8 +12,7 @@ import (
 // synthetic data instead of depending on specific rows in the embedded snapshot.
 type openFaunaLookup interface {
 	// Taxonomy returns the scalar taxonomy fields for a scientific name, if present.
-	// Deliberately not the full Meta: the provider reads only Family, and LookupMeta
-	// clones its Links map on every call to protect the shared memo.
+	// Deliberately not the full Meta: the provider reads only Family.
 	Taxonomy(scientificName string) (openfauna.Taxonomy, bool)
 	// CommonName returns the localized common name for a scientific name in the
 	// locale mapped from bngLocale (with the dataset's English fallback), if any.
@@ -22,7 +21,7 @@ type openFaunaLookup interface {
 
 // embeddedOpenFauna is the production openFaunaLookup, backed by the package-level
 // helpers over the vendored, embedded dataset. Both calls memoize their result
-// (LookupTaxonomy shares LookupMeta's metaCache, LookupCommonName uses
+// (LookupTaxonomy uses the openfauna metadata memo, LookupCommonName uses
 // commonNameCache), so a first lookup of a name pays the dataset scan and repeats
 // are O(1); it is used on the cache-miss path (the same place eBird made a network
 // call).

@@ -554,6 +554,22 @@
         "notPersistentMessage": "These paths are on storage that is deleted when the container is recreated, for example on an image update: {paths}. Map a volume or a host directory to them in your container configuration.",
         "anonymousVolumeTitle": "Data is stored in an anonymous container volume",
         "anonymousVolumeMessage": "These paths are in anonymous volumes that the container runtime created because no volume was mapped: {paths}. A container started fresh, for example with docker run after an image update, gets new empty volumes, so the data seems lost. Map a named volume or a host directory to them."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "OpenVINO GPU failed",
+        "stoppedMessage": "The OpenVINO GPU stopped working, so BirdNET-Go stopped using it until the next restart. Models set to run on the GPU detect nothing until then. Restart BirdNET-Go to use the GPU again, or set the OpenVINO device to CPU in Settings > Analysis > Inference.",
+        "movedTitle": "OpenVINO GPU failed, models moved to the CPU",
+        "movedMessage": "The OpenVINO GPU stopped working, so BirdNET-Go stopped using it until the next restart and moved the models that ran on it to the CPU. Detection continues. Restart BirdNET-Go to use the GPU again.",
+        "movedPartialMessage": "The OpenVINO GPU stopped working, so BirdNET-Go stopped using it until the next restart. These models could not be moved to the CPU and detect nothing until then: {models}. Any other models that ran on the GPU now run on the CPU. Restart BirdNET-Go to use the GPU again."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# model is not loaded} other {# models are not loaded}}",
+        "notBuiltMessage": "These models are set to run on OpenVINO, but this build of BirdNET-Go has no OpenVINO support, so they are not loaded: {models}. Set the inference backend and the OpenVINO device to Auto in Settings > Analysis > Inference.",
+        "deviceMissingMessage": "These models are set to run on the OpenVINO device {device}, which cannot be used on this system, so they are not loaded: {models}. Choose another OpenVINO device, or set the backend and the OpenVINO device to Auto, in Settings > Analysis > Inference.",
+        "noDeviceMessage": "The inference backend is set to OpenVINO, but this system has no OpenVINO device that can run these models, so they are not loaded: {models}. Set the backend to Auto or ONNX Runtime in Settings > Analysis > Inference.",
+        "modelUnsupportedMessage": "These models are set to run on OpenVINO, but their model files cannot run on OpenVINO, so they are not loaded: {models}. Install their OpenVINO variant from the model gallery in Settings > Analysis > Models, or set the backend and the OpenVINO device to Auto in Settings > Analysis > Inference.",
+        "loadFailedMessage": "OpenVINO could not load these models on {device}, so they are not loaded: {models}. The application log names the OpenVINO error. Choose another OpenVINO device, or set the backend and the OpenVINO device to Auto, in Settings > Analysis > Inference.",
+        "deviceCheckFailedMessage": "These models are set to run on OpenVINO, but the check for OpenVINO devices failed or did not finish in time, so they are not loaded: {models}. The application log names the error. Restart BirdNET-Go to check again, or set the backend and the OpenVINO device to Auto in Settings > Analysis > Inference."
       }
     },
     "loading": "Loading notifications..."
@@ -918,7 +934,7 @@
         "changed": "Species changed to {species}",
         "changeFailed": "The species could not be changed. Please try again.",
         "conflict": "The species cannot be changed now: the detection is kept (locked), or the legacy database format is in use.",
-        "notKnownHere": "{species} has never been detected or predicted at this station, so it cannot be chosen yet.",
+        "unknownSpecies": "{species} is no longer on the species list, so it cannot be chosen. Close this dialog and try again.",
         "predictionsTitle": "Other predictions",
         "noPredictions": "The model stored no other predictions for this recording.",
         "allSpecies": "All species",
@@ -2053,7 +2069,9 @@
       "lastSuccessNever": "None since the model loaded",
       "modelFailingHelp": "{reason} Try another build of this model in Settings > Analysis > Models, or check the backend and precision shown above.",
       "modelFailingReasonNonFinite": "Every recent analysis failed because the model returned invalid (NaN or infinite) scores, so it detects nothing.",
-      "modelFailingReasonError": "Every recent analysis failed because inference returned an error, so it detects nothing."
+      "modelFailingReasonError": "Every recent analysis failed because inference returned an error, so it detects nothing.",
+      "modelFailingGPUFault": "Every recent analysis failed because the OpenVINO GPU failed. GPU inference is stopped until BirdNET-Go restarts. To fix it, set the OpenVINO device to CPU in the inference settings, or restart BirdNET-Go to try the GPU again.",
+      "deviceFailed": "{device} (failed)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -6315,16 +6333,17 @@
       },
       "device": {
         "label": "OpenVINO device",
-        "helpText": "Used for models that run on OpenVINO.",
-        "helpTextMultipleGpus": "Used for models that run on OpenVINO. This device has more than one GPU, so pick the one the models run on.",
-        "notDetectedHint": "The selected GPU is not detected. Models run on ONNX Runtime until another device is chosen.",
+        "helpText": "Used for models that run on OpenVINO. With a device other than Auto, a model that cannot run there is not loaded.",
+        "helpTextMultipleGpus": "Used for models that run on OpenVINO. This device has more than one GPU, so pick the one the models run on. With a device other than Auto, a model that cannot run there is not loaded.",
+        "notDetectedHint": "The selected GPU is not detected. Models set to OpenVINO do not load until another device is chosen.",
         "options": {
           "auto": "Auto",
           "cpu": "CPU",
           "gpu": "GPU",
           "gpuDefault": "OpenVINO default: {name}",
           "gpuNamed": "{name} ({type})",
-          "notDetected": "{id} (not detected)"
+          "notDetected": "{id} (not detected)",
+          "failed": "{label} (failed)"
         },
         "gpuTypes": {
           "integrated": "integrated",
@@ -6334,6 +6353,8 @@
       "reloadNote": "Changing the backend or device reloads the models, so detection pauses for a few seconds.",
       "backendsLoading": "Checking which runtimes this device supports.",
       "backendsUnavailable": "Could not read which runtimes this device supports. The backend and device can be changed once it loads.",
+      "gpuFailed": "The OpenVINO GPU failed in this run, so BirdNET-Go stopped using it until the next restart. Set the OpenVINO device to CPU below, or restart BirdNET-Go to try the GPU again.",
+      "gpuFailedMoved": "The OpenVINO GPU failed in this run, so BirdNET-Go stopped using it until the next restart. The models that ran on it are moved to the CPU, and a notification names any model that could not be moved. Restart BirdNET-Go to use the GPU again.",
       "running": {
         "title": "Running now",
         "description": "The runtime and precision each enabled classifier runs with.",

@@ -513,14 +513,24 @@ func TestEntryDocuments(t *testing.T) {
 	assert.Nil(t, EntryDocuments(nil))
 }
 
+// TestDocumentBySHA256 looks up the Geomodel acceptable use policy by the digest
+// the registry holds for it, and checks that an empty or unknown digest matches
+// nothing. The registry values themselves are compared with the manifests by
+// TestCatalogDocuments_MatchManifests.
 func TestDocumentBySHA256(t *testing.T) {
 	t.Parallel()
 
-	const geomodelPolicy = "acef17f7e6fc94463b2d9e4614d37f38448a332bbdb48e73a4a286941c492272"
-	got, ok := DocumentBySHA256(geomodelPolicy)
+	const geomodelRepo = "tphakala/BirdNET-Geomodel"
+	docs := catalogDocuments[geomodelRepo]
+	i := slices.IndexFunc(docs, func(d CatalogDocument) bool { return d.Kind == DocumentKindAcceptableUse })
+	require.GreaterOrEqualf(t, i, 0, "%s must have an acceptable use document", geomodelRepo)
+	policy := docs[i]
+	require.NotEmpty(t, policy.SHA256)
+
+	got, ok := DocumentBySHA256(policy.SHA256)
 	require.True(t, ok)
-	assert.Equal(t, "tphakala/BirdNET-Geomodel", got.Repo)
-	assert.Equal(t, DocumentKindAcceptableUse, got.Kind)
+	assert.Equal(t, geomodelRepo, got.Repo)
+	assert.Equal(t, policy, got.CatalogDocument)
 
 	_, ok = DocumentBySHA256("")
 	assert.False(t, ok, "an empty digest must not match an external document")

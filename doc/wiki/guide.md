@@ -2,16 +2,20 @@
 
 BirdNET-Go is an application inspired by BirdNET-Pi and BirdNET Analyzer. It aims to be a high-performance and easy-to-deploy alternative to both of these.
 
+## Powered by BirdNET
+
+BirdNET-Go is an independent project and is not BirdNET. It is powered by [BirdNET](https://birdnet.cornell.edu/) models developed by the [BirdNET team](https://github.com/birdnet-team) at the K. Lisa Yang Center for Conservation Bioacoustics at the Cornell Lab of Ornithology in collaboration with Chemnitz University of Technology.
+
 ## BirdNET-Go Features
 
-- Multi-model audio analysis: built-in BirdNET v2.4 plus installable ONNX models (BirdNET+ v3.0, Google Perch v2, BattyBirdNET regional bat classifiers, BSG-BAT, and BirdNET Geomodel v3.0)
+- Multi-model audio analysis: built-in BirdNET v2.4 plus a variety of audio classifiers available in the in-app model gallery (including BirdNET+ v3.0, Google Perch v2, BattyBirdNET, BSG-BAT, and BirdNET Geomodel v3.0)
 - 24/7 real-time analysis of soundcard capture and RTSP / network audio streams
 - Real-time analysis output compatible with OBS chat log input for wildlife streams
 - BirdWeather API support for real-time analysis
 - Analysis output options: SQLite or MySQL/MariaDB database
 - Localized species labels, with extensive language support (over 40 languages)
 - Runs on Windows, Linux (including Raspberry Pi), and macOS
-- Minimal runtime dependencies; release archives bundle the TensorFlow Lite C and ONNX Runtime libraries, and the BirdNET v2.4 model is embedded in the executable
+- Minimal runtime dependencies; release archives bundle the required inference libraries, and the BirdNET v2.4 model is embedded in the executable
 - Web dashboard with visualization capabilities
 - Weather integration through OpenWeather or Yr.no
 - MQTT support for IoT integration
@@ -37,7 +41,7 @@ For 24/7 real-time detection, the Raspberry Pi 3B+ is more than sufficient. It c
 
 See the [Recommended Hardware](hardware.md) document for detailed recommendations on hardware for optimal performance, especially regarding the web interface and advanced features.
 
-Note: TPU accelerators such as Coral.AI are not supported due to incompatibility with the BirdNET tflite model.
+Note: TPU accelerators such as Coral.AI are not supported due to incompatibility with the BirdNET model.
 
 ## Installation
 

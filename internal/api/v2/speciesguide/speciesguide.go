@@ -773,7 +773,7 @@ func (c *Handler) similarSpeciesCandidates(focal string) (genus string, candidat
 func (c *Handler) resolveSimilarSpecies(ctx context.Context, candidates []similarCandidate, locale string, withLinks, supplementary bool) (entries []SimilarSpeciesEntry, cacheUnavailable bool) {
 	// Resolve every candidate against the embedded datasets in ONE pass per blob
 	// before fanning out. Each candidate's gc.Get otherwise drives its own
-	// openfauna.LookupCommonName + LookupMeta, and a memo miss there decompresses
+	// openfauna.LookupCommonName + LookupTaxonomy, and a memo miss there decompresses
 	// and scans an embedded blob — up to maxSimilarSpecies scans of the ~20 MB
 	// translations data per request, on the Pi-class hardware this targets, inside
 	// similarSpeciesResolveTimeout.

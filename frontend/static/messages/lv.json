@@ -554,6 +554,22 @@
         "notPersistentMessage": "Šie ceļi atrodas krātuvē, kas tiek dzēsta, kad konteiners tiek izveidots no jauna, piemēram, atjauninot attēlu: {paths}. Piesaistiet tiem sējumu vai resursdatora direktoriju sava konteinera konfigurācijā.",
         "anonymousVolumeTitle": "Dati tiek glabāti anonīmā konteinera sējumā",
         "anonymousVolumeMessage": "Šie ceļi atrodas anonīmos sējumos, ko konteinera izpildlaiks izveidoja, jo neviens sējums nebija piesaistīts: {paths}. No jauna startēts konteiners, piemēram, ar docker run pēc attēla atjaunināšanas, saņem jaunus tukšus sējumus, tāpēc dati šķiet zaudēti. Piesaistiet tiem nosauktu sējumu vai resursdatora direktoriju."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "OpenVINO GPU atteicās",
+        "stoppedMessage": "OpenVINO GPU pārstāja darboties, tāpēc BirdNET-Go to nelieto līdz nākamajai restartēšanai. Modeļi, kas iestatīti darbam uz GPU, līdz tam neko nenosaka. Restartējiet BirdNET-Go, lai atkal izmantotu GPU, vai iestatiet OpenVINO ierīci uz CPU sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "movedTitle": "OpenVINO GPU atteicās, modeļi pārvietoti uz CPU",
+        "movedMessage": "OpenVINO GPU pārstāja darboties, tāpēc BirdNET-Go to nelieto līdz nākamajai restartēšanai un pārvietoja uz CPU modeļus, kas darbojās uz tā. Noteikšana turpinās. Restartējiet BirdNET-Go, lai atkal izmantotu GPU.",
+        "movedPartialMessage": "OpenVINO GPU pārstāja darboties, tāpēc BirdNET-Go to nelieto līdz nākamajai restartēšanai. Šos modeļus neizdevās pārvietot uz CPU, un tie līdz tam neko nenosaka: {models}. Pārējie modeļi, kas darbojās uz GPU, tagad darbojas uz CPU. Restartējiet BirdNET-Go, lai atkal izmantotu GPU."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, zero {# modeļi nav ielādēti} one {# modelis nav ielādēts} other {# modeļi nav ielādēti}}",
+        "notBuiltMessage": "Šie modeļi ir iestatīti darbam ar OpenVINO, bet šajā BirdNET-Go būvējumā nav OpenVINO atbalsta, tāpēc tie nav ielādēti: {models}. Iestatiet secināšanas aizmuguri un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "deviceMissingMessage": "Šie modeļi ir iestatīti darbam uz OpenVINO ierīces {device}, kuru šajā sistēmā nevar izmantot, tāpēc tie nav ielādēti: {models}. Izvēlieties citu OpenVINO ierīci vai iestatiet aizmuguri un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "noDeviceMessage": "Secināšanas aizmugure ir iestatīta uz OpenVINO, bet šajā sistēmā nav OpenVINO ierīces, kas varētu darbināt šos modeļus, tāpēc tie nav ielādēti: {models}. Iestatiet aizmuguri uz Automātiski vai ONNX Runtime sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "modelUnsupportedMessage": "Šie modeļi ir iestatīti darbam ar OpenVINO, bet to modeļu faili nevar darboties ar OpenVINO, tāpēc tie nav ielādēti: {models}. Instalējiet to OpenVINO variantu no modeļu galerijas sadaļā Iestatījumi > Analīze > Modeļi vai iestatiet aizmuguri un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "loadFailedMessage": "OpenVINO nevarēja ielādēt šos modeļus ierīcē {device}, tāpēc tie nav ielādēti: {models}. Lietotnes žurnālā ir norādīta OpenVINO kļūda. Izvēlieties citu OpenVINO ierīci vai iestatiet aizmuguri un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "deviceCheckFailedMessage": "Šie modeļi ir iestatīti darbam ar OpenVINO, bet OpenVINO ierīču pārbaude neizdevās vai netika pabeigta laikā, tāpēc tie nav ielādēti: {models}. Lietotnes žurnālā ir norādīta kļūda. Restartējiet BirdNET-Go, lai atkārtotu pārbaudi, vai iestatiet aizmugursistēmu un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi."
       }
     },
     "loading": "Ielādē paziņojumus..."
@@ -918,7 +934,7 @@
         "changed": "Suga nomainīta uz {species}",
         "changeFailed": "Neizdevās nomainīt sugu. Lūdzu, mēģiniet vēlreiz.",
         "conflict": "Sugu pašlaik nevar mainīt: noteikšana ir paturēta (bloķēta), vai arī tiek izmantots mantotais datubāzes formāts.",
-        "notKnownHere": "Suga {species} šajā stacijā vēl nekad nav tikusi noteikta vai prognozēta, tāpēc to vēl nevar izvēlēties.",
+        "unknownSpecies": "Suga {species} vairs nav sugu sarakstā, tāpēc to nevar izvēlēties. Aizveriet šo dialoglodziņu un mēģiniet vēlreiz.",
         "predictionsTitle": "Citas prognozes",
         "noPredictions": "Modelis šim ierakstam nav saglabājis citas prognozes.",
         "allSpecies": "Visas sugas",
@@ -2053,7 +2069,9 @@
       "lastSuccessNever": "Nav kopš modeļa ielādes",
       "modelFailingHelp": "{reason} Izmēģiniet citu šī modeļa versiju sadaļā Iestatījumi > Analīze > Modeļi vai pārbaudiet augstāk redzamo aizmugursistēmu un precizitāti.",
       "modelFailingReasonNonFinite": "Visas nesenās analīzes neizdevās, jo modelis atgrieza nederīgus rezultātus (NaN vai bezgalīgus), tāpēc tas neko nenosaka.",
-      "modelFailingReasonError": "Visas nesenās analīzes neizdevās, jo secināšana atgrieza kļūdu, tāpēc modelis neko nenosaka."
+      "modelFailingReasonError": "Visas nesenās analīzes neizdevās, jo secināšana atgrieza kļūdu, tāpēc modelis neko nenosaka.",
+      "modelFailingGPUFault": "Visas nesenās analīzes neizdevās, jo OpenVINO GPU atteicās. Secināšana uz GPU ir apturēta līdz BirdNET-Go restartēšanai. Lai to novērstu, secināšanas iestatījumos iestatiet OpenVINO ierīci uz CPU vai restartējiet BirdNET-Go, lai vēlreiz izmēģinātu GPU.",
+      "deviceFailed": "{device} (atteicās)"
     },
     "metrics": {
       "cpu": "Procesors",
@@ -6315,16 +6333,17 @@
       },
       "device": {
         "label": "OpenVINO ierīce",
-        "helpText": "Izmanto modeļiem, kas darbojas ar OpenVINO.",
-        "helpTextMultipleGpus": "Izmanto modeļiem, kas darbojas ar OpenVINO. Šajā ierīcē ir vairāk nekā viens GPU, tāpēc izvēlieties, uz kura darbināt modeļus.",
-        "notDetectedHint": "Izvēlētais GPU nav atrasts. Modeļi darbojas ar ONNX Runtime, līdz tiek izvēlēta cita ierīce.",
+        "helpText": "Izmanto modeļiem, kas darbojas ar OpenVINO. Ja izvēlēta cita ierīce nekā Automātiski, modelis, kas uz tās nevar darboties, netiek ielādēts.",
+        "helpTextMultipleGpus": "Izmanto modeļiem, kas darbojas ar OpenVINO. Šajā ierīcē ir vairāk nekā viens GPU, tāpēc izvēlieties, uz kura darbināt modeļus. Ja izvēlēta cita ierīce nekā Automātiski, modelis, kas uz tās nevar darboties, netiek ielādēts.",
+        "notDetectedHint": "Izvēlētais GPU nav atrasts. Modeļi, kas iestatīti darbam ar OpenVINO, netiek ielādēti, līdz tiek izvēlēta cita ierīce.",
         "options": {
           "auto": "Automātiski",
           "cpu": "CPU",
           "gpu": "GPU",
           "gpuDefault": "OpenVINO noklusējums: {name}",
           "gpuNamed": "{name} ({type})",
-          "notDetected": "{id} (nav atrasts)"
+          "notDetected": "{id} (nav atrasts)",
+          "failed": "{label} (atteicās)"
         },
         "gpuTypes": {
           "integrated": "integrēts",
@@ -6334,6 +6353,8 @@
       "reloadNote": "Aizmugursistēmas vai ierīces maiņa pārlādē modeļus, tāpēc noteikšana tiek apturēta uz dažām sekundēm.",
       "backendsLoading": "Pārbauda, kuras izpildvides šī ierīce atbalsta.",
       "backendsUnavailable": "Neizdevās nolasīt, kuras izpildvides šī ierīce atbalsta. Aizmugursistēmu un ierīci var mainīt pēc ielādes.",
+      "gpuFailed": "OpenVINO GPU šajā darbināšanas reizē atteicās, tāpēc BirdNET-Go to nelieto līdz nākamajai restartēšanai. Iestatiet zemāk OpenVINO ierīci uz CPU vai restartējiet BirdNET-Go, lai vēlreiz izmēģinātu GPU.",
+      "gpuFailedMoved": "OpenVINO GPU šajā palaišanā atteicās, tāpēc BirdNET-Go to nelieto līdz nākamajai restartēšanai. Modeļi, kas darbojās uz tā, tiek pārvietoti uz CPU, un paziņojums nosauc katru modeli, ko nevarēja pārvietot. Restartējiet BirdNET-Go, lai atkal izmantotu GPU.",
       "running": {
         "title": "Pašlaik darbojas",
         "description": "Izpildvide un precizitāte, ar kādu darbojas katrs iespējotais klasifikators.",

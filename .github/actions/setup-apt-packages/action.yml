@@ -1,65 +1,111 @@
 name: 'Setup APT Packages'
-description: 'Install APT packages with caching, timeouts, and automatic fallback'
+description: 'Install APT packages with apt-get, caching the downloaded .deb files between runs'
 
 inputs:
   packages:
-    description: 'Space-separated list of APT packages to install'
+    description: 'Space-separated list of APT packages to install.'
     required: true
-  cache-version:
-    description: 'Cache key version (bump to invalidate)'
-    required: false
-    default: '1.1'
-  execute-install-scripts:
-    description: >-
-      Whether cache-apt-pkgs-action runs each package's post-install (dpkg)
-      maintainer scripts on a cache miss. Callers that need the packages' normal
-      post-install behavior leave this true (the default). Build/release callers
-      that manage their own post-install steps (e.g. cross-compiler symlinks,
-      qemu binfmt) pass 'false' so routing them through this action keeps their
-      original behavior unchanged.
-    required: false
-    default: 'true'
 
+# Plain apt-get rather than a cache action: awalsh128/cache-apt-pkgs-action
+# ignores apt's exit status, archives files without root (so root-only files
+# go missing from the cache) and downloads apt-fast unpinned on a cache miss.
+# Only the download is cached here; apt and dpkg still install every package.
 runs:
   using: 'composite'
   steps:
-    # continue-on-error keeps a cache-restore infra failure (e.g. a corrupt
-    # cache making tar exit 2) from failing the whole job. The verify step
-    # below inspects this step's outcome and falls back to a direct install.
-    - name: Install APT packages (cached)
-      id: apt-cache
-      continue-on-error: true
-      uses: awalsh128/cache-apt-pkgs-action@681749ae568c81c2037cb9185e38b709b261bd2f # v1.6.1
-      with:
-        packages: ${{ inputs.packages }}
-        version: ${{ inputs.cache-version }}
-        execute_install_scripts: ${{ inputs.execute-install-scripts }}
-
-    - name: Refresh shared library cache and verify
+    - name: Prepare APT package cache
+      id: apt-debs
       shell: bash
+      env:
+        APT_PACKAGES: ${{ inputs.packages }}
       run: |
-        sudo ldconfig
+        read -r -d '' -a pkgs <<< "$APT_PACKAGES" || true
+        if [ "${#pkgs[@]}" -eq 0 ]; then
+          echo "::error::setup-apt-packages: no packages requested"
+          exit 1
+        fi
+        list="$(printf '%s\n' "${pkgs[@]}" | sort -u | sha256sum | cut -c1-12)"
+        {
+          echo "list=$list"
+          echo "prefix=apt-debs-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-unknown}-${list}-"
+        } >> "$GITHUB_OUTPUT"
 
-        FAILED=""
+    # Restores the newest cache for this package list: the key is only a
+    # prefix, so it never matches exactly and restore-keys picks the latest.
+    - name: Restore downloaded APT packages
+      id: apt-debs-restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/apt-debs/${{ steps.apt-debs.outputs.list }}/*.deb
+        key: ${{ steps.apt-debs.outputs.prefix }}
+        restore-keys: ${{ steps.apt-debs.outputs.prefix }}
 
-        # If the cache-restore action itself did not succeed (e.g. a corrupt
-        # cache made tar exit 2), continue-on-error above kept the job alive but
-        # the packages may be missing or only half-installed. Force a clean
-        # reinstall of the full set so a cache/infra error can never fail the
-        # whole job.
-        if [ "${{ steps.apt-cache.outcome }}" != "success" ]; then
-          echo "::warning::APT cache restore did not succeed (outcome=${{ steps.apt-cache.outcome }}); reinstalling packages directly"
-          FAILED="$FAILED ${{ inputs.packages }}"
+    - name: Install APT packages
+      id: apt-install
+      shell: bash
+      env:
+        APT_PACKAGES: ${{ inputs.packages }}
+        APT_DEBS_LIST: ${{ steps.apt-debs.outputs.list }}
+        APT_DEBS_PREFIX: ${{ steps.apt-debs.outputs.prefix }}
+      run: |
+        read -r -d '' -a pkgs <<< "$APT_PACKAGES" || true
+        # One directory per package list, so a second call in the same job
+        # does not cache the first call's files under its own key.
+        dir="$HOME/.cache/apt-debs/$APT_DEBS_LIST"
+        mkdir -p "$dir/partial"
+        net=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30)
+        # The _apt sandbox user cannot write to a directory under $HOME, so
+        # apt downloads as root either way; saying so keeps it from warning.
+        debs=(-o "Dir::Cache::archives=$dir" -o APT::Sandbox::User=root)
+        sudo apt-get update -qq "${net[@]}"
+        # apt reuses a .deb in its archive directory on name and size alone, so
+        # a corrupt cached file would reach dpkg. Restored files go aside, and
+        # only those matching the hash apt prints for a package it needs return.
+        shopt -s nullglob
+        restored=("$dir"/*.deb)
+        if [ "${#restored[@]}" -gt 0 ]; then
+          held="$(mktemp -d "$HOME/.cache/apt-debs-held.XXXXXX")"
+          mv -- "${restored[@]}" "$held/"
+          reused=0
+          # Each line: 'URI' file-name size ALGO:hex
+          while read -r _ file _ hash; do
+            case "${hash%%:*}" in
+              MD5Sum) sum=md5sum ;;
+              SHA1) sum=sha1sum ;;
+              SHA256) sum=sha256sum ;;
+              SHA512) sum=sha512sum ;;
+              *) continue ;;
+            esac
+            if [ -f "$held/$file" ] && [ "$("$sum" < "$held/$file" | cut -d' ' -f1)" = "${hash#*:}" ]; then
+              mv -- "$held/$file" "$dir/"
+              reused=$((reused + 1))
+            fi
+          done < <(sudo apt-get install -y --print-uris "${debs[@]}" -- "${pkgs[@]}" 2>/dev/null | grep "^'" || true)
+          echo "Reusing ${reused} of ${#restored[@]} cached package files."
+        fi
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${net[@]}" "${debs[@]}" -- "${pkgs[@]}"
+        # Drop cached files the archive no longer offers, so the cache does
+        # not grow from one package update to the next.
+        sudo apt-get autoclean -qq "${debs[@]}"
+        files=("$dir"/*.deb)
+        if [ "${#files[@]}" -gt 0 ]; then
+          # Hash names and contents, so a file replaced by a good copy of the
+          # same version still changes the key and gets saved.
+          content="$(cd "$dir" && sha256sum -- *.deb | sha256sum | cut -c1-12)"
+          echo "key=${APT_DEBS_PREFIX}${content}" >> "$GITHUB_OUTPUT"
         fi
 
-        if [ -n "$FAILED" ]; then
-          echo "::warning::Broken after cache restore:$FAILED. Reinstalling..."
-          sudo apt-get update -qq \
-            -o Acquire::Retries=3 \
-            -o Acquire::http::Timeout=30
-          sudo apt-get install -y --fix-broken \
-            -o Acquire::Retries=3 \
-            -o Acquire::http::Timeout=30 \
-            ${{ inputs.packages }}
-          sudo ldconfig
-        fi
+    # Saved right after the install, so a later failing step does not lose
+    # the downloads, and only when the cached files changed. Pull requests
+    # only restore: a cache saved on a PR branch is visible to that branch
+    # alone. A cache service error must not fail the run.
+    - name: Save downloaded APT packages
+      if: >-
+        github.event_name != 'pull_request' &&
+        steps.apt-install.outputs.key != '' &&
+        steps.apt-install.outputs.key != steps.apt-debs-restore.outputs.cache-matched-key
+      continue-on-error: true
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.cache/apt-debs/${{ steps.apt-debs.outputs.list }}/*.deb
+        key: ${{ steps.apt-install.outputs.key }}

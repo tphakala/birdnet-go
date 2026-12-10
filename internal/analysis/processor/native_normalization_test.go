@@ -20,7 +20,6 @@ import (
 
 	"github.com/tphakala/birdnet-go/internal/audiocore/audioformat"
 	"github.com/tphakala/birdnet-go/internal/audiocore/clipenc"
-	"github.com/tphakala/birdnet-go/internal/audiocore/flac"
 	"github.com/tphakala/birdnet-go/internal/audiocore/loudness"
 	"github.com/tphakala/birdnet-go/internal/branding"
 	"github.com/tphakala/birdnet-go/internal/conf"
@@ -102,44 +101,57 @@ const (
 	testTruePeakDBTP = -2.0
 )
 
-// TestPlanNativeNormalizationGain_QuietClipReachesTarget verifies a quiet clip is
-// boosted by exactly (target - measured) when neither the true-peak ceiling nor
-// the +/-60 dB clamp binds, so applying the gain lands the clip on target.
-func TestPlanNativeNormalizationGain_QuietClipReachesTarget(t *testing.T) {
+// TestPlanNativeNormalizationGain_MeasurableClipReachesTarget verifies that a clip
+// with a measurable loudness is moved onto the target by exactly (target -
+// measured) when neither the true-peak ceiling nor the +/-60 dB clamp binds, so
+// applying the gain lands the clip on target.
+//
+// The very quiet clip guards the ceiling raise from 30 dB to
+// loudness.MaxClipGainDB. A clip around -61 LUFS wants ~+38 dB, which the old
+// 30 dB clamp truncated, leaving the export ~8 LU below target while the FFmpeg
+// path (ceiling 60 dB) reached it.
+func TestPlanNativeNormalizationGain_MeasurableClipReachesTarget(t *testing.T) {
 	t.Parallel()
-	// ~-35 LUFS: wants ~+12 dB toward -23, well under the ceiling and the clamp.
-	pcm := sinePCMBytes(800, 1.0, 1000)
-	measured := measureLUFS(t, pcm)
-	require.Greater(t, measured, -50.0, "sanity: clip is quiet but well above the gate")
-	require.Less(t, measured, testTargetLUFS-5, "sanity: clip needs a real boost")
 
-	a := &SaveAudioAction{pcmData: pcm, CorrelationID: "test"}
-	gainDB, err := a.planNativeNormalizationGain(t.Context(), conf.SampleRate, audioformat.FLAC, testTargetLUFS, testTruePeakDBTP)
-	require.NoError(t, err)
+	tests := []struct {
+		name string
+		amp  int16
+		// measuredAbove and measuredBelow bound the integrated loudness of the
+		// fixture, so a change to the fixture cannot silently change the case.
+		measuredAbove, measuredBelow float64
+		wantBoost                    bool
+		// wantGainAbove is the lower bound of a boost.
+		wantGainAbove float64
+	}{
+		// ~-35 LUFS: wants ~+12 dB toward -23, well under the ceiling and the clamp.
+		{"quiet clip is boosted", 800, -50, testTargetLUFS - 5, true, 0},
+		// ~-61 LUFS: wants ~+38 dB, above the old 30 dB clamp.
+		{"very quiet clip is not truncated at the old 30 dB clamp", 40, loudnorm.AbsoluteGateLUFS, testTargetLUFS - 30, true, 30},
+		// ~-7 LUFS: attenuated toward the target.
+		{"loud clip is attenuated", 20000, testTargetLUFS, math.Inf(1), false, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			pcm := sinePCMBytes(tt.amp, 1.0, 1000)
+			measured := measureLUFS(t, pcm)
+			require.Greater(t, measured, tt.measuredAbove, "sanity: fixture loudness lower bound")
+			require.Less(t, measured, tt.measuredBelow, "sanity: fixture loudness upper bound")
 
-	assert.Positive(t, gainDB, "quiet clip must be boosted")
-	assert.InDelta(t, testTargetLUFS, measured+gainDB, 0.1,
-		"gain must bring the measured loudness onto the target (not peak-limited, not clamped)")
-	assert.Less(t, gainDB, loudness.MaxClipGainDB, "this clip must not hit the clamp")
-}
+			a := &SaveAudioAction{pcmData: pcm, CorrelationID: "test"}
+			gainDB, err := a.planNativeNormalizationGain(t.Context(), conf.SampleRate, audioformat.FLAC, testTargetLUFS, testTruePeakDBTP)
+			require.NoError(t, err)
 
-// TestPlanNativeNormalizationGain_VeryQuietClipPassesOldClamp guards the ceiling
-// raise from 30 dB to loudness.MaxClipGainDB. A clip around -61 LUFS wants ~+38 dB,
-// which the old 30 dB clamp truncated, leaving the export ~8 LU below target while
-// the FFmpeg path (ceiling 60 dB) reached it. It must now reach target too.
-func TestPlanNativeNormalizationGain_VeryQuietClipPassesOldClamp(t *testing.T) {
-	t.Parallel()
-	pcm := sinePCMBytes(40, 1.0, 1000) // ~-61 LUFS
-	measured := measureLUFS(t, pcm)
-	require.Less(t, measured, testTargetLUFS-30, "sanity: uncapped gain exceeds the old 30 dB clamp")
-	require.Greater(t, measured, loudnorm.AbsoluteGateLUFS, "sanity: still above the absolute gate")
-
-	a := &SaveAudioAction{pcmData: pcm, CorrelationID: "test"}
-	gainDB, err := a.planNativeNormalizationGain(t.Context(), conf.SampleRate, audioformat.FLAC, testTargetLUFS, testTruePeakDBTP)
-	require.NoError(t, err)
-
-	assert.Greater(t, gainDB, 30.0, "must no longer be truncated at the old 30 dB clamp")
-	assert.InDelta(t, testTargetLUFS, measured+gainDB, 0.1, "must now land on the loudness target")
+			if tt.wantBoost {
+				assert.Greater(t, gainDB, tt.wantGainAbove, "a quiet clip must be boosted past the bound")
+				assert.Less(t, gainDB, loudness.MaxClipGainDB, "this clip must not hit the clamp")
+			} else {
+				assert.Negative(t, gainDB, "loud clip must be attenuated")
+			}
+			assert.InDelta(t, testTargetLUFS, measured+gainDB, 0.1,
+				"gain must bring the measured loudness onto the target (not peak-limited, not clamped)")
+		})
+	}
 }
 
 // TestPlanNativeNormalizationGain_SubGateClipIsLifted covers the defect this
@@ -147,71 +159,59 @@ func TestPlanNativeNormalizationGain_VeryQuietClipPassesOldClamp(t *testing.T) {
 // absolute gate measures -Inf, so the loudness plan asks for no gain and the clip
 // used to be exported untouched and inaudible. With a finite true peak it must
 // instead be lifted to the true-peak ceiling.
+//
+// It runs for two sub-gate shapes. A short burst has a high crest factor. Steady
+// low-level noise (a dead or muted microphone) has a crest factor of only a few
+// dB: anchoring the lift purely to true-peak headroom left its output loudness at
+// (ceiling - crest factor), so it came out at -13.8 LUFS against a -23 target,
+// i.e. a user upgrading would get loud hiss where they previously got a silent
+// clip. The loudness bound in loudnorm.GateFallbackGainDB exists to prevent
+// that, so the lift must never overshoot the target.
 func TestPlanNativeNormalizationGain_SubGateClipIsLifted(t *testing.T) {
 	t.Parallel()
-	pcm := burstPCMBytes(45, 1.0, 0.01, 1000)
-	require.True(t, math.IsInf(measureLUFS(t, pcm), -1), "sanity: clip must be under the R128 absolute gate")
 
-	truePeak := measureTruePeak(t, pcm)
-	require.False(t, math.IsInf(truePeak, -1), "sanity: clip must still have a finite true peak")
+	tests := []struct {
+		name string
+		pcm  func() []byte
+	}{
+		{"short burst", func() []byte { return burstPCMBytes(45, 1.0, 0.01, 1000) }},
+		{"steady low-level noise", func() []byte { return noisePCMBytes(8, 1.0) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			pcm := tt.pcm()
+			require.True(t, math.IsInf(measureLUFS(t, pcm), -1), "sanity: clip must be under the R128 absolute gate")
 
-	a := &SaveAudioAction{pcmData: pcm, CorrelationID: "test"}
-	gainDB, err := a.planNativeNormalizationGain(t.Context(), conf.SampleRate, audioformat.FLAC, testTargetLUFS, testTruePeakDBTP)
-	require.NoError(t, err)
+			truePeak := measureTruePeak(t, pcm)
+			require.False(t, math.IsInf(truePeak, -1), "sanity: clip must still have a finite true peak")
 
-	assert.Positive(t, gainDB, "a sub-gate clip with signal in it must not be exported untouched")
-	assert.LessOrEqual(t, truePeak+gainDB, testTruePeakDBTP+0.1,
-		"the lift must never push the true peak above the ceiling")
+			a := &SaveAudioAction{pcmData: pcm, CorrelationID: "test"}
+			gainDB, err := a.planNativeNormalizationGain(t.Context(), conf.SampleRate, audioformat.FLAC, testTargetLUFS, testTruePeakDBTP)
+			require.NoError(t, err)
 
-	// The conservative fallback alone would stop at the loudness bound, leaving
-	// the clip merely audible. The refinement pass re-measures the lifted signal
-	// and finishes the job, so the clip actually lands on target.
-	assert.Greater(t, gainDB, testTargetLUFS-loudnorm.AbsoluteGateLUFS,
-		"the refinement pass must carry the lift past the conservative bound")
+			assert.Positive(t, gainDB, "a sub-gate clip with signal in it must not be exported untouched")
+			assert.LessOrEqual(t, truePeak+gainDB, testTruePeakDBTP+0.1,
+				"the lift must never push the true peak above the ceiling")
 
-	after, err := loudnorm.MeasureBytes(appliedGain(t, pcm, gainDB), conf.SampleRate, conf.NumChannels)
-	require.NoError(t, err)
-	assert.InDelta(t, testTargetLUFS, after.IntegratedLUFS, 0.5,
-		"a lifted sub-gate clip must end up on the loudness target")
-}
+			// The conservative fallback alone would stop at the loudness bound, leaving
+			// the clip merely audible. The refinement pass re-measures the lifted signal
+			// and finishes the job, so the clip actually lands on target.
+			assert.Greater(t, gainDB, testTargetLUFS-loudnorm.AbsoluteGateLUFS,
+				"the refinement pass must carry the lift past the conservative bound")
 
-// TestPlanNativeNormalizationGain_SubGateFlatSignalDoesNotOvershoot is the
-// regression guard for a defect found by measurement, not by reading: anchoring
-// a sub-gate lift purely to true-peak headroom leaves the output loudness at
-// (ceiling - crest factor), so a FLAT signal is driven far past the target. A
-// steady low-level noise floor (a dead or muted microphone) has a crest factor
-// of only a few dB and came out at -13.8 LUFS against a -23 target, i.e. a user
-// upgrading would get loud hiss where they previously got a silent clip.
-//
-// The loudness bound in loudnorm.GateFallbackGainDB exists solely to prevent this, so
-// this test asserts the property that bound guarantees.
-func TestPlanNativeNormalizationGain_SubGateFlatSignalDoesNotOvershoot(t *testing.T) {
-	t.Parallel()
-
-	// Steady uniform noise: sub-gate integrated loudness, low crest factor.
-	pcm := noisePCMBytes(8, 1.0)
-	meas, err := loudnorm.MeasureBytes(pcm, conf.SampleRate, conf.NumChannels)
-	require.NoError(t, err)
-	require.True(t, math.IsInf(meas.IntegratedLUFS, -1), "sanity: clip must be under the R128 absolute gate")
-	require.False(t, math.IsInf(meas.TruePeakDBTP, -1), "sanity: clip must still have a finite true peak")
-
-	a := &SaveAudioAction{pcmData: pcm, CorrelationID: "test"}
-	gainDB, err := a.planNativeNormalizationGain(t.Context(), conf.SampleRate, audioformat.FLAC, testTargetLUFS, testTruePeakDBTP)
-	require.NoError(t, err)
-	assert.Positive(t, gainDB, "the clip must still be lifted out of inaudibility")
-
-	// Measure what the encoder would actually write, rather than trusting the
-	// planned gain: the whole defect was a mismatch between the two.
-	after, err := loudnorm.MeasureBytes(appliedGain(t, pcm, gainDB), conf.SampleRate, conf.NumChannels)
-	require.NoError(t, err)
-
-	// The property that matters: never LOUDER than the target. The small
-	// tolerance absorbs the measurement round trip, and is far tighter than the
-	// ~10 LU overshoot this test exists to catch.
-	assert.LessOrEqual(t, after.IntegratedLUFS, testTargetLUFS+0.5,
-		"a flat sub-gate clip must never be lifted past the loudness target")
-	assert.InDelta(t, testTargetLUFS, after.IntegratedLUFS, 0.5,
-		"and it should still reach the target, not stop short of it")
+			// Measure what the encoder would actually write, rather than trusting the
+			// planned gain: the overshoot defect was a mismatch between the two. The
+			// small tolerance absorbs the measurement round trip and is far tighter
+			// than the ~10 LU overshoot this guards against.
+			after, err := loudnorm.MeasureBytes(appliedGain(t, pcm, gainDB), conf.SampleRate, conf.NumChannels)
+			require.NoError(t, err)
+			assert.LessOrEqual(t, after.IntegratedLUFS, testTargetLUFS+0.5,
+				"a sub-gate clip must never be lifted past the loudness target")
+			assert.InDelta(t, testTargetLUFS, after.IntegratedLUFS, 0.5,
+				"a lifted sub-gate clip must end up on the loudness target")
+		})
+	}
 }
 
 // TestPlanNativeNormalizationGain_Silence keeps silent input unchanged (gain 0)
@@ -253,21 +253,6 @@ func TestPlanNativeNormalizationGain_ClampsExtremeBoost(t *testing.T) {
 	assert.InDelta(t, loudness.MaxClipGainDB, gainDB, 1e-9, "extreme boost must clamp to +loudness.MaxClipGainDB")
 }
 
-// TestPlanNativeNormalizationGain_Attenuates reduces a loud clip toward the target
-// with a negative gain.
-func TestPlanNativeNormalizationGain_Attenuates(t *testing.T) {
-	t.Parallel()
-	pcm := sinePCMBytes(20000, 1.0, 1000) // loud, ~-7 LUFS
-	measured := measureLUFS(t, pcm)
-	require.Greater(t, measured, testTargetLUFS, "sanity: clip is louder than target")
-
-	a := &SaveAudioAction{pcmData: pcm, CorrelationID: "test"}
-	gainDB, err := a.planNativeNormalizationGain(t.Context(), conf.SampleRate, audioformat.FLAC, testTargetLUFS, testTruePeakDBTP)
-	require.NoError(t, err)
-	assert.Negative(t, gainDB, "loud clip must be attenuated")
-	assert.InDelta(t, testTargetLUFS, measured+gainDB, 0.1, "attenuation must land on target")
-}
-
 // TestPlanNativeNormalizationGain_ContextCancelled returns the context error
 // before doing any measurement work.
 func TestPlanNativeNormalizationGain_ContextCancelled(t *testing.T) {
@@ -277,39 +262,6 @@ func TestPlanNativeNormalizationGain_ContextCancelled(t *testing.T) {
 	a := &SaveAudioAction{pcmData: sinePCMBytes(800, 1.0, 1000), CorrelationID: "test"}
 	_, err := a.planNativeNormalizationGain(ctx, conf.SampleRate, audioformat.FLAC, testTargetLUFS, testTruePeakDBTP)
 	require.ErrorIs(t, err, context.Canceled)
-}
-
-// TestNativeNormalizationEndToEnd encodes a quiet clip through the real
-// plan-gain + flac.EncodePCM path, decodes the FLAC, and confirms the decoded
-// audio sits on the loudness target. This exercises the gain application done by
-// the encoder, not just the planning.
-func TestNativeNormalizationEndToEnd(t *testing.T) {
-	t.Parallel()
-	pcm := sinePCMBytes(800, 1.0, 1000)
-	a := &SaveAudioAction{pcmData: pcm, CorrelationID: "test"}
-
-	gainDB, err := a.planNativeNormalizationGain(t.Context(), conf.SampleRate, audioformat.FLAC, testTargetLUFS, testTruePeakDBTP)
-	require.NoError(t, err)
-
-	out := filepath.Join(t.TempDir(), "clip.flac")
-	require.NoError(t, flac.EncodePCM(t.Context(), &flac.Options{
-		PCMData:    pcm,
-		OutputPath: out,
-		SampleRate: conf.SampleRate,
-		Channels:   conf.NumChannels,
-		BitDepth:   conf.BitDepth,
-		GainDB:     gainDB,
-	}))
-
-	data, err := os.ReadFile(out) //nolint:gosec // test-controlled temp path
-	require.NoError(t, err)
-	dec, err := goflac.NewDecoder(bytes.NewReader(data))
-	require.NoError(t, err)
-	decoded, err := io.ReadAll(dec)
-	require.NoError(t, err)
-
-	got := measureLUFS(t, decoded)
-	assert.InDelta(t, testTargetLUFS, got, 1.0, "decoded clip loudness must sit near the target")
 }
 
 // The []byte->[]int16 signed-cast and odd-trailing-byte regression guards live

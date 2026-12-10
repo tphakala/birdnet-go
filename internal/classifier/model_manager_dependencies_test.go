@@ -121,13 +121,6 @@ func TestScanInstalled_AdoptsSharedOnlyNonGeomodelEntry(t *testing.T) {
 	assert.NotContains(t, got, depIDG, "a geomodel with absent files is not installed")
 }
 
-func TestInstallRecordMatchesScan(t *testing.T) {
-	h := newDepHarness(t)
-	require.NoError(t, h.install(depIDA, ""))
-
-	requireSameRecords(t, installedSnapshot(h.mm), h.scanFresh(), "a fresh scan must reproduce the install records")
-}
-
 func TestPrimarySwap_ToDFTInstallsDependencyAndPointsRangeFilter(t *testing.T) {
 	h := newDepHarness(t)
 
@@ -476,7 +469,11 @@ func TestDependencyLifecycle_Transitions(t *testing.T) {
 		},
 	}
 	for name, steps := range sequences {
+		hasUninstall := slices.ContainsFunc(steps, func(s depStep) bool { return s.op == "uninstall" })
 		for _, rescanBeforeUninstall := range []bool{false, true} {
+			if rescanBeforeUninstall && !hasUninstall {
+				continue // the rescan only runs before an "uninstall" step, so this variant would repeat the plain one
+			}
 			label := name
 			if rescanBeforeUninstall {
 				label += " (rescan before every uninstall)"

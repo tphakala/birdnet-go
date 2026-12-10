@@ -554,6 +554,22 @@
         "notPersistentMessage": "Deze paden staan op opslag die wordt verwijderd wanneer de container opnieuw wordt aangemaakt, bijvoorbeeld bij een image-update: {paths}. Koppel er een volume of een hostmap aan in je containerconfiguratie.",
         "anonymousVolumeTitle": "Gegevens staan in een anoniem containervolume",
         "anonymousVolumeMessage": "Deze paden staan in anonieme volumes die de containerruntime heeft aangemaakt omdat er geen volume was gekoppeld: {paths}. Een opnieuw gestarte container, bijvoorbeeld met docker run na een image-update, krijgt nieuwe lege volumes, waardoor de gegevens verloren lijken. Koppel er een benoemd volume of een hostmap aan."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "OpenVINO-GPU is uitgevallen",
+        "stoppedMessage": "De OpenVINO-GPU werkt niet meer, dus BirdNET-Go gebruikt hem tot de volgende herstart niet meer. Modellen die op de GPU draaien, detecteren tot die tijd niets. Start BirdNET-Go opnieuw op om de GPU weer te gebruiken, of zet het OpenVINO-apparaat op CPU via Instellingen > Analyse > Inferentie.",
+        "movedTitle": "OpenVINO-GPU is uitgevallen, modellen verplaatst naar de CPU",
+        "movedMessage": "De OpenVINO-GPU werkt niet meer, dus BirdNET-Go gebruikt hem tot de volgende herstart niet meer en heeft de modellen die erop draaiden naar de CPU verplaatst. De detectie gaat door. Start BirdNET-Go opnieuw op om de GPU weer te gebruiken.",
+        "movedPartialMessage": "De OpenVINO-GPU werkt niet meer, dus BirdNET-Go gebruikt hem tot de volgende herstart niet meer. Deze modellen konden niet naar de CPU worden verplaatst en detecteren tot die tijd niets: {models}. Andere modellen die op de GPU draaiden, draaien nu op de CPU. Start BirdNET-Go opnieuw op om de GPU weer te gebruiken."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# model is niet geladen} other {# modellen zijn niet geladen}}",
+        "notBuiltMessage": "Deze modellen zijn ingesteld om op OpenVINO te draaien, maar deze build van BirdNET-Go heeft geen OpenVINO-ondersteuning, dus ze zijn niet geladen: {models}. Zet de inferentie-backend en het OpenVINO-apparaat op Automatisch via Instellingen > Analyse > Inferentie.",
+        "deviceMissingMessage": "Deze modellen zijn ingesteld om op het OpenVINO-apparaat {device} te draaien, dat op dit systeem niet gebruikt kan worden, dus ze zijn niet geladen: {models}. Kies een ander OpenVINO-apparaat, of zet de backend en het OpenVINO-apparaat op Automatisch, via Instellingen > Analyse > Inferentie.",
+        "noDeviceMessage": "De inferentie-backend staat op OpenVINO, maar dit systeem heeft geen OpenVINO-apparaat dat deze modellen kan uitvoeren, dus ze zijn niet geladen: {models}. Zet de backend op Automatisch of ONNX Runtime via Instellingen > Analyse > Inferentie.",
+        "modelUnsupportedMessage": "Deze modellen zijn ingesteld om op OpenVINO te draaien, maar hun modelbestanden kunnen niet op OpenVINO draaien, dus ze zijn niet geladen: {models}. Installeer hun OpenVINO-variant uit de modellengalerij via Instellingen > Analyse > Modellen, of zet de backend en het OpenVINO-apparaat op Automatisch via Instellingen > Analyse > Inferentie.",
+        "loadFailedMessage": "OpenVINO kon deze modellen niet laden op {device}, dus ze zijn niet geladen: {models}. Het applicatielogboek noemt de OpenVINO-fout. Kies een ander OpenVINO-apparaat, of zet de backend en het OpenVINO-apparaat op Automatisch, via Instellingen > Analyse > Inferentie.",
+        "deviceCheckFailedMessage": "Deze modellen zijn ingesteld om op OpenVINO te draaien, maar de controle van de OpenVINO-apparaten is mislukt of was niet op tijd klaar, dus ze zijn niet geladen: {models}. Het applicatielogboek noemt de fout. Start BirdNET-Go opnieuw op om de controle te herhalen, of zet de backend en het OpenVINO-apparaat op Automatisch via Instellingen > Analyse > Inferentie."
       }
     },
     "loading": "Meldingen laden..."
@@ -918,7 +934,7 @@
         "changed": "Soort gewijzigd naar {species}",
         "changeFailed": "De soort kon niet worden gewijzigd. Probeer het opnieuw.",
         "conflict": "De soort kan nu niet worden gewijzigd: de detectie is bewaard (vergrendeld), of het oude databaseformaat is in gebruik.",
-        "notKnownHere": "{species} is op dit station nog nooit gedetecteerd of voorspeld en kan daarom nog niet worden gekozen.",
+        "unknownSpecies": "{species} staat niet meer op de soortenlijst en kan daarom niet worden gekozen. Sluit dit dialoogvenster en probeer het opnieuw.",
         "predictionsTitle": "Overige voorspellingen",
         "noPredictions": "Het model heeft geen andere voorspellingen voor deze opname opgeslagen.",
         "allSpecies": "Alle soorten",
@@ -2053,7 +2069,9 @@
       "lastSuccessNever": "Geen sinds het model is geladen",
       "modelFailingHelp": "{reason} Probeer een andere versie van dit model via Instellingen > Analyse > Modellen, of controleer de backend en precisie hierboven.",
       "modelFailingReasonNonFinite": "Alle recente analyses zijn mislukt omdat het model ongeldige scores gaf (NaN of oneindig), dus het detecteert niets.",
-      "modelFailingReasonError": "Alle recente analyses zijn mislukt omdat de inferentie een fout gaf, dus het model detecteert niets."
+      "modelFailingReasonError": "Alle recente analyses zijn mislukt omdat de inferentie een fout gaf, dus het model detecteert niets.",
+      "modelFailingGPUFault": "Alle recente analyses zijn mislukt omdat de OpenVINO-GPU is uitgevallen. Inferentie op de GPU is gestopt tot BirdNET-Go opnieuw wordt gestart. Los het op door het OpenVINO-apparaat in de inferentie-instellingen op CPU te zetten, of herstart BirdNET-Go om de GPU opnieuw te proberen.",
+      "deviceFailed": "{device} (uitgevallen)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -6315,16 +6333,17 @@
       },
       "device": {
         "label": "OpenVINO-apparaat",
-        "helpText": "Gebruikt voor modellen die op OpenVINO draaien.",
-        "helpTextMultipleGpus": "Gebruikt voor modellen die op OpenVINO draaien. Dit apparaat heeft meer dan één GPU, dus kies de GPU waarop de modellen draaien.",
-        "notDetectedHint": "De gekozen GPU wordt niet gevonden. De modellen draaien op ONNX Runtime tot een ander apparaat wordt gekozen.",
+        "helpText": "Gebruikt voor modellen die op OpenVINO draaien. Bij een ander apparaat dan Automatisch wordt een model dat daar niet kan draaien, niet geladen.",
+        "helpTextMultipleGpus": "Gebruikt voor modellen die op OpenVINO draaien. Dit apparaat heeft meer dan één GPU, dus kies de GPU waarop de modellen draaien. Bij een ander apparaat dan Automatisch wordt een model dat daar niet kan draaien, niet geladen.",
+        "notDetectedHint": "De gekozen GPU wordt niet gevonden. Modellen die op OpenVINO zijn ingesteld, worden niet geladen tot een ander apparaat is gekozen.",
         "options": {
           "auto": "Automatisch",
           "cpu": "CPU",
           "gpu": "GPU",
           "gpuDefault": "OpenVINO-standaard: {name}",
           "gpuNamed": "{name} ({type})",
-          "notDetected": "{id} (niet gevonden)"
+          "notDetected": "{id} (niet gevonden)",
+          "failed": "{label} (uitgevallen)"
         },
         "gpuTypes": {
           "integrated": "geïntegreerd",
@@ -6334,6 +6353,8 @@
       "reloadNote": "Het wijzigen van de backend of het apparaat laadt de modellen opnieuw, waardoor de detectie enkele seconden pauzeert.",
       "backendsLoading": "Controleren welke runtimes dit apparaat ondersteunt.",
       "backendsUnavailable": "Kon niet lezen welke runtimes dit apparaat ondersteunt. De backend en het apparaat kunnen worden gewijzigd zodra dit is geladen.",
+      "gpuFailed": "De OpenVINO-GPU is in deze run uitgevallen, dus BirdNET-Go gebruikt hem tot de volgende herstart niet meer. Zet het OpenVINO-apparaat hieronder op CPU, of herstart BirdNET-Go om de GPU opnieuw te proberen.",
+      "gpuFailedMoved": "De OpenVINO-GPU is tijdens deze run uitgevallen, dus BirdNET-Go gebruikt hem tot de volgende herstart niet meer. De modellen die erop draaiden, worden naar de CPU verplaatst, en een melding noemt elk model dat niet kon worden verplaatst. Start BirdNET-Go opnieuw op om de GPU weer te gebruiken.",
       "running": {
         "title": "Nu actief",
         "description": "De runtime en precisie waarmee elke ingeschakelde classificator draait.",

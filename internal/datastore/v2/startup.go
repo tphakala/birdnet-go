@@ -647,7 +647,9 @@ func checkMySQLMigrationState(settings *conf.Settings) StartupState {
 // Detection.ID equals the originating legacy notes.id, a legacy tail record is
 // "unmigrated" only when it is actually absent from v2 (or still pending in the
 // dirty-ID set). A busy install whose migration worker already tail-synced every
-// record into v2 is therefore reported as fully reconciled and free to promote this boot.
+// record into v2 is therefore reported as fully reconciled and free to promote this boot,
+// unless an ID is dirty: an interrupted final drain leaves one for a record that can be
+// in v2, because the related data may not be.
 //
 // When it returns true, the caller should:
 //  1. Skip database consolidation (keep files in place)
@@ -656,7 +658,7 @@ func checkMySQLMigrationState(settings *conf.Settings) StartupState {
 // There are three outcomes. (false, nil) means there is nothing to promote or nothing
 // left to sync: every state before COMPLETED, a missing database, a database without
 // the legacy notes table, and a fully reconciled tail. (true, nil) means legacy records
-// are missing from v2. A non-nil error wrapping ErrLegacyTailUnverified means the check
+// are missing from v2 or an ID is dirty. A non-nil error wrapping ErrLegacyTailUnverified means the check
 // could not tell, because a database could not be opened or a probe or query failed;
 // the bool is false then and must not be read as "none". Callers must not consolidate
 // or start in v2-only mode on it.
@@ -926,9 +928,9 @@ const tailScanMaxBatches = 100_000
 // unverifiable tail from a genuinely unreconciled one.
 func legacyTailReconciledInV2(legacyDB, v2DB *gorm.DB, lastMigratedID uint, notesTable, detectionsTable, dirtyTable string, log logger.Logger) (bool, error) {
 	// Outstanding dirty IDs mean the migration worker failed to sync some records to
-	// v2 and has not reconciled them yet. Tail sync can advance LastMigratedID past a
-	// record it failed to migrate, so the membership check below would not see those;
-	// the dirty-ID set catches them.
+	// v2, or was interrupted in its final drain, and has not reconciled them yet. Tail
+	// sync can advance LastMigratedID past a record it failed to migrate, so the
+	// membership check below would not see those; the dirty-ID set catches them.
 	pending, err := pendingDirtyIDs(v2DB, dirtyTable, lastMigratedID, log)
 	if err != nil {
 		return false, err

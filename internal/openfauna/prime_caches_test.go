@@ -31,7 +31,7 @@ func TestPrimeCaches_MatchesPerNameLookups(t *testing.T) {
 		require.NotEmpty(t, name)
 		assert.NotEqual(t, sci, name, "the common name must not be the scientific name")
 
-		meta, ok := LookupMeta(sci)
+		meta, ok := lookupMetaShared(sci)
 		require.True(t, ok, "primed species %q must resolve metadata", sci)
 		assert.NotEmpty(t, meta.Family, "primed metadata must carry taxonomy")
 		assert.NotEmpty(t, meta.Links, "primed metadata must carry the links map")
@@ -47,29 +47,8 @@ func TestPrimeCaches_MatchesPerNameLookups(t *testing.T) {
 	nameA, foundA := LookupCommonName(absent, locale)
 	assert.False(t, foundA)
 	assert.Empty(t, nameA)
-	_, okA := LookupMeta(absent)
+	_, okA := lookupMetaShared(absent)
 	assert.False(t, okA)
-}
-
-// TestPrimeCaches_LinksAreNotSharedAcrossCallers pins that a primed Meta hands each
-// caller its own Links map. Priming writes the memo directly rather than going through
-// LookupMeta, so it has to honour the same contract: the memoized map is published to
-// every concurrent reader, and returning it unguarded is the "concurrent map read and
-// map write" fatal that Meta.clone exists to prevent.
-func TestPrimeCaches_LinksAreNotSharedAcrossCallers(t *testing.T) {
-	// Not parallel: writes the package-global memos.
-	const sci = "Erithacus rubecula"
-	PrimeCaches([]string{sci}, "en")
-
-	first, ok := LookupMeta(sci)
-	require.True(t, ok)
-	require.NotEmpty(t, first.Links)
-
-	// Mutating one caller's copy must not reach the next caller's.
-	clear(first.Links)
-	second, ok := LookupMeta(sci)
-	require.True(t, ok)
-	assert.NotEmpty(t, second.Links, "a primed Meta must not share its Links map between callers")
 }
 
 // TestUnprimedCommonNames_SkipsMemoizedBlankAndDuplicate pins the filter that makes

@@ -92,7 +92,9 @@ func createTestWeatherData(t *testing.T, opts ...func(*WeatherData)) *WeatherDat
 	return data
 }
 
-// setupHTTPMock activates httpmock and returns a cleanup function.
+// setupHTTPMock activates httpmock and deactivates it in t.Cleanup. httpmock
+// swaps http.DefaultTransport globally, so call it outside any synctest bubble
+// and use httpmock.Reset inside the bubble to clear responders per case.
 func setupHTTPMock(t *testing.T) {
 	t.Helper()
 	httpmock.Activate()
@@ -269,11 +271,15 @@ func registerOpenWeatherResponder(t *testing.T, statusCode int, body string) {
 		httpmock.NewStringResponder(statusCode, body))
 }
 
+// wundergroundURLPattern is the httpmock pattern that matches the Wunderground
+// current observations endpoint.
+const wundergroundURLPattern = `=~^https://api\.weather\.com/v2/pws/observations/current`
+
 // registerWundergroundResponder registers a mock responder for Wunderground API.
 func registerWundergroundResponder(t *testing.T, statusCode int, body string) {
 	t.Helper()
 
-	httpmock.RegisterResponder("GET", `=~^https://api\.weather\.com/v2/pws/observations/current`,
+	httpmock.RegisterResponder("GET", wundergroundURLPattern,
 		httpmock.NewStringResponder(statusCode, body))
 }
 

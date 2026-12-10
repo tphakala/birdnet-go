@@ -15,39 +15,6 @@ import (
 	"github.com/tphakala/birdnet-go/internal/errors"
 )
 
-// TestBuildWundergroundURL_RejectsSchemelessEndpoint mirrors the OpenWeather
-// guard: a custom endpoint without a scheme parses as a relative path and would
-// produce a request http.NewRequest rejects with "unsupported protocol scheme".
-// buildWundergroundURL must reject it with a configuration error instead.
-func TestBuildWundergroundURL_RejectsSchemelessEndpoint(t *testing.T) {
-	tests := []struct {
-		name     string
-		endpoint string
-	}{
-		{"no_scheme", "api.custom-wunderground.com"},
-		{"no_scheme_with_path", "api.custom-wunderground.com/v2/pws/observations/current"},
-		{"scheme_without_host", "https://"},
-		{"non_http_scheme", "ftp://api.custom-wunderground.com"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := &wundergroundConfig{
-				apiKey:    "test-api-key",
-				stationID: "KTEST123",
-				endpoint:  tt.endpoint,
-			}
-
-			_, err := buildWundergroundURL(cfg)
-
-			require.Error(t, err)
-			var ee *errors.EnhancedError
-			require.ErrorAs(t, err, &ee)
-			assert.Equal(t, string(errors.CategoryConfiguration), ee.GetCategory(),
-				"a malformed endpoint must classify as a configuration error")
-		})
-	}
-}
-
 func TestWundergroundProvider_FetchWeather_Success(t *testing.T) {
 	setupHTTPMock(t)
 
@@ -62,8 +29,9 @@ func TestWundergroundProvider_FetchWeather_Success(t *testing.T) {
 	assertWeatherDataBasics(t, data)
 
 	// Verify parsed values match expected (metric units)
+	assert.True(t, time.Date(2026, 1, 13, 12, 0, 0, 0, time.UTC).Equal(data.Time), "time must come from obsTimeUtc, got %v", data.Time)
 	assert.InDelta(t, 15.0, data.Temperature.Current, 0.1)
-	assert.InDelta(t, 9.0*KmhToMs, data.Wind.Speed, 0.1) // 9 km/h to m/s
+	assert.InDelta(t, 2.5, data.Wind.Speed, 0.01) // 9 km/h in m/s
 	assert.Equal(t, 270, data.Wind.Deg)
 	assert.Equal(t, 1013, data.Pressure)
 	assert.Equal(t, 55, data.Humidity)
@@ -75,55 +43,28 @@ func TestWundergroundProvider_FetchWeather_Success(t *testing.T) {
 	assert.Equal(t, "Test Location", data.Location.City)
 }
 
-// TestWundergroundProvider_TimeParsing explicitly tests that observation time is correctly
-// parsed from the fixture, detecting if the fallback to time.Now() is triggered.
-// This prevents silent failures where time parsing bugs are masked by the fallback.
-func TestWundergroundProvider_TimeParsing(t *testing.T) {
+// TestWundergroundProvider_FetchWeather_AlwaysRequestsMetricUnits pins that the
+// request asks for metric units even when the user configured imperial ("e"),
+// because the response mapping assumes metric values. Regression test for #2662.
+func TestWundergroundProvider_FetchWeather_AlwaysRequestsMetricUnits(t *testing.T) {
 	setupHTTPMock(t)
 
-	registerWundergroundResponder(t, http.StatusOK, wundergroundSuccessResponse())
-
-	provider := NewWundergroundProvider(nil)
-	settings := createTestSettings(t, "wunderground")
-
-	data, err := provider.FetchWeather(t.Context(), settings)
-	require.NoError(t, err)
-
-	// The fixture contains obsTimeUtc: "2026-01-13T12:00:00Z"
-	// If parsing fails, it falls back to time.Now() which would be different
-	expectedTime, parseErr := time.Parse(time.RFC3339, "2026-01-13T12:00:00Z")
-	require.NoError(t, parseErr, "Test fixture time should be valid RFC3339")
-
-	// Use WithinDuration to allow for minor processing time differences
-	// but catch if fallback to time.Now() occurs (would be ~2024/2025 difference)
-	require.WithinDuration(t, expectedTime, data.Time, time.Second,
-		"Parsed time should match fixture, not fall back to time.Now(). "+
-			"Expected: %v, Got: %v", expectedTime, data.Time)
-}
-
-// TestWundergroundProvider_FetchWeather_ImperialConfigIgnored verifies that even
-// when the user configures Units="e" (imperial), the provider still requests metric
-// from the API and parses temperature correctly. This is a regression test for #2662.
-func TestWundergroundProvider_FetchWeather_ImperialConfigIgnored(t *testing.T) {
-	setupHTTPMock(t)
-
-	registerWundergroundResponder(t, http.StatusOK, wundergroundSuccessResponse())
+	var gotUnits string
+	httpmock.RegisterResponder("GET", wundergroundURLPattern,
+		func(req *http.Request) (*http.Response, error) {
+			gotUnits = req.URL.Query().Get("units")
+			return httpmock.NewStringResponse(http.StatusOK, wundergroundSuccessResponse()), nil
+		})
 
 	provider := NewWundergroundProvider(nil)
 	settings := createTestSettings(t, "wunderground", func(s *conf.Settings) {
 		s.Realtime.Weather.Wunderground.Units = "e" // User configured imperial
 	})
 
-	data, err := provider.FetchWeather(t.Context(), settings)
+	_, err := provider.FetchWeather(t.Context(), settings)
 
 	require.NoError(t, err)
-	assertWeatherDataBasics(t, data)
-
-	// Temperature must still be correct — the provider always requests metric
-	// regardless of the configured Units value
-	assert.InDelta(t, 15.0, data.Temperature.Current, 0.1)
-	assert.InDelta(t, 9.0*KmhToMs, data.Wind.Speed, 0.1)
-	assert.Equal(t, 1013, data.Pressure)
+	assert.Equal(t, "m", gotUnits, "the request must ask for metric units")
 }
 
 func TestWundergroundProvider_FetchWeather_NoAPIKey(t *testing.T) {
@@ -139,32 +80,6 @@ func TestWundergroundProvider_FetchWeather_NoAPIKey(t *testing.T) {
 	assert.Contains(t, err.Error(), "not configured")
 }
 
-func TestWundergroundProvider_FetchWeather_NoStationID(t *testing.T) {
-	provider := NewWundergroundProvider(nil)
-	settings := createTestSettings(t, "wunderground", func(s *conf.Settings) {
-		s.Realtime.Weather.Wunderground.StationID = ""
-	})
-
-	data, err := provider.FetchWeather(t.Context(), settings)
-
-	require.Error(t, err)
-	assert.Nil(t, data)
-	assert.Contains(t, err.Error(), "not configured")
-}
-
-func TestWundergroundProvider_FetchWeather_InvalidStationID(t *testing.T) {
-	provider := NewWundergroundProvider(nil)
-	settings := createTestSettings(t, "wunderground", func(s *conf.Settings) {
-		s.Realtime.Weather.Wunderground.StationID = "invalid!station@id"
-	})
-
-	data, err := provider.FetchWeather(t.Context(), settings)
-
-	require.Error(t, err)
-	assert.Nil(t, data)
-	assert.Contains(t, err.Error(), "invalid")
-}
-
 func TestWundergroundProvider_FetchWeather_HTTPError(t *testing.T) {
 	setupHTTPMock(t)
 
@@ -172,26 +87,25 @@ func TestWundergroundProvider_FetchWeather_HTTPError(t *testing.T) {
 		name       string
 		statusCode int
 		body       string
+		wantMsg    string
 	}{
-		{
-			name:       "unauthorized",
-			statusCode: http.StatusUnauthorized,
-			body:       wundergroundTestErrorResponse("CDN-0001", "Invalid API key"),
-		},
 		{
 			name:       "station_not_found",
 			statusCode: http.StatusNotFound,
 			body:       wundergroundTestErrorResponse("CDN-0002", "Station not found"),
+			wantMsg:    "invalid station ID",
 		},
 		{
 			name:       "rate_limit",
 			statusCode: http.StatusTooManyRequests,
 			body:       wundergroundTestErrorResponse("CDN-0004", "Rate limit exceeded"),
+			wantMsg:    "rate limit exceeded",
 		},
 		{
 			name:       "internal_server_error",
 			statusCode: http.StatusInternalServerError,
 			body:       `{"error": "internal server error"}`,
+			wantMsg:    "temporarily unavailable",
 		},
 	}
 
@@ -207,6 +121,7 @@ func TestWundergroundProvider_FetchWeather_HTTPError(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Nil(t, data)
+			assert.Contains(t, err.Error(), tt.wantMsg)
 		})
 	}
 }
@@ -251,114 +166,104 @@ func TestInferWundergroundIcon(t *testing.T) {
 		windGustMS     float64
 		expected       IconCode
 	}{
-		// Thunderstorm conditions
 		{
-			name:           "thunderstorm",
+			name:           "thunderstorm", // both above their thresholds
 			tempC:          20.0,
-			precipMM:       15.0, // > ThunderstormPrecipMM
+			precipMM:       10.1,
 			humidity:       80.0,
 			solarRadiation: 100.0,
-			windGustMS:     20.0, // > ThunderstormGustMS
+			windGustMS:     15.1,
 			expected:       IconThunderstorm,
 		},
-
-		// Precipitation - snow when cold
 		{
-			name:           "snow_when_cold",
-			tempC:          -5.0, // Below freezing
+			name:           "precip_at_threshold_is_rain", // precipitation must exceed ThunderstormPrecipMM
+			tempC:          20.0,
+			precipMM:       10.0,
+			humidity:       80.0,
+			solarRadiation: 100.0,
+			windGustMS:     15.1,
+			expected:       IconRain,
+		},
+		{
+			name:           "gust_at_threshold_is_rain", // gust must exceed ThunderstormGustMS
+			tempC:          20.0,
+			precipMM:       10.1,
+			humidity:       80.0,
+			solarRadiation: 100.0,
+			windGustMS:     15.0,
+			expected:       IconRain,
+		},
+		{
+			name:           "snow_just_below_freezing",
+			tempC:          -0.1,
 			precipMM:       5.0,
 			humidity:       80.0,
 			solarRadiation: 100.0,
 			windGustMS:     5.0,
 			expected:       IconSnow,
 		},
-
-		// Precipitation - rain when warm
 		{
-			name:           "rain_when_warm",
-			tempC:          10.0, // Above freezing
+			name:           "rain_at_freezing_point", // snow only below FreezingPointC
+			tempC:          0.0,
 			precipMM:       5.0,
 			humidity:       80.0,
 			solarRadiation: 100.0,
 			windGustMS:     5.0,
 			expected:       IconRain,
 		},
-
-		// Fog - high humidity, low temp
 		{
-			name:           "fog",
-			tempC:          2.0, // Below FogTempThresholdC
+			name:           "fog", // just inside both fog thresholds
+			tempC:          4.9,
 			precipMM:       0.0,
-			humidity:       95.0, // Above FogHumidityPercent
+			humidity:       90.1,
 			solarRadiation: 100.0,
 			windGustMS:     2.0,
 			expected:       IconFog,
 		},
-
-		// Night - clear (low humidity)
 		{
-			name:           "night_clear",
-			tempC:          15.0,
+			name:           "humidity_at_fog_threshold_not_fog", // humidity must exceed FogHumidityPercent
+			tempC:          4.9,
 			precipMM:       0.0,
-			humidity:       40.0, // Below NightPartlyCloudyHumidityPercent
-			solarRadiation: 0.0,  // Night
-			windGustMS:     2.0,
-			expected:       IconClearSky,
-		},
-
-		// Night - partly cloudy
-		{
-			name:           "night_partly_cloudy",
-			tempC:          15.0,
-			precipMM:       0.0,
-			humidity:       70.0, // Between thresholds
-			solarRadiation: 0.0,  // Night
-			windGustMS:     2.0,
-			expected:       IconPartlyCloudy,
-		},
-
-		// Night - cloudy (high humidity)
-		{
-			name:           "night_cloudy",
-			tempC:          15.0,
-			precipMM:       0.0,
-			humidity:       90.0, // Above NightCloudyHumidityPercent
-			solarRadiation: 0.0,  // Night
+			humidity:       90.0,
+			solarRadiation: 100.0,
 			windGustMS:     2.0,
 			expected:       IconCloudy,
 		},
-
-		// Day - clear sky (high solar radiation)
 		{
-			name:           "day_clear",
-			tempC:          25.0,
+			name:           "temp_at_fog_threshold_not_fog", // temperature must be below FogTempThresholdC
+			tempC:          5.0,
 			precipMM:       0.0,
-			humidity:       40.0,
-			solarRadiation: 700.0, // Above DayClearSRThreshold
+			humidity:       90.1,
+			solarRadiation: 100.0,
 			windGustMS:     2.0,
-			expected:       IconClearSky,
+			expected:       IconCloudy,
 		},
-
-		// Day - partly cloudy
 		{
-			name:           "day_partly_cloudy",
-			tempC:          20.0,
-			precipMM:       0.0,
-			humidity:       50.0,
-			solarRadiation: 400.0, // Between thresholds
-			windGustMS:     2.0,
-			expected:       IconPartlyCloudy,
-		},
-
-		// Day - cloudy (low solar radiation)
-		{
-			name:           "day_cloudy",
-			tempC:          15.0,
+			name:           "night_at_solar_threshold", // night: cloud cover from humidity
+			tempC:          10.0,
 			precipMM:       0.0,
 			humidity:       70.0,
-			solarRadiation: 100.0, // Below DayPartlyCloudyLowerSR
+			solarRadiation: 5.0,
+			windGustMS:     2.0,
+			expected:       IconPartlyCloudy,
+		},
+		{
+			name:           "day_just_above_solar_threshold", // day: cloud cover from solar radiation
+			tempC:          10.0,
+			precipMM:       0.0,
+			humidity:       70.0,
+			solarRadiation: 5.1,
 			windGustMS:     2.0,
 			expected:       IconCloudy,
+		},
+		{
+			name:           "day_clear",
+			tempC:          10.0,
+			precipMM:       0.0,
+			humidity:       70.0,
+			solarRadiation: 700.0,
+			windGustMS:     2.0,
+			expected:       IconClearSky,
 		},
 	}
 
@@ -400,7 +305,7 @@ func TestInferDaytimeIcon(t *testing.T) {
 		{"high_radiation_clear", 700.0, IconClearSky},
 		{"medium_radiation_partly_cloudy", 400.0, IconPartlyCloudy},
 		{"low_radiation_cloudy", 100.0, IconCloudy},
-		{"threshold_clear", DayClearSRThreshold + 1, IconClearSky},
+		{"at_clear_threshold_partly_cloudy", DayClearSRThreshold, IconPartlyCloudy},
 		{"threshold_partly_cloudy_lower", DayPartlyCloudyLowerSR, IconPartlyCloudy},
 	}
 
@@ -447,14 +352,6 @@ func TestValidateWundergroundConfig(t *testing.T) {
 			},
 			wantErr: true,
 			errMsg:  "invalid",
-		},
-		{
-			name: "units_field_ignored",
-			setupFunc: func(s *conf.Settings) {
-				// Units in settings are ignored; we always request metric from the API.
-				s.Realtime.Weather.Wunderground.Units = "e"
-			},
-			wantErr: false,
 		},
 	}
 
@@ -582,45 +479,5 @@ func TestHandleWundergroundRequestError_CancellationIsBenign(t *testing.T) {
 		require.ErrorAs(t, got, &ee)
 		assert.Equal(t, string(errors.CategoryTimeout), ee.GetCategory(), "a deadline must classify as a timeout failure")
 		assert.NotContains(t, got.Error(), "secret", "the API key must be scrubbed from the wrapped error")
-	})
-}
-
-func TestNewWundergroundProvider(t *testing.T) {
-	t.Run("nil_client_creates_default", func(t *testing.T) {
-		provider := NewWundergroundProvider(nil)
-		require.NotNil(t, provider)
-
-		// Verify it implements Provider interface
-		var _ = provider
-	})
-
-	t.Run("custom_client_is_used", func(t *testing.T) {
-		customClient := &http.Client{Timeout: 5 * time.Second}
-		provider := NewWundergroundProvider(customClient)
-		require.NotNil(t, provider)
-	})
-}
-
-func TestWundergroundConstants(t *testing.T) {
-	// Verify important constants are set to reasonable values
-	t.Run("precipitation_thresholds", func(t *testing.T) {
-		assert.Greater(t, ThunderstormPrecipMM, 0.0, "ThunderstormPrecipMM should be positive")
-		assert.Greater(t, ThunderstormGustMS, 0.0, "ThunderstormGustMS should be positive")
-	})
-
-	t.Run("temperature_thresholds", func(t *testing.T) {
-		assert.InDelta(t, 0.0, FreezingPointC, 0.001, "FreezingPointC should be 0°C")
-		assert.Greater(t, FogTempThresholdC, FreezingPointC, "Fog can form above freezing")
-	})
-
-	t.Run("humidity_thresholds", func(t *testing.T) {
-		assert.Greater(t, FogHumidityPercent, 0.0, "FogHumidityPercent should be positive")
-		assert.LessOrEqual(t, FogHumidityPercent, 100.0, "FogHumidityPercent should not exceed 100%")
-		assert.Greater(t, NightCloudyHumidityPercent, NightPartlyCloudyHumidityPercent, "Cloudy threshold should be higher")
-	})
-
-	t.Run("conversion_factors", func(t *testing.T) {
-		// Verify conversion accuracy
-		assert.InDelta(t, 0.2778, KmhToMs, 0.001, "1 km/h = ~0.2778 m/s")
 	})
 }

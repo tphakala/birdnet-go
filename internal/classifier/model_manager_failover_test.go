@@ -171,21 +171,6 @@ func TestDownloadModelFile_AllHostsUnreachable(t *testing.T) {
 	assert.Empty(t, resolver.working())
 }
 
-func TestDownloadModelFile_NilResolverUsesSingleEndpoint(t *testing.T) {
-	t.Parallel()
-	body := []byte("model-bytes")
-	// A settings override yields a single endpoint; with no resolver, that host
-	// is the only one tried and there is no failover.
-	primaryURL, primaryHits := countingServer(t, http.StatusOK, body)
-	mm := NewModelManager(t.TempDir(), nil, nil)
-	mm.downloading["m"] = &DownloadState{CatalogID: "m", Status: StatusDownloading}
-	dest := filepath.Join(t.TempDir(), "model.onnx")
-
-	err := mm.downloadModelFile(t.Context(), "m", "owner/repo", "model.onnx", dest, sha256Hex(body), 0, primaryURL)
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), primaryHits.Load())
-}
-
 func TestDownloadModelFile_SingleEndpointMakesOneAttempt(t *testing.T) {
 	t.Parallel()
 	// With a nil resolver the chain has one element, so a failing host is tried

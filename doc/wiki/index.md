@@ -2,11 +2,16 @@
 
 Welcome to the BirdNET-Go documentation. This index will help you navigate through all available resources for installing, configuring, and using BirdNET-Go.
 
+## Powered by BirdNET
+
+BirdNET-Go is an independent project and is not BirdNET. It is powered by [BirdNET](https://birdnet.cornell.edu/) models developed by the [BirdNET team](https://github.com/birdnet-team) at the K. Lisa Yang Center for Conservation Bioacoustics at the Cornell Lab of Ornithology in collaboration with Chemnitz University of Technology.
+
 ## Getting Started
 
 - [Frequently Asked Questions](faq.md) - Common questions, problems, and quick fixes
 - [BirdNET-Go Guide](guide.md) - Overview and basic concepts
 - [Installation Guide](installation.md) - Comprehensive installation instructions for all methods
+- [AI Models and Classifiers](models.md) - Guide to BirdNET+ v3.0, Google Perch v2, BirdNET v2.4, bat models, and hardware sizing
 - [Recommended Hardware](hardware.md) - Hardware recommendations for optimal performance
 - [Ultrasonic Microphones](ultrasonic-microphones.md) - USB and XLR ultrasonic microphone options and audio interfaces for bat detection
 - [Audio Formats](audio-formats.md) - Supported clip and input formats, recommendations, and ultrasonic bat settings
@@ -28,6 +33,7 @@ Welcome to the BirdNET-Go documentation. This index will help you navigate throu
 - [OpenVINO Acceleration](openvino-acceleration.md) - Enabling Intel iGPU offload and OpenVINO CPU acceleration on containers and native installs
 - [BirdNET Detection Pipeline](guide.md#birdnet-detection-pipeline) - Understanding how settings affect detections
 - [BirdNET Range Filter](guide.md#birdnet-range-filter) - Location and time-based species filtering
+- [Training a Custom Classifier](training-a-custom-classifier.md) - Training and using a custom classifier model
 - [Web Dashboard](guide.md#web-dashboard) - Using the visualization dashboard
 - [Species Guide](species-guide.md) - Offline species enrichment (taxonomy, common names, reference links), similar-species comparison, and per-species notes
 - [Remote Internet Access](cloudflare_tunnel_guide.md) - Exposing BirdNET-Go to the internet securely
@@ -43,6 +49,7 @@ Welcome to the BirdNET-Go documentation. This index will help you navigate throu
 - [Discord Setup Guide](guide.md#discord-setup-guide) - Step-by-step Discord webhook configuration with rich embeds
 - [MQTT Integration](guide.md#integration-options) - Connecting to IoT systems
 - [BirdWeather API](guide.md#integration-options) - Sharing data with BirdWeather.com
+- [Security Guide](security.md) - Authentication, TLS, OIDC/SSO, and hardening
 - [Authentication](cloudflare_tunnel_guide.md#enabling-authentication) - Securing your BirdNET-Go instance
 - [Cloudflare Tunnel Setup](cloudflare_tunnel_guide.md) - Detailed guide for secure internet access
 
@@ -55,6 +62,7 @@ Welcome to the BirdNET-Go documentation. This index will help you navigate throu
 ## Troubleshooting & Support
 
 - [Frequently Asked Questions](faq.md) - Common questions, problems, and quick fixes
+- [Database Doctor](database-doctor.md) - Diagnosing and repairing database issues
 - [install.sh Troubleshooting](installation.md#troubleshooting-installsh) - Fixing installer failures (systemd, Docker access, WSL)
 - [RTSP Troubleshooting](rtsp-troubleshooting.md) - Comprehensive guide for RTSP camera issues and configuration
 - [Docker Troubleshooting](guide.md#docker-installation-troubleshooting) - Resolving common Docker issues
@@ -70,3 +78,4 @@ Welcome to the BirdNET-Go documentation. This index will help you navigate throu
 - [Range Filter Commands](guide.md#inspection-and-debugging) - CLI commands for inspecting range filter results
 - [Supported Languages](guide.md#supported-languages-for-species-labels) - Language options for species labels
 - [Log Rotation](guide.md#log-rotation) - Managing log files
+- [Building from Source](building.md) - Compiling BirdNET-Go and setting up a development environment

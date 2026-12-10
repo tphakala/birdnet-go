@@ -48,10 +48,10 @@ func TestNewChunkAudio(t *testing.T) {
 	}
 }
 
-// TestRecordHumanDetection_NeverMovesBackward pins the monotonic hit time: a
+// TestRecordHumanHit_NeverMovesBackward pins the monotonic hit time: a
 // later write with an earlier stamp (the VAD after a label hit, or a 5 s
 // model's chunk after a 3 s model's) must not hide the later hit.
-func TestRecordHumanDetection_NeverMovesBackward(t *testing.T) {
+func TestRecordHumanHit_NeverMovesBackward(t *testing.T) {
 	t.Parallel()
 	t2 := time.Date(2026, 6, 11, 8, 0, 10, 0, time.UTC)
 	tests := []struct {

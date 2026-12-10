@@ -84,24 +84,16 @@ jobs:
       - run: go version
 
       - name: Install cross toolchains
-        # Route through the shared composite for the continue-on-error +
-        # outcome-checked reinstall fallback, so a corrupt apt cache (tar exit 2)
-        # cannot hard-fail this build. execute-install-scripts: 'false' preserves
-        # the prior behavior; the mingw symlink step and the setup-tflite-cross
-        # step below recreate the symlinks the skipped post-install would manage.
         uses: ./.github/actions/setup-apt-packages
         with:
           packages: build-essential pkg-config gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64
-          cache-version: '1.0'
-          execute-install-scripts: 'false'
 
       - name: Fix mingw cross-compiler symlinks
         if: matrix.goos == 'windows'
         run: |
-          # cache-apt-pkgs-action restores debs but skips post-install triggers,
-          # so create the mingw symlinks update-alternatives would normally
-          # manage. The aarch64 cross gcc symlink is handled by the
-          # setup-tflite-cross step below via fix-arm64-cc-symlink.
+          # Select the posix threading variant of the mingw compilers explicitly
+          # rather than relying on the update-alternatives default, which is
+          # the win32 variant.
           sudo ln -sf /usr/bin/x86_64-w64-mingw32-gcc-posix /usr/bin/x86_64-w64-mingw32-gcc
           sudo ln -sf /usr/bin/x86_64-w64-mingw32-g++-posix /usr/bin/x86_64-w64-mingw32-g++
 
@@ -110,7 +102,6 @@ jobs:
         with:
           tflite-asset: ${{ matrix.tflite_asset }}
           libdir: ${{ matrix.libdir }}
-          fix-arm64-cc-symlink: ${{ matrix.goarch == 'arm64' }}
 
       - name: Build smoke (cross-compile, non-test code)
         run: |
@@ -188,8 +179,6 @@ jobs:
         uses: ./.github/actions/setup-apt-packages
         with:
           packages: ${{ matrix.apt_packages }}
-          cache-version: '1.0'
-          execute-install-scripts: 'false'
 
       - name: Cache OpenVINO C API headers
         uses: actions/cache@v6
@@ -210,8 +199,8 @@ jobs:
       - name: Fix mingw cross-compiler symlinks
         if: matrix.goos == 'windows'
         run: |
-          # Same as the cross-build job: the cached debs skip post-install
-          # triggers, so create the symlinks update-alternatives would manage.
+          # Same as the cross-build job: select the posix threading variant
+          # explicitly rather than the win32 default.
           sudo ln -sf /usr/bin/x86_64-w64-mingw32-gcc-posix /usr/bin/x86_64-w64-mingw32-gcc
           sudo ln -sf /usr/bin/x86_64-w64-mingw32-g++-posix /usr/bin/x86_64-w64-mingw32-g++
 
@@ -220,7 +209,6 @@ jobs:
         with:
           tflite-asset: ${{ matrix.tflite_asset }}
           libdir: ${{ matrix.libdir }}
-          fix-arm64-cc-symlink: ${{ matrix.goarch == 'arm64' }}
 
       - name: Build smoke (openvino tag, non-test code)
         run: |

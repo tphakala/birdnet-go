@@ -1,6 +1,7 @@
 package classifier
 
 import (
+	"cmp"
 	"os"
 	"runtime"
 	"strings"
@@ -19,21 +20,63 @@ import (
 // (a single-output graph). Perch v2 uses a different index (see perchLogitsOutputIndex).
 const birdnetLogitsOutputIndex = 0
 
-// OpenVINO decline reasons. openVINOPlanFor / openVINOPlan return one of these as
-// the third value when OpenVINO is not used, so the init path can log exactly why
-// the backend was declined instead of falling back silently (see logOpenVINODeclined).
+// OpenVINOReason is the stable code for why the OpenVINO backend was not used for a
+// model. The values (openvino.<code>) are API-visible and never carry paths or raw
+// error text, so a consumer can key on them; do not rename one. Description gives
+// the human-readable text for logs.
+type OpenVINOReason string
+
+// OpenVINO decline reasons. The planners return one of these as the last value when
+// OpenVINO is not used, so the init path can log exactly why the backend was
+// declined instead of falling back silently (see openVINONotUsed). When several
+// apply, the reported one follows a fixed order: backend onnx, then binary not
+// built, then model-specific reasons, then device reasons.
 const (
-	ovReasonNotBuilt          = "binary not built with OpenVINO support"
-	ovReasonBackendONNX       = "backend is set to onnx"
-	ovReasonGPUUnavailable    = "gpu device requested but not available"
-	ovReasonGPUDeviceMissing  = "configured gpu device is not present"
-	ovReasonCPUUnsupported    = "cpu device not supported on this host (needs an ARMv8.2+/A76 CPU with native f16)"
-	ovReasonNoDevice          = "no supported OpenVINO device (needs an ARMv8.2+/A76 CPU with native f16, or an Intel OpenVINO GPU)"
-	ovReasonORTPreferredARM64 = "ONNX Runtime is preferred on arm64 CPUs; set birdnet.backend to openvino to use the OpenVINO CPU"
-	ovReasonNotBirdNETv24     = "model is not the stock BirdNET v2.4 classifier"
-	ovReasonNotPerchNoDFT     = "model is not the Perch no_dft variant"
-	ovReasonUnverifiedWeights = "model weights are INT8 or of unrecognized precision, which are not validated on OpenVINO (set birdnet.backend to openvino to force OpenVINO at f32)"
+	ovReasonNotBuilt          OpenVINOReason = "openvino.not_built"
+	ovReasonBackendONNX       OpenVINOReason = "openvino.backend_onnx"
+	ovReasonGPUUnavailable    OpenVINOReason = "openvino.gpu_unavailable"
+	ovReasonGPUDeviceMissing  OpenVINOReason = "openvino.gpu_device_missing"
+	ovReasonCPUUnsupported    OpenVINOReason = "openvino.cpu_unsupported"
+	ovReasonGPUFailed         OpenVINOReason = "openvino.gpu_failed"
+	ovReasonNoDevice          OpenVINOReason = "openvino.no_device"
+	ovReasonDeviceCheckFailed OpenVINOReason = "openvino.device_check_failed"
+	ovReasonORTPreferredARM64 OpenVINOReason = "openvino.ort_preferred_arm64"
+	ovReasonNotBirdNETv24     OpenVINOReason = "openvino.not_birdnet_v24"
+	ovReasonNotPerchNoDFT     OpenVINOReason = "openvino.not_perch_no_dft"
+	ovReasonUnverifiedWeights OpenVINOReason = "openvino.unverified_weights"
+	// ovReasonInitFailed and ovReasonLoadFailed are not planner declines: they report
+	// a failure after an accepted plan (library or core init, and compile, port
+	// detection or label and dimension validation).
+	ovReasonInitFailed OpenVINOReason = "openvino.init_failed"
+	ovReasonLoadFailed OpenVINOReason = "openvino.load_failed"
 )
+
+// ovReasonDescriptions maps each reason code to its human-readable text.
+var ovReasonDescriptions = map[OpenVINOReason]string{
+	ovReasonNotBuilt:          "binary not built with OpenVINO support",
+	ovReasonBackendONNX:       "backend is set to onnx",
+	ovReasonGPUUnavailable:    "gpu device requested but not available",
+	ovReasonGPUDeviceMissing:  "configured gpu device is not present",
+	ovReasonCPUUnsupported:    "cpu device not supported on this host (needs an ARMv8.2+/A76 CPU with native f16)",
+	ovReasonGPUFailed:         "the OpenVINO GPU failed earlier in this run; restart BirdNET-Go to use it again",
+	ovReasonNoDevice:          "no supported OpenVINO device (needs an ARMv8.2+/A76 CPU with native f16, or an Intel OpenVINO GPU)",
+	ovReasonDeviceCheckFailed: "the check for OpenVINO devices failed or did not finish in time; restart BirdNET-Go to check again",
+	ovReasonORTPreferredARM64: "ONNX Runtime is preferred on arm64 CPUs; set birdnet.backend to openvino to use the OpenVINO CPU",
+	ovReasonNotBirdNETv24:     "model is not the stock BirdNET v2.4 classifier",
+	ovReasonNotPerchNoDFT:     "model is not the Perch no_dft variant",
+	ovReasonUnverifiedWeights: "model weights are INT8 or of unrecognized precision, which are not validated on OpenVINO (select OpenVINO explicitly to run them at f32)",
+	ovReasonInitFailed:        "the OpenVINO library could not be initialized",
+	ovReasonLoadFailed:        "OpenVINO could not load the model",
+}
+
+// Description returns the human-readable text for the reason, or the code itself
+// for a value without a description.
+func (r OpenVINOReason) Description() string {
+	if d, ok := ovReasonDescriptions[r]; ok {
+		return d
+	}
+	return string(r)
+}
 
 // Go architecture names (runtime.GOARCH values) the OpenVINO device policy keys on.
 const (
@@ -51,8 +94,8 @@ type openVINOPlan struct {
 
 // openVINOPlanFor decides whether and how to run a model on the OpenVINO backend,
 // returning the plan and true when OV should be attempted, or false to use ORT.
-// The third return value is a human-readable reason when OV is declined (empty
-// when accepted), so callers can log why instead of falling back silently.
+// The third return value is the stable OpenVINOReason code when OV is declined
+// (empty when accepted), so callers can log why instead of falling back silently.
 //
 //   - backendPref:  settings.BirdNET.Backend ("auto"/"onnx"/"openvino").
 //   - devicePref:   settings.BirdNET.OpenVINODevice ("auto"/"cpu"/"gpu", or a concrete "GPU.<n>").
@@ -73,13 +116,18 @@ type openVINOPlan struct {
 // for them; BirdNET v2.4 plans through birdnetV24BasePlan, which passes the live
 // answer. The plan helper loads the OpenVINO core (idempotent) only when it must
 // enumerate devices for a GPU decision, so it is independent of caller ordering.
-func openVINOPlanFor(backendPref, devicePref, modelID, libraryPath string, outputIndex int) (plan openVINOPlan, ok bool, reason string) {
+func openVINOPlanFor(backendPref, devicePref, modelID, libraryPath string, outputIndex int) (plan openVINOPlan, ok bool, reason OpenVINOReason) {
 	return openVINOPlanWithHost(backendPref, devicePref, modelID, outputIndex, liveOVHostFacts(libraryPath, true))
 }
 
 // openVINOPlanWithHost is openVINOPlanFor with the host facts supplied by the
-// caller, so BirdNET v2.4 can pass its own ONNX Runtime answer.
-func openVINOPlanWithHost(backendPref, devicePref, modelID string, outputIndex int, host *ovHostFacts) (plan openVINOPlan, ok bool, reason string) {
+// caller, so BirdNET v2.4 can pass its own ONNX Runtime answer. Backend onnx is
+// reported before a binary without OpenVINO, so the reason follows the fixed order
+// documented at OpenVINOReason.
+func openVINOPlanWithHost(backendPref, devicePref, modelID string, outputIndex int, host *ovHostFacts) (plan openVINOPlan, ok bool, reason OpenVINOReason) {
+	if backendPref == conf.BackendPrefONNX {
+		return openVINOPlan{}, false, ovReasonBackendONNX
+	}
 	if !openvinoBackendAvailable {
 		return openVINOPlan{}, false, ovReasonNotBuilt
 	}
@@ -99,20 +147,26 @@ func openVINOPlanWithHost(backendPref, devicePref, modelID string, outputIndex i
 // is a lazy closure because it loads the OpenVINO library and spawns a child
 // process, so it must run only on the branches that need it.
 type ovHostFacts struct {
-	goarch       string                            // runtime.GOARCH
-	nativeF16    bool                              // cpuspec.HasNativeF16()
-	ortAvailable bool                              // ONNX Runtime is available for this model's settings
-	gpus         func() []inference.OpenVINODevice // the OpenVINO GPU devices present, empty when none
+	goarch       string // runtime.GOARCH
+	nativeF16    bool   // cpuspec.HasNativeF16()
+	ortAvailable bool   // ONNX Runtime is available for this model's settings
+	gpuFailed    bool   // the process-wide OpenVINO GPU fault latch is set (inference.OpenVINOGPUFault)
+
+	// gpus lists the OpenVINO GPU devices present. When their presence is unknown the
+	// list is empty and the reason to decline the GPU with is set (see openVINOGPUs).
+	gpus func() ([]inference.OpenVINODevice, OpenVINOReason)
 }
 
 // liveOVHostFacts returns the facts of the running host with the given ONNX
 // Runtime answer.
 func liveOVHostFacts(libraryPath string, ortAvailable bool) *ovHostFacts {
+	gpuFailed, _ := ovGPUFault()
 	return &ovHostFacts{
 		goarch:       runtime.GOARCH,
 		nativeF16:    cpuspec.HasNativeF16(),
 		ortAvailable: ortAvailable,
-		gpus:         func() []inference.OpenVINODevice { return openVINOGPUs(libraryPath) },
+		gpus:         func() ([]inference.OpenVINODevice, OpenVINOReason) { return openVINOGPUs(libraryPath) },
+		gpuFailed:    gpuFailed,
 	}
 }
 
@@ -125,18 +179,39 @@ func liveOVHostFacts(libraryPath string, ortAvailable bool) *ovHostFacts {
 // "gpu" and "auto" plan OpenVINO's own "GPU" alias, which is the first GPU: the
 // planner never prefers one adapter over another. A concrete "GPU.<n>" plans that
 // name when the host enumerates exactly it (see planConcreteGPU).
-func planOpenVINODevice(backendPref, devicePref string, host *ovHostFacts) (device, deviceName string, ok bool, reason string) {
+//
+// While the process-wide GPU fault latch is set (host.gpuFailed) the GPU is never
+// planned: a "gpu" or "GPU.<n>" preference declines with ovReasonGPUFailed without
+// probing, and "auto" skips the GPU and keeps the CPU, declining with
+// ovReasonGPUFailed when the CPU is not usable either. An explicit "cpu" is
+// unaffected.
+//
+// When the device check gave no answer (host.gpus returns a reason), a "gpu" or
+// "GPU.<n>" preference declines with that reason, and "auto" keeps the CPU,
+// declining with that reason when the CPU is not usable either.
+func planOpenVINODevice(backendPref, devicePref string, host *ovHostFacts) (device, deviceName string, ok bool, reason OpenVINOReason) {
 	if backendPref == conf.BackendPrefONNX {
 		return "", "", false, ovReasonBackendONNX
 	}
 
+	if host.gpuFailed && (devicePref == conf.OVDeviceGPU || conf.IsOVGPUDeviceName(devicePref)) {
+		return "", "", false, ovReasonGPUFailed
+	}
+
 	if conf.IsOVGPUDeviceName(devicePref) {
-		return planConcreteGPU(devicePref, host.gpus())
+		gpus, undetermined := host.gpus()
+		if undetermined != "" {
+			return "", "", false, undetermined
+		}
+		return planConcreteGPU(devicePref, gpus)
 	}
 
 	switch devicePref {
 	case conf.OVDeviceGPU:
-		gpus := host.gpus()
+		gpus, undetermined := host.gpus()
+		if undetermined != "" {
+			return "", "", false, undetermined
+		}
 		if len(gpus) == 0 {
 			return "", "", false, ovReasonGPUUnavailable
 		}
@@ -157,13 +232,18 @@ func planOpenVINODevice(backendPref, devicePref string, host *ovHostFacts) (devi
 			}
 			return "", "", false, ovReasonORTPreferredARM64
 		}
-		if gpus := host.gpus(); len(gpus) > 0 {
-			return inference.OVDeviceGPU, aliasGPUName(gpus), true, ""
+		declined := ovReasonGPUFailed
+		if !host.gpuFailed {
+			gpus, undetermined := host.gpus()
+			if len(gpus) > 0 {
+				return inference.OVDeviceGPU, aliasGPUName(gpus), true, ""
+			}
+			declined = cmp.Or(undetermined, ovReasonNoDevice)
 		}
 		if host.cpuAllowed(devicePref) {
 			return inference.OVDeviceCPU, "", true, ""
 		}
-		return "", "", false, ovReasonNoDevice
+		return "", "", false, declined
 	}
 }
 
@@ -204,8 +284,8 @@ const ovFirstGPUName = inference.OVDeviceGPU + ".0"
 // changes (an iGPU disabled makes the Arc a plain "GPU"), and running on whatever
 // adapter now holds another index, or guessing that "GPU.0" means the lone "GPU",
 // would put the work somewhere the user did not choose. A missing device declines
-// like an unavailable "gpu" (ONNX Runtime takes over) and is logged once.
-func planConcreteGPU(devicePref string, gpus []inference.OpenVINODevice) (device, deviceName string, ok bool, reason string) {
+// like an unavailable "gpu" and is logged once.
+func planConcreteGPU(devicePref string, gpus []inference.OpenVINODevice) (device, deviceName string, ok bool, reason OpenVINOReason) {
 	for _, g := range gpus {
 		if g.Name == devicePref {
 			return devicePref, g.FullName, true, ""
@@ -222,7 +302,8 @@ func planConcreteGPU(devicePref string, gpus []inference.OpenVINODevice) (device
 var ovGPUMissingWarned sync.Map
 
 // warnGPUDeviceMissing logs, once per (preference, enumerated GPU names), that the
-// configured OpenVINO GPU is not present, naming the GPUs the host does have.
+// configured OpenVINO GPU is not present, naming the GPUs the host does have. The
+// models that wanted it are not loaded (see openVINONotUsed) until another device is chosen.
 func warnGPUDeviceMissing(devicePref string, gpus []inference.OpenVINODevice) {
 	names := make([]string, 0, len(gpus))
 	for _, g := range gpus {
@@ -232,7 +313,7 @@ func warnGPUDeviceMissing(devicePref string, gpus []inference.OpenVINODevice) {
 	if _, seen := ovGPUMissingWarned.LoadOrStore(devicePref+"|"+found, struct{}{}); seen {
 		return
 	}
-	GetLogger().Warn("configured OpenVINO GPU is not present; using ONNX Runtime until another device is chosen",
+	GetLogger().Warn("configured OpenVINO GPU is not present; OpenVINO models are not loaded until another device is chosen",
 		logger.String("configured_device", devicePref),
 		logger.String("gpus_found", found))
 }
@@ -366,19 +447,22 @@ var (
 	ovInitCore          = inference.InitOpenVINO
 	ovProbeDeviceInfo   = inference.OpenVINOProbeDeviceInfo
 	ovLoadedLibraryPath = inference.OpenVINOLoadedLibraryPath
+	ovGPUFault          = inference.OpenVINOGPUFault
 )
 
 // openVINOGPUs lists the OpenVINO GPU devices (Intel iGPU/dGPU via the Intel GPU
 // plugin) present, under either the bare "GPU" name or indexed "GPU.<n>" names
 // (hosts with several GPUs list only the indexed ones), with the adapter name and
 // type the probe reported. The list is empty when there is no GPU or OpenVINO is
-// unusable. It loads the OpenVINO core first (InitOpenVINO is idempotent and fast
-// on repeat); a load failure means no usable OV at all.
-func openVINOGPUs(libraryPath string) []inference.OpenVINODevice {
+// unusable. undetermined is the reason to decline the GPU with when the device check
+// failed or timed out, so whether a GPU is present is unknown; the list is then empty
+// too. Otherwise undetermined is empty. It loads the OpenVINO core first (InitOpenVINO
+// is idempotent and fast on repeat); a load failure means no usable OV at all.
+func openVINOGPUs(libraryPath string) (gpus []inference.OpenVINODevice, undetermined OpenVINOReason) {
 	if err := ovInitCore(libraryPath); err != nil {
 		// A merely-absent OpenVINO library is the expected CPU-only case, not a
-		// fault: device planning falls back to ONNX Runtime and logs that fallback
-		// at INFO (logOpenVINODeclined). Log the absent case at Debug so a recurring
+		// fault: device planning declines the GPU and openVINONotUsed logs the
+		// outcome. Log the absent case at Debug so a recurring
 		// line does not read as a problem in a support dump, and reserve Warn for a
 		// present-but-broken library (wrong version, missing symbol) whose load
 		// failure a user would actually want surfaced. This still surfaces the real
@@ -391,24 +475,26 @@ func openVINOGPUs(libraryPath string) []inference.OpenVINODevice {
 			GetLogger().Warn("OpenVINO library load failed during device planning; treating GPU as unavailable",
 				logger.Error(err))
 		}
-		return nil
+		return nil, ""
 	}
 	// Enumerate devices in a short-lived child process rather than in-process:
 	// ov_core_get_available_devices walks the vendor driver stack, and a fault
 	// there aborts the process before Go can recover (glibc heap-corruption
 	// SIGABRT during cgo, issue #4236 - a systemd crash-loop on the first GPU
-	// enablement). A crashing probe child degrades to the ordinary ORT
-	// fallback instead. The probe result is cached per process, so this costs
-	// one child run per library path. Probe the library the core was loaded from,
-	// not the configured path: with nothing configured, the loader may have
-	// discovered one, and the child must describe that same library.
+	// enablement). A crashing probe child only leaves the GPU undetermined. The probe
+	// result is cached per process and a timeout is remembered for a while, so this
+	// costs one child run per library path, plus one per cooldown while the probe
+	// keeps timing out and one per call while the child exits cleanly in time but its
+	// output cannot be read. Probe the library the core was loaded from, not the
+	// configured path: with nothing configured, the loader may have discovered one,
+	// and the child must describe that same library.
 	devices, err := ovProbeDeviceInfo(ovLoadedLibraryPath())
 	if err != nil {
 		GetLogger().Warn("OpenVINO device probe failed; treating GPU as unavailable",
 			logger.Error(err))
-		return nil
+		return nil, ovReasonDeviceCheckFailed
 	}
-	return inference.FilterOpenVINOGPUs(devices)
+	return inference.FilterOpenVINOGPUs(devices), ""
 }
 
 // isLibraryAbsent reports whether err indicates the OpenVINO shared library is
@@ -423,8 +509,8 @@ func openVINOGPUs(libraryPath string) []inference.OpenVINODevice {
 // "permission denied" load failure is a present-but-broken case, not an absent
 // one, so it is excluded and stays a Warn. Two residual imperfections are
 // accepted because the only consequence is the Warn-vs-Debug log level (device
-// planning falls back to ONNX Runtime either way, and logOpenVINODeclined still
-// records the fallback at Info): a missing transitive dependency yields the same
+// planning declines the GPU either way, and openVINONotUsed still records the
+// outcome): a missing transitive dependency yields the same
 // "cannot open shared object file" text as an absent primary and is treated as
 // absent, and a non-English loader locale may not match the English text and so
 // falls through to Warn.
@@ -452,11 +538,18 @@ func isLibraryAbsent(err error) bool {
 // OpenVINO path in the Perch ModelInstance (perch_onnx.go), never through this
 // primary path. The plan carries the device (CPU, GPU or GPU.<n>), logits output index, and
 // the precision hint (f32 on every device for BirdNET v2.4, see openVINOPrecisionFor;
-// INT8 or unrecognized weights are declined on auto and run at f32 on an explicit
-// openvino backend, see applyOpenVINOQuantizationPolicy). The weight precision is
+// INT8 or unrecognized weights are declined on auto and run at f32 under an explicit
+// selection, see applyOpenVINOQuantizationPolicy). The weight precision is
 // read from the model file name, exactly as the installed-variant load gate reads
 // it, so the two cannot disagree.
-func (bn *BirdNET) openVINOPlan() (plan openVINOPlan, ok bool, reason string) {
+//
+// Backend onnx is reported before the identity check. The one exception to the
+// reason order documented at OpenVINOReason is a non-v2.4 identity on a binary
+// without OpenVINO: identity is reported before not built there.
+func (bn *BirdNET) openVINOPlan() (plan openVINOPlan, ok bool, reason OpenVINOReason) {
+	if bn.Settings.BirdNET.Backend == conf.BackendPrefONNX {
+		return openVINOPlan{}, false, ovReasonBackendONNX
+	}
 	if bn.ModelInfo.ID != DefaultModelVersion {
 		return openVINOPlan{}, false, ovReasonNotBirdNETv24
 	}
@@ -470,12 +563,14 @@ func (bn *BirdNET) openVINOPlan() (plan openVINOPlan, ok bool, reason string) {
 // pass detectQuantization of the model file path. A file whose name carries no
 // precision token is treated as unverified (see applyOpenVINOQuantizationPolicy);
 // only a file whose name misstates its precision can still get the wrong plan.
+// Under an explicit selection (cfg.Backend and cfg.OpenVINODevice, see
+// openVINOSelectionExplicit) such a file runs on OpenVINO at f32 instead.
 // ortAvailable answers whether ONNX Runtime is available at a configured library
 // path; both callers pass the function their own ONNX Runtime check uses, so the
 // plan and that check cannot disagree.
-func birdnetV24OpenVINOPlan(cfg *conf.BirdNETConfig, quant Quantization, ortAvailable func(configuredPath string) bool) (plan openVINOPlan, ok bool, reason string) {
+func birdnetV24OpenVINOPlan(cfg *conf.BirdNETConfig, quant Quantization, ortAvailable func(configuredPath string) bool) (plan openVINOPlan, ok bool, reason OpenVINOReason) {
 	plan, ok, reason = birdnetV24BasePlan(cfg, ortAvailable)
-	return applyOpenVINOQuantizationPolicy(plan, ok, reason, cfg.Backend, quant)
+	return applyOpenVINOQuantizationPolicy(plan, ok, reason, cfg.Backend, cfg.OpenVINODevice, quant)
 }
 
 // birdnetV24BasePlan is the device and precision plan birdnetV24OpenVINOPlan
@@ -485,7 +580,7 @@ func birdnetV24OpenVINOPlan(cfg *conf.BirdNETConfig, quant Quantization, ortAvai
 // caller. It is a variable only so tests can replace it: in the default (untagged)
 // build openVINOPlanWithHost always declines with ovReasonNotBuilt, which would
 // leave the policy unreachable through the production entry points.
-var birdnetV24BasePlan = func(cfg *conf.BirdNETConfig, ortAvailable func(configuredPath string) bool) (plan openVINOPlan, ok bool, reason string) {
+var birdnetV24BasePlan = func(cfg *conf.BirdNETConfig, ortAvailable func(configuredPath string) bool) (plan openVINOPlan, ok bool, reason OpenVINOReason) {
 	return openVINOPlanWithHost(
 		cfg.Backend,
 		cfg.OpenVINODevice,
@@ -503,8 +598,12 @@ func defaultORTAvailable(configuredPath string) bool {
 
 // applyOpenVINOQuantizationPolicy adjusts an OpenVINO plan for the weight
 // precision of the model file, which openVINOPrecisionFor cannot see (it keys on
-// the registry ID only). A declined plan passes through unchanged, and so does a
-// plan for FP32 or FP16 weights. Every other precision (INT8, or unrecognized
+// the registry ID only). A plan for FP32 or FP16 weights passes through
+// unchanged, and so does a decline for backend onnx or a binary without
+// OpenVINO. An unverified file under an auto selection declines with
+// ovReasonUnverifiedWeights even when the base plan declined for a device
+// reason; under an explicit selection (see openVINOSelectionExplicit) it runs on
+// OpenVINO at f32. Every other precision (INT8, or unrecognized
 // because the file name carries no precision token) is unverified.
 //
 // INT8 BirdNET v2.4 weights overflow under OpenVINO's default f16 execution on
@@ -514,7 +613,7 @@ func defaultORTAvailable(configuredPath string) bool {
 // clips), both INT8 builds (the stock BirdNET_INT8_ARM.onnx and the gallery's
 // int8-arm-dfttrunc) match ONNX Runtime at f32 (confidence error ~2e-6), but ORT
 // is also faster than OpenVINO f32 (143 vs ~165 ms and 77 vs 87 ms per window).
-// So on the auto backend an unverified model is declined here and runs on ORT,
+// So under an auto selection an unverified model is declined here and runs on ORT,
 // which is correct for any weights. Unrecognized precision is treated like INT8
 // because it may be INT8 (a renamed file); a user-supplied FP32 model named
 // without an fp32 token therefore runs on ORT on auto. An explicit
@@ -526,34 +625,25 @@ func defaultORTAvailable(configuredPath string) bool {
 // INT8 weights on the OpenVINO GPU plugin have not been validated, while ORT is
 // known to be correct, so auto stays on the verified backend. On a host with
 // OpenVINO but no ONNX Runtime an unverified model therefore fails to load on auto;
-// setting birdnet.backend to openvino runs it on OpenVINO at f32 instead. On arm64
+// selecting OpenVINO explicitly runs it on OpenVINO at f32 instead. On arm64
 // with the auto backend and device, an FP32 or FP16 file reaches OpenVINO only when
 // ONNX Runtime is unavailable.
-func applyOpenVINOQuantizationPolicy(plan openVINOPlan, ok bool, reason, backendPref string, quant Quantization) (outPlan openVINOPlan, outOK bool, outReason string) {
-	if !ok || quant == QuantizationFP32 || quant == QuantizationFP16 {
+func applyOpenVINOQuantizationPolicy(plan openVINOPlan, ok bool, reason OpenVINOReason, backendPref, devicePref string, quant Quantization) (outPlan openVINOPlan, outOK bool, outReason OpenVINOReason) {
+	// Backend onnx and a binary without OpenVINO come first in the reason order, so
+	// they pass through; any other decline of an unverified file on a backend other
+	// than openvino reports the file, which is the model-specific reason.
+	if quant == QuantizationFP32 || quant == QuantizationFP16 ||
+		(!ok && (reason == ovReasonBackendONNX || reason == ovReasonNotBuilt)) {
 		return plan, ok, reason
 	}
-	if backendPref != conf.BackendPrefOpenVINO {
+	if !openVINOSelectionExplicit(backendPref, devicePref) {
 		return openVINOPlan{}, false, ovReasonUnverifiedWeights
+	}
+	if !ok {
+		return plan, ok, reason
 	}
 	plan.precision = inference.OVPrecisionF32
 	return plan, true, ""
-}
-
-// shouldTryOpenVINO reports whether the OpenVINO backend is eligible for the
-// primary classifier: the boolean form of openVINOPlan, dropping the plan and the
-// decline reason. True only when built with the openvino tag, the model is the
-// BirdNET v2.4 identity, config does not opt out, a supported device is
-// available (the Intel iGPU, or the ARM A76 CPU on an explicit opt-in or when ONNX
-// Runtime is unavailable; both at f32, see openVINOPrecisionFor for why BirdNET
-// v2.4 never uses f16), and the model file is not INT8 or of
-// unrecognized precision on the auto backend (see
-// applyOpenVINOQuantizationPolicy). initializeModel calls openVINOPlan directly
-// so it can also log the decline reason; this predicate keeps the eligibility
-// gate independently assertable in tests.
-func (bn *BirdNET) shouldTryOpenVINO() bool {
-	_, ok, _ := bn.openVINOPlan()
-	return ok
 }
 
 // openVINOPrecisionLabel renders an OpenVINO precision hint for logging. An empty
@@ -578,49 +668,32 @@ func openVINOEffectivePrecision(precisionHint string) string {
 	return string(QuantizationFP16)
 }
 
-// logOpenVINODeclined logs, once at model init, that the OpenVINO backend was not
-// used and why. It logs at WARN when the user explicitly set backend=openvino
-// (they asked for it and did not get it) and at INFO on the auto path (a normal,
-// expected outcome). In a standard build that cannot use OpenVINO at all, the auto
-// path is suppressed entirely so it does not add a line to every startup; an
-// explicit opt-in on such a build still warns.
-func logOpenVINODeclined(model, backendPref, reason string) {
-	explicit := backendPref == conf.BackendPrefOpenVINO
-	if !openvinoBackendAvailable && !explicit {
-		return
+// openVINOSelectionExplicit reports whether the settings name OpenVINO explicitly:
+// backend openvino, or a backend other than onnx with a concrete OpenVINO device
+// (cpu, gpu or GPU.<n>). Backend auto with device auto, empty or an unrecognized
+// value is not explicit, and backend onnx never is.
+func openVINOSelectionExplicit(backendPref, devicePref string) bool {
+	if backendPref == conf.BackendPrefOpenVINO {
+		return true
 	}
-	fields := []logger.Field{
-		logger.String("model", model),
-		logger.String("reason", reason),
-	}
-	log := GetLogger()
-	if explicit {
-		log.Warn("OpenVINO requested but not used; using ONNX Runtime", fields...)
-		return
-	}
-	log.Info("OpenVINO not used; using ONNX Runtime", fields...)
+	return backendPref != conf.BackendPrefONNX &&
+		(devicePref == conf.OVDeviceCPU || devicePref == conf.OVDeviceGPU || conf.IsOVGPUDeviceName(devicePref))
 }
 
-// initializeOpenVINOModel loads the FP32 ONNX classifier via the OpenVINO
-// backend. Returns a non-nil error on any failure so the caller falls back to
-// ORT; it never panics, so a missing library or unsupported model cannot
-// prevent startup.
-func (bn *BirdNET) initializeOpenVINOModel() error {
+// initializeOpenVINOModel loads the classifier via the OpenVINO backend for an
+// accepted plan (the caller planned once, so the load cannot disagree with the
+// decision). On failure it returns the step that failed (ovReasonInitFailed or
+// ovReasonLoadFailed) with the error; it never panics, so a missing library or
+// unsupported model cannot prevent startup. The caller decides, from the
+// selection, between ONNX Runtime and a refusal.
+func (bn *BirdNET) initializeOpenVINOModel(plan openVINOPlan) (OpenVINOReason, error) {
 	start := time.Now()
 	log := GetLogger()
 	settings := bn.Settings
 
-	plan, ok, reason := bn.openVINOPlan()
-	if !ok {
-		return errors.Newf("OpenVINO is not eligible for this model or host").
-			Category(errors.CategoryModelInit).
-			Context("model_id", bn.ModelInfo.ID).
-			Context("reason", reason).Build()
-	}
-
 	modelPath := bn.onnxModelPath()
 	if modelPath == "" {
-		return errors.Newf("OpenVINO classifier model path is empty").
+		return ovReasonLoadFailed, errors.Newf("OpenVINO classifier model path is empty").
 			Category(errors.CategoryModelInit).
 			Context("model_id", bn.ModelInfo.ID).Build()
 	}
@@ -628,11 +701,11 @@ func (bn *BirdNET) initializeOpenVINOModel() error {
 	modelPath = os.ExpandEnv(modelPath)
 	modelPath, err := conf.ExpandTildePath(modelPath)
 	if err != nil {
-		return errors.New(err).Category(errors.CategoryFileIO).Context("path", rawPath).Build()
+		return ovReasonLoadFailed, errors.New(err).Category(errors.CategoryFileIO).Context("path", rawPath).Build()
 	}
 
 	if err := inference.InitOpenVINO(settings.BirdNET.OpenVINOPath); err != nil {
-		return errors.New(err).Category(errors.CategoryModelInit).
+		return ovReasonInitFailed, errors.New(err).Category(errors.CategoryModelInit).
 			Context("openvino_path", settings.BirdNET.OpenVINOPath).
 			Timing("openvino-init", time.Since(start)).Build()
 	}
@@ -645,7 +718,7 @@ func (bn *BirdNET) initializeOpenVINOModel() error {
 		PrecisionHint: plan.precision,
 	})
 	if err != nil {
-		return errors.New(err).Category(errors.CategoryModelInit).
+		return ovReasonLoadFailed, errors.New(err).Category(errors.CategoryModelInit).
 			ModelContext(modelPath, bn.ModelInfo.ID).
 			Timing("openvino-model-init", time.Since(start)).Build()
 	}
@@ -662,5 +735,5 @@ func (bn *BirdNET) initializeOpenVINOModel() error {
 		logger.String("precision", openVINOPrecisionLabel(plan.precision)),
 		logger.Int("species", classifier.NumSpecies()),
 		logger.String("init_time", time.Since(start).String()))...)
-	return nil
+	return "", nil
 }

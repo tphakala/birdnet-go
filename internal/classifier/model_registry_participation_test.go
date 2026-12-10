@@ -11,36 +11,14 @@ import (
 	"github.com/tphakala/birdnet-go/internal/detection"
 )
 
-// legacyShouldRangeFilter reproduces the pre-capability gate that
-// the processor's range-filter gate ran before this change: resolve the model ID
-// through DetectionModelInfoForID and match the default BirdNET name or Perch. It
-// exists only so the equivalence test below can prove ParticipatesInRangeFilter is
-// byte-for-byte behavior-identical to what it replaced.
+// legacyShouldRangeFilter reproduces the display-name gate that
+// ParticipatesInRangeFilter replaced: resolve the model ID through
+// DetectionModelInfoForID and match the default BirdNET name or Perch. It exists
+// only so TestParticipatesInRangeFilter_UnknownNotFiltered can show where the
+// capability gate diverges from it for an unknown ID.
 func legacyShouldRangeFilter(modelID string) bool {
 	mInfo := DetectionModelInfoForID(modelID)
 	return mInfo.Name == detection.DefaultModelName || mInfo.Name == DetectionNamePerch
-}
-
-// TestParticipatesInRangeFilter_MatchesLegacyGate pins the capability switch for
-// every REGISTRY entry: ParticipatesInRangeFilter must return exactly what the
-// legacy display-name gate returned for a known model. A divergence here is a
-// silent behavior change in the per-detection range-filter gate. Unknown/custom IDs
-// deliberately diverge from the legacy gate now; that is pinned separately in
-// TestParticipatesInRangeFilter_UnknownNotFiltered.
-func TestParticipatesInRangeFilter_MatchesLegacyGate(t *testing.T) {
-	t.Parallel()
-
-	require.NotEmpty(t, ModelRegistry, "ModelRegistry must be non-empty or this differential test passes vacuously")
-	for id := range ModelRegistry {
-		t.Run("registry/"+id, func(t *testing.T) {
-			t.Parallel()
-			if id == RegistryIDBirdNETPlusV3 {
-				t.Skip("BirdNET+ v3.0 postdates the legacy display-name gate (its detection name is not BirdNET); TestParticipatesInRangeFilter_ExpectedPerModel pins it")
-			}
-			assert.Equal(t, legacyShouldRangeFilter(id), ParticipatesInRangeFilter(id),
-				"capability gate must match the legacy display-name gate for registry ID %q", id)
-		})
-	}
 }
 
 // TestParticipatesInRangeFilter_UnknownNotFiltered pins the decision that a custom
@@ -72,8 +50,9 @@ func TestParticipatesInRangeFilter_UnknownNotFiltered(t *testing.T) {
 	}
 }
 
-// TestParticipatesInRangeFilter_ExpectedPerModel documents the intended truth table
-// so the equivalence above cannot pass by both sides being wrong in the same way.
+// TestParticipatesInRangeFilter_ExpectedPerModel pins the truth table of range-filter
+// participation for every registry entry, so a model added to the registry needs an
+// explicit decision here.
 func TestParticipatesInRangeFilter_ExpectedPerModel(t *testing.T) {
 	t.Parallel()
 

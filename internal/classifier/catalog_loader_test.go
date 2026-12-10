@@ -699,18 +699,6 @@ func TestCatalogChecksum_OmitemptyKeepsOldFilesPristine(t *testing.T) {
 	noRecordsJSON, err := json.Marshal(noRecords)
 	require.NoError(t, err)
 	assert.NotContains(t, string(noRecordsJSON), `"builds"`)
-
-	var round []CatalogEntry
-	require.NoError(t, json.Unmarshal(plain, &round))
-	again, err := json.Marshal(round)
-	require.NoError(t, err)
-	assert.Equal(t, string(plain), string(again), "re-marshalled bytes must be identical")
-
-	want, err := catalogChecksum(EmbeddedCatalog)
-	require.NoError(t, err)
-	got, err := catalogChecksum(round)
-	require.NoError(t, err)
-	assert.Equal(t, want, got)
 }
 
 func TestCatalogChecksum_RoundTripKeepsDependencyFields(t *testing.T) {

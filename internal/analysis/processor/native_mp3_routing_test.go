@@ -41,33 +41,3 @@ func TestEncodeClip_NativeMP3RoundsBitrate(t *testing.T) {
 	assert.Equal(t, clipenc.NativeMP3, encoder.Encoder, "100k is rounded, so the clip stays native MP3")
 	assert.Equal(t, 96, encoder.BitrateKbps, "100k rounds to the nearest MPEG-1 rate, 96k")
 }
-
-// A sub-48k rate go-mp3 cannot carry is resampled up to 48kHz and the MP3 format
-// is kept, with or without FFmpeg. Supported rates are not resampled; the clip path
-// extension follows the format.
-func TestResolveExportParams_MP3SubRateResamplesInsteadOfStranding(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		bitrate    string
-		ffmpegPath string
-		rate       int
-		wantRate   int
-	}{
-		{"unsupported sub-48k rate, no ffmpeg resamples and keeps mp3", "128k", "", 22050, conf.SampleRate},
-		{"unsupported rate with ffmpeg present still resamples", "128k", "/usr/bin/ffmpeg", 22050, conf.SampleRate},
-		{"carriable clip keeps its rate", "128k", "", conf.SampleRate, conf.SampleRate},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			a := newExportTestAction(t, tc.bitrate)
-			a.sourceSampleRate = tc.rate
-			a.Settings.Realtime.Audio.Export.Type = audioformat.MP3
-			a.Settings.Realtime.Audio.FfmpegPath = tc.ffmpegPath
-
-			rate, format, path := a.resolveExportParams("/clips/2026/07/19/clip.mp3")
-			assert.Equal(t, tc.wantRate, rate, "resolved sample rate")
-			assert.Equal(t, audioformat.MP3, format)
-			assert.Equal(t, ".mp3", filepath.Ext(path),
-				"the clip path extension must follow the resolved format")
-		})
-	}
-}

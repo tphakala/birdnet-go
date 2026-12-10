@@ -112,12 +112,23 @@ func (a *BirdWeatherAction) Execute(_ context.Context, data any) error {
 			Build()
 	}
 
+	// The rate of the window is unknown only when the model is not in the registry.
+	// No retry can supply it, and a guessed rate would mislabel the audio, so the
+	// upload is skipped for good.
+	if a.soundscape.SampleRate <= 0 {
+		GetLogger().Warn("BirdWeather upload skipped: sample rate of the analysis window is unknown",
+			logger.String("component", "analysis.processor.actions"),
+			logger.String("detection_id", a.CorrelationID),
+			logger.String("species", a.Result.Species.CommonName),
+			logger.String("operation", "birdweather_unknown_sample_rate"))
+		return nil
+	}
+
 	// Convert Result to Note for BirdWeather API (backward compatible)
 	note := datastore.NoteFromResult(&a.Result)
-	pcmData := a.pcmData
 
 	// Try to publish with appropriate error handling
-	if err := client.Publish(&note, a.Result.Timestamp, pcmData); err != nil {
+	if err := client.Publish(&note, a.Result.Timestamp, a.soundscape); err != nil {
 		// Check if this is a CategoryNotFound error (e.g., species not recognized by Birdweather)
 		// These are expected for non-bird species and should not be logged at error level
 		if errors.IsNotFound(err) {

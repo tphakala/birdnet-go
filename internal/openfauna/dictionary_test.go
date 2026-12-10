@@ -28,39 +28,38 @@ Strix aluco,fi,lehtopöllö
 Myotis daubentonii,de,Wasserfledermaus
 `
 
+// TestBuildLocaleDictionaryFromStream_SparseLocaleEnglishFallback folds the active
+// locale over English: a target-locale name wins, English fills the rest, and a species
+// with neither is absent. With English active, the English rows alone make the dictionary.
 func TestBuildLocaleDictionaryFromStream_SparseLocaleEnglishFallback(t *testing.T) {
 	t.Parallel()
 
-	got, err := buildLocaleDictionaryFromStream(fixtureStream(t, dictFixtureCSV), "fi")
-	require.NoError(t, err)
-
-	want := map[string]string{
-		"Barbastella barbastellus": "mopsilepakko",       // target locale wins
-		"Strix aluco":              "lehtopöllö",          // target locale wins
-		"Turdus merula":            "Common Blackbird",    // English fallback (no fi)
-		"Perca fluviatilis":        "European Perch",      // English fallback (secondary-model/Perch label)
+	// Myotis daubentonii has only a de row, so it must not leak into either dictionary.
+	tests := []struct {
+		locale string
+		want   map[string]string
+	}{
+		{"fi", map[string]string{
+			"Barbastella barbastellus": "mopsilepakko",     // target locale wins
+			"Strix aluco":              "lehtopöllö",       // target locale wins
+			"Turdus merula":            "Common Blackbird", // English fallback (no fi)
+			"Perca fluviatilis":        "European Perch",   // English fallback (a scientific-only Perch label)
+		}},
+		{"en", map[string]string{
+			"Barbastella barbastellus": "Western Barbastelle",
+			"Strix aluco":              "Tawny Owl",
+			"Turdus merula":            "Common Blackbird",
+			"Perca fluviatilis":        "European Perch",
+		}},
 	}
-	assert.Equal(t, want, got)
-
-	// A label present only in a non-target, non-English locale (a scientific-only
-	// label as far as fi+en are concerned) must NOT leak into the dictionary.
-	_, present := got["Myotis daubentonii"]
-	assert.False(t, present, "species without a fi or en name must be absent")
-}
-
-func TestBuildLocaleDictionaryFromStream_EnglishLocaleIsSelfContained(t *testing.T) {
-	t.Parallel()
-
-	got, err := buildLocaleDictionaryFromStream(fixtureStream(t, dictFixtureCSV), "en")
-	require.NoError(t, err)
-
-	want := map[string]string{
-		"Barbastella barbastellus": "Western Barbastelle",
-		"Strix aluco":              "Tawny Owl",
-		"Turdus merula":            "Common Blackbird",
-		"Perca fluviatilis":        "European Perch",
+	for _, tt := range tests {
+		t.Run(tt.locale, func(t *testing.T) {
+			t.Parallel()
+			got, err := buildLocaleDictionaryFromStream(fixtureStream(t, dictFixtureCSV), tt.locale)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
 	}
-	assert.Equal(t, want, got)
 }
 
 func TestBuildLocaleDictionaryFromStream_SkipsEmptyCommonNames(t *testing.T) {
@@ -79,32 +78,14 @@ Turdus merula,fi,Mustarastas
 	assert.Equal(t, "Mustarastas", got["Turdus merula"])
 }
 
-// TestBuildLocaleDictionary_RealDataset exercises the public entry against the
-// embedded dataset and confirms the locale-mapping reuse (fi resolves to fi, nb
-// resolves to the "no" macrolanguage dataset).
+// TestBuildLocaleDictionary_RealDataset exercises the public entry against the embedded
+// dataset: the UI code nb must be mapped (through the nb -> no alias) before the real
+// translation stream is read, or no Norwegian row would match.
 func TestBuildLocaleDictionary_RealDataset(t *testing.T) {
 	t.Parallel()
 
-	fi, err := BuildLocaleDictionary("fi")
-	require.NoError(t, err)
-	assert.Greater(t, len(fi), 1000, "Finnish dictionary should cover the bulk of the dataset")
-	assert.Equal(t, "mopsilepakko", fi["Barbastella barbastellus"],
-		"the canonical bat example must resolve to its Finnish name")
-
-	// nb must resolve through the nb->no alias to the Norwegian dataset, not English.
 	nb, err := BuildLocaleDictionary("nb")
 	require.NoError(t, err)
-	assert.Greater(t, len(nb), 1000)
-	en, err := BuildLocaleDictionary("en")
-	require.NoError(t, err)
-	// At least one species should carry a Norwegian name distinct from English,
-	// proving nb did not silently fall back to the English dataset.
-	differs := false
-	for sci, nbName := range nb {
-		if enName, ok := en[sci]; ok && enName != nbName {
-			differs = true
-			break
-		}
-	}
-	assert.True(t, differs, "nb dictionary must contain Norwegian names, not English")
+	assert.Greater(t, len(nb), 1000, "the dictionary should cover the bulk of the dataset")
+	assert.Equal(t, "bredøre", nb["Barbastella barbastellus"], "a Norwegian name, not the English fallback")
 }

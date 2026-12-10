@@ -86,7 +86,7 @@ type BirdNET struct {
 	// an interpreter mid-call (issue #3336). The range filter used to live here too;
 	// since the model de-privilege epic, Phase 2b it is owned by the orchestrator's rangeFilterService.
 	classifier     inference.Classifier // species classification backend
-	Settings       *conf.Settings       // Deprecated: use settingsAtomic instead. Kept for struct-literal compatibility in tests.
+	Settings       *conf.Settings       // Settings this instance was built from; loadLabels writes its label set here (read under mu). Live tunables: currentSettings().
 	settingsAtomic atomic.Pointer[conf.Settings]
 	ModelInfo      ModelInfo // Information about the current model
 	modelVersion   string    // Human-readable model version string (per-instance to avoid shared global state)
@@ -132,8 +132,9 @@ type BirdNET struct {
 	confidenceBuffer []float32           // Pre-allocated buffer for confidence values to reduce allocations
 }
 
-// currentSettings returns the latest settings snapshot so UI changes to
-// sensitivity, location, and labels take effect without restarting the service.
+// currentSettings returns the latest settings snapshot so UI changes to live
+// tunables such as sensitivity and debug logging take effect without restarting
+// the service. It reads the published snapshot and falls back to the instance's own settings.
 func (bn *BirdNET) currentSettings() *conf.Settings {
 	if s := bn.settingsAtomic.Load(); s != nil {
 		return conf.CurrentOrFallback(s)
@@ -376,21 +377,29 @@ func (bn *BirdNET) usesONNXBackend() bool {
 
 // initializeModel loads and initializes the primary BirdNET model.
 // Dispatches to OpenVINO (gated per host and settings, see openVINOPlanFor), ONNX, or TFLite (see
-// usesONNXBackend / openVINOPlan). OpenVINO failures fall back to ONNX, and a
-// declined OpenVINO attempt is logged with the reason (see logOpenVINODeclined),
-// so the chosen backend is never silent in the journal.
+// usesONNXBackend / openVINOPlan). A TFLite model never consults OpenVINO, so it loads
+// on TFLite whatever the selection. For an ONNX model, when OpenVINO is declined or
+// fails the selection decides (see openVINONotUsed): auto builds the ONNX Runtime
+// model, an explicit selection returns an *OpenVINORefusalError and loads nothing. The
+// reason is logged unless an auto selection declines on a build without OpenVINO.
 func (bn *BirdNET) initializeModel() error {
 	if !bn.usesONNXBackend() {
 		return bn.initializeTFLiteModel()
 	}
-	if _, ok, reason := bn.openVINOPlan(); ok {
-		err := bn.initializeOpenVINOModel()
-		if err == nil {
-			return nil
+	backend, devicePref := bn.Settings.BirdNET.Backend, bn.Settings.BirdNET.OpenVINODevice
+	plan, ok, reason := bn.openVINOPlan()
+	if !ok {
+		if err := openVINONotUsed(bn.ModelInfo.ID, backend, devicePref, devicePref, reason, nil); err != nil {
+			return err
 		}
-		GetLogger().Warn("OpenVINO backend unavailable, falling back to ONNX Runtime", logger.Error(err))
-	} else {
-		logOpenVINODeclined(bn.ModelInfo.ID, bn.Settings.BirdNET.Backend, reason)
+		return bn.initializeONNXModel()
+	}
+	step, err := bn.initializeOpenVINOModel(plan)
+	if err == nil {
+		return nil
+	}
+	if rerr := openVINOStepFailed(bn.ModelInfo.ID, backend, devicePref, plan.device, step, err); rerr != nil {
+		return rerr
 	}
 	return bn.initializeONNXModel()
 }

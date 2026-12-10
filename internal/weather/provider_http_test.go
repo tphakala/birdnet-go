@@ -9,11 +9,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/jarcoal/httpmock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/errors"
 )
 
 // TestMaskURLForLog verifies that the consolidated log-redaction helper masks
@@ -157,18 +160,158 @@ func (rt *reqRecordingTransport) RoundTrip(req *http.Request) (*http.Response, e
 // state from a prior attempt whose client.Timeout fired and fail the retry with
 // a spurious http.ErrRequestCanceled, so the executor must send a fresh (cloned)
 // request each attempt. The transport fails the first attempt and then succeeds,
-// and the two recorded requests must be distinct instances.
+// and the two recorded requests must be distinct instances. It runs in a
+// synctest bubble so the retry backoff is virtual.
 func TestExecuteWeatherRequest_ClonesRequestPerAttempt(t *testing.T) {
-	rt := &reqRecordingTransport{failFirst: 1, body: openWeatherSuccessResponse()}
-	client := &http.Client{Transport: rt, Timeout: RequestTimeout}
+	synctest.Test(t, func(t *testing.T) {
+		rt := &reqRecordingTransport{failFirst: 1, body: openWeatherSuccessResponse()}
+		client := &http.Client{Transport: rt, Timeout: RequestTimeout}
 
-	provider := NewOpenWeatherProvider(client)
-	settings := createTestSettings(t, "openweather")
+		provider := NewOpenWeatherProvider(client)
+		settings := createTestSettings(t, "openweather")
 
-	data, err := provider.FetchWeather(t.Context(), settings)
+		data, err := provider.FetchWeather(t.Context(), settings)
 
-	require.NoError(t, err, "the retry after a transport failure must succeed")
-	require.NotNil(t, data)
-	require.Len(t, rt.seen, 2, "expected one failed attempt followed by one successful retry")
-	assert.NotSame(t, rt.seen[0], rt.seen[1], "each attempt must use a freshly cloned request, not the reused instance")
+		require.NoError(t, err, "the retry after a transport failure must succeed")
+		require.NotNil(t, data)
+		require.Len(t, rt.seen, 2, "expected one failed attempt followed by one successful retry")
+		assert.NotSame(t, rt.seen[0], rt.seen[1], "each attempt must use a freshly cloned request, not the reused instance")
+	})
+}
+
+// TestFetchWeather_RetryPolicy pins the retry policy of executeWeatherRequest.
+// The yr.no handler retries every non-200 status, 401 and 403 included, except
+// 304 Not Modified. The shared handler retries non-200 statuses other than 401
+// and 403, which return the auth sentinel after one attempt and no wait. The
+// executor retries a transport failure unless the context is done (cancelled
+// or past its deadline). A request that keeps failing in one of these ways is
+// sent MaxRetries times in total with RetryDelay between attempts, and the
+// terminal error still names the failure. Each row runs in a synctest bubble,
+// so the backoff waits are virtual and the elapsed time is exact.
+func TestFetchWeather_RetryPolicy(t *testing.T) {
+	setupHTTPMock(t) // outside the bubbles: httpmock swaps http.DefaultTransport globally
+
+	retryBudget := time.Duration(MaxRetries-1) * RetryDelay
+
+	tests := []struct {
+		name         string
+		provider     string
+		newProvider  func() Provider
+		status       int   // HTTP status every attempt returns
+		transportErr error // when set, every attempt fails at the transport layer instead
+		wantErr      error // when set, the sentinel the terminal error must match
+		wantMsg      string
+		wantCalls    int
+		wantElapsed  time.Duration
+	}{
+		{
+			name:        "yrno_503_retried_with_backoff",
+			provider:    "yrno",
+			newProvider: func() Provider { return NewYrNoProvider(nil) },
+			status:      http.StatusServiceUnavailable,
+			wantMsg:     "non-OK response",
+			wantCalls:   MaxRetries,
+			wantElapsed: retryBudget,
+		},
+		{
+			name:        "yrno_404_reported_as_non_ok",
+			provider:    "yrno",
+			newProvider: func() Provider { return NewYrNoProvider(nil) },
+			status:      http.StatusNotFound,
+			wantMsg:     "non-OK response",
+			wantCalls:   MaxRetries,
+			wantElapsed: retryBudget,
+		},
+		{
+			name:        "yrno_401_reported_as_non_ok",
+			provider:    "yrno",
+			newProvider: func() Provider { return NewYrNoProvider(nil) },
+			status:      http.StatusUnauthorized,
+			wantMsg:     "non-OK response",
+			wantCalls:   MaxRetries,
+			wantElapsed: retryBudget,
+		},
+		{
+			name:        "yrno_403_reported_as_non_ok",
+			provider:    "yrno",
+			newProvider: func() Provider { return NewYrNoProvider(nil) },
+			status:      http.StatusForbidden,
+			wantMsg:     "non-OK response",
+			wantCalls:   MaxRetries,
+			wantElapsed: retryBudget,
+		},
+		{
+			name:        "openweather_503_retried_with_backoff",
+			provider:    "openweather",
+			newProvider: func() Provider { return NewOpenWeatherProvider(nil) },
+			status:      http.StatusServiceUnavailable,
+			wantMsg:     "non-200 response",
+			wantCalls:   MaxRetries,
+			wantElapsed: retryBudget,
+		},
+		{
+			name:         "openweather_transport_error_retried_with_backoff",
+			provider:     "openweather",
+			newProvider:  func() Provider { return NewOpenWeatherProvider(nil) },
+			transportErr: errors.NewStd("simulated transport failure"),
+			wantMsg:      "simulated transport failure",
+			wantCalls:    MaxRetries,
+			wantElapsed:  retryBudget,
+		},
+		{
+			name:        "openweather_401_auth_failed_not_retried",
+			provider:    "openweather",
+			newProvider: func() Provider { return NewOpenWeatherProvider(nil) },
+			status:      http.StatusUnauthorized,
+			wantErr:     ErrWeatherAuthFailed,
+			wantCalls:   1,
+		},
+		{
+			name:        "openweather_403_auth_failed_not_retried",
+			provider:    "openweather",
+			newProvider: func() Provider { return NewOpenWeatherProvider(nil) },
+			status:      http.StatusForbidden,
+			wantErr:     ErrWeatherAuthFailed,
+			wantCalls:   1,
+		},
+		{
+			name:        "pirateweather_401_auth_failed_not_retried",
+			provider:    "pirateweather",
+			newProvider: func() Provider { return NewPirateWeatherProvider(nil) },
+			status:      http.StatusUnauthorized,
+			wantErr:     ErrWeatherAuthFailed,
+			wantCalls:   1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				httpmock.Reset()
+				calls := 0
+				httpmock.RegisterNoResponder(func(*http.Request) (*http.Response, error) {
+					calls++
+					if tt.transportErr != nil {
+						return nil, tt.transportErr
+					}
+					return httpmock.NewStringResponse(tt.status, `{"error": "test error"}`), nil
+				})
+
+				start := time.Now()
+				data, err := tt.newProvider().FetchWeather(t.Context(), createTestSettings(t, tt.provider))
+				elapsed := time.Since(start)
+
+				require.Error(t, err)
+				assert.Nil(t, data)
+				assert.Contains(t, err.Error(), tt.wantMsg)
+				if tt.wantErr != nil {
+					require.ErrorIs(t, err, tt.wantErr)
+				} else {
+					assert.True(t, errors.IsNetwork(err), "the terminal retry error must be a network error: %v", err)
+				}
+				assert.Equal(t, tt.wantCalls, calls, "attempts")
+				assert.Equal(t, tt.wantElapsed, elapsed, "backoff between attempts")
+			})
+		})
+	}
 }

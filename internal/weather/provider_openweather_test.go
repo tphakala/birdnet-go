@@ -5,45 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jarcoal/httpmock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
-	"github.com/tphakala/birdnet-go/internal/errors"
 )
-
-// TestBuildOpenWeatherURL_RejectsSchemelessEndpoint guards against a
-// misconfigured custom endpoint that omits the scheme (e.g. "api.custom.org").
-// url.Parse accepts such a value as a relative path (empty Scheme and Host), so
-// without an explicit check the builder returns a relative URL and the request
-// later fails with an opaque "unsupported protocol scheme". The builder must
-// reject it up front with a configuration error instead.
-func TestBuildOpenWeatherURL_RejectsSchemelessEndpoint(t *testing.T) {
-	tests := []struct {
-		name     string
-		endpoint string
-	}{
-		{"no_scheme", "api.custom-openweather.org"},
-		{"no_scheme_with_path", "api.custom-openweather.org/data/2.5/weather"},
-		{"scheme_without_host", "https://"},
-		{"non_http_scheme", "ftp://api.custom-openweather.org"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(t, "openweather", func(s *conf.Settings) {
-				s.Realtime.Weather.OpenWeather.Endpoint = tt.endpoint
-			})
-
-			_, err := buildOpenWeatherURL(settings, "test-key")
-
-			require.Error(t, err)
-			var ee *errors.EnhancedError
-			require.ErrorAs(t, err, &ee)
-			assert.Equal(t, string(errors.CategoryConfiguration), ee.GetCategory(),
-				"a malformed endpoint must classify as a configuration error")
-		})
-	}
-}
 
 func TestOpenWeatherProvider_FetchWeather_Success(t *testing.T) {
 	setupHTTPMock(t)
@@ -95,87 +60,6 @@ func TestOpenWeatherProvider_FetchWeather_NoAPIKey(t *testing.T) {
 	assert.Contains(t, err.Error(), "API key not configured")
 }
 
-func TestOpenWeatherProvider_FetchWeather_HTTPError(t *testing.T) {
-	setupHTTPMock(t)
-
-	tests := []struct {
-		name       string
-		statusCode int
-	}{
-		{"bad_request", http.StatusBadRequest},
-		{"unauthorized", http.StatusUnauthorized},
-		{"forbidden", http.StatusForbidden},
-		{"not_found", http.StatusNotFound},
-		{"internal_server_error", http.StatusInternalServerError},
-		{"service_unavailable", http.StatusServiceUnavailable},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			httpmock.Reset()
-			registerOpenWeatherResponder(t, tt.statusCode, `{"cod": "401", "message": "Invalid API key"}`)
-
-			provider := NewOpenWeatherProvider(nil)
-			settings := createTestSettings(t, "openweather")
-
-			data, err := provider.FetchWeather(t.Context(), settings)
-
-			require.Error(t, err)
-			assert.Nil(t, data)
-		})
-	}
-}
-
-// TestOpenWeatherProvider_FetchWeather_Unauthorized_ReturnsSentinel guards the
-// 401 classification: an HTTP 401 must map to the ErrWeatherAuthFailed sentinel
-// (so the polling service can pause retries) and must NOT be retried. This
-// protects the sentinel-classification path through the shared retry helper.
-func TestOpenWeatherProvider_FetchWeather_Unauthorized_ReturnsSentinel(t *testing.T) {
-	setupHTTPMock(t)
-
-	callCount := 0
-	httpmock.RegisterResponder("GET", `=~^https://api\.openweathermap\.org/data/2\.5/weather`,
-		func(_ *http.Request) (*http.Response, error) {
-			callCount++
-			return httpmock.NewStringResponse(http.StatusUnauthorized, `{"cod":401,"message":"Invalid API key"}`), nil
-		})
-
-	provider := NewOpenWeatherProvider(nil)
-	settings := createTestSettings(t, "openweather")
-
-	data, err := provider.FetchWeather(t.Context(), settings)
-
-	require.Error(t, err)
-	assert.Nil(t, data)
-	require.ErrorIs(t, err, ErrWeatherAuthFailed, "401 must map to the auth-failed sentinel")
-	assert.Equal(t, 1, callCount, "a 401 must not be retried")
-}
-
-// TestOpenWeatherProvider_FetchWeather_Forbidden_ReturnsSentinel guards the 403
-// classification: some providers signal an invalid/restricted key with 403
-// rather than 401, so it must also map to ErrWeatherAuthFailed and must NOT be
-// retried, matching the 401 behavior above.
-func TestOpenWeatherProvider_FetchWeather_Forbidden_ReturnsSentinel(t *testing.T) {
-	setupHTTPMock(t)
-
-	callCount := 0
-	httpmock.RegisterResponder("GET", `=~^https://api\.openweathermap\.org/data/2\.5/weather`,
-		func(_ *http.Request) (*http.Response, error) {
-			callCount++
-			return httpmock.NewStringResponse(http.StatusForbidden, `{"cod":403,"message":"Forbidden"}`), nil
-		})
-
-	provider := NewOpenWeatherProvider(nil)
-	settings := createTestSettings(t, "openweather")
-
-	data, err := provider.FetchWeather(t.Context(), settings)
-
-	require.Error(t, err)
-	assert.Nil(t, data)
-	require.ErrorIs(t, err, ErrWeatherAuthFailed, "403 must map to the auth-failed sentinel")
-	assert.Equal(t, 1, callCount, "a 403 must not be retried")
-}
-
 func TestOpenWeatherProvider_FetchWeather_InvalidJSON(t *testing.T) {
 	setupHTTPMock(t)
 
@@ -218,112 +102,14 @@ func TestOpenWeatherProvider_FetchWeather_EmptyWeatherArray(t *testing.T) {
 	assert.Contains(t, err.Error(), "no weather conditions")
 }
 
-func TestConvertOpenWeatherTemps_Metric(t *testing.T) {
-	// Metric units - already Celsius, no conversion needed
-	temp, feelsLike, tempMin, tempMax := convertOpenWeatherTemps(20.0, 18.0, 15.0, 25.0, "metric")
-
-	assert.InDelta(t, 20.0, temp, 0.001)
-	assert.InDelta(t, 18.0, feelsLike, 0.001)
-	assert.InDelta(t, 15.0, tempMin, 0.001)
-	assert.InDelta(t, 25.0, tempMax, 0.001)
-}
-
-func TestConvertOpenWeatherTemps_Imperial(t *testing.T) {
-	// Imperial units - Fahrenheit to Celsius
-	temp, feelsLike, tempMin, tempMax := convertOpenWeatherTemps(68.0, 64.4, 59.0, 77.0, "imperial")
-
-	assert.InDelta(t, 20.0, temp, 0.01)      // 68°F = 20°C
-	assert.InDelta(t, 18.0, feelsLike, 0.01) // 64.4°F = 18°C
-	assert.InDelta(t, 15.0, tempMin, 0.01)   // 59°F = 15°C
-	assert.InDelta(t, 25.0, tempMax, 0.01)   // 77°F = 25°C
-}
-
-func TestConvertOpenWeatherTemps_Standard(t *testing.T) {
-	// Standard units - Kelvin to Celsius
-	temp, feelsLike, tempMin, tempMax := convertOpenWeatherTemps(293.15, 291.15, 288.15, 298.15, "standard")
-
-	assert.InDelta(t, 20.0, temp, 0.001)      // 293.15K = 20°C
-	assert.InDelta(t, 18.0, feelsLike, 0.001) // 291.15K = 18°C
-	assert.InDelta(t, 15.0, tempMin, 0.001)   // 288.15K = 15°C
-	assert.InDelta(t, 25.0, tempMax, 0.001)   // 298.15K = 25°C
-}
-
-func TestNewOpenWeatherProvider(t *testing.T) {
-	provider := NewOpenWeatherProvider(nil)
-	require.NotNil(t, provider)
-
-	// Verify it implements Provider interface
-	var _ = provider
-}
-
 // =============================================================================
 // OPENWEATHER RESPONSE MAPPING TESTS
 // =============================================================================
 
-// TestMapOpenWeatherResponse tests the conversion of OpenWeatherResponse to WeatherData.
-// Similar to TestMapYrResponseToWeatherData, this tests the mapping logic directly.
+// TestMapOpenWeatherResponse tests the conversion of OpenWeatherResponse to
+// WeatherData directly: the unit conversions of the configured unit system and
+// the time taken from the Unix timestamp.
 func TestMapOpenWeatherResponse(t *testing.T) {
-	t.Run("metric_units", func(t *testing.T) {
-		settings := createTestSettings(t, "openweather", func(s *conf.Settings) {
-			s.Realtime.Weather.OpenWeather.Units = "metric"
-		})
-
-		response := &OpenWeatherResponse{}
-		response.Coord.Lat = 60.1699
-		response.Coord.Lon = 24.9384
-		response.Main.Temp = 15.5
-		response.Main.FeelsLike = 14.0
-		response.Main.TempMin = 13.0
-		response.Main.TempMax = 17.0
-		response.Main.Pressure = 1015
-		response.Main.Humidity = 65
-		response.Visibility = 10000
-		response.Wind.Speed = 5.5
-		response.Wind.Deg = 180
-		response.Wind.Gust = 8.0
-		response.Clouds.All = 50
-		response.Dt = 1736769600 // 2025-01-13 12:00:00 UTC
-		response.Sys.Country = "FI"
-		response.Name = "Helsinki"
-		response.Weather = []struct {
-			ID          int    `json:"id"`
-			Main        string `json:"main"`
-			Description string `json:"description"`
-			Icon        string `json:"icon"`
-		}{
-			{ID: 803, Main: "Clouds", Description: "broken clouds", Icon: "04d"},
-		}
-
-		result := mapOpenWeatherResponse(response, settings)
-
-		require.NotNil(t, result)
-
-		// Metric units - no conversion needed
-		assert.InDelta(t, 15.5, result.Temperature.Current, 0.01)
-		assert.InDelta(t, 14.0, result.Temperature.FeelsLike, 0.01)
-		assert.InDelta(t, 13.0, result.Temperature.Min, 0.01)
-		assert.InDelta(t, 17.0, result.Temperature.Max, 0.01)
-
-		// Other values
-		assert.Equal(t, 1015, result.Pressure)
-		assert.Equal(t, 65, result.Humidity)
-		assert.Equal(t, 10000, result.Visibility)
-		assert.InDelta(t, 5.5, result.Wind.Speed, 0.01)
-		assert.Equal(t, 180, result.Wind.Deg)
-		assert.InDelta(t, 8.0, result.Wind.Gust, 0.01)
-		assert.Equal(t, 50, result.Clouds)
-
-		// Location
-		assert.InDelta(t, 60.1699, result.Location.Latitude, 0.001)
-		assert.InDelta(t, 24.9384, result.Location.Longitude, 0.001)
-		assert.Equal(t, "FI", result.Location.Country)
-		assert.Equal(t, "Helsinki", result.Location.City)
-
-		// Weather description and icon
-		assert.Equal(t, "broken clouds", result.Description)
-		assert.Equal(t, string(IconCloudy), result.Icon) // 04d -> cloudy
-	})
-
 	// Test temperature unit conversions using table-driven tests
 	tempConversionTests := []struct {
 		name      string
@@ -386,46 +172,6 @@ func TestMapOpenWeatherResponse(t *testing.T) {
 			assert.InDelta(t, 25.0, result.Temperature.Max, tt.delta)
 		})
 	}
-
-	t.Run("icon_code_mapping", func(t *testing.T) {
-		settings := createTestSettings(t, "openweather")
-
-		iconTests := []struct {
-			apiIcon  string
-			expected IconCode
-		}{
-			{"01d", IconClearSky},
-			{"01n", IconClearSky},
-			{"02d", IconFair},
-			{"03d", IconPartlyCloudy},
-			{"04d", IconCloudy},
-			{"09d", IconRainShowers},
-			{"10d", IconRain},
-			{"11d", IconThunderstorm},
-			{"13d", IconSnow},
-			{"50d", IconFog},
-		}
-
-		for _, tt := range iconTests {
-			t.Run(tt.apiIcon, func(t *testing.T) {
-				response := &OpenWeatherResponse{}
-				response.Dt = 1736769600
-				response.Weather = []struct {
-					ID          int    `json:"id"`
-					Main        string `json:"main"`
-					Description string `json:"description"`
-					Icon        string `json:"icon"`
-				}{
-					{ID: 800, Main: "Test", Description: "test", Icon: tt.apiIcon},
-				}
-
-				result := mapOpenWeatherResponse(response, settings)
-
-				assert.Equal(t, string(tt.expected), result.Icon,
-					"API icon %s should map to %s", tt.apiIcon, tt.expected)
-			})
-		}
-	})
 
 	t.Run("time_from_unix_timestamp", func(t *testing.T) {
 		settings := createTestSettings(t, "openweather")

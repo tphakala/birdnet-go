@@ -99,6 +99,8 @@ type secondaryBackendKey struct {
 // diagnostic runtime snapshots, with nothing acquired while it is held.
 //
 // Delete/UnloadModel acquire mu + entry.mu but NOT inferenceMu or reloadMu.
+// unloadRefusedModel takes reloadMu itself, then unloads through unloadModel with the
+// expected entry, so a refusal unloads only an instance no reload or load has replaced.
 type Orchestrator struct {
 	// Public fields, same layout as BirdNET for drop-in caller migration.
 	Settings       *conf.Settings // Deprecated: use CurrentSettings() instead.
@@ -225,9 +227,11 @@ type Orchestrator struct {
 	// Values are *atomic.Int64.
 	modelLoadFailures sync.Map
 
-	// modelLoadErrors records the last load error string per registry ID
-	// (registryID -> string), set alongside modelLoadFailures by recordLoadFailure
-	// so modelNotLoadedReason can explain why a model is missing. Lock-free.
+	// modelLoadErrors records the last load failure per registry ID
+	// (registryID -> loadFailure), set alongside modelLoadFailures by
+	// recordLoadFailure or recordLoadFailureUnder so modelNotLoadedReason can
+	// explain why a model is missing and RetryFailedLoadsForBackendChange can tell
+	// whether the inference settings changed since the failure. Lock-free.
 	modelLoadErrors sync.Map
 
 	// modelUnloaded is a tombstone set (registryID -> struct{}{}) marking models
@@ -246,9 +250,23 @@ type Orchestrator struct {
 	// notification; see syncGeomodelNotice for its triggers and lock rule.
 	geomodelNotice notification.PersistentNotice
 
+	// openVINORefusals latches the bell notices for models OpenVINO refused under an
+	// explicit selection; see syncOpenVINORefusalNotices.
+	openVINORefusals openVINORefusalNotices
+
 	// inferenceHealth latches the per-model "fails every analysis" bell notices and
 	// the observer of the failing set; see syncInferenceHealth.
 	inferenceHealth inferenceHealthState
+
+	// unregisterGPUFaultObserver removes this orchestrator's OpenVINO GPU fault
+	// observer; nil before NewOrchestrator registers it. Called once by Delete.
+	unregisterGPUFaultObserver func()
+
+	// gpuRecovery moves the models off a failed OpenVINO GPU under an auto selection;
+	// see orchestrator_gpu_recovery.go. Its mu and callbackMu are leaf locks outside the
+	// order above: mu only guards flags, and callbackMu is taken with no orchestrator
+	// lock held.
+	gpuRecovery gpuRecoveryState
 
 	// pendingWarmups queues deferred warm-ups recorded by model loaders while
 	// they hold o.mu (write lock). Drained by runPendingWarmups after o.mu is
@@ -304,7 +322,10 @@ func (o *Orchestrator) updateSettings(s *conf.Settings) {
 // and loads any additional models from configuration.
 // This is the primary constructor - callers should use this instead of NewBirdNET.
 // The range filter service it builds re-evaluates the BirdNET Geomodel notice after
-// every reload, including the ones during construction.
+// every reload, including the ones during construction. It registers the
+// OpenVINO GPU fault observer before any model loads; Delete removes it. A model that
+// OpenVINO refuses under an explicit selection fails to load like any other failure
+// and raises its refusal notice once construction is done.
 func NewOrchestrator(settings *conf.Settings) (*Orchestrator, error) {
 	// Build o with an empty models map; the models load below through the same
 	// modelLoaders path the secondaries use. The primary's identity is resolved
@@ -318,6 +339,10 @@ func NewOrchestrator(settings *conf.Settings) (*Orchestrator, error) {
 		probedLatency: make(map[string]time.Duration),
 	}
 	o.settingsAtomic.Store(settings)
+
+	// Watch for the OpenVINO GPU fault latch before any model loads, so a fault in
+	// a startup warm-up is seen. The observer marks the GPU recovery due and schedules a notice reconcile.
+	o.unregisterGPUFaultObserver = inference.RegisterOpenVINOGPUFaultObserver(o.onOpenVINOGPUFault)
 
 	// Resolve the gallery models directory up front, before the loaders run below.
 	// ModelManager also sets it (via SetModelsDir) but is constructed only after
@@ -342,6 +367,7 @@ func NewOrchestrator(settings *conf.Settings) (*Orchestrator, error) {
 	// LoadTaxonomyData path, so a load failure aborts construction exactly as before.
 	taxonomy, err := newTaxonomyService("")
 	if err != nil {
+		o.unregisterGPUFaultObserver()
 		return nil, err
 	}
 	o.taxonomy = taxonomy
@@ -408,10 +434,16 @@ func NewOrchestrator(settings *conf.Settings) (*Orchestrator, error) {
 	// published snapshot under a concurrent reader.
 	o.published.Store(true)
 
+	// A GPU fault during construction (or a latch that tripped before this orchestrator
+	// existed) only marked a recovery due: move the models off the GPU now, before the
+	// notices below are evaluated and before the pipeline plans its first cadence.
+	o.runGPURecoveryAfterPublish()
+
 	// Evaluate the persistent "no acoustic model" bell notice now the orchestrator is
 	// published. If the notification service is not up yet at construction, the sync latches
 	// nothing and ScanInstalled re-syncs it once startup loading completes.
 	o.syncAcousticModelsNotice()
+	o.syncOpenVINORefusalNotices()
 
 	return o, nil
 }
@@ -774,7 +806,9 @@ func (o *Orchestrator) PredictModel(ctx context.Context, modelID string, sample 
 
 // PredictModelTimed runs inference on a specific model identified by modelID and
 // reports how long the call waited for locks and how long the model itself ran.
-// The timing is zero when the model is not loaded.
+// The timing is zero when the model is not loaded. A failed window is recorded
+// per model; one that failed with the OpenVINO GPU fault makes the model failing
+// at once and reconciles the notices.
 // It uses a three-level locking protocol: a read lock on the models map to
 // fetch the entry (fast), then inferenceMu to serialize inference across all
 // models (only one model runs at a time), then entry.mu for instance lifecycle.
@@ -808,11 +842,8 @@ func (o *Orchestrator) PredictModelTimed(ctx context.Context, modelID string, sa
 	defer entry.mu.Unlock()
 	timing.LockWait = time.Since(waitStart)
 	if entry.instance == nil {
-		return nil, timing, errors.Newf("model %s has been closed", modelID).
-			Component("classifier.orchestrator").
-			Category(errors.CategoryValidation).
-			Context("model_id", modelID).
-			Build()
+		// Not built, so not reported: see ErrModelClosed.
+		return nil, timing, fmt.Errorf("model %s %w", modelID, ErrModelClosed)
 	}
 
 	start := time.Now()
@@ -835,7 +866,7 @@ func (o *Orchestrator) PredictModelTimed(ctx context.Context, modelID string, sa
 		// after the first failure only every inferenceFailureLogEvery-th repeat is
 		// logged at ERROR; the rest go to DEBUG. The metrics counter above still
 		// records each one.
-		streak := recordInferenceFailure(modelID, err, end)
+		streak, prevClass, class := recordInferenceFailure(modelID, err, end)
 		emit := log.Debug
 		if inferenceFailureLogsAtError(streak) {
 			emit = log.Error
@@ -845,11 +876,12 @@ func (o *Orchestrator) PredictModelTimed(ctx context.Context, modelID string, sa
 			logger.Error(err),
 			logger.Int64("consecutive_failures", streak),
 			logger.Duration("duration", duration))
-		if failureStreakNeedsSync(streak) {
+		if failureStreakNeedsSync(streak, prevClass, class) {
 			o.kickInferenceHealthSync()
 		}
 	default:
-		if ended := recordInferenceSuccess(modelID, end); ended >= InferenceFailureNoticeThreshold {
+		// A success that ends a failing run (the class sets the threshold) reconciles.
+		if ended, class := recordInferenceSuccess(modelID, end); ended >= failureThresholdFor(class) {
 			o.kickInferenceHealthSync()
 		}
 		globalInferenceCounters.RecordInvoke(modelID, duration.Microseconds())
@@ -879,13 +911,6 @@ func (o *Orchestrator) ResolveName(scientificName, locale string) string {
 		}
 	}
 	return ""
-}
-
-// OpenFaunaResolver returns the orchestrator's authoritative name resolver so
-// display surfaces that cannot import the classifier package (the datastore) and
-// the api/v2 controller can share the same instance. Never nil after construction.
-func (o *Orchestrator) OpenFaunaResolver() *openfauna.Resolver {
-	return o.openfauna
 }
 
 // RebuildNameResolver rebuilds the OpenFauna sparse index for the given working
@@ -1169,7 +1194,12 @@ func (o *Orchestrator) GetAllProbableSpeciesWithSettings(date time.Time, week fl
 	// cannot desync them. geoLabels is non-nil only on the universal (v3 geomodel)
 	// path, where it covers every scientific name the geomodel knows regardless of
 	// threshold.
-	scores, geo, _, rfState, err := rfs.probableSpecies(date, week, settings)
+	//
+	// The exclude matcher is built once here and shared by the range-filter scoring, the
+	// participant backfill and the bat loop below, so a non-empty exclude list costs one
+	// OpenFauna dataset pass per call.
+	excluder := newExcludeMatcher(settings.Realtime.Species.Exclude, settings.BirdNET.Locale)
+	scores, geo, _, rfState, err := rfs.probableSpeciesExcluding(date, week, settings, excluder)
 	if err != nil {
 		return nil, err
 	}
@@ -1187,7 +1217,6 @@ func (o *Orchestrator) GetAllProbableSpeciesWithSettings(date time.Time, week fl
 	// fails the uncovered participants open wholesale. It reads the built-over participant
 	// snapshot from rfState, the SAME range-filter generation probableSpecies scored, so a
 	// concurrent reload cannot desync geo from the participant walk.
-	excluder := newExcludeMatcher(settings.Realtime.Species.Exclude, settings.BirdNET.Locale)
 	scores = append(scores, rfs.uncoveredParticipantSpecies(rfState, settings, geo, excluder, seenSci)...)
 
 	// Bat-group models are intentionally not location-filtered: the Bat entry
@@ -1661,9 +1690,98 @@ func (o *Orchestrator) RunFilterProcess(dateStr string, week float32) {
 // settings and labels, re-emits the missing-taxonomy diagnostics, then rebuilds the range
 // filter (non-fatal) and the species index. Inference keeps flowing on the previous
 // instance until the fresh one is swapped in.
+//
+// When OpenVINO refuses the rebuilt model (an *OpenVINORefusalError: the selection is
+// explicit and OpenVINO cannot run it), the model is recorded as failed and unloaded
+// instead of left serving on the old instance, so a settings reload leaves the same
+// loaded set a restart with those settings would; the refusal is returned. The unload
+// is skipped when another reload or a variant swap published a newer instance after the
+// refused reload returned and before the unload (see unloadRefusedModel).
 func (o *Orchestrator) ReloadModel() error {
-	_, err := o.reloadEntry(RegistryIDBirdNETV24, v24ReloadBuilder, reloadOpts{check: v24SettingsReloadCheck})
+	return o.reloadV24(v24ReloadBuilder)
+}
+
+// reloadV24 is ReloadModel with the builder supplied, so a test can make the rebuild
+// refuse. reloadEntry reports the settings clone it built from, which also keys the
+// recorded failure, so a settings save that lands during a slow build cannot stamp a
+// refusal with settings the build never used (the retry would then skip the model).
+func (o *Orchestrator) reloadV24(build entryBuilder) error {
+	var snap reloadSnapshot
+	_, err := o.reloadEntry(RegistryIDBirdNETV24, build, reloadOpts{check: v24SettingsReloadCheck, snapshot: &snap})
+	if _, refused := errors.AsType[*OpenVINORefusalError](err); refused {
+		o.unloadRefusedModel(snap.revision, err, inferenceLoadKeyFor(snap.settings))
+		o.syncOpenVINORefusalNotices()
+	}
 	return err
+}
+
+// entryRevision identifies the instance of a loaded model a reload started from: the
+// entry and its swap generation. A refusal unloads the model only while the entry still
+// holds that instance, so it cannot unload one a concurrent reload, variant swap or
+// reinstall published in the meantime.
+type entryRevision struct {
+	id         string
+	entry      *modelEntry // nil when the model was not loaded
+	generation uint64
+}
+
+// entryRevisionOf returns the current revision of registryID's entry.
+func (o *Orchestrator) entryRevisionOf(registryID string) entryRevision {
+	o.mu.RLock()
+	entry := o.models[registryID]
+	o.mu.RUnlock()
+	return newEntryRevision(registryID, entry)
+}
+
+// newEntryRevision reads entry's generation under entry.mu. A nil entry gives a revision
+// that unloadRefusedModel ignores. Every path that publishes an instance
+// (reloadEntry's swap) bumps the generation under the same lock, which is what makes
+// the revision a complete check.
+func newEntryRevision(registryID string, entry *modelEntry) entryRevision {
+	rev := entryRevision{id: registryID, entry: entry}
+	if entry != nil {
+		entry.mu.Lock()
+		rev.generation = entry.generation
+		entry.mu.Unlock()
+	}
+	return rev
+}
+
+// unloadRefusedModel records an OpenVINO refusal as the model's last load failure and
+// then unloads the model, provided the entry still holds the instance the refused reload
+// started from (rev). When a reload or a load replaced it, the model keeps serving and
+// nothing is recorded. The failure is recorded during the detach, before the
+// acoustic-model notice is re-evaluated, so that notice already sees it (a
+// load_failed state, one notice). It does not sync the refusal notices: callers do
+// that once after a batch. It relies only on the refusal, never on the entry's
+// recorded backend triplet.
+func (o *Orchestrator) unloadRefusedModel(rev entryRevision, refusal error, key inferenceLoadKey) {
+	registryID := rev.id
+	o.reloadMu.Lock()
+	defer o.reloadMu.Unlock()
+	if rev.entry == nil {
+		return
+	}
+	// The generation changes only in reloadEntry, which holds reloadMu, so it is
+	// stable for the rest of this call. The map entry is not (LoadModel and
+	// UnloadModel do not take reloadMu), so unloadModel rechecks it under the o.mu
+	// write lock that detaches it, and the failure is recorded only on that detach.
+	rev.entry.mu.Lock()
+	generation := rev.entry.generation
+	rev.entry.mu.Unlock()
+	if generation != rev.generation {
+		GetLogger().Debug("refused model was replaced since the reload started; keeping it",
+			logger.String("registry_id", registryID))
+		return
+	}
+	record := func() { o.recordLoadFailureUnder(registryID, refusal, key) }
+	if err := o.unloadModel(registryID, rev.entry, record); err != nil {
+		GetLogger().Debug("refused model was replaced or already unloaded; keeping the current state",
+			logger.String("registry_id", registryID), logger.Error(err))
+		return
+	}
+	GetLogger().Info("model unloaded because OpenVINO cannot run it and the OpenVINO selection is explicit",
+		logger.String("registry_id", registryID), logger.Error(refusal))
 }
 
 // reloadAnchorRangeFilter rebuilds the range-filter backend from the current
@@ -1718,6 +1836,12 @@ func secondaryTripletFor(settings *conf.Settings) secondaryBackendKey {
 // unconditionally once its rebuild is reconciled: a hard build failure is
 // reported once and the gate still advances, so it is not retried on every
 // subsequent unrelated reload; the user re-toggles the device setting to retry.
+//
+// An *OpenVINORefusalError (explicit selection that OpenVINO cannot honor for the
+// model) is not a build error to report: the model is recorded as failed and
+// unloaded after the loop, so the reload leaves the loaded set a restart would, and
+// a bell notice names the reason (syncOpenVINORefusalNotices). An entry another reload
+// or a variant swap replaced in the meantime is left serving (see unloadRefusedModel).
 //
 // Returns the first build error encountered (for caller notification). The
 // reload itself does not fail on a secondary error because the primary model
@@ -1775,6 +1899,14 @@ func (o *Orchestrator) ReloadSecondaryModels() error {
 	}
 
 	var firstErr error
+	// refused collects the entries OpenVINO refused (explicit selection): they are
+	// unloaded after the loop, since the unload rebuilds the species index and must not
+	// interleave with the per-entry gate reads.
+	type refusedEntry struct {
+		rev entryRevision
+		err error
+	}
+	var refused []refusedEntry
 	// swapped tracks whether any entry's instance was actually replaced, so the species-name
 	// index is rebuilt at most once, after the loop.
 	swapped := false
@@ -1815,13 +1947,22 @@ func (o *Orchestrator) ReloadSecondaryModels() error {
 				threads = runtime.NumCPU()
 			}
 		}
+		var snap reloadSnapshot
 		sw, rerr := o.reloadEntry(ref.id, openvinoCapableSecondaryBuilders[ref.id], reloadOpts{
 			backend:          &triplet,
 			skipSpeciesIndex: true,
 			threads:          threads,
 			settings:         settings,
+			snapshot:         &snap,
 		})
 		if rerr != nil {
+			if _, isRefusal := errors.AsType[*OpenVINORefusalError](rerr); isRefusal {
+				// Not a build error to report: the entry is unloaded below (unless a
+				// newer instance replaced it) and a bell notice names the reason. No
+				// gate advance, since an unloaded entry has no gate.
+				refused = append(refused, refusedEntry{rev: snap.revision, err: rerr})
+				continue
+			}
 			if firstErr == nil {
 				firstErr = rerr
 			}
@@ -1851,6 +1992,17 @@ func (o *Orchestrator) ReloadSecondaryModels() error {
 		}
 	}
 
+	// Unload the refused entries now that the loop is done. The failure is recorded under
+	// the batch's pinned settings, so the retry after a settings reload does not try it
+	// again until the inference settings change once more.
+	if len(refused) > 0 {
+		key := inferenceLoadKeyFor(settings)
+		for _, r := range refused {
+			o.unloadRefusedModel(r.rev, r.err, key)
+		}
+		o.syncOpenVINORefusalNotices()
+	}
+
 	// Rebuild once if any instance was swapped, with no orchestrator lock held. A
 	// backend/device/threads swap keeps the label set, so the union is unchanged; the single
 	// rebuild keeps the "last trigger in a reload sequence republishes with the newest-locale
@@ -1865,15 +2017,32 @@ func (o *Orchestrator) ReloadSecondaryModels() error {
 // Delete releases all resources held by the Orchestrator and its models.
 // After calling Delete, the Orchestrator must not be used. It also clears the bell
 // notices that describe the loaded models (inference failures, BirdNET Geomodel missing).
+// It stops the OpenVINO GPU notice latch and removes the GPU fault observer, so
+// a late fault raises nothing; a GPU notice already raised stays in the store. It
+// stops GPU recovery first (no new pass, no callback or replay) and waits for a pass
+// in flight after the models are closed.
 // The geomodel latch is not stopped: with no model loaded its status has no geomodel issue,
 // so a later sync can only delete the notice, and a delete that fails here is retried on
 // the latch's bounded timer instead of leaving the notice behind. The acoustic-model latch
 // is stopped instead, because "no model loaded" is exactly the state that raises its notice.
 func (o *Orchestrator) Delete() {
+	// Stop GPU recovery first: no new pass starts and no move is reported or replayed,
+	// then clearing the callback waits for one in flight. A pass already running is
+	// waited for after the models are closed.
+	o.stopGPURecovery()
+	o.SetGPURecoveryCallback(nil)
 	// Stop the acoustic-model latch first, before o.mu (its sync takes the latch lock
 	// and then o.mu): a retry of a failed "no acoustic model" notice must not raise one
 	// for this torn-down orchestrator.
 	o.acousticNotice.Stop()
+	o.stopOpenVINORefusalNotices()
+	// The GPU notice is stopped too, and the observer removed, so a late fault
+	// raises nothing for this torn-down orchestrator. A notice already raised stays
+	// in the in-memory store; it only matters at shutdown.
+	o.inferenceHealth.gpuNotice.Stop()
+	if o.unregisterGPUFaultObserver != nil {
+		o.unregisterGPUFaultObserver()
+	}
 
 	// Snapshot the models, stop the scheduler, and clear o.models under o.mu so the
 	// accessors (which resolve the range-filter anchor from o.models under o.mu)
@@ -1931,6 +2100,10 @@ func (o *Orchestrator) Delete() {
 		dropInferenceHealth(id)
 		entry.mu.Unlock()
 	}
+
+	// A recovery pass in flight now finds the models gone (its build is closed by
+	// reloadEntry's orphan path); wait for it before the final reconcile.
+	o.gpuRecovery.wg.Wait()
 
 	// Clear the failure notices of the models just closed and stop their latches
 	// (no model is loaded now; a latch whose delete fails is kept for a retry).
@@ -2067,6 +2240,11 @@ func (o *Orchestrator) LoadModel(registryID string) error {
 			Build()
 	}
 
+	// Re-evaluate the OpenVINO refusal notices on every return path: a failed load
+	// that was an OpenVINO refusal raises its notice, a successful one clears it. The
+	// deferred call runs after the locked closure below released o.mu.
+	defer o.syncOpenVINORefusalNotices()
+
 	// Drain any queued configuration repair after o.mu is released: loaders queue
 	// it under o.mu, and applying it writes config.yaml, so it must run outside the
 	// lock. Registered BEFORE the warm-up drain so that, defers being LIFO, it runs
@@ -2114,9 +2292,14 @@ func (o *Orchestrator) LoadModel(registryID string) error {
 				Build()
 		}
 
+		// One settings snapshot serves the thread count, the failure key and the
+		// published record, so a concurrent settings save cannot stamp a failure
+		// with settings the load never used (the retry would then skip it).
+		settings := o.currentSettings()
+
 		// Give the new model the full thread budget. Inference is serialized by
 		// inferenceMu so concurrent CPU contention cannot occur.
-		dynamicThreads := o.currentSettings().BirdNET.Threads
+		dynamicThreads := settings.BirdNET.Threads
 		if dynamicThreads <= 0 {
 			dynamicThreads = runtime.NumCPU()
 		}
@@ -2125,11 +2308,12 @@ func (o *Orchestrator) LoadModel(registryID string) error {
 			logger.String("registry_id", registryID),
 			logger.Int("threads", dynamicThreads))
 
+		key := inferenceLoadKeyFor(settings)
 		if err := loader(o, dynamicThreads); err != nil {
-			o.recordLoadFailure(registryID, err)
+			o.recordLoadFailureUnder(registryID, err, key)
 			return err
 		}
-		o.publishLoadedModelLocked(registryID, o.currentSettings(), dynamicThreads)
+		o.publishLoadedModelLocked(registryID, settings, dynamicThreads)
 		// The model registered successfully; clear any stale unload tombstone and the
 		// stored load error so a later not-loaded diagnosis reports the model's actual
 		// current state rather than a now-superseded unload or failure. The cumulative
@@ -2185,11 +2369,12 @@ func (o *Orchestrator) LoadModel(registryID string) error {
 // models.enabled takes effect without a restart (Phase 4, since models.enabled is
 // authoritative). Unloads run first to free memory on constrained hosts before loads
 // allocate. It holds no orchestrator lock across the loop (LoadModel/UnloadModel each take
-// o.mu themselves); a model that fails to load is recorded by the loader (recordLoadFailure)
+// o.mu themselves); a model that fails to load is recorded by LoadModel (recordLoadFailureUnder)
 // and skipped so one bad model does not block the rest, matching startup loadEnabledModels.
 // The acoustic-model notice is re-evaluated once at the end regardless of per-model outcome.
 func (o *Orchestrator) ReconcileEnabledModels() (loaded, unloaded []string, err error) {
 	defer o.syncAcousticModelsNotice()
+	defer o.syncOpenVINORefusalNotices() // a disabled model's refusal notice goes
 
 	settings := o.currentSettings()
 
@@ -2243,15 +2428,111 @@ func (o *Orchestrator) ReconcileEnabledModels() (loaded, unloaded []string, err 
 }
 
 // recordLoadFailure atomically increments the load-failure counter for registryID
-// and records the last error text, so a later "model not loaded" diagnosis
-// (modelNotLoadedReason) can explain why the model is missing. Safe to call
-// concurrently; does not require o.mu.
+// and records the last error text together with the inference settings key
+// current now (see RetryFailedLoadsForBackendChange), so a later "model not
+// loaded" diagnosis (modelNotLoadedReason) can explain why the model is
+// missing. LoadModel and loadEnabledModels use recordLoadFailureUnder with the
+// key taken before the loader runs. Safe to call concurrently; does not require o.mu.
 func (o *Orchestrator) recordLoadFailure(registryID string, err error) {
+	o.recordLoadFailureUnder(registryID, err, inferenceLoadKeyFor(o.currentSettings()))
+}
+
+// recordLoadFailureUnder is recordLoadFailure with the inference settings key
+// the failed load started under. Callers that load take the key before the
+// loader runs, so a settings change that lands during a slow load leaves the
+// failure retryable instead of stamping it with settings it never ran under.
+func (o *Orchestrator) recordLoadFailureUnder(registryID string, err error, key inferenceLoadKey) {
 	v, _ := o.modelLoadFailures.LoadOrStore(registryID, new(atomic.Int64))
 	v.(*atomic.Int64).Add(1)
 	if err != nil {
-		o.modelLoadErrors.Store(registryID, err.Error())
+		failure := loadFailure{msg: err.Error(), key: key}
+		if refusal, ok := errors.AsType[*OpenVINORefusalError](err); ok {
+			failure.reason, failure.device = refusal.Reason, refusal.Device
+		}
+		o.modelLoadErrors.Store(registryID, failure)
 	}
+}
+
+// loadFailure is the stored record of a failed model load: the error text, the
+// inference settings the load ran under and, when OpenVINO refused the model, the
+// stable reason code and the device the refusal names (see OpenVINORefusalError).
+type loadFailure struct {
+	msg    string
+	key    inferenceLoadKey
+	reason OpenVINOReason // "" unless the load was an OpenVINO refusal
+	device string         // OpenVINORefusalError.Device; "" without a refusal
+}
+
+// inferenceLoadKey identifies the inference settings that decide how a model is
+// built: the backend, OpenVINO device and CPU thread triplet shared with
+// ReloadSecondaryModels, plus the ONNX Runtime library path. A failed model is
+// worth retrying only when this key changed since the failure.
+type inferenceLoadKey struct {
+	backend secondaryBackendKey
+	ortPath string
+}
+
+// inferenceLoadKeyFor derives the inference load key from settings. A nil
+// settings value yields the zero key.
+func inferenceLoadKeyFor(settings *conf.Settings) inferenceLoadKey {
+	if settings == nil {
+		return inferenceLoadKey{}
+	}
+	return inferenceLoadKey{
+		backend: secondaryTripletFor(settings),
+		ortPath: settings.BirdNET.ONNXRuntimePath,
+	}
+}
+
+// RetryFailedLoadsForBackendChange loads every enabled model that is not loaded
+// and whose last load failed under different inference settings than the current
+// ones, in registry ID order. Each candidate is checked again just before its
+// load, since an earlier load can take seconds: it is skipped when it was disabled,
+// loaded by another path, or the settings went back to the ones it failed under.
+// It returns the IDs that loaded. A model that fails again records the key its
+// load started under, so it is not retried until the settings change once more. Call it after a settings reload, so a corrected
+// backend or OpenVINO device takes effect without a restart. The ONNX Runtime
+// and OpenVINO library paths are part of the key but are restart-only settings,
+// so a change to them alone does not trigger a reload. Holds no lock across the
+// loads; each LoadModel takes the locks it needs.
+func (o *Orchestrator) RetryFailedLoadsForBackendChange() []string {
+	current := inferenceLoadKeyFor(o.currentSettings())
+	var candidates []string
+	o.modelLoadErrors.Range(func(key, value any) bool {
+		id, idOK := key.(string)
+		failure, failureOK := value.(loadFailure)
+		if idOK && failureOK && failure.key != current && o.modelIDEnabled(id) && !o.IsModelLoaded(id) {
+			candidates = append(candidates, id)
+		}
+		return true
+	})
+	slices.Sort(candidates)
+
+	var loaded []string
+	for _, id := range candidates {
+		// An earlier load can take seconds: re-check what the snapshot said, including
+		// whether the settings went back to the ones this model already failed under.
+		if !o.modelIDEnabled(id) || o.IsModelLoaded(id) || o.failedUnderCurrentSettings(id) {
+			continue
+		}
+		if err := o.LoadModel(id); err != nil {
+			continue // LoadModel recorded the failure under the key it started with
+		}
+		loaded = append(loaded, id)
+	}
+	return loaded
+}
+
+// failedUnderCurrentSettings reports whether id's recorded load failure was taken
+// under the inference settings that are current now, so retrying it would repeat a
+// load already known to fail.
+func (o *Orchestrator) failedUnderCurrentSettings(id string) bool {
+	value, ok := o.modelLoadErrors.Load(id)
+	if !ok {
+		return false
+	}
+	failure, ok := value.(loadFailure)
+	return ok && failure.key == inferenceLoadKeyFor(o.currentSettings())
 }
 
 // LoadFailures returns a snapshot of the per-model load-failure counts accumulated
@@ -2277,9 +2558,26 @@ func (o *Orchestrator) LoadErrors() map[string]string {
 	result := make(map[string]string)
 	o.modelLoadErrors.Range(func(key, value any) bool {
 		k, kok := key.(string)
-		v, vok := value.(string)
+		v, vok := value.(loadFailure)
 		if kok && vok && o.modelIDEnabled(k) {
-			result[k] = v
+			result[k] = v.msg
+		}
+		return true
+	})
+	return result
+}
+
+// LoadFailureReasons returns the stable OpenVINO reason code (OpenVINOReason) of the last
+// load failure of each currently-enabled model whose last load was an OpenVINO refusal. A
+// model that failed for another reason, loaded since, or is disabled has no entry. The
+// returned map is a copy; safe to call concurrently.
+func (o *Orchestrator) LoadFailureReasons() map[string]string {
+	result := make(map[string]string)
+	o.modelLoadErrors.Range(func(key, value any) bool {
+		id, idOK := key.(string)
+		failure, failureOK := value.(loadFailure)
+		if idOK && failureOK && failure.reason != "" && o.modelIDEnabled(id) {
+			result[id] = string(failure.reason)
 		}
 		return true
 	})
@@ -2341,6 +2639,12 @@ func (o *Orchestrator) AcousticModelsState() AcousticModelsState {
 // package init.
 var ErrModelNotLoaded = errors.NewStd("model not loaded")
 
+// ErrModelClosed is returned (wrapped, with the model ID) by PredictModel when the
+// model was unloaded, or the orchestrator deleted, while the call waited for its
+// locks. Plain sentinel, never built: nothing failed, so it is not reported. Its
+// text completes "model <id> ...".
+var ErrModelClosed = errors.NewStd("has been closed")
+
 // Reasons a model can be absent from o.models when PredictModel is called.
 // modelNotLoadedReason returns the most specific, most actionable one so a
 // transient not-loaded predict (Sentry BIRDNET-GO-2G6 / 1S1, the monitor that
@@ -2380,7 +2684,8 @@ func (o *Orchestrator) modelNotLoadedReason(modelID string) string {
 	// that failed once, recovered, then was cleanly unloaded would be misreported as
 	// "failed to load" with a stale error instead of "unloaded".
 	if e, ok := o.modelLoadErrors.Load(modelID); ok {
-		lastErr, _ := e.(string)
+		failure, _ := e.(loadFailure)
+		lastErr := failure.msg
 		count := int64(0)
 		if v, ok := o.modelLoadFailures.Load(modelID); ok {
 			count = v.(*atomic.Int64).Load()
@@ -2409,11 +2714,29 @@ func (o *Orchestrator) modelIDEnabled(registryID string) bool {
 	return false
 }
 
-// UnloadModel removes a model from the Orchestrator and releases its resources.
-// Called by ModelManager during uninstall. The built-in v2.4 model is protected
+// UnloadModel removes a model from the Orchestrator and releases its resources,
+// whatever entry it holds (unloadModel with no expected entry). Called by
+// ModelManager during uninstall. The built-in v2.4 model is protected
 // from uninstall by ModelManager (Uninstall refuses the permanent model), not here.
 // Thread-safe.
 func (o *Orchestrator) UnloadModel(registryID string) error {
+	return o.unloadModel(registryID, nil, nil)
+}
+
+// errEntryReplaced is unloadModel's result when the expected entry was replaced.
+var errEntryReplaced = errors.NewStd("model entry was replaced")
+
+// unloadModel is UnloadModel with an optional guard. When expected is non-nil the
+// model is unloaded only while o.models still holds that exact entry, checked under
+// the same o.mu write lock that detaches it, so a concurrent LoadModel that published
+// a replacement is never torn down; otherwise it returns errEntryReplaced. onDetach,
+// when non-nil, runs under the o.mu write lock right after the entry is detached, so
+// it must not block or take any orchestrator lock: the locks ranked above o.mu
+// (reloadMu, rebuildMu, modelSpeciesMu, and the acoustic, geomodel and
+// inference-health notice latches, which take o.mu inside) would invert the lock
+// order, o.mu itself is already held, and the OpenVINO refusal latch must be taken
+// with no orchestrator lock held.
+func (o *Orchestrator) unloadModel(registryID string, expected *modelEntry, onDetach func()) error {
 	log := GetLogger()
 
 	o.mu.Lock()
@@ -2436,9 +2759,17 @@ func (o *Orchestrator) UnloadModel(registryID string) error {
 			Build()
 	}
 
+	if expected != nil && entry != expected {
+		o.mu.Unlock()
+		return errEntryReplaced
+	}
+
 	// Remove from map while holding the write lock so no new PredictModel
 	// calls can obtain this entry.
 	delete(o.models, registryID)
+	if onDetach != nil {
+		onDetach()
+	}
 	// Tombstone the model so a predict that races the asynchronous monitor
 	// teardown (the topology-reconfigure debounce window) is diagnosed as
 	// "unloaded" rather than a bare unknown model. Cleared on the next load.
@@ -2878,6 +3209,14 @@ func (o *Orchestrator) loadEnabledModels(threadAlloc map[string]int) {
 		}
 		registryID := m.registryID
 
+		// The inference settings this load starts under, for the failure record. The
+		// loaders read the backend, OpenVINO device and library paths from the live
+		// settings when they run, so those come from a read taken now; the thread
+		// budget in threadAlloc was computed from the loop's snapshot, so the thread
+		// count comes from there.
+		loadKey := inferenceLoadKeyFor(o.currentSettings())
+		loadKey.backend.threads = settings.BirdNET.Threads
+
 		// Closure with defer ensures the mutex is released even if a
 		// loader panics during model initialization.
 		loadErr := func() error {
@@ -2916,7 +3255,7 @@ func (o *Orchestrator) loadEnabledModels(threadAlloc map[string]int) {
 			// leaves the process running degraded rather than exiting; AcousticModelsState
 			// then reports load_failed. An installed enabled model is retried by the startup
 			// model scan (loadInstalledModels); a model with no on-disk install is not.
-			o.recordLoadFailure(registryID, loadErr)
+			o.recordLoadFailureUnder(registryID, loadErr, loadKey)
 			log.Warn("model failed to load, will retry on the next model scan if installed",
 				logger.String("registry_id", registryID),
 				logger.Error(loadErr))

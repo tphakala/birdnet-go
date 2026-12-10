@@ -41,6 +41,12 @@ const (
 	// checkpoints.
 	migrationWorkerShutdownWait = 2 * time.Second
 
+	// migrationWorkerShutdownGrace is how long shutdown waits for the worker to return
+	// after it interrupted the final drain. It has to cover the rest of the read, the
+	// detection or the related data batch the drain is in, and the worker's exit. It is
+	// added to the wait above and is not bounded by the caller's context.
+	migrationWorkerShutdownGrace = 500 * time.Millisecond
+
 	// msgMigrationWorkerStopping is shown when the worker did not stop in time.
 	msgMigrationWorkerStopping = "Migration worker is still stopping, try again shortly"
 
@@ -147,9 +153,12 @@ func SetV2OnlyMode() {
 // This should be called during graceful shutdown before closing the v2 database.
 // It cancels the worker's context, then calls Stop() and waits, bounded by
 // migrationWorkerShutdownWait and ctx. A final tail sync drain that finishes
-// within that wait completes before the databases close; after it the caller
-// closes them regardless. It returns an error wrapping
-// migration.ErrWorkerStopTimeout when the worker is still running at the deadline.
+// within that wait completes before the databases close. A drain that does not is
+// interrupted, and the worker gets migrationWorkerShutdownGrace, outside ctx, to
+// return; a worker that is not draining gets no extra wait. It returns nil when
+// the worker has exited, also after an interrupted drain. An error wraps
+// migration.ErrWorkerStopTimeout: the worker is still running, and the caller must
+// not close the legacy store under it.
 // Note: We snapshot the variables under lock then release before calling methods
 // to prevent potential deadlocks if Stop() blocks.
 func StopMigrationWorker(ctx context.Context) error {
@@ -169,7 +178,17 @@ func StopMigrationWorker(ctx context.Context) error {
 	// Then call Stop() to close the stop channel and wait for the goroutine to exit
 	waitCtx, waitCancel := context.WithTimeout(ctx, migrationWorkerShutdownWait)
 	defer waitCancel()
-	return worker.Stop(waitCtx)
+	err := worker.Stop(waitCtx)
+	if err != nil && worker.InterruptDrain() {
+		graceCtx, graceCancel := context.WithTimeout(context.WithoutCancel(ctx), migrationWorkerShutdownGrace)
+		defer graceCancel()
+		err = worker.Stop(graceCtx)
+	}
+	// The worker may have exited at the very end of the wait.
+	if !worker.IsRunning() {
+		return nil
+	}
+	return err
 }
 
 // getStateManager returns the state manager with proper locking.

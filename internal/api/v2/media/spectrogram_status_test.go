@@ -56,7 +56,8 @@ func probeError(t *testing.T, path string) error {
 
 // Source errors the clip cannot be rendered from answer 422. ErrInvalidOptions
 // stays a 500: after the parse-site width check no request value reaches it, so
-// it is a server fault.
+// it is a server fault. A not-ready error answers 503 with Retry-After even when
+// its cause is a source error; no other answer carries Retry-After.
 func TestSpectrogramHTTPError_SourceErrorStatus(t *testing.T) {
 	_, h, _ := setupMediaTestEnvironment(t)
 	dir := t.TempDir()
@@ -84,6 +85,18 @@ func TestSpectrogramHTTPError_SourceErrorStatus(t *testing.T) {
 	_, truncatedErr := transcode.DecodeMono(t.Context(), cut, 0)
 	require.ErrorIs(t, truncatedErr, transcode.ErrTruncatedSource)
 
+	// A file the readiness check finds undecodable gives a not-ready error that
+	// also carries ErrUndecodableSource. It must answer 503, so the not-ready
+	// check has to come before the source-status one.
+	nativeCorrupt := filepath.Join(dir, "native-corrupt.flac")
+	writeNativeUndecodable(t, nativeCorrupt)
+	var notReadyErr error
+	synctest.Test(t, func(t *testing.T) {
+		_, notReadyErr = callNative(t.Context(), nativeCorrupt)
+	})
+	require.ErrorIs(t, notReadyErr, transcode.ErrUndecodableSource,
+		"the probe-time cause satisfies both checks, which is why not-ready must be tested first")
+
 	const (
 		unsupportedMsg = "Source audio format is not supported for on-demand processing"
 		undecodableMsg = "Source audio could not be decoded"
@@ -91,62 +104,33 @@ func TestSpectrogramHTTPError_SourceErrorStatus(t *testing.T) {
 		tooShortMsg    = "Source audio is too short for a spectrogram"
 		truncatedMsg   = "Source audio is shorter than its header declares"
 		genericMsg     = "Failed to generate spectrogram"
+		notReadyMsg    = "Audio file is still being processed, please retry"
 	)
 	tests := []struct {
-		name string
-		err  error
-		code int
-		msg  string
+		name       string
+		err        error
+		code       int
+		msg        string
+		retryAfter string // the Retry-After header; empty when it must be absent
 	}{
-		{"unsupported extension", probeError(t, legacy), http.StatusUnprocessableEntity, unsupportedMsg},
-		{"rate below 8 kHz", probeError(t, lowRate), http.StatusUnprocessableEntity, unsupportedMsg},
-		{"undecodable at decode time", decodeErr, http.StatusUnprocessableEntity, undecodableMsg},
-		{"truncated wav", truncatedErr, http.StatusUnprocessableEntity, truncatedMsg},
-		{"too long", probeError(t, huge), http.StatusUnprocessableEntity, tooLongMsg},
-		{"no columns", errors.New(render.ErrNoColumns).Component("spectrogram").Category(errors.CategoryValidation).Build(), http.StatusUnprocessableEntity, tooShortMsg},
-		{"empty clip", errors.New(render.ErrEmptyClip).Component("spectrogram").Category(errors.CategoryValidation).Build(), http.StatusUnprocessableEntity, tooShortMsg},
-		{"invalid options is a server fault", errors.New(render.ErrInvalidOptions).Component("spectrogram").Category(errors.CategoryValidation).Build(), http.StatusInternalServerError, genericMsg},
+		{"unsupported extension", probeError(t, legacy), http.StatusUnprocessableEntity, unsupportedMsg, ""},
+		{"rate below 8 kHz", probeError(t, lowRate), http.StatusUnprocessableEntity, unsupportedMsg, ""},
+		{"undecodable at decode time", decodeErr, http.StatusUnprocessableEntity, undecodableMsg, ""},
+		{"truncated wav", truncatedErr, http.StatusUnprocessableEntity, truncatedMsg, ""},
+		{"too long", probeError(t, huge), http.StatusUnprocessableEntity, tooLongMsg, ""},
+		{"no columns", errors.New(render.ErrNoColumns).Component("spectrogram").Category(errors.CategoryValidation).Build(), http.StatusUnprocessableEntity, tooShortMsg, ""},
+		{"empty clip", errors.New(render.ErrEmptyClip).Component("spectrogram").Category(errors.CategoryValidation).Build(), http.StatusUnprocessableEntity, tooShortMsg, ""},
+		{"invalid options is a server fault", errors.New(render.ErrInvalidOptions).Component("spectrogram").Category(errors.CategoryValidation).Build(), http.StatusInternalServerError, genericMsg, ""},
+		{"not ready wins over an undecodable cause", notReadyErr, http.StatusServiceUnavailable, notReadyMsg, "2"},
 	}
-	e := echo.New()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", http.NoBody), rec)
-			_ = h.spectrogramHTTPError(c, productionWrap(tt.err))
-			assert.Equal(t, tt.code, rec.Code)
-			assert.Contains(t, rec.Body.String(), tt.msg)
+			code, body, retryAfter := requestSpectrogramStatus(t, h, productionWrap(tt.err))
+			assert.Equal(t, tt.code, code)
+			assert.Contains(t, body, tt.msg)
+			assert.Equal(t, tt.retryAfter, retryAfter)
 		})
 	}
-}
-
-func TestSpectrogramHTTPError_NotReadyWinsOverSourceStatus(t *testing.T) {
-	_, h, _ := setupMediaTestEnvironment(t)
-	dir := t.TempDir()
-	corrupt := filepath.Join(dir, "corrupt.flac")
-	writeNativeUndecodable(t, corrupt)
-	legacy := filepath.Join(dir, "legacy.aac")
-	require.NoError(t, os.WriteFile(legacy, make([]byte, nativeReadyUnsupportedBytes), 0o600))
-
-	var notReadyErr, unsupportedErr error
-	synctest.Test(t, func(t *testing.T) {
-		_, notReadyErr = callNative(t.Context(), corrupt)
-		_, unsupportedErr = callNative(t.Context(), legacy)
-	})
-	require.ErrorIs(t, notReadyErr, transcode.ErrUndecodableSource,
-		"the probe-time cause satisfies both checks, which is why not-ready must be tested first")
-
-	e := echo.New()
-	call := func(err error) *httptest.ResponseRecorder {
-		rec := httptest.NewRecorder()
-		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", http.NoBody), rec)
-		_ = h.spectrogramHTTPError(c, err)
-		return rec
-	}
-
-	rec := call(notReadyErr)
-	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
-	assert.Equal(t, "2", rec.Header().Get("Retry-After"))
-	assert.Equal(t, http.StatusUnprocessableEntity, call(unsupportedErr).Code)
 }
 
 func TestSpectrogramSourceStatus_NotReadyIsNotASourceFailure(t *testing.T) {
@@ -228,6 +212,7 @@ func TestSpectrogramEndpoints_RejectOutOfRangeWidthBeforeWork(t *testing.T) {
 	e, h, tempDir := setupMediaTestEnvironment(t)
 
 	writeToneWAV(t, fixturePath(tempDir, sourceName), 48000, 1, fixtureToneHz)
+	ageFile(t, fixturePath(tempDir, sourceName))
 	mockDS := mocks.NewMockInterface(t)
 	mockDS.On("Get", "30").Return(datastore.Note{}, errors.NewStd("not found")).Maybe()
 	mockDS.On("GetNoteClipPath", "30").Return(sourceName, nil).Maybe()

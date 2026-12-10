@@ -92,44 +92,6 @@ func TestCheckAndUpdateSpeciesWithNovelty_NoEpisodeForSameDayDetection(t *testin
 	assert.Equal(t, inactiveNoveltyValue, novelty.NoveltyEpisodeDays)
 }
 
-func TestLoadNoveltyEpisodesFromDatabase_RestoresActiveEpisode(t *testing.T) {
-	t.Parallel()
-
-	const scientificName = "Setophaga castanea"
-	now := time.Date(2026, 5, 23, 10, 0, 0, 0, time.UTC)
-	runStart := time.Date(2026, 5, 23, 0, 0, 0, 0, time.UTC)
-	previousDate := runStart.AddDate(0, 0, -12)
-
-	ds := &noveltyHistoryDatastore{
-		lifetime: []datastore.NewSpeciesData{
-			{
-				ScientificName: scientificName,
-				CommonName:     "Bay-breasted Warbler",
-				FirstSeenDate:  previousDate.Format(time.DateOnly),
-				LastSeenDate:   runStart.Format(time.DateOnly),
-			},
-		},
-		detectionDates: []datastore.SpeciesDetectionDate{
-			{ScientificName: scientificName, Date: runStart.Format(time.DateOnly)},
-		},
-		previousDates: map[string]string{
-			scientificName + "|" + runStart.Format(time.DateOnly): previousDate.Format(time.DateOnly),
-		},
-	}
-
-	tracker := testNoveltyTracker(7)
-	tracker.ds = ds
-	require.NoError(t, tracker.loadLifetimeDataFromDatabase(t.Context(), now))
-	require.NoError(t, tracker.loadNoveltyEpisodesFromDatabase(t.Context(), now))
-
-	_, _, novelty := tracker.CheckAndUpdateSpeciesWithNovelty(scientificName, now.Add(2*time.Hour))
-
-	assert.True(t, novelty.NoveltyEpisodeActive)
-	assert.Equal(t, 0, novelty.DaysSinceLastSeen)
-	assert.Equal(t, 12, novelty.NoveltyEpisodeDays)
-	assert.Equal(t, runStart.Format(time.DateOnly), novelty.NoveltyEpisodeStart.Format(time.DateOnly))
-}
-
 func TestLoadNoveltyEpisodesFromDatabase(t *testing.T) {
 	t.Parallel()
 
@@ -206,6 +168,14 @@ func TestLoadNoveltyEpisodesFromDatabase(t *testing.T) {
 			assert.True(t, episode.NoveltyEpisodeActive)
 			assert.Equal(t, tt.wantDaysSinceLastSeen, episode.DaysSinceLastSeen)
 			assert.Equal(t, tt.wantNoveltyEpisodeDays, episode.NoveltyEpisodeDays)
+			// The restored start is the run start date parsed in UTC, so it
+			// compares exactly; the load time on the same date must not leak in.
+			assert.Equal(t, runStart, episode.NoveltyEpisodeStart)
+
+			// A live detection right after the load sees the loaded last-seen
+			// date (the run start), not the first-seen date.
+			_, _, live := tracker.CheckAndUpdateSpeciesWithNovelty(scientificName, now.Add(2*time.Hour))
+			assert.Equal(t, 0, live.DaysSinceLastSeen)
 		})
 	}
 }

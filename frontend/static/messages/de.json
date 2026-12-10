@@ -554,6 +554,22 @@
         "notPersistentMessage": "Diese Pfade liegen auf Speicher, der gelöscht wird, wenn der Container neu erstellt wird, zum Beispiel bei einem Image-Update: {paths}. Ordnen Sie ihnen in Ihrer Container-Konfiguration ein Volume oder ein Host-Verzeichnis zu.",
         "anonymousVolumeTitle": "Daten liegen in einem anonymen Container-Volume",
         "anonymousVolumeMessage": "Diese Pfade liegen in anonymen Volumes, die die Container-Laufzeit angelegt hat, weil kein Volume zugeordnet war: {paths}. Ein frisch gestarteter Container, zum Beispiel mit docker run nach einem Image-Update, erhält neue leere Volumes, sodass die Daten verloren scheinen. Ordnen Sie ihnen ein benanntes Volume oder ein Host-Verzeichnis zu."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "OpenVINO-GPU ausgefallen",
+        "stoppedMessage": "Die OpenVINO-GPU funktioniert nicht mehr, daher verwendet BirdNET-Go sie bis zum nächsten Neustart nicht mehr. Modelle, die auf der GPU laufen sollen, erkennen bis dahin nichts. Starten Sie BirdNET-Go neu, um die GPU wieder zu verwenden, oder stellen Sie das OpenVINO-Gerät unter Einstellungen > Analyse > Inferenz auf CPU.",
+        "movedTitle": "OpenVINO-GPU ausgefallen, Modelle auf die CPU verschoben",
+        "movedMessage": "Die OpenVINO-GPU funktioniert nicht mehr, daher verwendet BirdNET-Go sie bis zum nächsten Neustart nicht mehr und hat die Modelle, die darauf liefen, auf die CPU verschoben. Die Erkennung läuft weiter. Starten Sie BirdNET-Go neu, um die GPU wieder zu verwenden.",
+        "movedPartialMessage": "Die OpenVINO-GPU funktioniert nicht mehr, daher verwendet BirdNET-Go sie bis zum nächsten Neustart nicht mehr. Diese Modelle konnten nicht auf die CPU verschoben werden und erkennen bis dahin nichts: {models}. Alle anderen Modelle, die auf der GPU liefen, laufen jetzt auf der CPU. Starten Sie BirdNET-Go neu, um die GPU wieder zu verwenden."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# Modell ist nicht geladen} other {# Modelle sind nicht geladen}}",
+        "notBuiltMessage": "Diese Modelle sind für OpenVINO eingestellt, aber diese BirdNET-Go-Version hat keine OpenVINO-Unterstützung, daher sind sie nicht geladen: {models}. Stellen Sie das Inferenz-Backend und das OpenVINO-Gerät unter Einstellungen > Analyse > Inferenz auf Automatisch.",
+        "deviceMissingMessage": "Diese Modelle sind für das OpenVINO-Gerät {device} eingestellt, das auf diesem System nicht verwendet werden kann, daher sind sie nicht geladen: {models}. Wählen Sie ein anderes OpenVINO-Gerät oder stellen Sie das Backend und das OpenVINO-Gerät unter Einstellungen > Analyse > Inferenz auf Automatisch.",
+        "noDeviceMessage": "Das Inferenz-Backend ist auf OpenVINO eingestellt, aber dieses System hat kein OpenVINO-Gerät, das diese Modelle ausführen kann, daher sind sie nicht geladen: {models}. Stellen Sie das Backend unter Einstellungen > Analyse > Inferenz auf Automatisch oder ONNX Runtime.",
+        "modelUnsupportedMessage": "Diese Modelle sind für OpenVINO eingestellt, aber ihre Modelldateien können nicht auf OpenVINO laufen, daher sind sie nicht geladen: {models}. Installieren Sie ihre OpenVINO-Variante aus der Modellgalerie unter Einstellungen > Analyse > Modelle oder stellen Sie das Backend und das OpenVINO-Gerät unter Einstellungen > Analyse > Inferenz auf Automatisch.",
+        "loadFailedMessage": "OpenVINO konnte diese Modelle auf {device} nicht laden, daher sind sie nicht geladen: {models}. Das Anwendungsprotokoll nennt den OpenVINO-Fehler. Wählen Sie ein anderes OpenVINO-Gerät oder stellen Sie das Backend und das OpenVINO-Gerät unter Einstellungen > Analyse > Inferenz auf Automatisch.",
+        "deviceCheckFailedMessage": "Diese Modelle sind für OpenVINO eingestellt, aber die Prüfung der OpenVINO-Geräte ist fehlgeschlagen oder wurde nicht rechtzeitig abgeschlossen, daher sind sie nicht geladen: {models}. Das Anwendungsprotokoll nennt den Fehler. Starten Sie BirdNET-Go neu, um die Prüfung zu wiederholen, oder stellen Sie das Backend und das OpenVINO-Gerät unter Einstellungen > Analyse > Inferenz auf Automatisch."
       }
     },
     "loading": "Benachrichtigungen werden geladen..."
@@ -918,7 +934,7 @@
         "changed": "Art zu {species} geändert",
         "changeFailed": "Die Art konnte nicht geändert werden. Bitte versuchen Sie es erneut.",
         "conflict": "Die Art kann jetzt nicht geändert werden: Die Erkennung wird behalten (gesperrt), oder es wird das alte Datenbankformat verwendet.",
-        "notKnownHere": "{species} wurde an dieser Station noch nie erkannt oder vorhergesagt und kann daher noch nicht ausgewählt werden.",
+        "unknownSpecies": "{species} steht nicht mehr auf der Artenliste und kann daher nicht ausgewählt werden. Schließe diesen Dialog und versuche es erneut.",
         "predictionsTitle": "Weitere Vorhersagen",
         "noPredictions": "Das Modell hat für diese Aufnahme keine weiteren Vorhersagen gespeichert.",
         "allSpecies": "Alle Arten",
@@ -2053,7 +2069,9 @@
       "lastSuccessNever": "Keiner seit dem Laden des Modells",
       "modelFailingHelp": "{reason} Versuchen Sie eine andere Version dieses Modells unter Einstellungen > Analyse > Modelle oder prüfen Sie das oben angezeigte Backend und die Präzision.",
       "modelFailingReasonNonFinite": "Alle letzten Analysen sind fehlgeschlagen, weil das Modell ungültige Werte (NaN oder unendlich) geliefert hat, daher erkennt es nichts.",
-      "modelFailingReasonError": "Alle letzten Analysen sind fehlgeschlagen, weil die Inferenz einen Fehler zurückgegeben hat, daher erkennt das Modell nichts."
+      "modelFailingReasonError": "Alle letzten Analysen sind fehlgeschlagen, weil die Inferenz einen Fehler zurückgegeben hat, daher erkennt das Modell nichts.",
+      "modelFailingGPUFault": "Alle letzten Analysen sind fehlgeschlagen, weil die OpenVINO-GPU ausgefallen ist. Die Inferenz auf der GPU ist bis zum Neustart von BirdNET-Go gestoppt. Stellen Sie zur Behebung in den Inferenz-Einstellungen das OpenVINO-Gerät auf CPU um oder starten Sie BirdNET-Go neu, um es erneut mit der GPU zu versuchen.",
+      "deviceFailed": "{device} (ausgefallen)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -6315,16 +6333,17 @@
       },
       "device": {
         "label": "OpenVINO-Gerät",
-        "helpText": "Wird für Modelle verwendet, die auf OpenVINO laufen.",
-        "helpTextMultipleGpus": "Wird für Modelle verwendet, die auf OpenVINO laufen. Dieses Gerät hat mehr als eine GPU, wähle die aus, auf der die Modelle laufen sollen.",
-        "notDetectedHint": "Die ausgewählte GPU wurde nicht erkannt. Die Modelle laufen mit ONNX Runtime, bis ein anderes Gerät gewählt wird.",
+        "helpText": "Wird für Modelle verwendet, die auf OpenVINO laufen. Bei einem anderen Gerät als Automatisch wird ein Modell, das dort nicht laufen kann, nicht geladen.",
+        "helpTextMultipleGpus": "Wird für Modelle verwendet, die auf OpenVINO laufen. Dieses Gerät hat mehr als eine GPU, wähle die aus, auf der die Modelle laufen sollen. Bei einem anderen Gerät als Automatisch wird ein Modell, das dort nicht laufen kann, nicht geladen.",
+        "notDetectedHint": "Die ausgewählte GPU wurde nicht erkannt. Für OpenVINO eingestellte Modelle werden nicht geladen, bis ein anderes Gerät gewählt wird.",
         "options": {
           "auto": "Automatisch",
           "cpu": "CPU",
           "gpu": "GPU",
           "gpuDefault": "OpenVINO-Standard: {name}",
           "gpuNamed": "{name} ({type})",
-          "notDetected": "{id} (nicht erkannt)"
+          "notDetected": "{id} (nicht erkannt)",
+          "failed": "{label} (ausgefallen)"
         },
         "gpuTypes": {
           "integrated": "integriert",
@@ -6334,6 +6353,8 @@
       "reloadNote": "Beim Ändern des Backends oder Geräts werden die Modelle neu geladen, sodass die Erkennung für einige Sekunden pausiert.",
       "backendsLoading": "Es wird geprüft, welche Laufzeitumgebungen dieses Gerät unterstützt.",
       "backendsUnavailable": "Es konnte nicht gelesen werden, welche Laufzeitumgebungen dieses Gerät unterstützt. Backend und Gerät können nach dem Laden geändert werden.",
+      "gpuFailed": "Die OpenVINO-GPU ist in diesem Lauf ausgefallen, daher verwendet BirdNET-Go sie bis zum nächsten Neustart nicht mehr. Stellen Sie unten das OpenVINO-Gerät auf CPU um oder starten Sie BirdNET-Go neu, um es erneut mit der GPU zu versuchen.",
+      "gpuFailedMoved": "Die OpenVINO-GPU ist in diesem Lauf ausgefallen, daher verwendet BirdNET-Go sie bis zum nächsten Neustart nicht mehr. Die Modelle, die darauf liefen, werden auf die CPU verschoben, und eine Benachrichtigung nennt jedes Modell, das nicht verschoben werden konnte. Starten Sie BirdNET-Go neu, um die GPU wieder zu verwenden.",
       "running": {
         "title": "Aktuell aktiv",
         "description": "Laufzeitumgebung und Präzision, mit der jeder aktivierte Klassifikator läuft.",

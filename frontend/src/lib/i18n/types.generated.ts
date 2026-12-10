@@ -458,6 +458,18 @@ export type TranslationKey =
   | 'notifications.content.storage.notPersistentMessage' // params: paths
   | 'notifications.content.storage.anonymousVolumeTitle'
   | 'notifications.content.storage.anonymousVolumeMessage' // params: paths
+  | 'notifications.content.openvinoGpu.stoppedTitle'
+  | 'notifications.content.openvinoGpu.stoppedMessage'
+  | 'notifications.content.openvinoGpu.movedTitle'
+  | 'notifications.content.openvinoGpu.movedMessage'
+  | 'notifications.content.openvinoGpu.movedPartialMessage' // params: models
+  | 'notifications.content.openvinoRefused.title' // params: count
+  | 'notifications.content.openvinoRefused.notBuiltMessage' // params: models
+  | 'notifications.content.openvinoRefused.deviceMissingMessage' // params: device, models
+  | 'notifications.content.openvinoRefused.noDeviceMessage' // params: models
+  | 'notifications.content.openvinoRefused.modelUnsupportedMessage' // params: models
+  | 'notifications.content.openvinoRefused.loadFailedMessage' // params: device, models
+  | 'notifications.content.openvinoRefused.deviceCheckFailedMessage' // params: models
   | 'notifications.loading'
   | 'search.title'
   | 'search.results'
@@ -728,7 +740,7 @@ export type TranslationKey =
   | 'detections.detail.species.changed' // params: species
   | 'detections.detail.species.changeFailed'
   | 'detections.detail.species.conflict'
-  | 'detections.detail.species.notKnownHere' // params: species
+  | 'detections.detail.species.unknownSpecies' // params: species
   | 'detections.detail.species.predictionsTitle'
   | 'detections.detail.species.noPredictions'
   | 'detections.detail.species.allSpecies'
@@ -1607,6 +1619,8 @@ export type TranslationKey =
   | 'system.inference.modelFailingHelp' // params: reason
   | 'system.inference.modelFailingReasonNonFinite'
   | 'system.inference.modelFailingReasonError'
+  | 'system.inference.modelFailingGPUFault'
+  | 'system.inference.deviceFailed' // params: device
   | 'system.metrics.cpu'
   | 'system.metrics.memory'
   | 'system.metrics.temperature'
@@ -4648,11 +4662,14 @@ export type TranslationKey =
   | 'analysis.inference.device.options.gpuDefault' // params: name
   | 'analysis.inference.device.options.gpuNamed' // params: name, type
   | 'analysis.inference.device.options.notDetected' // params: id
+  | 'analysis.inference.device.options.failed' // params: label
   | 'analysis.inference.device.gpuTypes.integrated'
   | 'analysis.inference.device.gpuTypes.discrete'
   | 'analysis.inference.reloadNote'
   | 'analysis.inference.backendsLoading'
   | 'analysis.inference.backendsUnavailable'
+  | 'analysis.inference.gpuFailed'
+  | 'analysis.inference.gpuFailedMoved'
   | 'analysis.inference.running.title'
   | 'analysis.inference.running.description'
   | 'analysis.inference.running.unknown'
@@ -4942,6 +4959,20 @@ export type TranslationParams = {
   };
   'notifications.content.storage.notPersistentMessage': { paths: string | number };
   'notifications.content.storage.anonymousVolumeMessage': { paths: string | number };
+  'notifications.content.openvinoGpu.movedPartialMessage': { models: string | number };
+  'notifications.content.openvinoRefused.title': { count: string | number };
+  'notifications.content.openvinoRefused.notBuiltMessage': { models: string | number };
+  'notifications.content.openvinoRefused.deviceMissingMessage': {
+    device: string | number;
+    models: string | number;
+  };
+  'notifications.content.openvinoRefused.noDeviceMessage': { models: string | number };
+  'notifications.content.openvinoRefused.modelUnsupportedMessage': { models: string | number };
+  'notifications.content.openvinoRefused.loadFailedMessage': {
+    device: string | number;
+    models: string | number;
+  };
+  'notifications.content.openvinoRefused.deviceCheckFailedMessage': { models: string | number };
   'search.resultsCountOther': { count: string | number };
   'search.review.reviewDetection': { species: string | number };
   'search.detailsPanel.expandDetails': { species: string | number };
@@ -5006,7 +5037,7 @@ export type TranslationParams = {
   'detections.titles.allDetections': { date: string | number };
   'detections.detail.species.confirm': { species: string | number };
   'detections.detail.species.changed': { species: string | number };
-  'detections.detail.species.notKnownHere': { species: string | number };
+  'detections.detail.species.unknownSpecies': { species: string | number };
   'detections.detail.species.searchHintRange': { count: string | number };
   'detections.detail.species.searchHintAll': { count: string | number };
   'detections.detail.aria.confidence': { confidence: string | number };
@@ -5145,6 +5176,7 @@ export type TranslationParams = {
   'system.inference.sourcesDegraded': { count: string | number; total: string | number };
   'system.inference.coDetectedHelp': { seconds: string | number };
   'system.inference.modelFailingHelp': { reason: string | number };
+  'system.inference.deviceFailed': { device: string | number };
   'analytics.hub.card.notEnoughDataHint': { min: string | number };
   'analytics.species.notes.tooLong': { max: string | number };
   'analytics.species.notes.truncated': { max: string | number };
@@ -5527,6 +5559,7 @@ export type TranslationParams = {
   'analysis.inference.device.options.gpuDefault': { name: string | number };
   'analysis.inference.device.options.gpuNamed': { name: string | number; type: string | number };
   'analysis.inference.device.options.notDetected': { id: string | number };
+  'analysis.inference.device.options.failed': { label: string | number };
   'analysis.scope.rangeFilter.appliesTo': { models: string | number };
   'analysis.scope.rangeFilter.notApplied': { models: string | number };
   'health.metricFooter.healthyOfTotal': { healthy: string | number; total: string | number };

@@ -554,6 +554,22 @@
         "notPersistentMessage": "Nämä polut ovat tallennustilassa, joka poistetaan, kun kontti luodaan uudelleen, esimerkiksi image-päivityksen yhteydessä: {paths}. Yhdistä niihin taltio tai isäntäkoneen hakemisto konttisi asetuksissa.",
         "anonymousVolumeTitle": "Tiedot tallennetaan nimettömälle konttitaltiolle",
         "anonymousVolumeMessage": "Nämä polut ovat nimettömillä taltioilla, jotka konttiympäristö loi, koska taltiota ei ollut yhdistetty: {paths}. Uudelleen käynnistetty kontti, esimerkiksi docker run -komennolla image-päivityksen jälkeen, saa uudet tyhjät taltiot, joten tiedot näyttävät kadonneen. Yhdistä niihin nimetty taltio tai isäntäkoneen hakemisto."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "OpenVINO-GPU epäonnistui",
+        "stoppedMessage": "OpenVINO-GPU lakkasi toimimasta, joten BirdNET-Go lopetti sen käytön seuraavaan uudelleenkäynnistykseen asti. GPU:lla ajettaviksi asetetut mallit eivät tunnista mitään siihen asti. Käynnistä BirdNET-Go uudelleen käyttääksesi GPU:ta uudelleen tai aseta OpenVINO-laitteeksi CPU kohdassa Asetukset > Analyysi > Inferenssi.",
+        "movedTitle": "OpenVINO-GPU epäonnistui, mallit siirrettiin CPU:lle",
+        "movedMessage": "OpenVINO-GPU lakkasi toimimasta, joten BirdNET-Go lopetti sen käytön seuraavaan uudelleenkäynnistykseen asti ja siirsi sillä ajetut mallit CPU:lle. Tunnistus jatkuu. Käynnistä BirdNET-Go uudelleen käyttääksesi GPU:ta uudelleen.",
+        "movedPartialMessage": "OpenVINO-GPU lakkasi toimimasta, joten BirdNET-Go lopetti sen käytön seuraavaan uudelleenkäynnistykseen asti. Näitä malleja ei voitu siirtää CPU:lle, eivätkä ne tunnista mitään siihen asti: {models}. Muut GPU:lla ajetut mallit toimivat nyt CPU:lla. Käynnistä BirdNET-Go uudelleen käyttääksesi GPU:ta uudelleen."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# mallia ei ole ladattu} other {# mallia ei ole ladattu}}",
+        "notBuiltMessage": "Nämä mallit on asetettu suoritettavaksi OpenVINO:ssa, mutta tässä BirdNET-Go-versiossa ei ole OpenVINO-tukea, joten niitä ei ladata: {models}. Aseta inferenssin taustajärjestelmäksi ja OpenVINO-laitteeksi Automaattinen kohdassa Asetukset > Analyysi > Inferenssi.",
+        "deviceMissingMessage": "Nämä mallit on asetettu suoritettavaksi OpenVINO-laitteella {device}, jota ei voi käyttää tässä järjestelmässä, joten niitä ei ladata: {models}. Valitse toinen OpenVINO-laite tai aseta taustajärjestelmäksi ja OpenVINO-laitteeksi Automaattinen kohdassa Asetukset > Analyysi > Inferenssi.",
+        "noDeviceMessage": "Inferenssin taustajärjestelmäksi on asetettu OpenVINO, mutta tässä järjestelmässä ei ole OpenVINO-laitetta, joka voisi suorittaa nämä mallit, joten niitä ei ladata: {models}. Aseta taustajärjestelmäksi Automaattinen tai ONNX Runtime kohdassa Asetukset > Analyysi > Inferenssi.",
+        "modelUnsupportedMessage": "Nämä mallit on asetettu suoritettavaksi OpenVINO:ssa, mutta niiden mallitiedostot eivät toimi OpenVINO:ssa, joten niitä ei ladata: {models}. Asenna niiden OpenVINO-versio malligalleriasta kohdassa Asetukset > Analyysi > Mallit tai aseta taustajärjestelmäksi ja OpenVINO-laitteeksi Automaattinen kohdassa Asetukset > Analyysi > Inferenssi.",
+        "loadFailedMessage": "OpenVINO ei voinut ladata näitä malleja laitteelle {device}, joten niitä ei ladata: {models}. Sovelluksen loki kertoo OpenVINO:n virheen. Valitse toinen OpenVINO-laite tai aseta taustajärjestelmäksi ja OpenVINO-laitteeksi Automaattinen kohdassa Asetukset > Analyysi > Inferenssi.",
+        "deviceCheckFailedMessage": "Nämä mallit on asetettu suoritettavaksi OpenVINO:ssa, mutta OpenVINO-laitteiden tarkistus epäonnistui tai ei valmistunut ajoissa, joten niitä ei ladata: {models}. Sovelluksen loki kertoo virheen. Käynnistä BirdNET-Go uudelleen, jotta laitteet tarkistetaan uudestaan, tai aseta taustajärjestelmäksi ja OpenVINO-laitteeksi Automaattinen kohdassa Asetukset > Analyysi > Inferenssi."
       }
     },
     "loading": "Ladataan ilmoituksia..."
@@ -918,7 +934,7 @@
         "changed": "Lajiksi vaihdettu {species}",
         "changeFailed": "Lajia ei voitu vaihtaa. Yritä uudelleen.",
         "conflict": "Lajia ei voi nyt vaihtaa: havainto on säilytetty (lukittu) tai käytössä on vanha tietokantamuoto.",
-        "notKnownHere": "Lajia {species} ei ole koskaan havaittu tai ennustettu tällä asemalla, joten sitä ei voi vielä valita.",
+        "unknownSpecies": "Laji {species} ei ole enää lajiluettelossa, joten sitä ei voi valita. Sulje tämä ikkuna ja yritä uudelleen.",
         "predictionsTitle": "Muut ennusteet",
         "noPredictions": "Malli ei tallentanut muita ennusteita tälle tallenteelle.",
         "allSpecies": "Kaikki lajit",
@@ -2053,7 +2069,9 @@
       "lastSuccessNever": "Ei yhtään mallin latauksen jälkeen",
       "modelFailingHelp": "{reason} Kokeile tämän mallin toista versiota kohdassa Asetukset > Analyysi > Mallit tai tarkista yllä näkyvä taustajärjestelmä ja tarkkuus.",
       "modelFailingReasonNonFinite": "Kaikki viimeaikaiset analyysit epäonnistuivat, koska malli palautti virheellisiä pisteitä (NaN tai äärettömiä), joten se ei tunnista mitään.",
-      "modelFailingReasonError": "Kaikki viimeaikaiset analyysit epäonnistuivat, koska päättely palautti virheen, joten malli ei tunnista mitään."
+      "modelFailingReasonError": "Kaikki viimeaikaiset analyysit epäonnistuivat, koska päättely palautti virheen, joten malli ei tunnista mitään.",
+      "modelFailingGPUFault": "Kaikki viimeaikaiset analyysit epäonnistuivat, koska OpenVINO-GPU epäonnistui. GPU:n päättely on pysäytetty, kunnes BirdNET-Go käynnistetään uudelleen. Korjaa ongelma vaihtamalla päättelyasetuksissa OpenVINO-laitteeksi CPU tai käynnistä BirdNET-Go uudelleen kokeillaksesi GPU:ta uudestaan.",
+      "deviceFailed": "{device} (epäonnistui)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -6315,16 +6333,17 @@
       },
       "device": {
         "label": "OpenVINO-laite",
-        "helpText": "Käytetään malleille, jotka suoritetaan OpenVINO:ssa.",
-        "helpTextMultipleGpus": "Käytetään malleille, jotka suoritetaan OpenVINO:ssa. Tässä laitteessa on useampi kuin yksi GPU, joten valitse se, jolla mallit suoritetaan.",
-        "notDetectedHint": "Valittua GPU:ta ei löydy. Mallit suoritetaan ONNX Runtimella, kunnes valitaan toinen laite.",
+        "helpText": "Käytetään malleille, jotka suoritetaan OpenVINO:ssa. Muulla laitteella kuin Automaattinen mallia, joka ei voi toimia siinä, ei ladata.",
+        "helpTextMultipleGpus": "Käytetään malleille, jotka suoritetaan OpenVINO:ssa. Tässä laitteessa on useampi kuin yksi GPU, joten valitse se, jolla mallit suoritetaan. Muulla laitteella kuin Automaattinen mallia, joka ei voi toimia siinä, ei ladata.",
+        "notDetectedHint": "Valittua GPU:ta ei löydy. OpenVINO:lle asetettuja malleja ei ladata, ennen kuin valitaan toinen laite.",
         "options": {
           "auto": "Automaattinen",
           "cpu": "CPU",
           "gpu": "GPU",
           "gpuDefault": "OpenVINOn oletus: {name}",
           "gpuNamed": "{name} ({type})",
-          "notDetected": "{id} (ei löydy)"
+          "notDetected": "{id} (ei löydy)",
+          "failed": "{label} (epäonnistui)"
         },
         "gpuTypes": {
           "integrated": "integroitu",
@@ -6334,6 +6353,8 @@
       "reloadNote": "Taustajärjestelmän tai laitteen vaihtaminen lataa mallit uudelleen, joten tunnistus keskeytyy muutamaksi sekunniksi.",
       "backendsLoading": "Tarkistetaan, mitä suoritusympäristöjä tämä laite tukee.",
       "backendsUnavailable": "Ei voitu lukea, mitä suoritusympäristöjä tämä laite tukee. Taustajärjestelmä ja laite voidaan vaihtaa latauksen jälkeen.",
+      "gpuFailed": "OpenVINO-GPU epäonnistui tässä ajossa, joten BirdNET-Go lopetti sen käytön seuraavaan uudelleenkäynnistykseen asti. Vaihda alla OpenVINO-laitteeksi CPU tai käynnistä BirdNET-Go uudelleen kokeillaksesi GPU:ta uudestaan.",
+      "gpuFailedMoved": "OpenVINO-GPU epäonnistui tämän ajon aikana, joten BirdNET-Go lopetti sen käytön seuraavaan uudelleenkäynnistykseen asti. Sillä ajetut mallit siirretään CPU:lle, ja jos jotain mallia ei voitu siirtää, ilmoitus nimeää sen. Käynnistä BirdNET-Go uudelleen käyttääksesi GPU:ta uudelleen.",
       "running": {
         "title": "Nyt käynnissä",
         "description": "Suoritusympäristö ja tarkkuus, joilla kukin käytössä oleva luokittelija toimii.",

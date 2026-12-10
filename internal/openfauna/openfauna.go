@@ -1,12 +1,11 @@
 // Package openfauna provides read-only, memory-frugal lookups of species common
-// names (translations across many locales) and taxonomic metadata, embedded from
-// a vendored copy of the compiled OpenFauna dataset
-// (https://github.com/tphakala/openfauna).
+// names (translations across many locales), embedded from a vendored copy of the
+// compiled OpenFauna dataset (https://github.com/tphakala/openfauna).
 //
 // The dataset is large (tens of thousands of species across 40+ locales), so the
 // package never materializes all of it. Build a sparse Index for just the species
-// and locale you need with BuildIndex, and use Lookup/LookupMeta for the rare
-// species that fall outside a pre-built Index. LookupScientificNames serves the
+// and locale you need with BuildIndex, and use Lookup for the rare species that
+// fall outside a pre-built Index. LookupScientificNames serves the
 // reverse direction (localized common name -> scientific name) for the rare need to
 // canonicalize a user-supplied common name.
 //
@@ -81,9 +80,7 @@ type Meta struct {
 // Index is a sparse, immutable lookup table for a single locale, holding only the
 // species requested at BuildIndex time. It is safe for concurrent reads.
 type Index struct {
-	locale string
-	names  map[string]string // scientific name -> common name (this locale)
-	meta   map[string]Meta   // scientific name -> metadata
+	names map[string]string // scientific name -> common name (this locale)
 }
 
 // translationRowFunc receives one decoded translations row.
@@ -136,9 +133,6 @@ func decodeTranslationRows(src io.Reader, fn translationRowFunc) error {
 	}
 }
 
-// metaRowFunc receives one decoded metadata row.
-type metaRowFunc func(scientific string, m Meta) error
-
 // metadataRecord mirrors one metadata.jsonl object.
 type metadataRecord struct {
 	ScientificName string `json:"scientific_name"`
@@ -150,28 +144,6 @@ type metadataRecord struct {
 	} `json:"taxonomy"`
 	Links map[string]LinkEntry `json:"links"`
 }
-
-// streamMetadata decodes the embedded metadata.jsonl.gz one object per line. It
-// never holds more than one record in memory.
-func streamMetadata(fn metaRowFunc) error {
-	zr, err := gzip.NewReader(bytes.NewReader(metadataGz))
-	if err != nil {
-		return errors.New(err).
-			Component(loggerModule).
-			Category(errors.CategoryFileParsing).
-			Context("operation", "open_metadata_gzip").
-			Build()
-	}
-	defer func() { _ = zr.Close() }()
-	return decodeMetadataRows(zr, fn)
-}
-
-// maxMalformedMetadataLogs caps how many individual malformed-record failures are
-// logged per scan. A structurally wrong dataset makes EVERY line fail, and this
-// function runs at startup and on request-path lookups, so an uncapped per-record
-// Error log turns one problem into a ~15k-event log and telemetry storm. Past the
-// cap the failures are still counted and reported once, in the summary.
-const maxMalformedMetadataLogs = 10
 
 // metaNameFunc receives one metadata record's scientific name together with the raw
 // line it came from, so a caller that only needs to FIND a record pays for decoding
@@ -204,8 +176,8 @@ func streamMetadataNames(fn metaNameFunc) error {
 		if line := bytes.TrimSpace(raw); len(line) > 0 {
 			var rec metadataNameRecord
 			// A malformed line is skipped here without logging: this path is a
-			// lookup, and decodeMetadataRows already reports dataset-level problems
-			// (with a cap) on the paths that read the whole stream.
+			// lookup, and the embedded dataset's shape is gated by the package
+			// tests rather than re-checked on every scan.
 			if err := json.Unmarshal(line, &rec); err == nil && rec.ScientificName != "" {
 				if cbErr := fn(rec.ScientificName, line); cbErr != nil {
 					return cbErr
@@ -223,96 +195,6 @@ func streamMetadataNames(fn metaNameFunc) error {
 				Build()
 		}
 	}
-}
-
-// decodeMetadataRows reads newline-delimited JSON metadata from src and calls fn
-// for each record. Split out so the decoding can be tested with synthetic data.
-//
-// A single unusable record is skipped so one bad line cannot wipe out every
-// species' taxonomy and links. A dataset in which NOTHING is usable is a different
-// class of problem and is returned as an error: that means the schema moved (a
-// renamed or re-nested scientific_name key, an array instead of NDJSON), and
-// silently yielding an empty index would strip taxonomy and every external link
-// from the whole application with no diagnostic at all. The manifest's schema gate
-// does not catch it, because a key rename need not bump the major version.
-func decodeMetadataRows(src io.Reader, fn metaRowFunc) error {
-	// Read line by line with a bufio.Reader rather than bufio.Scanner: ReadBytes
-	// grows to fit an arbitrarily long record (no fixed token cap) and lets us skip
-	// a single malformed line instead of aborting the whole stream.
-	br := bufio.NewReader(src)
-	var (
-		lines     int // non-empty lines seen
-		usable    int // records that yielded a scientific name
-		malformed int // lines that failed to parse
-		nameless  int // lines that parsed but carried no scientific name
-	)
-	for {
-		raw, readErr := br.ReadBytes('\n')
-		// Process whatever was read before handling readErr, so a final line without
-		// a trailing newline is not dropped.
-		if line := bytes.TrimSpace(raw); len(line) > 0 {
-			lines++
-			var rec metadataRecord
-			switch err := json.Unmarshal(line, &rec); {
-			case err != nil:
-				malformed++
-				if malformed <= maxMalformedMetadataLogs {
-					GetLogger().Error("skipping malformed openfauna metadata record",
-						logger.Error(err))
-				}
-			case rec.ScientificName == "":
-				nameless++
-			default:
-				usable++
-				m := Meta{
-					Class:        rec.Taxonomy.Class,
-					Order:        rec.Taxonomy.Order,
-					Family:       rec.Taxonomy.Family,
-					FamilyCommon: rec.Taxonomy.FamilyCommon,
-					Links:        rec.Links,
-				}
-				if cbErr := fn(rec.ScientificName, m); cbErr != nil {
-					// A callback sentinel (errStop) is control flow, not a data
-					// problem: return it untouched and skip the usability check,
-					// which has not seen the whole stream.
-					return cbErr
-				}
-			}
-		}
-		if readErr != nil {
-			if errors.Is(readErr, io.EOF) {
-				return metadataUsabilityError(lines, usable, malformed, nameless)
-			}
-			return errors.New(readErr).
-				Component(loggerModule).
-				Category(errors.CategoryFileParsing).
-				Context("operation", "scan_metadata_jsonl").
-				Build()
-		}
-	}
-}
-
-// metadataUsabilityError reports a structurally unusable metadata stream, and logs a
-// one-line summary when records were dropped but the dataset is still usable.
-func metadataUsabilityError(lines, usable, malformed, nameless int) error {
-	if lines > 0 && usable == 0 {
-		return errors.Newf(
-			"openfauna: metadata unusable — %d records read, none carried a scientific name (%d malformed, %d nameless); the dataset schema has probably changed",
-			lines, malformed, nameless).
-			Component(loggerModule).
-			Category(errors.CategoryFileParsing).
-			Context("operation", "decode_metadata").
-			Build()
-	}
-	if malformed > 0 || nameless > 0 {
-		GetLogger().Warn("openfauna metadata decoded with skipped records",
-			logger.Int("usable", usable),
-			logger.Int("malformed", malformed),
-			logger.Int("nameless", nameless),
-			logger.Int("logged_malformed", min(malformed, maxMalformedMetadataLogs)),
-		)
-	}
-	return nil
 }
 
 // normalizeName canonicalizes a scientific name for case-insensitive matching.
@@ -352,8 +234,8 @@ func warnOnSchemaMismatch() {
 }
 
 // BuildIndex streams the embedded dataset once and returns a sparse Index holding
-// only the requested scientific names, with common names for the given locale and
-// metadata for those species. Names not present in the dataset are simply absent.
+// only the requested scientific names, with common names for the given locale.
+// Names not present in the dataset are simply absent.
 // An unrecognized locale yields an Index with no translations (still valid).
 //
 // Memory: only matching rows are retained; the full dataset is never held at once.
@@ -369,11 +251,7 @@ func BuildIndex(scientificNames []string, locale string) (*Index, error) {
 	for _, n := range scientificNames {
 		want[normalizeName(n)] = struct{}{}
 	}
-	ix := &Index{
-		locale: locale,
-		names:  make(map[string]string, len(want)),
-		meta:   make(map[string]Meta, len(want)),
-	}
+	ix := &Index{names: make(map[string]string, len(want))}
 	if len(want) == 0 {
 		return ix, nil
 	}
@@ -395,26 +273,11 @@ func BuildIndex(scientificNames []string, locale string) (*Index, error) {
 		return nil, err
 	}
 
-	if err := streamMetadata(func(sci string, m Meta) error {
-		key := normalizeName(sci)
-		if _, ok := want[key]; ok {
-			ix.meta[key] = m
-		}
-		return nil
-	}); err != nil {
-		GetLogger().Error("failed to read embedded metadata",
-			logger.String("locale", locale),
-			logger.Error(err),
-		)
-		return nil, err
-	}
-
 	GetLogger().Info("built openfauna species index",
 		logger.String("locale", locale),
 		logger.String("data_version", DataVersion()),
 		logger.Int("requested", len(want)),
 		logger.Int("resolved_names", len(ix.names)),
-		logger.Int("with_metadata", len(ix.meta)),
 	)
 	return ix, nil
 }
@@ -428,24 +291,6 @@ func (ix *Index) CommonName(scientific string) (string, bool) {
 	}
 	v, ok := ix.names[normalizeName(scientific)]
 	return v, ok
-}
-
-// Meta returns taxonomy metadata for a scientific name, if present. A nil
-// Index reports not-found rather than panicking.
-func (ix *Index) Meta(scientific string) (Meta, bool) {
-	if ix == nil {
-		return Meta{}, false
-	}
-	v, ok := ix.meta[normalizeName(scientific)]
-	return v.clone(), ok
-}
-
-// Locale returns the locale this Index was built for, or "" for a nil Index.
-func (ix *Index) Locale() string {
-	if ix == nil {
-		return ""
-	}
-	return ix.locale
 }
 
 // errStop is returned by a streaming callback to halt iteration early once the
@@ -491,8 +336,8 @@ func Lookup(scientific, locale string) (string, bool) {
 // Each name's scientific list is de-duplicated and sorted.
 //
 // It exists for the rare cold-path need to canonicalize user-supplied localized common
-// names (for example a non-primary model's bat or mammal, whose model label is
-// scientific-only so the forward, scientific-keyed resolvers cannot reverse it). The
+// names (for example a bat or mammal from a model whose labels are scientific-only,
+// so the forward, scientific-keyed resolvers cannot reverse it). The
 // scan is O(dataset) once regardless of how many names are requested, so callers batch
 // all of a rebuild's unresolved overrides into one call rather than looping; it must
 // not be used on a hot path.
@@ -626,8 +471,8 @@ func ReverseResolveToScientificSet(entries []string, bngLocale string) map[strin
 // translation in either the active locale or English is absent from the result.
 //
 // It exists for the cold-path need to give the reverse search maps a localized
-// common name for every model label, including the scientific-only labels emitted
-// by non-primary models (bats, Perch-unique species) that the forward,
+// common name for every model label, including the labels of models with
+// scientific-only labels (bats, Perch-unique species) that the forward,
 // scientific-keyed working-set resolver (ResolveLocal) does not cover. The scan is
 // O(dataset) once regardless of how many names are requested, so callers batch all
 // of a name-map rebuild's unresolved labels into one call; it must not be used on a
@@ -721,21 +566,7 @@ func lookupCommonNamesEffective(scientificNames []string, eff string) map[string
 	return out
 }
 
-// clone returns a copy safe to hand to a caller. Copying a Meta by value does NOT
-// copy its Links map, so returning the memoized value directly published one shared,
-// mutable map to every concurrent caller: a caller adding or deleting a key — the
-// natural reading of a by-value return — would race the ranges ExternalLinks performs
-// on the request path and trigger an unrecoverable "concurrent map read and map
-// write" fatal error. Sources() already clones for exactly this reason.
-func (m Meta) clone() Meta {
-	if m.Links == nil {
-		return m
-	}
-	m.Links = maps.Clone(m.Links)
-	return m
-}
-
-// metaCacheMaxEntries bounds the LookupMeta memo. The embedded metadata covers
+// metaCacheMaxEntries bounds the metadata memo. The embedded metadata covers
 // ~15k species; the cap sits above that so every real species can be memoized
 // while a flood of distinct never-present names cannot grow the memo without limit.
 const metaCacheMaxEntries = 20000
@@ -749,14 +580,14 @@ const metaCacheMaxEntries = 20000
 // negatives well below the ~15k real species keeps that capacity reserved for them.
 //
 // Past the cap an unknown name goes unmemoized, which is NOT cheap: a miss pays the
-// full embedded-dataset scan, measured at ~25-30ms for LookupMeta and ~150-200ms for
+// full embedded-dataset scan, measured at ~25-30ms for a metadata lookup and ~150-200ms for
 // LookupCommonName. The cap is a memory bound and a guard for the present-entry
 // budget, not a performance win. It does not make an adversarial case worse either:
 // a caller walking DISTINCT unknown names never repeats a key, so it pays that scan
 // on first sight whether or not the result would have been memoized.
 const metaNegCacheMaxEntries = 2000
 
-// metaCacheEntry is a memoized LookupMeta result. found distinguishes a cached
+// metaCacheEntry is a memoized metadata lookup result. found distinguishes a cached
 // "present" entry from a cached "absent" one so negative lookups are memoized too.
 type metaCacheEntry struct {
 	meta  Meta
@@ -764,7 +595,7 @@ type metaCacheEntry struct {
 }
 
 var (
-	// metaCache memoizes LookupMeta. The embedded dataset is immutable, so a result
+	// metaCache memoizes lookupMetaShared. The embedded dataset is immutable, so a result
 	// (present or absent) for a scientific name never changes; caching it avoids the
 	// O(dataset) metadata scan on repeat lookups (e.g. the per-request external links
 	// built for a guide, and the guide provider's enrichment fetches).
@@ -773,7 +604,7 @@ var (
 	metaNegCacheCount atomic.Int64 // absent-entry count guarding the negative cap
 )
 
-// storeMetaCache records a LookupMeta result under the soft caps. Which cap applies
+// storeMetaCache records a metadata lookup result under the soft caps. Which cap applies
 // depends on the result: a present entry is admitted while under metaCacheMaxEntries,
 // an absent one while under metaNegCacheMaxEntries (see those constants). A slot is
 // reserved up front in the matching counter and rolled back on overflow or when a
@@ -820,10 +651,8 @@ type Taxonomy struct {
 }
 
 // LookupTaxonomy returns only the scalar taxonomy fields for one scientific name,
-// sharing LookupMeta's memo and dataset scan. Prefer it over LookupMeta wherever
-// the caller never reads Links: LookupMeta must clone the memoized Links map on
-// every call (including memo hits) to keep the shared entry immutable, and that
-// allocation is pure waste for a caller that only wants Family.
+// sharing the metadata memo and dataset scan with ExternalLinks. It hands out no
+// Links map, so the memoized entry stays private to this package.
 func LookupTaxonomy(scientific string) (Taxonomy, bool) {
 	m, ok := lookupMetaShared(scientific)
 	return Taxonomy{
@@ -832,17 +661,6 @@ func LookupTaxonomy(scientific string) (Taxonomy, bool) {
 		Family:       m.Family,
 		FamilyCommon: m.FamilyCommon,
 	}, ok
-}
-
-// LookupMeta returns taxonomy/link metadata for one scientific name. The first
-// lookup for a name scans the embedded dataset; the immutable result is then
-// memoized so repeat lookups are O(1). The dataset-scan cost (see Lookup) is paid
-// only on the first, uncached lookup of each name.
-func LookupMeta(scientific string) (Meta, bool) {
-	m, ok := lookupMetaShared(scientific)
-	// m.Links is the memoized map, shared with the cache and every other caller,
-	// so hand out a clone.
-	return m.clone(), ok
 }
 
 // decodeMetaRecord decodes one metadata line into a Meta, reporting ok=false when
@@ -873,10 +691,9 @@ func decodeMetaRecord(line []byte) (Meta, bool) {
 	}, true
 }
 
-// lookupMetaShared is the shared body of LookupMeta and LookupTaxonomy. It returns
-// the memoized Meta AS STORED: the Links map is the shared one, so callers must
-// clone it before returning it outside this package or reading it after any
-// mutation. Only LookupMeta exposes Links, and it clones.
+// lookupMetaShared is the shared metadata lookup behind LookupTaxonomy and
+// ExternalLinks. It returns the memoized Meta AS STORED: the Links map is the shared
+// one, so callers must treat it as read-only and never hand it outside this package.
 func lookupMetaShared(scientific string) (Meta, bool) {
 	// The guide metadata path can be reached without BuildIndex, so run the
 	// schema gate here too (sync.Once-guarded; logs at most once per run).
@@ -1004,12 +821,12 @@ func LookupCommonName(scientificName, bngLocale string) (string, bool) {
 }
 
 // PrimeCaches resolves a batch of scientific names in one pass over each embedded
-// dataset and populates the LookupCommonName and LookupMeta memos with the results,
+// dataset and populates the LookupCommonName and metadata memos with the results,
 // so subsequent single-name lookups for those species are served from memory.
 //
 // It exists for the startup warm and any other caller that already knows its whole
 // working set. Resolving N species one at a time costs N passes: LookupCommonName
-// and LookupMeta each decompress and scan an embedded blob on a memo miss, and the
+// and the metadata lookup each decompress and scan an embedded blob on a memo miss, and the
 // translations blob alone inflates to ~20 MB. Priming 50 species — the default warm
 // target — therefore drops from roughly a hundred scans to two, which on the
 // Raspberry-Pi-class hardware this project targets is the difference between tens of
@@ -1098,11 +915,11 @@ func primeMeta(scientificNames []string) {
 	if len(want) == 0 {
 		return
 	}
-	// This path substitutes for LookupMeta, so it owes the same schema gate
+	// This path substitutes for lookupMetaShared, so it owes the same schema gate
 	// (sync.Once-guarded; logs at most once per run).
 	warnOnSchemaMismatch()
 	found := make(map[string]Meta, len(want))
-	// Decode names first and the full record only on a match, exactly as LookupMeta
+	// Decode names first and the full record only on a match, exactly as lookupMetaShared
 	// does: a full decode of every record allocates a Links map per species (~15k of
 	// them) to keep a handful. With the early exit below, priming a batch is then
 	// bounded by what the single-name path would have paid for its slowest member.

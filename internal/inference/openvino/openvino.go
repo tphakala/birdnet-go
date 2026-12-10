@@ -51,7 +51,7 @@ func IsGPUDevice(name string) bool {
 
 // ErrOpenVINOUnavailable is returned when the OpenVINO backend is not compiled
 // in (no "openvino" build tag) or libopenvino_c cannot be loaded at runtime.
-// Callers treat it as "fall back to ORT". Declared with errors.NewStd (the
+// The caller decides whether ONNX Runtime may run the model instead. Declared with errors.NewStd (the
 // internal/errors passthrough to stdlib errors.New) so it is a plain sentinel
 // usable with errors.Is.
 var ErrOpenVINOUnavailable = errors.NewStd("openvino: backend unavailable")
@@ -60,14 +60,18 @@ var ErrOpenVINOUnavailable = errors.NewStd("openvino: backend unavailable")
 // goroutine-safe; callers must serialize access (BirdNET.mu serializes the full
 // native call; this implementation has no internal mutex).
 type Classifier interface {
-	// PredictRaw runs one inference and returns raw logits in label order.
+	// PredictRaw runs one inference and returns raw logits in label order. On a
+	// GPU classifier it fails fast with an error wrapping ErrGPUDeviceFault, and
+	// makes no native call, once the process-wide GPU fault latch is set.
 	PredictRaw(samples []float32) ([]float32, error)
 	// NumClasses reports the element count of the model's selected logits output,
 	// read from the compiled model (not derived from the label list). Callers use
 	// it to validate the model output against the label count.
 	NumClasses() int
 	// Close releases the compiled model and infer request. It does not touch
-	// the process-global core (see DestroyOV).
+	// the process-global core (see DestroyOV). After a GPU fault (see GPUFault)
+	// Close on a GPU classifier abandons the native objects instead of freeing
+	// them, and returns nil.
 	Close() error
 }
 
@@ -78,6 +82,14 @@ type Options struct {
 	// Threads sets INFERENCE_NUM_THREADS (CPU device only; ignored for GPU).
 	// 0 lets OpenVINO auto-tune.
 	Threads int
+	// LargeAllocations requests GPU_ENABLE_LARGE_ALLOCATIONS=YES when compiling for a
+	// GPU device; it is ignored for the CPU, whose plugin rejects the key. When the
+	// loaded library rejects the key, the compile is retried once without it and later
+	// compiles in this process omit it (see GPULargeAllocationsUnsupported).
+	LargeAllocations bool
+	// largeAllocationsKey replaces the GPU property name sent for LargeAllocations.
+	// Only tests set it, to send a key the GPU plugin rejects.
+	largeAllocationsKey string
 	// Device is the OpenVINO device to compile for: DeviceCPU (default), DeviceGPU
 	// (OpenVINO's alias for the first GPU) or a concrete "GPU.<n>" name as
 	// enumerated by the probe. An empty string is treated as DeviceCPU.

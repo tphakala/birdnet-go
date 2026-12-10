@@ -6,63 +6,14 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
-	"math/rand"
 	"net"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tphakala/birdnet-go/internal/datastore"
 	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/logger"
 )
-
-// TestConfig encapsulates test configuration for artificial delays and failures
-type TestConfig struct {
-	// Set to true to enable artificial delays and random failures
-	Enabled bool
-	// Internal flag to enable random failures (for testing UI behavior)
-	RandomFailureMode bool
-	// Probability of failure for each stage (0.0 - 1.0)
-	FailureProbability float64
-	// Min and max artificial delay in milliseconds
-	MinDelay int
-	MaxDelay int
-	// Thread-safe random number generator
-	rng *rand.Rand
-	mu  sync.Mutex
-}
-
-// Default test configuration instance
-var testConfig = &TestConfig{
-	Enabled:            false,
-	RandomFailureMode:  false,
-	FailureProbability: 0.5,
-	MinDelay:           500,
-	MaxDelay:           3000,
-	rng:                rand.New(rand.NewSource(time.Now().UnixNano())), // #nosec G404 -- weak randomness acceptable for test utilities, not security-critical
-}
-
-// simulateDelay adds an artificial delay
-func simulateDelay() {
-	if !testConfig.Enabled {
-		return
-	}
-	testConfig.mu.Lock()
-	delay := testConfig.rng.Intn(testConfig.MaxDelay-testConfig.MinDelay) + testConfig.MinDelay
-	testConfig.mu.Unlock()
-	time.Sleep(time.Duration(delay) * time.Millisecond)
-}
-
-// simulateFailure returns true if the test should fail
-func simulateFailure() bool {
-	if !testConfig.Enabled || !testConfig.RandomFailureMode {
-		return false
-	}
-	testConfig.mu.Lock()
-	defer testConfig.mu.Unlock()
-	return testConfig.rng.Float64() < testConfig.FailureProbability
-}
 
 // TestResult represents the result of an MQTT test
 type TestResult struct {
@@ -122,19 +73,6 @@ type networkTest func(context.Context) error
 
 // runNetworkTest executes a network test with proper timeout and cleanup
 func runNetworkTest(ctx context.Context, stage TestStage, test networkTest) TestResult {
-	// Add simulated delay if enabled
-	simulateDelay()
-
-	// Check for simulated failure
-	if simulateFailure() {
-		return TestResult{
-			Success: false,
-			Stage:   stage.String(),
-			Error:   fmt.Sprintf("simulated %s failure", stage),
-			Message: fmt.Sprintf("Failed to perform %s", stage),
-		}
-	}
-
 	// Create buffered channel for test result
 	resultChan := make(chan error, 1)
 

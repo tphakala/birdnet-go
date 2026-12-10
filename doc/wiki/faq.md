@@ -133,15 +133,15 @@ Point BirdNET-Go at `rtsp://<pi-ip>:8554/stream`. Prefer lossless PCM (`pcm_s16b
 
 ## Models and detection (multi-model)
 
-See the [Detection Pipeline](detection-pipeline.md) for how audio flows through multiple models.
+See [AI Models and Classifiers](models.md) for a model guide and hardware sizing, and [Detection Pipeline](detection-pipeline.md) for how audio flows through multiple models.
 
 ### What models are available and how do I use more than one?
 
-BirdNET-Go ships with **BirdNET v2.4** (the built-in, lightest model). From **Settings > Analysis > Models** you can also install **BirdNET+ v3.0**, **Google Perch v2** (a much larger multi-taxa model), **BattyBirdNET** (regional bat classifiers), and **BSG-BAT**. After installing a model, go to **Settings > Audio** and assign which models each source runs. One source can run several models, and detections of the same species from different models are merged, so cross-model agreement makes a detection more trustworthy.
+BirdNET-Go ships with **BirdNET v2.4** (built-in, lightest model). From the in-app **Model Gallery** (**Settings > Analysis > Models**) you can install **BirdNET+ v3.0** (recommended for most users; requires BirdNET-Go `20261122` or later), **Google Perch v2** (a large multi-taxa model), **BattyBirdNET** (regional bat classifiers), and **BSG-BAT**. A Raspberry Pi 4B can comfortably run BirdNET+ v3.0 or Google Perch v2, and a Raspberry Pi 5 can run BirdNET v2.4, BirdNET+ v3.0, and Google Perch v2 simultaneously. After installing a model, follow the prompt or go to **Settings > Audio** to assign which models each source runs. One source can run several models, and detections of the same species from different models are merged, so cross-model agreement makes a detection more trustworthy.
 
 ### Should I run Perch on its own?
 
-No. Run **BirdNET v2.4 and Perch together** on the same source. Perch produces lower confidence values, so running it alone gives far fewer detections unless you lower your confidence threshold (the UI suggests around `0.5` for Perch-only). Together, the two models complement each other and cross-model agreement reduces false positives.
+Running **Google Perch v2 alongside BirdNET+ v3.0 or BirdNET v2.4** on the same source is recommended. Perch produces lower confidence values, so running it alone gives far fewer detections unless you lower its confidence threshold (around `0.5` is a common starting point). Together, the models complement each other and cross-model agreement reduces false positives.
 
 ### I enabled Perch and now I get fewer detections, or rarity shows "very rare" for everything
 

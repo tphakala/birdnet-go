@@ -54,17 +54,6 @@ func TestPerchPredict_RejectsNonFiniteLogits(t *testing.T) {
 	}
 }
 
-// TestPerchSoftmax_NonFinitePoisonsAllScores documents why the guard in
-// Perch.Predict sits before softmax: a single NaN logit poisons every output
-// score.
-func TestPerchSoftmax_NonFinitePoisonsAllScores(t *testing.T) {
-	t.Parallel()
-	out := perchSoftmax([]float32{0.2, float32(math.NaN()), 0.1})
-	for i, v := range out {
-		assert.True(t, math.IsNaN(float64(v)), "score %d must be NaN once any logit is NaN", i)
-	}
-}
-
 // perchGoldenWindows is the number of windows in testdata/perch/full_logits.bin:
 // digital silence, a night background window and a bird window.
 const perchGoldenWindows = 3

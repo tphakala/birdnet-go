@@ -48,22 +48,27 @@
 
 BirdNET-Go listens continuously to local microphones or network audio streams, identifies species locally using BirdNET, Google Perch, and bat AI models, and presents detections, spectrograms, and recordings in a fast web dashboard. Runs smoothly on a Raspberry Pi, mini PC, or home server.
 
+## Powered by BirdNET
+
+BirdNET-Go is an independent project and is not BirdNET. It is powered by [BirdNET](https://birdnet.cornell.edu/) models developed by the [BirdNET team](https://github.com/birdnet-team) at the K. Lisa Yang Center for Conservation Bioacoustics at the Cornell Lab of Ornithology in collaboration with Chemnitz University of Technology.
+
 ## Highlights
 
-- **In-app AI model gallery**: Install BirdNET v2.4, BirdNET+ v3.0 (global and 44 regional models), Google Perch v2, BattyBirdNET, BSG-BAT, and BirdNET Geomodel v3.0 right from the web UI, with no rebuild required.
+- **In-app AI model gallery**: Browse and install a variety of audio classifiers for birds, bats, and other wildlife directly from the web UI.
 - **Multi-model, multi-source analysis**: Run several classifiers in parallel across local sound cards and RTSP streams, see per-model match scores on every detection, and optionally require cross-model consensus.
 - **Fast detection review and audio cleanup**: Review everything on one page with species correction, alternate predictions, keyboard shortcuts, and built-in clip denoising for playback or saved files.
-- **Native audio and live spectrograms**: Pure Go clip encoding, decoding, and spectrogram rendering (no SoX needed; FFmpeg is only required for RTSP streams), plus live browser spectrograms and detection heatmaps.
+- **Audio clips and live spectrograms**: Built-in audio clip recording, spectrogram rendering, live browser spectrograms, and detection heatmaps.
 - **Flexible alerts and smart-home integrations**: Route detections via alert rules to Discord, Slack, Telegram, ntfy, Pushover, Gotify, Matrix, webhooks, browser push, MQTT (with Home Assistant discovery), shell scripts, and BirdWeather.
 - **Local-first and built for 24/7 operation**: Installable PWA with 40+ species languages, onboarding wizard, OIDC/SSO and persistent browser sessions, System Health diagnostics, Database Doctor, and strictly opt-in Sentry telemetry.
 
 ## Quick install
 
-- **Debian, Ubuntu, and Raspberry Pi OS:**
+- **Debian, Ubuntu, and Raspberry Pi OS (install and update):**
   ```bash
   curl -fsSL https://github.com/tphakala/birdnet-go/raw/main/install.sh -o install.sh
   bash ./install.sh
   ```
+  Run the same commands again to update an existing installation. The script detects your setup and opens a menu to update, revert to a previous version, or reconfigure settings while preserving your configuration and data.
 - **Docker, Portainer, and Unraid:** Multi-arch images (`linux/amd64`, `linux/arm64`) are published with host networking recommended. See the [installation guide](https://github.com/tphakala/birdnet-go/wiki/installation), the [Docker Compose guide](https://github.com/tphakala/birdnet-go/wiki/docker_compose_guide) (`Docker/docker-compose.host.yml` or the **BirdNET-Go (host network, recommended)** Portainer template), and the [Unraid README](Unraid/README.md) (note: the Unraid host template is untested on real Unraid; bridge mode remains supported).
 - **Pre-built binaries:** Standalone archives for Linux, Windows, and macOS ship with every [release](https://github.com/tphakala/birdnet-go/releases).
 
@@ -78,12 +83,12 @@ See the [hardware recommendations](https://github.com/tphakala/birdnet-go/wiki/h
 ### Detection
 
 - **BirdNET v2.4** (default, embedded, 6,500+ bird species)
-- **BirdNET+ v3.0** via ONNX Runtime (11,709 species and 16 non-animal sound classes, global plus 44 regional models)
-- **Google Perch v2** via ONNX Runtime (14,795 species across birds, insects, amphibians, and mammals) with taxonomy-based species names
+- **BirdNET+ v3.0** (11,709 species and 16 non-animal sound classes, global plus 44 regional models)
+- **Google Perch v2** (14,795 species across birds, insects, amphibians, and mammals) with taxonomy-based species names
 - **BattyBirdNET** (11 regional bat models) and **BSG-BAT** (experimental, 21 European bat species; requires 192 kHz+ capture, 384 kHz recommended)
 - **BirdNET Geomodel v3.0** for location-based range filtering (12,012 species)
 - **Cross-model detection consensus**: Multi-model hit pooling strengthens valid detections, and an optional `realtime.modelconsensus` filter (config file) can require multiple models to agree
-- **Custom classifiers**: Bring your own TFLite model and label set
+- **Custom classifiers**: Bring your own model and label set
 - **Configurable false-positive filtering**: Deep Detection (repeat confirmation within a configurable pending window, 12 seconds by default), per-species dynamic thresholds, location-based range filter, privacy and dog-bark filters, and an ultrasonic bat post-filter with optional automatic discard of unlikely detections ([guide](https://github.com/tphakala/birdnet-go/wiki/BirdNET-Go-Guide#deep-detection))
 - Per-model and per-source confidence thresholds
 
@@ -118,7 +123,7 @@ See the [hardware recommendations](https://github.com/tphakala/birdnet-go/wiki/h
 
 - SQLite (default) or MySQL/MariaDB (LTS releases)
 - Automatic backups with real-time status polling
-- Pure Go clip export and native spectrogram rendering (no SoX required; AAC or Opus recommended for compressed clips, lossless FLAC/WAV for ultrasonic bat clips; MP3 supported but discouraged) ([audio formats](https://github.com/tphakala/birdnet-go/wiki/audio-formats))
+- Built-in clip export and spectrogram rendering (AAC or Opus recommended for compressed clips, lossless FLAC/WAV for ultrasonic bat clips; MP3 supported but discouraged) ([audio formats](https://github.com/tphakala/birdnet-go/wiki/audio-formats))
 - Embedded eBird/Clements taxonomy (2,374 genera, 254 families, 11,145 species) for fast offline lookups
 
 ### Operations
@@ -131,7 +136,7 @@ See the [hardware recommendations](https://github.com/tphakala/birdnet-go/wiki/h
 ### Platform
 
 - Linux, Windows, and macOS
-- Single static binary with the BirdNET v2.4 TFLite model embedded
+- Single static binary with the BirdNET v2.4 model embedded
 - ONNX Runtime 1.31+ (1.32.0 bundled in Docker and release packages) for BirdNET+ v3.0, Perch v2, BattyBirdNET, BSG-BAT, and BirdNET Geomodel v3.0 ([install guide](https://github.com/tphakala/birdnet-go/wiki/ONNX-Runtime-Installation))
 - OpenVINO acceleration for Intel CPUs and GPUs on Linux and Windows
 - Multi-arch Docker images (`linux/amd64`, `linux/arm64`)
@@ -142,6 +147,7 @@ See the [hardware recommendations](https://github.com/tphakala/birdnet-go/wiki/h
 - [FAQ](https://github.com/tphakala/birdnet-go/wiki/FAQ) - common questions, issues, and workarounds
 - [User guide](https://github.com/tphakala/birdnet-go/wiki/BirdNET-Go-Guide)
 - [Installation](https://github.com/tphakala/birdnet-go/wiki/installation)
+- [AI models and classifiers](https://github.com/tphakala/birdnet-go/wiki/models)
 - [Hardware recommendations](https://github.com/tphakala/birdnet-go/wiki/hardware)
 - [Audio formats](https://github.com/tphakala/birdnet-go/wiki/audio-formats)
 - [ONNX Runtime installation](https://github.com/tphakala/birdnet-go/wiki/ONNX-Runtime-Installation)

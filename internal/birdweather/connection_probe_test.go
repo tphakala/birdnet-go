@@ -2,8 +2,10 @@ package birdweather
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"testing"
 	"time"
 
@@ -302,6 +304,38 @@ func TestIsDNSTimeout(t *testing.T) {
 			if tc.expectTimeout && tc.expectDNSErr {
 				assert.True(t, isDNSErr, "DNS timeout should be classified as DNS error: %v", tc.err)
 			}
+		})
+	}
+}
+
+// TestProbeDetectionPost_EndsWithTheTestClip verifies that both connection test posts
+// end half a second after they start, the length of the uploaded test clip.
+func TestProbeDetectionPost_EndsWithTheTestClip(t *testing.T) {
+	probes := map[string]func(*BwClient) TestResult{
+		"testDetectionPost": func(b *BwClient) TestResult { return b.testDetectionPost(t.Context(), "12345") },
+		"PostTestDetection": func(b *BwClient) TestResult { return b.PostTestDetection(t.Context(), "12345") },
+	}
+	for name, probe := range probes {
+		t.Run(name, func(t *testing.T) {
+			var posted struct {
+				SoundscapeStartTime string `json:"soundscapeStartTime"`
+				SoundscapeEndTime   string `json:"soundscapeEndTime"`
+			}
+			client := newTestClient(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if err := json.NewDecoder(req.Body).Decode(&posted); err != nil {
+					return nil, err
+				}
+				return acceptedResponse(req), nil
+			}))
+
+			require.True(t, probe(client).Success)
+
+			const layout = "2006-01-02T15:04:05.000-0700"
+			start, err := time.Parse(layout, posted.SoundscapeStartTime)
+			require.NoError(t, err)
+			end, err := time.Parse(layout, posted.SoundscapeEndTime)
+			require.NoError(t, err)
+			assert.Equal(t, 500*time.Millisecond, end.Sub(start))
 		})
 	}
 }

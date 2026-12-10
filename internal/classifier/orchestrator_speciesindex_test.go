@@ -13,14 +13,38 @@ import (
 	"github.com/tphakala/birdnet-go/internal/speciesindex"
 )
 
-// Stress-test iteration counts for the concurrent species-index tests. Kept modest
-// because concurrentPublishIterations drives RebuildNameResolver, which decompresses
-// the embedded OpenFauna dataset per call; the race detector exposes any interleaving
-// hazard well within these counts.
+// Iteration counts for the concurrent species-index tests.
 const (
-	loadUnloadCycles            = 50
-	concurrentPublishIterations = 15
+	// loadUnloadCycles is the number of LoadModel/UnloadModel pairs a writer runs in
+	// the concurrent load/unload tests.
+	loadUnloadCycles = 50
+	// concurrentPublishIterations is how often
+	// TestSpeciesIndex_ConcurrentTriggersPublishNewest repeats its sequence. Each
+	// iteration orders the load after the resolver rebuild has sampled the model set;
+	// a repeat starts from a model that was really unloaded and gives a missing lock
+	// one more chance to show. Each iteration pays one RebuildNameResolver, which
+	// decompresses the embedded OpenFauna dataset, so keep it low.
+	concurrentPublishIterations = 2
 )
+
+// labelReadSignal is a model instance that sends on reads each time its labels are
+// read. AllLabels takes its snapshot of the loaded models (orderedEntryRefs) before
+// it reads the labels of any instance in it, so a signal means the AllLabels call
+// behind it has already sampled the model set.
+type labelReadSignal struct {
+	*mockModelInstance
+	reads chan struct{}
+}
+
+// Labels signals on reads without blocking (a signal already pending is enough),
+// then returns the labels of the wrapped mock.
+func (m *labelReadSignal) Labels() []string {
+	select {
+	case m.reads <- struct{}{}:
+	default:
+	}
+	return m.mockModelInstance.Labels()
+}
 
 // newSpeciesIndexTestOrchestrator builds an Orchestrator wired with the
 // orchestrator-owned species-name index and its OpenFauna resolver, seeded from
@@ -84,6 +108,7 @@ func TestSpeciesIndex_RebuiltOnLoadModel(t *testing.T) {
 	snap := o.SpeciesSnapshot()
 	assert.Equal(t, "Turdus merula_Common Blackbird", snap.LabelBySci["Turdus merula"], "loaded model's species must be indexed after LoadModel")
 	assert.Equal(t, o.AllLabels(), snap.Labels, "snapshot Labels must equal the label union")
+	assert.Equal(t, o.CurrentSettings().BirdNET.Locale, snap.Locale, "snapshot must be built for the configured locale")
 }
 
 func TestSpeciesIndex_RebuiltOnUnloadModel(t *testing.T) {
@@ -132,17 +157,6 @@ func TestSpeciesIndex_RebuiltOnReloadSecondaryModels(t *testing.T) {
 	assert.NotSame(t, before, after, "a secondary swap must republish the species-name index")
 }
 
-func TestSpeciesIndex_RebuiltOnRebuildNameResolver(t *testing.T) {
-	t.Parallel()
-
-	o := newSpeciesIndexTestOrchestrator(t, &mockModelInstance{id: RegistryIDBirdNETV24, labels: []string{"Turdus merula_Common Blackbird"}})
-	before := o.SpeciesSnapshot()
-	require.NoError(t, o.RebuildNameResolver(nil))
-	after := o.SpeciesSnapshot()
-	assert.NotSame(t, before, after, "RebuildNameResolver must republish the species-name index")
-	assert.Equal(t, "Turdus merula_Common Blackbird", after.LabelBySci["Turdus merula"])
-}
-
 // TestSpeciesIndex_RebuiltOnPrimaryReload verifies the two v2.4 reload paths
 // (ReloadModel and ReloadForVariantSwap) republish the species index. Both go through
 // reloadEntry, which requires a real *BirdNET anchor, so this is skipped when the model
@@ -174,60 +188,19 @@ func TestSpeciesIndex_RebuiltOnPrimaryReload(t *testing.T) {
 	})
 }
 
-// TestSpeciesIndex_EqualsLegacySeed pins that the orchestrator's published snapshot
-// equals a fresh snapshot built from AllLabels() with the same resolver and locale:
-// Build is deterministic over those inputs, and the orchestrator feeds it the label
-// union (not a primary-only seed) with o's own resolver and locale. It is not a full
-// reconstruction of the pre-Phase-2a inclusion-list seed; the I1 equivalence of the
-// wider working set is argued in the plan and covered by the resolver/union tests.
-func TestSpeciesIndex_EqualsLegacySeed(t *testing.T) {
-	t.Parallel()
-
-	o := newSpeciesIndexTestOrchestrator(t,
-		&mockModelInstance{id: RegistryIDBirdNETV24, labels: []string{"Turdus merula_Common Blackbird"}},
-		&mockModelInstance{id: "Perch_like", labels: []string{"Cyanistes caeruleus_Eurasian Blue Tit", "Spilopelia senegalensis_Laughing Dove"}},
-	)
-
-	locale := o.CurrentSettings().BirdNET.Locale
-	legacy := speciesindex.New(o.openfauna)
-	legacy.Rebuild(o.AllLabels(), locale)
-
-	want := legacy.Snapshot()
-	got := o.SpeciesSnapshot()
-	assert.Equal(t, want.Labels, got.Labels)
-	assert.Equal(t, want.SciToCommon, got.SciToCommon)
-	assert.Equal(t, want.SciToCommonFolded, got.SciToCommonFolded)
-	assert.Equal(t, want.CommonToSci, got.CommonToSci)
-	assert.Equal(t, want.CanonicalByLabel, got.CanonicalByLabel)
-	assert.Equal(t, want.LabelsByCanonical, got.LabelsByCanonical)
-	assert.Equal(t, want.LabelBySci, got.LabelBySci)
-	assert.Equal(t, want.Locale, got.Locale)
-}
-
-// TestRebuildNameResolver_UnionSeedsSecondaryLabels verifies a secondary model's
-// species is pre-indexed in the OpenFauna resolver after RebuildNameResolver, so
-// it no longer falls to the on-demand Lookup path.
-func TestRebuildNameResolver_UnionSeedsSecondaryLabels(t *testing.T) {
-	t.Parallel()
-
-	// A real species carried only by a "secondary" model (no primary here).
-	o := newSpeciesIndexTestOrchestrator(t, &mockModelInstance{id: "Secondary", labels: []string{"Turdus merula_Common Blackbird"}})
-	require.NoError(t, o.RebuildNameResolver(nil))
-
-	_, ok := o.openfauna.ResolveLocal("Turdus merula")
-	assert.True(t, ok, "a loaded model's species must be pre-indexed in the resolver working set")
-}
-
-// TestRebuildNameResolver_InclusionListIsIncluded verifies an inclusion-list
-// species absent from every model is pre-indexed in BOTH name services: the
-// OpenFauna resolver working set AND the shared species index snapshot. The two are
-// rebuilt from the same working set (union of AllLabels and the inclusion list), so
-// they must not desynchronize.
+// TestRebuildNameResolver_InclusionListIsIncluded verifies RebuildNameResolver
+// republishes the shared species index and pre-indexes the working set in BOTH name
+// services: the OpenFauna resolver AND the index snapshot. The working set is the
+// union of AllLabels and the inclusion list, so an inclusion-list species absent
+// from every model and a loaded model's own species must both be present in the two,
+// and the two never desynchronize.
 func TestRebuildNameResolver_InclusionListIsIncluded(t *testing.T) {
 	t.Parallel()
 
 	o := newSpeciesIndexTestOrchestrator(t, &mockModelInstance{id: "M", labels: []string{"Cyanistes caeruleus_Eurasian Blue Tit"}})
+	before := o.SpeciesSnapshot()
 	require.NoError(t, o.RebuildNameResolver([]string{"Turdus merula_Common Blackbird"}))
+	assert.NotSame(t, before, o.SpeciesSnapshot(), "RebuildNameResolver must republish the species-name index")
 
 	_, ok := o.openfauna.ResolveLocal("Turdus merula")
 	assert.True(t, ok, "an inclusion-list species must be pre-indexed in the resolver even when no model carries it")
@@ -323,14 +296,25 @@ func TestSpeciesIndex_ConcurrentReadersDuringLoadUnload(t *testing.T) {
 }
 
 // TestSpeciesIndex_ConcurrentTriggersPublishNewest pins the rebuildMu convergence
-// guarantee: after any interleaving of concurrent rebuild triggers quiesces, the
-// published snapshot reflects the LIVE topology (its Labels equal AllLabels), never
-// a stale union that sampled the model set before a concurrent load but published
-// after it. rebuildSpeciesIndex samples AllLabels and publishes under o.rebuildMu;
-// without that lock the sample happens outside the publish critical section, so a
-// slow trigger could overwrite a newer snapshot with an older union. Each iteration
-// starts from the model unloaded so a real load races a resolver rebuild; the
-// convergence assertion fails if a stale union is published last. Run under -race.
+// guarantee: after concurrent rebuild triggers quiesce, the published snapshot
+// reflects the LIVE topology (its Labels equal AllLabels), never a stale union that
+// sampled the model set before a concurrent load but published after it.
+// RebuildNameResolver and rebuildSpeciesIndex both sample AllLabels and publish
+// under o.rebuildMu; without that lock in either one, the sample is no longer atomic
+// with the publication, so a slow trigger overwrites a newer snapshot with an older
+// union.
+//
+// The test orders the two triggers instead of leaving that to the scheduler. Each
+// iteration starts a resolver rebuild and waits until the permanent model's labels
+// are read, which happens only after AllLabels took its snapshot of the loaded
+// models, so the rebuild has sampled the set without the test model. Only then does
+// the test goroutine call LoadModel. With the lock, the load's index rebuild waits
+// for the resolver rebuild to publish and then publishes a union that holds the test
+// model. Without it, the load publishes at once and the resolver rebuild publishes
+// its older union last, because that rebuild still has to rebuild the OpenFauna
+// working set before it publishes. Without the lock, an iteration fails only when
+// the load publishes before that OpenFauna rebuild finishes; the test does not
+// enforce that ordering. Correct code passes whatever the scheduling.
 func TestSpeciesIndex_ConcurrentTriggersPublishNewest(t *testing.T) {
 	const testID = "SpeciesIndex_ConcurrentPublish"
 	ModelRegistry[testID] = ModelInfo{ID: testID}
@@ -341,18 +325,53 @@ func TestSpeciesIndex_ConcurrentTriggersPublishNewest(t *testing.T) {
 	}
 	t.Cleanup(func() { delete(modelLoaders, testID) })
 
-	o := newSpeciesIndexTestOrchestrator(t, &mockModelInstance{id: RegistryIDBirdNETV24, labels: []string{"Cyanistes caeruleus_Eurasian Blue Tit"}})
+	permanent := &labelReadSignal{
+		mockModelInstance: &mockModelInstance{id: RegistryIDBirdNETV24, labels: []string{"Cyanistes caeruleus_Eurasian Blue Tit"}},
+		reads:             make(chan struct{}, 1),
+	}
+	o := newSpeciesIndexTestOrchestrator(t, permanent.mockModelInstance)
+	// Swapped in before any goroutine starts, so nothing reads the entry concurrently.
+	o.models[RegistryIDBirdNETV24].instance = permanent
 
 	for i := range concurrentPublishIterations {
 		// Start each iteration from the model unloaded (ignore "not loaded" on the
-		// first pass), so LoadModel does real topology work concurrently with the
-		// resolver rebuild rather than hitting the already-loaded skip.
+		// first pass), so the load below changes the model set. Discard the signal
+		// left by earlier label reads (the unload's index rebuild, and the previous
+		// iteration's load and assertions).
 		_ = o.UnloadModel(testID)
+		select {
+		case <-permanent.reads:
+		default:
+		}
 
-		var wg sync.WaitGroup
-		wg.Go(func() { assert.NoError(t, o.LoadModel(testID)) })
-		wg.Go(func() { assert.NoError(t, o.RebuildNameResolver(nil)) })
-		wg.Wait()
+		var rebuildErr error
+		rebuilt := make(chan struct{})
+		go func() {
+			defer close(rebuilt)
+			rebuildErr = o.RebuildNameResolver(nil)
+		}()
+
+		// Wait until the rebuild has sampled the model set, which does not hold the
+		// test model yet. The rebuild reads the labels before it can return, so
+		// "returned without a signal" only happens if the read no longer exists.
+		select {
+		case <-permanent.reads:
+		case <-rebuilt:
+			// Both channels can be ready if this goroutine was descheduled for the
+			// whole rebuild; a pending signal then means the read did happen.
+			select {
+			case <-permanent.reads:
+			default:
+				require.Fail(t, "the resolver rebuild returned without reading the model labels")
+			}
+		}
+
+		// With rebuildMu, this returns only after the resolver rebuild has published,
+		// because the load's index rebuild waits for the same lock.
+		loadErr := o.LoadModel(testID)
+		<-rebuilt // also orders the write of rebuildErr before the read below
+		require.NoError(t, loadErr)
+		require.NoError(t, rebuildErr)
 
 		// The model is loaded and never unloaded within the iteration, so the live
 		// union contains its species; the last published snapshot must match the

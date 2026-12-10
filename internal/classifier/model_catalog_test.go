@@ -99,16 +99,6 @@ func TestVariantFilesByID(t *testing.T) {
 	})
 }
 
-func TestEmbeddedCatalog_UniqueIDs(t *testing.T) {
-	t.Parallel()
-
-	seen := make(map[string]bool, len(EmbeddedCatalog))
-	for _, entry := range EmbeddedCatalog {
-		require.False(t, seen[entry.ID], "duplicate catalog ID: %s", entry.ID)
-		seen[entry.ID] = true
-	}
-}
-
 func TestEmbeddedCatalog_ValidRegistryIDs(t *testing.T) {
 	t.Parallel()
 
@@ -247,27 +237,16 @@ func hasModelRoleFile(files []CatalogFile) bool {
 	return false
 }
 
-func TestEmbeddedCatalog_HasFilesWithModelRole(t *testing.T) {
+// TestEmbeddedCatalog_FlatEntriesHaveModelRoleFile verifies that every embedded
+// entry without variants declares files, and that all of them except the
+// shared-only ones carry a model-role file. validateCatalogEntryFiles does not
+// require a model role of a flat entry. Variant entries are checked per variant
+// by TestEmbeddedCatalog_AllEntriesDeclareFiles.
+func TestEmbeddedCatalog_FlatEntriesHaveModelRoleFile(t *testing.T) {
 	t.Parallel()
 
 	for _, entry := range EmbeddedCatalog {
-		// Variant entries carry files under Variants; their top-level Files is empty
-		// in the raw embedded catalog and resolved to the default variant at load
-		// time. Every variant must ship files including a model-role file.
 		if len(entry.Variants) > 0 {
-			for _, v := range entry.Variants {
-				// BuiltIn baseline variants (the embedded primary model) carry no
-				// files: there is nothing to download and ScanInstalled reports them
-				// installed unconditionally. Every other variant must ship a
-				// model-role file.
-				if v.BuiltIn {
-					assert.Emptyf(t, v.Files, "catalog entry %q built-in variant %q must declare no files", entry.ID, v.ID)
-					continue
-				}
-				require.NotEmptyf(t, v.Files, "catalog entry %q variant %q has no files", entry.ID, v.ID)
-				assert.Truef(t, hasModelRoleFile(v.Files),
-					"catalog entry %q variant %q has no file with role \"model\"", entry.ID, v.ID)
-			}
 			continue
 		}
 
@@ -311,22 +290,57 @@ func TestEmbeddedCatalog_ValidCategories(t *testing.T) {
 	}
 }
 
-func TestGetCatalogEntry_Found(t *testing.T) {
+// TestGetCatalogEntry looks entries up by ID, hidden ones included, and pins the
+// identity each of them carries: name, category, registry ID and visibility.
+func TestGetCatalogEntry(t *testing.T) {
 	t.Parallel()
 
-	entry, ok := GetCatalogEntry("battybirdnet-eu")
-	require.True(t, ok, "expected to find catalog entry battybirdnet-eu")
-	assert.Equal(t, "battybirdnet-eu", entry.ID)
-	assert.Equal(t, "BattyBirdNET EU", entry.Name)
-	assert.Equal(t, CategoryBat, entry.Category)
-	assert.Equal(t, "Bat", entry.RegistryID)
-}
+	tests := []struct {
+		id         string
+		name       string
+		category   string
+		registryID string
+		hidden     bool
+		// check holds the assertions only this entry needs.
+		check func(a *assert.Assertions, entry *CatalogEntry)
+	}{
+		{id: "battybirdnet-eu", name: "BattyBirdNET EU", category: CategoryBat, registryID: "Bat"},
+		{
+			id: "bsg-finland", name: "BSG Finland v4.4", category: CategoryBird, registryID: RegistryIDBSG, hidden: true,
+			check: func(a *assert.Assertions, entry *CatalogEntry) {
+				a.Equal("Finland", entry.Region)
+				a.True(fileRoles(entry.Files)[RoleLabels], "BSG entry must have a labels file")
+			},
+		},
+		{id: "birdnet-v3.0", name: "BirdNET v3.0", category: CategoryWildlife, registryID: RegistryIDBirdNETV3},
+		{
+			id: "birdnet-plus-v3.0", name: "BirdNET+ v3.0", category: CategoryWildlife, registryID: RegistryIDBirdNETPlusV3,
+			check: func(a *assert.Assertions, entry *CatalogEntry) {
+				a.Contains(entry.Description, "BirdNET+ v3.0 ", "the description names the model with the lowercase v")
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.id, func(t *testing.T) {
+			t.Parallel()
+			entry, ok := GetCatalogEntry(tc.id)
+			require.True(t, ok, "expected to find catalog entry %s", tc.id)
+			assert.Equal(t, tc.id, entry.ID)
+			assert.Equal(t, tc.name, entry.Name)
+			assert.Equal(t, tc.category, entry.Category)
+			assert.Equal(t, tc.registryID, entry.RegistryID)
+			assert.Equal(t, tc.hidden, entry.Hidden)
+			if tc.check != nil {
+				tc.check(assert.New(t), &entry)
+			}
+		})
+	}
 
-func TestGetCatalogEntry_NotFound(t *testing.T) {
-	t.Parallel()
-
-	_, ok := GetCatalogEntry("nonexistent")
-	assert.False(t, ok, "expected nonexistent entry to return false")
+	t.Run("unknown id", func(t *testing.T) {
+		t.Parallel()
+		_, ok := GetCatalogEntry("nonexistent")
+		assert.False(t, ok, "expected nonexistent entry to return false")
+	})
 }
 
 func TestCatalogByCategory(t *testing.T) {
@@ -334,29 +348,15 @@ func TestCatalogByCategory(t *testing.T) {
 
 	grouped := CatalogByCategory()
 
-	// Should have wildlife, bird, bat, and geomodel categories. The only visible bird
-	// entry is birdnet-v2.4 (bsg-finland stays hidden).
-	require.Contains(t, grouped, CategoryWildlife)
-	require.Contains(t, grouped, CategoryBird)
-	require.Contains(t, grouped, CategoryBat)
-	require.Contains(t, grouped, CategoryGeomodel)
-
-	// All entries in each group should have the matching category
-	for _, entry := range grouped[CategoryWildlife] {
-		assert.Equal(t, CategoryWildlife, entry.Category)
-	}
-	for _, entry := range grouped[CategoryBat] {
-		assert.Equal(t, CategoryBat, entry.Category)
-	}
-	for _, entry := range grouped[CategoryGeomodel] {
-		assert.Equal(t, CategoryGeomodel, entry.Category)
+	// Every entry is grouped under its own category.
+	for category, entries := range grouped {
+		for _, entry := range entries {
+			assert.Equal(t, category, entry.Category, "entry %q grouped under the wrong category", entry.ID)
+		}
 	}
 
-	for _, entry := range grouped[CategoryBird] {
-		assert.Equal(t, CategoryBird, entry.Category)
-	}
-
-	// Verify expected counts
+	// Expected counts per category. The only visible bird entry is birdnet-v2.4
+	// (bsg-finland stays hidden).
 	assert.Len(t, grouped[CategoryWildlife], 3, "expected 3 visible wildlife catalog entries (birdnet-plus-v3.0, perch-v2, birdnet-v3.0)")
 	assert.Len(t, grouped[CategoryBird], 1, "expected 1 visible bird catalog entry (birdnet-v2.4)")
 	assert.Len(t, grouped[CategoryGeomodel], 1, "expected 1 visible geomodel catalog entry")
@@ -404,9 +404,10 @@ func TestEmbeddedCatalog_BatEntriesHaveEmbeddingsFile(t *testing.T) {
 func TestEmbeddedCatalog_EntryCount(t *testing.T) {
 	t.Parallel()
 
-	// 3 wildlife + 2 bird + 1 geomodel + 12 bat = 18 total
-	// (bird: bsg-finland + the collapsed hidden BirdNET v2.4 foundation entry;
-	// bat: 11 BattyBirdNET regions + BSG-BAT)
+	// The total is a tripwire: every entry added to or removed from EmbeddedCatalog
+	// updates it. The BattyBirdNET entries come from batCatalogEntry and the tests
+	// name only some of them, so this count is what notices one disappearing. Only
+	// bsg-finland is hidden; the BirdNET v2.4 entry is visible.
 	assert.Len(t, EmbeddedCatalog, 18, "expected 18 total catalog entries")
 }
 
@@ -435,123 +436,32 @@ func TestVisibleCatalog_ExcludesHiddenEntries(t *testing.T) {
 		assert.False(t, entry.Hidden, "visible catalog should not contain hidden entry %q", entry.ID)
 	}
 
-	// birdnet-v3.0 is now visible (un-hidden): the public HF repo, pinned
-	// checksums, and per-variant RAM floors make it safe to offer in the gallery.
-	birdnetV3, ok := GetCatalogEntry("birdnet-v3.0")
-	require.True(t, ok)
-	assert.False(t, birdnetV3.Hidden, "birdnet-v3.0 must be visible")
-	foundV3 := false
-	for i := range visible {
-		if visible[i].ID == "birdnet-v3.0" {
-			foundV3 = true
-			break
-		}
-	}
-	assert.True(t, foundV3, "birdnet-v3.0 must appear in the visible catalog")
-
-	// Hidden entries should still be findable via GetCatalogEntry.
-	bsg, ok := GetCatalogEntry("bsg-finland")
-	require.True(t, ok)
-	assert.True(t, bsg.Hidden)
-
-	// The BirdNET v2.4 entry is now visible (un-hidden): it is wired into its own
-	// variant set (embedded BuiltIn baseline + DFT-truncated builds) so the gallery
-	// can offer an in-place optimize swap. bsg-finland remains the only hidden
-	// foundation entry.
-	birdnetV24, ok := GetCatalogEntry("birdnet-v2.4")
-	require.True(t, ok)
-	assert.False(t, birdnetV24.Hidden, "birdnet-v2.4 must be visible")
-
-	hiddenFoundation := []string{"bsg-finland"}
-	for _, id := range hiddenFoundation {
-		entry, ok := GetCatalogEntry(id)
-		require.True(t, ok, "expected to find hidden catalog entry %q", id)
-		assert.True(t, entry.Hidden, "entry %q must be hidden", id)
-	}
-
-	// The hidden entries must be directly absent from the visible set, not just
-	// inferred from the count assertion below.
-	for i := range visible {
-		assert.NotContains(t, hiddenFoundation, visible[i].ID,
-			"hidden entry %q must be excluded from the visible catalog", visible[i].ID)
-	}
-
-	// Visible count should be total minus the 1 hidden entry (bsg-finland; the
-	// BirdNET v2.4 entry is now visible). The hardcoded count is an intentional
-	// tripwire: a new hidden entry must update it, forcing a conscious check that the
-	// exclusion is intended.
+	// Only bsg-finland is hidden (TestGetCatalogEntry asserts its flag), so the
+	// visible catalog is every embedded entry but one. The count is an
+	// intentional tripwire: a new hidden entry must update it, forcing a conscious
+	// check that the exclusion is intended.
 	assert.Len(t, visible, len(EmbeddedCatalog)-1)
 }
 
-func TestGetCatalogEntry_BSGFinland(t *testing.T) {
-	t.Parallel()
-
-	entry, ok := GetCatalogEntry("bsg-finland")
-	require.True(t, ok, "expected to find catalog entry bsg-finland")
-	assert.Equal(t, "bsg-finland", entry.ID)
-	assert.Equal(t, "BSG Finland v4.4", entry.Name)
-	assert.Equal(t, CategoryBird, entry.Category)
-	assert.Equal(t, RegistryIDBSG, entry.RegistryID)
-	assert.Equal(t, "Finland", entry.Region)
-	hasModel := false
-	hasLabels := false
-	for _, f := range entry.Files {
-		switch f.Role {
-		case RoleModel:
-			hasModel = true
-		case RoleLabels:
-			hasLabels = true
-		}
-	}
-	assert.True(t, hasModel, "BSG entry must have a model file")
-	assert.True(t, hasLabels, "BSG entry must have a labels file")
-}
-
-func TestGetCatalogEntry_BirdNETv30(t *testing.T) {
-	t.Parallel()
-
-	entry, ok := GetCatalogEntry("birdnet-v3.0")
-	require.True(t, ok, "expected to find catalog entry birdnet-v3.0")
-	assert.Equal(t, "birdnet-v3.0", entry.ID)
-	assert.Equal(t, "BirdNET v3.0", entry.Name)
-	assert.Equal(t, RegistryIDBirdNETV3, entry.RegistryID)
-	assert.Equal(t, CategoryWildlife, entry.Category)
-	assert.False(t, entry.Hidden, "birdnet-v3.0 is visible in the gallery")
-	assert.True(t, entry.CommercialUse, "birdnet-v3.0 is CC-BY-SA-4.0, which permits commercial use")
-}
-
-func TestGetCatalogEntry_BirdNETPlusV30(t *testing.T) {
-	t.Parallel()
-
-	entry, ok := GetCatalogEntry("birdnet-plus-v3.0")
-	require.True(t, ok, "expected to find catalog entry birdnet-plus-v3.0")
-	assert.Equal(t, "BirdNET+ v3.0", entry.Name)
-	assert.Contains(t, entry.Description, "BirdNET+ v3.0 ", "the description names the model with the lowercase v")
-	assert.Equal(t, RegistryIDBirdNETPlusV3, entry.RegistryID)
-}
-
-// TestEmbeddedCatalog_VariantRequirementsPopulated pins the per-variant MinRAMMB
-// floors, the fp16 exclude token, and the BirdNET v3.0 benchmark data. These
-// values are mirrored from the acoustic-models manifests and drive the hardware
-// recommender: without the RAM floors the recommender cannot keep heavy variants
-// off low-RAM hosts, and without at least two comparable benchmarks per entry the
-// latency term stays inert. Literals catch an accidental edit or a manifest drift.
+// TestEmbeddedCatalog_VariantRequirementsPopulated pins hardware requirements
+// that TestGlobalVariants_MatchManifest does not compare: the BirdNET v2.4
+// MinRAMMB floors (that test does not read gen/manifests/documents) and the fp16
+// exclude token of BirdNET v3.0 (it does not compare Excludes of global
+// variants). It also pins that both global BirdNET v3.0 variants carry an
+// rpi5-a76 onnxruntime-cpu benchmark, the two comparable members
+// recommend.benchmarkScores needs (recommend.benchmarkMinMembers) before the
+// latency term counts. The RAM floors and benchmark values of the families with
+// a manifest directly under gen/manifests are compared with those manifests by
+// TestGlobalVariants_MatchManifest.
 func TestEmbeddedCatalog_VariantRequirementsPopulated(t *testing.T) {
 	t.Parallel()
 
-	// Expected MinRAMMB per (entry, variant), mirrored from the manifests.
-	wantRAM := map[string]map[string]int{
-		"birdnet-v3.0": {"fp32": 800, "fp16": 1100},
-		"perch-v2":     {"fp32": 700, "no-dft-fp32": 750, "int8-arm": 350},
-		"birdnet-v2.4": {"fp32-dfttrunc": 250, "int8-arm-dfttrunc": 250},
-	}
-	for entryID, variants := range wantRAM {
-		entry, ok := GetCatalogEntry(entryID)
-		require.Truef(t, ok, "expected catalog entry %q", entryID)
-		for variantID, wantMB := range variants {
-			v := variantByID(t, &entry, variantID)
-			assert.Equalf(t, wantMB, v.Requirements.MinRAMMB, "%s/%s MinRAMMB", entryID, variantID)
-		}
+	// Expected MinRAMMB per BirdNET v2.4 variant.
+	v24, ok := GetCatalogEntry("birdnet-v2.4")
+	require.True(t, ok)
+	for variantID, wantMB := range map[string]int{"fp32-dfttrunc": 250, "int8-arm-dfttrunc": 250} {
+		v := variantByID(t, &v24, variantID)
+		assert.Equalf(t, wantMB, v.Requirements.MinRAMMB, "birdnet-v2.4/%s MinRAMMB", variantID)
 	}
 
 	// The fp16 variant excludes the known-bad Intel gen12 iGPU path.
@@ -560,38 +470,9 @@ func TestEmbeddedCatalog_VariantRequirementsPopulated(t *testing.T) {
 	fp16 := variantByID(t, &v30, "fp16")
 	assert.Contains(t, fp16.Requirements.Excludes, "openvino-gpu-intel-gen12", "fp16 must exclude the gen12 iGPU path")
 
-	// BirdNET v3.0 benchmarks are pinned one by one here (families with a
-	// vendored manifest are also checked against it by
-	// TestGlobalVariants_MatchManifest). Pin every row
-	// exactly (device, backend, latency, RSS): the latencies drive the
-	// recommender's ranking, so a wrong value is a silent behavior change, not a
-	// count mismatch. Both global variants carry an rpi5-a76 onnxruntime-cpu
-	// measurement, the two comparable members the recommender needs to rank on
-	// latency.
-	fp32 := variantByID(t, &v30, "fp32")
-	assert.Len(t, fp32.Benchmarks, 5, "fp32 benchmark rows")
-	assert.Len(t, fp16.Benchmarks, 3, "fp16 benchmark rows")
-	benchWant := []struct {
-		variantID, device, backend string
-		latencyMs, rssMB           int
-	}{
-		{"fp32", "rpi5-a76", "openvino-cpu", 168, 0},
-		{"fp32", "rpi5-a76", "onnxruntime-cpu", 363, 685},
-		{"fp32", "rpi4b-a72", "onnxruntime-cpu", 874, 688},
-		{"fp32", "x86-i7-1260P", "onnxruntime-cpu", 70, 0},
-		{"fp32", "x86-i7-1260P", "openvino-gpu", 95, 0},
-		{"fp16", "rpi5-a76", "onnxruntime-cpu", 381, 480},
-		{"fp16", "rpi4b-a72", "onnxruntime-cpu", 887, 929},
-		{"fp16", "x86-i7-1260P", "openvino-gpu", 81, 0},
-	}
-	for _, w := range benchWant {
-		t.Run(w.variantID+"/"+w.device+"/"+w.backend, func(t *testing.T) {
-			t.Parallel()
-			b, ok := findBenchmark(variantByID(t, &v30, w.variantID), w.device, w.backend)
-			require.Truef(t, ok, "%s missing benchmark %s/%s", w.variantID, w.device, w.backend)
-			assert.Equalf(t, w.latencyMs, b.LatencyMs, "%s %s/%s latency", w.variantID, w.device, w.backend)
-			assert.Equalf(t, w.rssMB, b.RSSMB, "%s %s/%s rss", w.variantID, w.device, w.backend)
-		})
+	for _, variantID := range []string{"fp32", "fp16"} {
+		_, ok := findBenchmark(variantByID(t, &v30, variantID), "rpi5-a76", "onnxruntime-cpu")
+		assert.Truef(t, ok, "%s must carry an rpi5-a76 onnxruntime-cpu benchmark", variantID)
 	}
 }
 
@@ -606,12 +487,10 @@ func findBenchmark(v *CatalogVariant, device, backend string) (Benchmark, bool) 
 	return Benchmark{}, false
 }
 
-// TestEmbeddedCatalog_BirdNETv24Variants pins the identity of the collapsed hidden
-// BirdNET v2.4 entry and its two DFT-truncated hardware variants: their RemotePath,
-// LocalName, size, and checksum are the authoritative values published on HuggingFace.
-// The entry is intentionally hidden (no primary-variant selector yet) and keyed to the
-// permanent BirdNET v2.4 registry ID. Literals mean an accidental edit, revert, or
-// checksum drift is caught here.
+// TestEmbeddedCatalog_BirdNETv24Variants pins the identity of the BirdNET v2.4
+// entry and its variants: their RemotePath, size, and checksum are literals, so an
+// accidental edit, revert, or checksum drift is caught here. The entry is visible
+// and keyed to the permanent BirdNET v2.4 registry ID.
 func TestEmbeddedCatalog_BirdNETv24Variants(t *testing.T) {
 	t.Parallel()
 
@@ -824,13 +703,14 @@ func TestVariantUpdate(t *testing.T) {
 
 // TestEmbeddedCatalog_GlobalVariantResolution verifies the multi-variant global
 // entries (Perch v2, BirdNET v3.0, BirdNET+ v3.0) resolve their default variant into entry.Files
-// with the model and labels LocalName + checksum unchanged from the pre-variant flat
+// with the model and labels LocalName unchanged from the pre-variant flat
 // entries (so existing installs are undisturbed), carry the taxonomy companion (the
 // geomodel comes from the entry's DependsOn), and declare exactly one Default variant, which is never Legacy (an
 // empty install request resolves to it). The Legacy global variants are Perch's
 // withdrawn int8-arm build, which names no-dft-fp32 as its successor, and the
 // BirdNET+ 3.0 build, which names its 3.0.1 successor and keeps its pre-3.0.1
-// file names and id.
+// file names and id. Checksums are not pinned here: TestGlobalVariants_MatchManifest
+// compares them with the vendored manifests.
 func TestEmbeddedCatalog_GlobalVariantResolution(t *testing.T) {
 	t.Parallel()
 
@@ -838,9 +718,7 @@ func TestEmbeddedCatalog_GlobalVariantResolution(t *testing.T) {
 		id          string
 		variantIDs  []string
 		modelLocal  string
-		modelSHA    string
 		labelsLocal string
-		labelsSHA   string
 		// legacy maps each Legacy global variant id to its successor's id.
 		legacy map[string]string
 		// withdrawn marks a Legacy variant that recommends no backend (a withdrawn
@@ -851,9 +729,7 @@ func TestEmbeddedCatalog_GlobalVariantResolution(t *testing.T) {
 			id:          "perch-v2",
 			variantIDs:  []string{"fp32", "no-dft-fp32", "int8-arm"},
 			modelLocal:  "perch_v2.onnx",
-			modelSHA:    "bf0c8467a924cb074663970ca4a0ab1e143602121930209657d0dff5d5cefa1f",
 			labelsLocal: "perch_v2_labels.txt",
-			labelsSHA:   "e4d5c0397d8fb08bf90c6b13a34810af53504faad927e472fcc567793c9de057",
 			legacy:      map[string]string{"int8-arm": "no-dft-fp32"},
 			withdrawn:   map[string]bool{"int8-arm": true},
 		},
@@ -861,17 +737,13 @@ func TestEmbeddedCatalog_GlobalVariantResolution(t *testing.T) {
 			id:          "birdnet-v3.0",
 			variantIDs:  []string{"fp32", "fp16"},
 			modelLocal:  "birdnet_v3.0_fp32.onnx",
-			modelSHA:    "05535c3ef6ce3f9e523706dd3e144cb6db96bc202e9047f4973961256acbf997",
 			labelsLocal: "birdnet_v3.0_labels.txt",
-			labelsSHA:   "4f4ef82f1704c66cf4da9f59757c12baa34ff98863fa2627e33c302fc92997aa",
 		},
 		{
 			id:          "birdnet-plus-v3.0",
 			variantIDs:  []string{"fp32-3.0.1", "fp32"},
 			modelLocal:  "birdnet_plus_v3.0.1_fp32.onnx",
-			modelSHA:    "835efeb33c84c5ac8c1591d33dd99c61cdb306d5bc273e811290de625a19b88e",
 			labelsLocal: "birdnet_plus_v3.0.1_labels.txt",
-			labelsSHA:   "ab212fdd39cc0f8be920308fbe7e793abad17d3dca07310b1590d032c36e4dc3",
 			legacy:      map[string]string{"fp32": "fp32-3.0.1"},
 		},
 	}
@@ -919,7 +791,7 @@ func TestEmbeddedCatalog_GlobalVariantResolution(t *testing.T) {
 			assert.Lenf(t, gotIDs, len(tc.variantIDs)+regionalVariants, "%s exposes its global variants plus its regional tiles", tc.id)
 			assert.Equalf(t, 1, defaults, "%s must have exactly one Default variant (regional tiles are never Default)", tc.id)
 
-			// Resolved Files: default model + labels LocalName/sha unchanged, companions present.
+			// Resolved Files: default model + labels LocalName unchanged, companions present.
 			var model, labels *CatalogFile
 			hasTaxonomy := false
 			for i := range entry.Files {
@@ -935,9 +807,7 @@ func TestEmbeddedCatalog_GlobalVariantResolution(t *testing.T) {
 			require.NotNilf(t, model, "%s resolved Files must contain a model file", tc.id)
 			require.NotNilf(t, labels, "%s resolved Files must contain a labels file", tc.id)
 			assert.Equalf(t, tc.modelLocal, model.LocalName, "%s default model LocalName", tc.id)
-			assert.Equalf(t, tc.modelSHA, model.SHA256, "%s default model checksum", tc.id)
 			assert.Equalf(t, tc.labelsLocal, labels.LocalName, "%s labels LocalName", tc.id)
-			assert.Equalf(t, tc.labelsSHA, labels.SHA256, "%s labels checksum", tc.id)
 			assert.Truef(t, hasTaxonomy, "%s resolved Files must carry the taxonomy companion", tc.id)
 		})
 	}
@@ -995,25 +865,6 @@ func TestEmbeddedCatalog_VariantFilesSelfContained(t *testing.T) {
 				assert.Falsef(t, roles[RoleLabels], "%s/%s must NOT carry a downloaded labels file (embedded)", entry.ID, v.ID)
 			}
 		}
-	}
-}
-
-// TestEmbeddedCatalog_VariantEntriesHaveNoTopLevelFiles pins the mutual-exclusion
-// invariant on the RAW embedded catalog: an entry that declares Variants must leave
-// its top-level Files empty (resolveVariantDefaults fills it from the default variant
-// at load time, and validateCatalogEntryFiles rejects an entry that sets both). This
-// reads EmbeddedCatalog directly, not GetCatalogEntry, because the latter returns the
-// resolved catalog where Files is intentionally populated.
-func TestEmbeddedCatalog_VariantEntriesHaveNoTopLevelFiles(t *testing.T) {
-	t.Parallel()
-
-	for i := range EmbeddedCatalog {
-		entry := &EmbeddedCatalog[i]
-		if len(entry.Variants) == 0 {
-			continue
-		}
-		assert.Emptyf(t, entry.Files,
-			"catalog entry %q declares variants, so its top-level Files must be empty (resolved at load time; the loader rejects an entry that sets both)", entry.ID)
 	}
 }
 

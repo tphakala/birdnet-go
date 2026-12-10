@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/inference"
 )
 
@@ -27,9 +28,9 @@ func fakeOVHostWithGPUs(goarch string, nativeF16, ortAvailable bool, gpus []infe
 		goarch:       goarch,
 		nativeF16:    nativeF16,
 		ortAvailable: ortAvailable,
-		gpus: func() []inference.OpenVINODevice {
+		gpus: func() ([]inference.OpenVINODevice, OpenVINOReason) {
 			probes++
-			return gpus
+			return gpus, ""
 		},
 	}, &probes
 }
@@ -47,7 +48,7 @@ func TestPlanOpenVINODevice(t *testing.T) {
 		devicePref   string
 		wantDevice   string
 		wantOK       bool
-		wantReason   string
+		wantReason   OpenVINOReason
 		wantProbed   bool
 	}{
 		{"arm64 A76 auto/auto ORT ok declines before the GPU probe", goarchARM64, true, true, false, conf.BackendPrefAuto, conf.OVDeviceAuto, "", false, ovReasonORTPreferredARM64, false},
@@ -110,7 +111,7 @@ func TestPlanOpenVINODeviceGPUList(t *testing.T) {
 		wantDevice  string
 		wantName    string
 		wantOK      bool
-		wantReason  string
+		wantReason  OpenVINOReason
 		wantProbed  bool
 	}{
 		{"gpu on two GPUs uses the alias and names GPU.0", both, conf.BackendPrefAuto, conf.OVDeviceGPU, inference.OVDeviceGPU, "Test iGPU", true, "", true},
@@ -142,9 +143,10 @@ func TestPlanOpenVINODeviceGPUList(t *testing.T) {
 	t.Run("a fixed GPU.1 preference follows the hardware across hot reloads", func(t *testing.T) {
 		t.Parallel()
 		gpus := both
+		var undetermined OpenVINOReason
 		host := &ovHostFacts{
 			goarch: goarchAMD64, ortAvailable: true,
-			gpus: func() []inference.OpenVINODevice { return gpus },
+			gpus: func() ([]inference.OpenVINODevice, OpenVINOReason) { return gpus, undetermined },
 		}
 		plan := func() (string, bool) {
 			device, _, ok, _ := planOpenVINODevice(conf.BackendPrefAuto, "GPU.1", host)
@@ -159,9 +161,13 @@ func TestPlanOpenVINODeviceGPUList(t *testing.T) {
 		_, ok = plan()
 		assert.False(t, ok, "the stored index is gone, so OpenVINO is declined")
 
-		gpus = both
+		gpus, undetermined = nil, ovReasonDeviceCheckFailed // the device check timed out
+		_, ok = plan()
+		assert.False(t, ok)
+
+		gpus, undetermined = both, ""
 		device, ok = plan()
-		assert.True(t, ok)
+		assert.True(t, ok, "an earlier failed check is not remembered by the planner")
 		assert.Equal(t, "GPU.1", device)
 	})
 }
@@ -196,6 +202,40 @@ func TestPlanConcreteGPUWarnsOncePerHardware(t *testing.T) {
 	assert.Equal(t, 3, strings.Count(buf.String(), warnLine), "changed hardware warns again")
 }
 
+// TestPlanOpenVINODevice_DeviceCheckFailed covers the planner when the device check
+// gave no answer: every GPU branch declines with that reason instead of calling the
+// GPU absent, and the CPU stays plannable where it was. Not parallel: it replaces the
+// openVINOGPUs seams and the global logger.
+func TestPlanOpenVINODevice_DeviceCheckFailed(t *testing.T) {
+	ovGPUMissingWarned.Clear()
+	t.Cleanup(ovGPUMissingWarned.Clear)
+	buf := newCaptureLogger(t)
+	fakeOVCore(t, nil, nil, errors.NewStd("child timed out"))
+	for _, tt := range []struct {
+		name                    string
+		goarch                  string
+		nativeF16               bool
+		backendPref, devicePref string
+		wantDevice              string
+		wantReason              OpenVINOReason
+	}{
+		{"gpu declines", goarchAMD64, false, conf.BackendPrefAuto, conf.OVDeviceGPU, "", ovReasonDeviceCheckFailed},
+		{"GPU.1 declines", goarchAMD64, false, conf.BackendPrefAuto, "GPU.1", "", ovReasonDeviceCheckFailed},
+		{"openvino auto without a usable CPU declines", goarchAMD64, false, conf.BackendPrefOpenVINO, conf.OVDeviceAuto, "", ovReasonDeviceCheckFailed},
+		{"openvino auto keeps the CPU", goarchARM64, true, conf.BackendPrefOpenVINO, conf.OVDeviceAuto, inference.OVDeviceCPU, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			host := liveOVHostFacts("", true)
+			host.goarch, host.nativeF16, host.gpuFailed = tt.goarch, tt.nativeF16, false
+			device, _, ok, reason := planOpenVINODevice(tt.backendPref, tt.devicePref, host)
+			assert.Equal(t, tt.wantDevice != "", ok)
+			assert.Equal(t, tt.wantDevice, device)
+			assert.Equal(t, tt.wantReason, reason)
+		})
+	}
+	assert.NotContains(t, buf.String(), "is not present", "a GPU that was not checked is not reported missing")
+}
+
 // TestOVGPUDeviceNamesAgree is the drift guard between the config package's
 // pattern for a concrete GPU name and the inference package's device-class
 // check, which conf cannot import.
@@ -205,4 +245,56 @@ func TestOVGPUDeviceNamesAgree(t *testing.T) {
 		wantIndexed := inference.OpenVINOIsGPUDevice(name) && name != inference.OVDeviceGPU
 		assert.Equalf(t, wantIndexed, conf.IsOVGPUDeviceName(name), "name %q", name)
 	}
+}
+
+// TestPlanOpenVINODevice_GPUFailed covers the planner while the process-wide
+// OpenVINO GPU fault latch is set: the GPU is never planned and never probed,
+// the CPU stays plannable where it was.
+func TestPlanOpenVINODevice_GPUFailed(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		goarch       string
+		nativeF16    bool
+		ortAvailable bool
+		backendPref  string
+		devicePref   string
+		wantDevice   string
+		wantOK       bool
+		wantReason   OpenVINOReason
+	}{
+		{"amd64 auto/auto with a GPU present declines", goarchAMD64, false, true, conf.BackendPrefAuto, conf.OVDeviceAuto, "", false, ovReasonGPUFailed},
+		{"amd64 explicit gpu declines", goarchAMD64, false, true, conf.BackendPrefAuto, conf.OVDeviceGPU, "", false, ovReasonGPUFailed},
+		{"amd64 concrete GPU.1 declines", goarchAMD64, false, true, conf.BackendPrefAuto, "GPU.1", "", false, ovReasonGPUFailed},
+		{"amd64 explicit cpu still plans the CPU", goarchAMD64, false, true, conf.BackendPrefAuto, conf.OVDeviceCPU, inference.OVDeviceCPU, true, ""},
+		{"arm64 A76 auto with ORT missing plans the CPU", goarchARM64, true, false, conf.BackendPrefAuto, conf.OVDeviceAuto, inference.OVDeviceCPU, true, ""},
+		{"onnx backend keeps its own reason", goarchAMD64, false, true, conf.BackendPrefONNX, conf.OVDeviceGPU, "", false, ovReasonBackendONNX},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			host, probes := fakeOVHost(tt.goarch, tt.nativeF16, tt.ortAvailable, true)
+			host.gpuFailed = true
+			device, name, ok, reason := planOpenVINODevice(tt.backendPref, tt.devicePref, host)
+			assert.Equal(t, tt.wantDevice, device)
+			assert.Empty(t, name)
+			assert.Equal(t, tt.wantOK, ok)
+			assert.Equal(t, tt.wantReason, reason)
+			assert.Zero(t, *probes, "a latched GPU must not be probed")
+		})
+	}
+}
+
+// TestLiveOVHostFactsReflectsGPUFault pins the wiring from the OpenVINO latch to
+// the planner facts. Not parallel: it replaces the ovGPUFault seam.
+func TestLiveOVHostFactsReflectsGPUFault(t *testing.T) {
+	orig := ovGPUFault
+	t.Cleanup(func() { ovGPUFault = orig })
+
+	ovGPUFault = func() (bool, error) { return false, nil }
+	assert.False(t, liveOVHostFacts("", true).gpuFailed)
+
+	ovGPUFault = func() (bool, error) { return true, assert.AnError }
+	assert.True(t, liveOVHostFacts("", true).gpuFailed)
 }

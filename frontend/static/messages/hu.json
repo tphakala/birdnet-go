@@ -554,6 +554,22 @@
         "notPersistentMessage": "Ezek az útvonalak olyan tárhelyen vannak, amely törlődik, amikor a tárolót újra létrehozzák, például egy image frissítésekor: {paths}. Rendeljen hozzájuk kötetet vagy gazdagép-könyvtárat a tároló konfigurációjában.",
         "anonymousVolumeTitle": "Az adatok egy névtelen tárolókötetben vannak",
         "anonymousVolumeMessage": "Ezek az útvonalak névtelen kötetekben vannak, amelyeket a tároló futtatókörnyezete hozott létre, mert nem volt kötet hozzárendelve: {paths}. Az újonnan indított tároló, például egy image frissítése utáni docker run után, új, üres köteteket kap, így az adatok elveszettnek tűnnek. Rendeljen hozzájuk nevesített kötetet vagy gazdagép-könyvtárat."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "Az OpenVINO GPU meghibásodott",
+        "stoppedMessage": "Az OpenVINO GPU leállt, ezért a BirdNET-Go a következő újraindításig nem használja. A GPU-n futásra beállított modellek addig semmit sem észlelnek. Indítsa újra a BirdNET-Go-t a GPU ismételt használatához, vagy állítsa az OpenVINO eszközt CPU-ra a Beállítások > Elemzés > Következtetés oldalon.",
+        "movedTitle": "Az OpenVINO GPU meghibásodott, a modellek átkerültek a CPU-ra",
+        "movedMessage": "Az OpenVINO GPU leállt, ezért a BirdNET-Go a következő újraindításig nem használja, és a rajta futó modelleket átvitte a CPU-ra. Az észlelés folytatódik. Indítsa újra a BirdNET-Go-t a GPU ismételt használatához.",
+        "movedPartialMessage": "Az OpenVINO GPU leállt, ezért a BirdNET-Go a következő újraindításig nem használja. Ezeket a modelleket nem sikerült átvinni a CPU-ra, ezért addig semmit sem észlelnek: {models}. A GPU-n futó többi modell most a CPU-n fut. Indítsa újra a BirdNET-Go-t a GPU ismételt használatához."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# modell nincs betöltve} other {# modell nincs betöltve}}",
+        "notBuiltMessage": "Ezek a modellek OpenVINO-n való futásra vannak beállítva, de a BirdNET-Go ebben a buildjében nincs OpenVINO-támogatás, ezért nincsenek betöltve: {models}. Állítsa a következtetési backendet és az OpenVINO eszközt Automatikus értékre a Beállítások > Elemzés > Következtetés oldalon.",
+        "deviceMissingMessage": "Ezek a modellek a(z) {device} OpenVINO eszközön való futásra vannak beállítva, amely ezen a rendszeren nem használható, ezért nincsenek betöltve: {models}. Válasszon másik OpenVINO eszközt, vagy állítsa a backendet és az OpenVINO eszközt Automatikus értékre a Beállítások > Elemzés > Következtetés oldalon.",
+        "noDeviceMessage": "A következtetési backend OpenVINO-ra van állítva, de ezen a rendszeren nincs olyan OpenVINO eszköz, amely futtatni tudná ezeket a modelleket, ezért nincsenek betöltve: {models}. Állítsa a backendet Automatikus vagy ONNX Runtime értékre a Beállítások > Elemzés > Következtetés oldalon.",
+        "modelUnsupportedMessage": "Ezek a modellek OpenVINO-n való futásra vannak beállítva, de a modellfájljaik nem futhatnak OpenVINO-n, ezért nincsenek betöltve: {models}. Telepítse az OpenVINO-változatukat a modellgalériából a Beállítások > Elemzés > Modellek oldalon, vagy állítsa a backendet és az OpenVINO eszközt Automatikus értékre a Beállítások > Elemzés > Következtetés oldalon.",
+        "loadFailedMessage": "Az OpenVINO nem tudta betölteni ezeket a modelleket a(z) {device} eszközön, ezért nincsenek betöltve: {models}. Az alkalmazásnapló megnevezi az OpenVINO hibáját. Válasszon másik OpenVINO eszközt, vagy állítsa a backendet és az OpenVINO eszközt Automatikus értékre a Beállítások > Elemzés > Következtetés oldalon.",
+        "deviceCheckFailedMessage": "Ezek a modellek OpenVINO-n való futásra vannak beállítva, de az OpenVINO eszközök ellenőrzése sikertelen volt vagy nem fejeződött be időben, ezért nincsenek betöltve: {models}. Az alkalmazásnapló megnevezi a hibát. Indítsa újra a BirdNET-Go-t az ellenőrzés megismétléséhez, vagy állítsa a háttérrendszert és az OpenVINO eszközt Automatikus értékre a Beállítások > Elemzés > Következtetés oldalon."
       }
     },
     "loading": "Értesítések betöltése..."
@@ -918,7 +934,7 @@
         "changed": "Faj módosítva erre: {species}",
         "changeFailed": "A faj módosítása sikertelen. Próbálja újra.",
         "conflict": "A faj most nem módosítható: az észlelés meg van tartva (zárolva), vagy a régi adatbázis-formátum van használatban.",
-        "notKnownHere": "A(z) {species} még sosem fordult elő és nem is volt előrejelezve ennél az állomásnál, ezért még nem választható ki.",
+        "unknownSpecies": "A(z) {species} már nincs rajta a fajlistán, ezért nem választható ki. Zárd be ezt a párbeszédablakot, és próbáld újra.",
         "predictionsTitle": "Egyéb előrejelzések",
         "noPredictions": "A modell nem tárolt más előrejelzést ehhez a felvételhez.",
         "allSpecies": "Minden faj",
@@ -2053,7 +2069,9 @@
       "lastSuccessNever": "Nincs a modell betöltése óta",
       "modelFailingHelp": "{reason} Próbálja ki a modell egy másik változatát a Beállítások > Elemzés > Modellek oldalon, vagy ellenőrizze a fent látható háttérrendszert és pontosságot.",
       "modelFailingReasonNonFinite": "Minden legutóbbi elemzés sikertelen volt, mert a modell érvénytelen (NaN vagy végtelen) pontszámokat adott, így semmit sem észlel.",
-      "modelFailingReasonError": "Minden legutóbbi elemzés sikertelen volt, mert a következtetés hibát adott, így a modell semmit sem észlel."
+      "modelFailingReasonError": "Minden legutóbbi elemzés sikertelen volt, mert a következtetés hibát adott, így a modell semmit sem észlel.",
+      "modelFailingGPUFault": "Minden legutóbbi elemzés sikertelen volt, mert az OpenVINO GPU meghibásodott. A GPU-s következtetés a BirdNET-Go újraindításáig le van állítva. A javításhoz állítsa a következtetési beállításokban az OpenVINO eszközt CPU-ra, vagy indítsa újra a BirdNET-Go-t a GPU újbóli kipróbálásához.",
+      "deviceFailed": "{device} (meghibásodott)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -6315,16 +6333,17 @@
       },
       "device": {
         "label": "OpenVINO eszköz",
-        "helpText": "Az OpenVINO-n futó modellekhez használatos.",
-        "helpTextMultipleGpus": "Az OpenVINO-n futó modellekhez használatos. Ebben az eszközben több GPU is van, válaszd ki, melyiken fussanak a modellek.",
-        "notDetectedHint": "A kiválasztott GPU nem észlelhető. A modellek az ONNX Runtime-on futnak, amíg másik eszközt nem választasz.",
+        "helpText": "Az OpenVINO-n futó modellekhez használatos. Az Automatikustól eltérő eszköz esetén az a modell, amely nem futhat rajta, nem töltődik be.",
+        "helpTextMultipleGpus": "Az OpenVINO-n futó modellekhez használatos. Ebben az eszközben több GPU is van, válaszd ki, melyiken fussanak a modellek. Az Automatikustól eltérő eszköz esetén az a modell, amely nem futhat rajta, nem töltődik be.",
+        "notDetectedHint": "A kiválasztott GPU nem észlelhető. Az OpenVINO-ra beállított modellek nem töltődnek be, amíg másik eszközt nem választanak.",
         "options": {
           "auto": "Automatikus",
           "cpu": "CPU",
           "gpu": "GPU",
           "gpuDefault": "OpenVINO alapértelmezés: {name}",
           "gpuNamed": "{name} ({type})",
-          "notDetected": "{id} (nem észlelhető)"
+          "notDetected": "{id} (nem észlelhető)",
+          "failed": "{label} (meghibásodott)"
         },
         "gpuTypes": {
           "integrated": "integrált",
@@ -6334,6 +6353,8 @@
       "reloadNote": "A háttérrendszer vagy az eszköz módosítása újratölti a modelleket, így az észlelés néhány másodpercre szünetel.",
       "backendsLoading": "Annak ellenőrzése, mely futtatókörnyezeteket támogatja ez az eszköz.",
       "backendsUnavailable": "Nem sikerült kiolvasni, mely futtatókörnyezeteket támogatja ez az eszköz. A háttérrendszer és az eszköz betöltés után módosítható.",
+      "gpuFailed": "Az OpenVINO GPU ebben a futásban meghibásodott, ezért a BirdNET-Go a következő újraindításig nem használja. Állítsa lent az OpenVINO eszközt CPU-ra, vagy indítsa újra a BirdNET-Go-t a GPU újbóli kipróbálásához.",
+      "gpuFailedMoved": "Az OpenVINO GPU ebben a futásban meghibásodott, ezért a BirdNET-Go a következő újraindításig nem használja. A rajta futó modelleket a CPU-ra helyezi át, és egy értesítés megnevezi azt a modellt, amelyet nem sikerült áthelyezni. Indítsa újra a BirdNET-Go-t a GPU ismételt használatához.",
       "running": {
         "title": "Jelenleg futó",
         "description": "Az egyes engedélyezett osztályozók által használt futtatókörnyezet és pontosság.",

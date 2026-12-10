@@ -6,9 +6,8 @@ package inference
 // that stack aborts the process before Go can recover: glibc heap-corruption
 // detection raises SIGABRT during cgo execution, which took down the whole
 // analyzer in a systemd crash-loop (issue #4236). Running the first
-// enumeration in a short-lived child process turns that worst case into an
-// ordinary "OpenVINO unavailable" fallback to ONNX Runtime, matching the
-// backend's stated philosophy that any OpenVINO failure degrades to ORT.
+// enumeration in a short-lived child process turns that worst case into a
+// failed device check the caller can handle.
 //
 // The child is this same executable invoked as `support openvino-probe`,
 // which loads the core, enumerates devices, and reports them on stdout using
@@ -16,10 +15,12 @@ package inference
 // not trusted). The probe result is cached per (process, library path):
 // device topology does not change under a running service, and a cached
 // failure prevents a crashing driver stack from being re-executed on every
-// hot reload.
+// hot reload. A timed-out probe is not a verdict: it is remembered for
+// ovProbeTimeoutCooldown, then retried.
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -74,9 +75,29 @@ const (
 
 // ovProbeTimeout bounds one probe child run. First-ever enumeration includes
 // vendor driver initialization (cold NEO caches take seconds, not minutes);
-// a child still running after this long is treated as failed and killed by
-// the context. Variable rather than constant so tests can shorten it.
+// a child still running after this long is killed by the context, and its
+// output pipes then get ovProbeWaitDelay more. Variable rather than constant so
+// tests can shorten it.
 var ovProbeTimeout = 60 * time.Second
+
+// ovProbeWaitDelay is how long the probe waits for the child's output pipes to
+// close once the child has exited or been killed. A process the child left behind
+// can hold them open; after this delay they are closed from our side, so the run
+// ends whoever still holds the other end. Variable rather than constant so tests
+// can change it.
+var ovProbeWaitDelay = 2 * time.Second
+
+// ovProbeTimeoutCooldown is how long a probe timeout is remembered for a library
+// path. Within it callers get the timeout error at once instead of waiting for
+// another child, so a hanging driver stack costs one wait at startup however many
+// models plan a GPU; after it the next caller probes again, so a driver that was
+// only slow is not given up on. It must outlast a startup that loads many models,
+// plus the optimize notice evaluated shortly after the API server starts.
+const ovProbeTimeoutCooldown = 10 * time.Minute
+
+// errOVProbeTimedOut marks the error of a probe run that gave no complete answer
+// with a clean exit within ovProbeTimeout, the one transient failure that is remembered.
+var errOVProbeTimedOut = errors.NewStd("child timed out")
 
 // OpenVINODevice describes one OpenVINO device the probe enumerated. Type and
 // FullName are best effort: they stay empty when the child could not read the
@@ -99,10 +120,17 @@ type ovProbeResult struct {
 	err     error
 }
 
-// ovProbeState caches probe outcomes per library path and tracks probes in
-// flight. The mutex guards only the maps; it is never held while a child
-// runs, so status/API readers of the cache do not stall behind a slow or
-// hanging driver stack.
+// ovProbeTimedOut is a remembered probe timeout: the error of that attempt, and
+// when the next caller may probe again.
+type ovProbeTimedOut struct {
+	err     error
+	retryAt time.Time
+}
+
+// ovProbeState caches probe outcomes per library path, remembers recent timeouts
+// and tracks probes in flight. The mutex guards only the maps; it is never held
+// while a child runs, so status/API readers of the cache do not stall behind a
+// slow or hanging driver stack.
 type ovProbeState struct {
 	mu sync.Mutex
 	// results holds the cached verdict per library path. Keyed by path so
@@ -111,8 +139,14 @@ type ovProbeState struct {
 	results map[string]ovProbeResult
 	// inFlight holds a channel per library path whose probe child is running;
 	// it is closed when the child finishes, so concurrent callers for the same
-	// path wait for that result instead of launching a second child.
+	// path wait for that result, and launch another child only if none was
+	// recorded.
 	inFlight map[string]chan struct{}
+	// timedOut holds the latest probe timeout per library path. An entry past its
+	// retryAt is ignored, and results is consulted first, so a later verdict
+	// supersedes it. It is kept out of results so that cache readers do not see a
+	// timeout as a verdict.
+	timedOut map[string]ovProbeTimedOut
 	// lastPath is the library path most recently requested through
 	// OpenVINOProbeDevices; it is the path cache readers without a path of
 	// their own (OpenVINOHasDevice) are answered for.
@@ -122,14 +156,16 @@ type ovProbeState struct {
 var ovProbe = ovProbeState{
 	results:  map[string]ovProbeResult{},
 	inFlight: map[string]chan struct{}{},
+	timedOut: map[string]ovProbeTimedOut{},
 }
 
 // ovProbeCacheStatus describes what the probe cache can say right now.
 type ovProbeCacheStatus int
 
 const (
-	// ovProbeNotRun means no probe has been attempted (or a transient failure
-	// left nothing cached); callers must still not enumerate in-process.
+	// ovProbeNotRun means no probe has been attempted (or a transient failure,
+	// including a remembered timeout, left nothing cached); callers must still
+	// not enumerate in-process.
 	ovProbeNotRun ovProbeCacheStatus = iota
 	// ovProbeInFlight means a probe child is currently running; callers should
 	// not touch the in-process driver stack until it reports.
@@ -139,10 +175,11 @@ const (
 	ovProbeCached
 )
 
-// Test seams: how the probe locates and launches its child process.
+// Test seams: how the probe locates, launches and runs its child process.
 var (
 	ovProbeExecutable = os.Executable
 	ovProbeNewCommand = newOVProbeCommand
+	ovProbeRun        = runOVProbe
 )
 
 // newOVProbeCommand builds the probe child invocation: this executable run as
@@ -154,37 +191,51 @@ func newOVProbeCommand(ctx context.Context, exe, libraryPath string) *exec.Cmd {
 
 // OpenVINOProbeDevices reports the OpenVINO device names visible on this host
 // (e.g. "CPU", "GPU"), determined by running the enumeration in a short-lived
-// child process so a driver-stack crash cannot abort the caller. Callers treat
-// any error as "no OpenVINO devices" and fall back to ONNX Runtime.
+// child process so a driver-stack crash cannot abort the caller. An error
+// means the device check gave no answer, not that the host has no devices.
 //
-// Caching: a successful result, and any failure produced by the child itself
-// (signaled, non-zero exit, no completion marker), is cached for the life of
-// the process per library path, so a crashing driver stack is not re-executed
-// on every hot reload; only a changed libraryPath re-probes. Failures that
-// never reached a child verdict (executable lookup, pipe or start errors, the
-// probe timeout) are transient and are NOT cached, so the next planning pass
-// retries. Concurrent callers for the same path share one child.
+// Caching: a successful result (a complete answer and a clean exit, even if the
+// deadline passed meanwhile or a pipe stayed open), and any failure of the
+// child itself (signaled, non-zero exit, output read to the end without the
+// completion marker) that the run ends with before the deadline, is cached for the
+// life of the process per library path, so a crashing driver stack is not
+// re-executed on every hot reload; only a changed libraryPath re-probes. A run ends
+// when the child has exited and its output pipes are closed, for which a process it
+// left behind gets ovProbeWaitDelay.
+// Failures that never reached a child verdict (executable lookup, start or read
+// errors, a run that ended after the probe timeout without a complete answer and a
+// clean exit) are transient and are NOT cached, so the next call retries. A timeout
+// is retried only after ovProbeTimeoutCooldown: until then callers for that path get
+// its error at once, without a new child, while a different path is probed as usual.
+// Concurrent callers for the same path share one child, but when it recorded
+// neither a verdict nor a timeout each waiting caller runs or joins another.
 func OpenVINOProbeDevices(libraryPath string) ([]string, error) {
 	res, err := probeOpenVINO(libraryPath)
 	return res.devices, err
 }
 
 // OpenVINOProbeDeviceInfo is OpenVINOProbeDevices with the properties the child
-// reported for each device. It shares the cache and the in-flight child with
-// OpenVINOProbeDevices, so calling both launches one child.
+// reported for each device. It shares the cache, the in-flight child and the
+// timeout cooldown with OpenVINOProbeDevices, so calling both launches one child
+// unless that child recorded neither a verdict nor a timeout.
 func OpenVINOProbeDeviceInfo(libraryPath string) ([]OpenVINODevice, error) {
 	res, err := probeOpenVINO(libraryPath)
 	return res.info, err
 }
 
 // probeOpenVINO returns the probe result for libraryPath, from the cache, from
-// a child already running for it, or from a new child. The returned slices are
-// the caller's own copies.
+// a remembered timeout, from a child already running for it, or from a new
+// child. The returned slices are the caller's own copies.
 func probeOpenVINO(libraryPath string) (ovProbeResult, error) {
 	if !ov.Supported {
 		return ovProbeResult{}, ov.ErrOpenVINOUnavailable
 	}
 
+	return sharedOVProbe(libraryPath)
+}
+
+// sharedOVProbe is probeOpenVINO without the build gate.
+func sharedOVProbe(libraryPath string) (ovProbeResult, error) {
 	for {
 		ovProbe.mu.Lock()
 		ovProbe.lastPath = libraryPath
@@ -192,10 +243,14 @@ func probeOpenVINO(libraryPath string) (ovProbeResult, error) {
 			ovProbe.mu.Unlock()
 			return res.clone(), res.err
 		}
+		if last, ok := ovProbe.timedOut[libraryPath]; ok && time.Now().Before(last.retryAt) {
+			ovProbe.mu.Unlock()
+			return ovProbeResult{err: last.err}, last.err
+		}
 		if wait, running := ovProbe.inFlight[libraryPath]; running {
 			ovProbe.mu.Unlock()
 			<-wait
-			continue // re-read the cache the finished probe populated (or retry)
+			continue // re-read the result or timeout the finished probe recorded (or retry)
 		}
 		inFlight := make(chan struct{})
 		ovProbe.inFlight[libraryPath] = inFlight
@@ -213,9 +268,9 @@ func (r ovProbeResult) clone() ovProbeResult {
 }
 
 // probeAndPublish runs the probe child for libraryPath, records a cacheable
-// verdict, and always releases the in-flight registration. The release is
-// deferred so that a panic inside the exec plumbing cannot leave the path
-// marked in flight forever, which would block every later caller on <-wait.
+// verdict or a timeout, and always releases the in-flight registration. The
+// release is deferred so that a panic inside the exec plumbing cannot leave the
+// path marked in flight forever, which would block every later caller on <-wait.
 func probeAndPublish(libraryPath string, inFlight chan struct{}) (res ovProbeResult, err error) {
 	defer func() {
 		ovProbe.mu.Lock()
@@ -224,12 +279,15 @@ func probeAndPublish(libraryPath string, inFlight chan struct{}) (res ovProbeRes
 		ovProbe.mu.Unlock()
 	}()
 
-	devices, info, cacheable, err := runOVProbe(libraryPath)
+	devices, info, cacheable, err := ovProbeRun(libraryPath)
 	res = ovProbeResult{devices: devices, info: info, err: err}
 
 	ovProbe.mu.Lock()
-	if err == nil || cacheable {
+	switch {
+	case err == nil || cacheable:
 		ovProbe.results[libraryPath] = res
+	case errors.Is(err, errOVProbeTimedOut):
+		ovProbe.timedOut[libraryPath] = ovProbeTimedOut{err: err, retryAt: time.Now().Add(ovProbeTimeoutCooldown)}
 	}
 	ovProbe.mu.Unlock()
 	return res.clone(), err
@@ -284,7 +342,10 @@ func FilterOpenVINOGPUs(devices []OpenVINODevice) []OpenVINODevice {
 
 // runOVProbe launches the probe child and parses its marker output. cacheable
 // reports whether a returned error is a child verdict worth remembering (see
-// OpenVINOProbeDevices) as opposed to a transient launch or timeout failure.
+// OpenVINOProbeDevices) as opposed to a transient launch, read or timeout failure.
+// A timeout wraps errOVProbeTimedOut. The completion marker and the exit status
+// decide before the context and Wait's error. The call returns within
+// ovProbeTimeout plus ovProbeWaitDelay unless the child cannot be killed.
 func runOVProbe(libraryPath string) (devices []string, info []OpenVINODevice, cacheable bool, err error) {
 	exe, err := ovProbeExecutable()
 	if err != nil {
@@ -296,43 +357,61 @@ func runOVProbe(libraryPath string) (devices []string, info []OpenVINODevice, ca
 	defer cancel()
 
 	cmd := ovProbeNewCommand(ctx, exe, libraryPath)
-	var stderr strings.Builder
+	// exec copies both streams itself, so the wait delay closes both pipes. It would
+	// not cover a StdoutPipe, which is read to EOF before Wait.
+	stdout, stdoutWriter := io.Pipe()
+	var stderr ovProbeStderr
+	cmd.Stdout = stdoutWriter
 	cmd.Stderr = &stderr
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, nil, false, errors.Newf("openvino probe: stdout pipe: %v", err).
-			Category(errors.CategorySystem).Build()
-	}
+	cmd.WaitDelay = ovProbeWaitDelay
 	if err := cmd.Start(); err != nil {
 		return nil, nil, false, errors.Newf("openvino probe: start: %v", err).
 			Category(errors.CategorySystem).Build()
 	}
 
+	waitDone := make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		_ = stdoutWriter.Close() // ends the read below
+		waitDone <- err
+	}()
 	devices, info, sawOK, scanErr := parseOVProbeOutput(stdout)
-	waitErr := cmd.Wait()
+	// A line too long for the scanner ends the scan early. Keep reading: Wait does not
+	// return while its copy of stdout is blocked, and closing our end instead would
+	// kill the child with a broken pipe, which looks like a crash.
+	_, _ = io.Copy(io.Discard, stdout)
+	waitErr := <-waitDone
 
+	// The completion marker is the last line, so after a clean exit the answer is
+	// complete. This is decided before the context and Wait's error, because both can
+	// report a failure for a child that finished: the deadline can fire before it is
+	// reaped, and a process it left behind can hold a pipe open.
+	if sawOK && cmd.ProcessState.ExitCode() == 0 {
+		return devices, info, false, nil
+	}
 	if ctx.Err() != nil {
-		// The context killed the child: a timeout, not a verdict. Do not cache,
-		// so a transiently slow driver init gets another chance next time.
-		return nil, nil, false, errors.Newf("openvino probe: child timed out after %s", ovProbeTimeout).
+		// No complete answer with a clean exit by the deadline: a timeout, not a
+		// verdict, so it is not cached. The sentinel makes probeAndPublish start
+		// the cooldown.
+		return nil, nil, false, errors.Newf("openvino probe: %w after %s", errOVProbeTimedOut, ovProbeTimeout).
 			Category(errors.CategorySystem).Build()
 	}
-	if waitErr != nil {
+	if _, exited := errors.AsType[*exec.ExitError](waitErr); exited {
 		// A signaled child (the crash this probe exists for) surfaces here as
 		// e.g. "signal: aborted"; include a stderr excerpt for the journal.
 		return nil, nil, true, errors.Newf("openvino probe: child failed: %v (stderr: %s)",
 			waitErr, lastOVProbeStderr(stderr.String())).
 			Category(errors.CategorySystem).Build()
 	}
-	if scanErr != nil {
-		return nil, nil, false, errors.Newf("openvino probe: reading child output: %v", scanErr).
+	if readErr := cmp.Or(waitErr, scanErr); readErr != nil {
+		// Any other Wait error means the output was not read to the end (the pipes
+		// were closed after ovProbeWaitDelay, or a copy failed), so a missing marker
+		// proves nothing about the child.
+		return nil, nil, false, errors.Newf("openvino probe: reading child output: %v", readErr).
 			Category(errors.CategorySystem).Build()
 	}
-	if !sawOK {
-		return nil, nil, true, errors.Newf("openvino probe: child exited without completion marker").
-			Category(errors.CategorySystem).Build()
-	}
-	return devices, info, false, nil
+	return nil, nil, true, errors.Newf("openvino probe: child exited without completion marker").
+		Category(errors.CategorySystem).Build()
 }
 
 // ovProbeMaxLineBytes bounds a single stdout line from the child. Marker lines
@@ -397,6 +476,30 @@ func lastOVProbeStderr(s string) string {
 	}
 	return s[:ovProbeStderrExcerpt] + " ... " + s[len(s)-ovProbeStderrExcerpt:]
 }
+
+// ovProbeStderrKeep bounds how much child stderr is held in memory, at each end.
+// The margin over ovProbeStderrExcerpt is for the whitespace that lastOVProbeStderr
+// trims.
+const ovProbeStderrKeep = 4 << 10
+
+// ovProbeStderr collects child stderr, keeping the first and the last
+// ovProbeStderrKeep bytes and dropping what lies between, so a child that floods
+// stderr cannot grow the parent. It never fails a write, which would close the
+// pipe on the child.
+type ovProbeStderr struct{ head, tail []byte }
+
+func (w *ovProbeStderr) Write(p []byte) (int, error) {
+	n := min(len(p), ovProbeStderrKeep-len(w.head))
+	w.head = append(w.head, p[:n]...)
+	w.tail = append(w.tail, p[n:]...)
+	if over := len(w.tail) - ovProbeStderrKeep; over > 0 {
+		w.tail = slices.Delete(w.tail, 0, over)
+	}
+	return len(p), nil
+}
+
+// String returns the kept bytes: all of stderr up to twice ovProbeStderrKeep.
+func (w *ovProbeStderr) String() string { return string(w.head) + string(w.tail) }
 
 // RunOVProbeChild is the child-side body of `support openvino-probe`: it
 // loads the OpenVINO core in THIS process, enumerates devices and reads their

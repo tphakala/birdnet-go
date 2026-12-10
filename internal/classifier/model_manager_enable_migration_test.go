@@ -13,8 +13,9 @@ import (
 
 // TestLoadInstalledModels_HonorsEnabledSet pins the core Phase 4 guarantee that a
 // downloaded-but-disabled gallery model is NOT hot-loaded during the startup scan, while an
-// enabled installed model is. It drives loadInstalledModels directly against a real
-// orchestrator with an overridden Perch loader (so no real model file is needed): the gate is
+// enabled installed model is. It drives loadInstalledModels directly against a bare test
+// orchestrator (no range filter or name resolver, so loading the Perch mock rebuilds neither)
+// with an overridden Perch loader (so no real model file is needed): the gate is
 // mm.orchestrator.modelIDEnabled(entry.RegistryID). Not parallel: overrides the global Perch
 // loader and publishes the global settings snapshot.
 func TestLoadInstalledModels_HonorsEnabledSet(t *testing.T) {
@@ -29,8 +30,7 @@ func TestLoadInstalledModels_HonorsEnabledSet(t *testing.T) {
 	conftest.SetTestSettings(settings)
 	t.Cleanup(func() { conftest.SetTestSettings(nil) })
 
-	o, err := NewOrchestrator(settings)
-	require.NoError(t, err, "construction must succeed even if the embedded v2.4 is unavailable (N=0)")
+	o := newTestOrchestrator(t)
 	t.Cleanup(func() { o.Delete() })
 
 	// Override the Perch loader so LoadModel registers a mock and records invocation, with no
@@ -66,12 +66,15 @@ func TestLoadInstalledModels_HonorsEnabledSet(t *testing.T) {
 	assert.True(t, o.IsModelLoaded(RegistryIDPerchV2))
 }
 
-// TestScanInstalled_CapturesLegacyAutoEnableOnce pins the one-shot legacy auto-enable
-// capture (model de-privilege epic, Phase 4): on the first scan of a config whose marker is
-// unset, ScanInstalled reproduces the pre-Phase-4 behavior (v2.4 prepended to models.enabled)
-// and records that it has run by setting the AutoEnableMigrated marker, so it never re-runs on
-// a writable config. Not parallel: mutates the global settings snapshot.
-func TestScanInstalled_CapturesLegacyAutoEnableOnce(t *testing.T) {
+// TestScanInstalled_CapturesLegacyAutoEnableUntilMarkerPersists pins the one-shot legacy
+// auto-enable capture (model de-privilege epic, Phase 4): on the first scan of a config whose
+// marker is unset, ScanInstalled reproduces the pre-Phase-4 behavior (v2.4 prepended to
+// models.enabled) and records that it has run by setting the AutoEnableMigrated marker, so it
+// never re-runs on a writable config. It also pins the read-only-config behavior: when the
+// marker cannot be persisted (a read-only mount), the capture re-runs in memory on the next
+// scan. That is simulated by resetting the marker and the enabled list before a second scan.
+// Not parallel: mutates the global settings snapshot.
+func TestScanInstalled_CapturesLegacyAutoEnableUntilMarkerPersists(t *testing.T) {
 	origSettings := conf.GetSettings()
 	t.Cleanup(func() { conf.StoreSettings(origSettings) })
 	isolateTestConfig(t)
@@ -88,6 +91,16 @@ func TestScanInstalled_CapturesLegacyAutoEnableOnce(t *testing.T) {
 	assert.True(t, after.Models.AutoEnableMigrated, "the one-shot capture records that it has run")
 	assert.Contains(t, after.Models.Enabled, conf.ModelIDBirdNET,
 		"the legacy capture prepends v2.4 exactly as before Phase 4")
+
+	// Simulate a read-only start where the marker never landed: reset it and re-scan.
+	reset := conf.CloneSettings(after)
+	reset.Models.Enabled = []string{}
+	reset.Models.AutoEnableMigrated = false
+	conf.StoreSettings(reset)
+
+	mm.ScanInstalled()
+	assert.Contains(t, conf.GetSettings().Models.Enabled, conf.ModelIDBirdNET,
+		"the capture re-runs in memory when the marker was not persisted")
 }
 
 // TestScanInstalled_DoesNotReenableDisabledModel pins that once the capture marker is set, a
@@ -111,33 +124,4 @@ func TestScanInstalled_DoesNotReenableDisabledModel(t *testing.T) {
 	assert.Equal(t, []string{conf.ModelIDPerchV2}, after.Models.Enabled,
 		"with the capture marker set, ScanInstalled leaves models.enabled untouched")
 	assert.True(t, after.Models.AutoEnableMigrated, "the marker stays set")
-}
-
-// TestScanInstalled_ReRunsCaptureInMemoryWhenMarkerNotPersisted pins the read-only-config
-// behavior: when the marker cannot be persisted (a read-only mount), the capture re-runs in
-// memory on the next scan, reproducing the pre-Phase-4 behavior of enabling v2.4 every start.
-// Simulated here by leaving the marker unset on the second scan. Not parallel.
-func TestScanInstalled_ReRunsCaptureInMemoryWhenMarkerNotPersisted(t *testing.T) {
-	origSettings := conf.GetSettings()
-	t.Cleanup(func() { conf.StoreSettings(origSettings) })
-	isolateTestConfig(t)
-
-	settings := conftest.GetTestSettings()
-	settings.Models.Enabled = []string{}
-	settings.Models.AutoEnableMigrated = false
-	conf.StoreSettings(settings)
-
-	mm := NewModelManager(t.TempDir(), nil, settings)
-	mm.ScanInstalled()
-	require.Contains(t, conf.GetSettings().Models.Enabled, conf.ModelIDBirdNET)
-
-	// Simulate a read-only start where the marker never landed: reset it and re-scan.
-	reset := conf.CloneSettings(conf.GetSettings())
-	reset.Models.Enabled = []string{}
-	reset.Models.AutoEnableMigrated = false
-	conf.StoreSettings(reset)
-
-	mm.ScanInstalled()
-	assert.Contains(t, conf.GetSettings().Models.Enabled, conf.ModelIDBirdNET,
-		"the capture re-runs in memory when the marker was not persisted")
 }

@@ -284,7 +284,7 @@ func normalDetectionWindow(settings *conf.Settings) time.Duration {
 
 type Detections struct {
 	CorrelationID string                       // Unique detection identifier for log correlation
-	pcmData3s     []byte                       // 3s PCM data containing the detection
+	soundscape    birdweather.Soundscape       // Analysis window of the model that scored the detection, with its sample rate
 	Result        detection.Result             // Detection result containing highest match
 	Results       []detection.AdditionalResult // Additional BirdNET prediction results
 }
@@ -389,7 +389,7 @@ func pendingKeyForDetection(sourceID string, det *Detections) string {
 // when filtering is disabled (level 0). It analyzes current overlap settings
 // and suggests an appropriate filter level that matches the user's configuration.
 func suggestLevelForDisabledFilter(overlap float64) {
-	recommendedLevel, _ := getRecommendedLevelForOverlap(overlap)
+	recommendedLevel := getRecommendedLevelForOverlap(overlap)
 	if recommendedLevel > 0 {
 		GetLogger().Info("False positive filtering is disabled",
 			logger.Int("current_level", 0),
@@ -421,7 +421,7 @@ func suggestLevelForDisabledFilter(overlap float64) {
 func validateOverlapForLevel(level int, overlap, minOverlap float64, minDetections int) {
 	if overlap < minOverlap {
 		// Overlap is too low for this level
-		recommendedForCurrent, _ := getRecommendedLevelForOverlap(overlap)
+		recommendedForCurrent := getRecommendedLevelForOverlap(overlap)
 		GetLogger().Warn("Overlap below recommended minimum for filtering level",
 			logger.Int("level", level),
 			logger.String("level_name", getLevelName(level)),
@@ -1468,9 +1468,13 @@ func (p *Processor) createDetection(settings *conf.Settings, item classifier.Res
 	// Generate unique correlation ID for detection tracking
 	correlationID := p.generateCorrelationID(commonName, item.StartTime)
 
+	// An unknown model leaves the rate at 0, which the BirdWeather action refuses
+	// to upload.
+	spec, _ := classifier.GetModelSpec(item.ModelID)
+
 	return Detections{
 		CorrelationID: correlationID,
-		pcmData3s:     item.PCMdata,
+		soundscape:    birdweather.Soundscape{PCMData: item.PCMdata, SampleRate: spec.EffectiveSampleRate()},
 		Result:        detectionResult,
 		Results:       additionalResults,
 	}
@@ -2035,30 +2039,24 @@ func (p *Processor) processApprovedDetection(item *PendingDetection, speciesName
 		item.Detection.Result.ModelContributions = resultModelContributions(item.ModelContributions, p.activeModelIDs(item.Source))
 	}
 
-	actionList := p.getActionsForItem(&item.Detection, settings)
-	for _, action := range actionList {
-		task := &Task{Type: TaskTypeAction, Detection: taskDetectionFor(&item.Detection, action), Action: action}
-		if err := p.EnqueueTask(task); err != nil {
-			// Check error message instead of using errors.Is to avoid import cycle
-			if err.Error() == "worker queue is full" {
-				GetLogger().Warn("worker queue is full, dropping task",
-					logger.String("species", speciesName),
-					logger.String("operation", "enqueue_task"),
-					logger.String("error", "queue_full"))
-			} else {
-				sanitizedErr := privacy.WrapError(err)
-				GetLogger().Error("failed to enqueue task",
-					logger.Any("error", sanitizedErr),
-					logger.String("species", speciesName),
-					logger.String("operation", "enqueue_task"))
-			}
-			continue
-		}
-	}
+	p.enqueueActions(&item.Detection, p.getActionsForItem(&item.Detection, settings))
 
 	// Update BirdNET metrics detection counter if enabled
 	if settings.Realtime.Telemetry.Enabled && p.Metrics != nil && p.Metrics.BirdNET != nil {
 		p.Metrics.BirdNET.IncrementDetectionCounter(item.Detection.Result.Species.CommonName)
+	}
+}
+
+// enqueueActions queues one job per action of the detection det. EnqueueTaskCtx
+// logs a refused enqueue (a full or stopped queue, or any other queue error)
+// itself, at the level its cause calls for. An action whose job could not be
+// queued is told that it will never run (notifyJobLost).
+func (p *Processor) enqueueActions(det *Detections, actions []Action) {
+	for _, action := range actions {
+		task := &Task{Type: TaskTypeAction, Detection: taskDetectionFor(det, action), Action: action}
+		if err := p.EnqueueTask(task); err != nil {
+			notifyJobLost(action)
+		}
 	}
 }
 
@@ -2671,7 +2669,7 @@ func (p *Processor) getDefaultActions(det *Detections, settings *conf.Settings) 
 				EventTracker:  p.GetEventTracker(),
 				BwClient:      bwClient,
 				Result:        det.Result, // Domain model (single source of truth)
-				pcmData:       det.pcmData3s,
+				soundscape:    det.soundscape,
 				RetryConfig:   bwRetryConfig,
 				CorrelationID: det.CorrelationID,
 				liveSettings:  p.currentSettings,
@@ -3036,13 +3034,6 @@ func (p *Processor) getDisplayNameForSource(sourceID string) string {
 	// Fallback: sanitize the source to prevent credential exposure in logs
 	// This handles cases where sourceID might be a raw RTSP URL
 	return privacy.SanitizeRTSPUrl(sourceID)
-}
-
-// Shutdown gracefully stops all processor components using a default combined timeout.
-func (p *Processor) Shutdown() error {
-	ctx, cancel := context.WithTimeout(context.Background(), DefaultFlushTimeout+30*time.Second)
-	defer cancel()
-	return p.ShutdownWithContext(ctx)
 }
 
 // cancelThresholdLifecycle cancels the threshold persistence and cleanup

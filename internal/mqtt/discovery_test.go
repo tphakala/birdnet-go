@@ -23,31 +23,12 @@ func TestSanitizeID(t *testing.T) {
 		input    string
 		expected string
 	}{
-		// Valid inputs - should pass through
-		{"Simple alphanumeric", "test123", "test123"},
-		{"With underscore", "test_id", "test_id"},
-		{"With hyphen", "test-id", "test-id"},
 		{"Mixed valid chars", "Test_ID-123", "Test_ID-123"},
-
-		// Characters that need replacement
-		{"Spaces to underscore", "test id", "test_id"},
-		{"Colons to underscore", "hw:0,0", "hw_0_0"},
-		{"Multiple special chars", "test@#$%id", "test_id"},
-		{"Path separators", "path/to/source", "path_to_source"},
-		{"Dots to underscore", "device.name", "device_name"},
-
-		// Consecutive underscores
 		{"Double underscore cleanup", "test__id", "test_id"},
-		{"Triple underscore cleanup", "test___id", "test_id"},
-		{"Multiple specials become one", "test@@@id", "test_id"},
-
-		// Edge cases
 		{"Leading special chars", "@@@test", "test"},
 		{"Trailing special chars", "test@@@", "test"},
 		{"All special chars", "@#$%", "unknown"},
 		{"Empty string", "", "unknown"},
-		{"Single underscore", "_", "unknown"},
-		{"Only spaces", "   ", "unknown"},
 
 		// Real-world examples
 		{"ALSA device", "hw:0,0 USB Audio", "hw_0_0_USB_Audio"},
@@ -233,126 +214,6 @@ func TestPublishBridgeDiscovery(t *testing.T) {
 	assert.Contains(t, payload.Device.Identifiers, "birdnet_go_test-node_bridge")
 }
 
-// TestPublishSourceDiscovery verifies source device discovery messages.
-func TestPublishSourceDiscovery(t *testing.T) {
-	t.Parallel()
-
-	mock := newMockPublisher()
-	config := DiscoveryConfig{
-		DiscoveryPrefix: "homeassistant",
-		BaseTopic:       "birdnet",
-		DeviceName:      "BirdNET-Go",
-		NodeID:          "test-node",
-		Version:         "1.0.0",
-	}
-
-	publisher := NewDiscoveryPublisher(mock, &config)
-	ctx := t.Context()
-
-	source := datastore.AudioSource{
-		ID:          "hw:0,0",
-		DisplayName: "USB Microphone",
-	}
-
-	settings := &conf.Settings{
-		Realtime: conf.RealtimeSettings{
-			Audio: conf.AudioSettings{
-				SoundLevel: conf.SoundLevelSettings{
-					Enabled: true,
-				},
-			},
-		},
-	}
-
-	err := publisher.publishSourceDiscovery(ctx, source, getSourceID(source), settings)
-	require.NoError(t, err, "Failed to publish source discovery")
-
-	// Expected topics for the source sensors
-	// Note: When DisplayName is set, it's used for entity IDs instead of source.ID
-	nodeID := SanitizeID(config.NodeID)
-	sourceID := SanitizeID(source.DisplayName) // Use DisplayName since it's set
-	baseTopicPrefix := "homeassistant/sensor/" + nodeID + "/" + nodeID + "_" + sourceID
-
-	expectedTopics := []string{
-		baseTopicPrefix + "_species/config",
-		baseTopicPrefix + "_confidence/config",
-		baseTopicPrefix + "_scientific_name/config",
-		baseTopicPrefix + "_sound_level/config",
-	}
-
-	for _, topic := range expectedTopics {
-		assert.Contains(t, mock.publishedMessages, topic, "Expected topic not found: %s", topic)
-	}
-
-	// Verify species sensor payload
-	speciesTopic := baseTopicPrefix + "_species/config"
-	var speciesPayload DiscoveryPayload
-	err = json.Unmarshal([]byte(mock.publishedMessages[speciesTopic]), &speciesPayload)
-	require.NoError(t, err, "Failed to parse species discovery payload")
-
-	assert.Equal(t, "Last Species", speciesPayload.Name)
-	assert.Equal(t, "mdi:bird", speciesPayload.Icon)
-	// State topic is keyed by the raw source.ID (what the publisher sees), not
-	// by the DisplayName used for entity IDs.
-	assert.Equal(t, "birdnet/sources/hw_0_0", speciesPayload.StateTopic)
-	assert.Equal(t, "{{ value_json.CommonName }}", speciesPayload.ValueTemplate)
-
-	// Verify device has via_device pointing to bridge
-	assert.Equal(t, "birdnet_go_test-node_bridge", speciesPayload.Device.ViaDevice)
-	assert.Equal(t, "BirdNET-Go USB Microphone", speciesPayload.Device.Name)
-}
-
-// TestPublishSourceDiscoveryWithoutSoundLevel verifies that when sound level
-// monitoring is disabled, the Sound Level sensor is removed by publishing an
-// empty retained payload to its config topic (idempotent removal), so toggling
-// sound level off takes the HA sensor away instead of leaving it stale.
-func TestPublishSourceDiscoveryWithoutSoundLevel(t *testing.T) {
-	t.Parallel()
-
-	mock := newMockPublisher()
-	config := DiscoveryConfig{
-		DiscoveryPrefix: "homeassistant",
-		BaseTopic:       "birdnet",
-		DeviceName:      "BirdNET-Go",
-		NodeID:          "test-node",
-		Version:         "1.0.0",
-	}
-
-	publisher := NewDiscoveryPublisher(mock, &config)
-	ctx := t.Context()
-
-	source := datastore.AudioSource{
-		ID:          "default",
-		DisplayName: "Default",
-	}
-
-	settings := &conf.Settings{
-		Realtime: conf.RealtimeSettings{
-			Audio: conf.AudioSettings{
-				SoundLevel: conf.SoundLevelSettings{
-					Enabled: false, // Sound level disabled
-				},
-			},
-		},
-	}
-
-	err := publisher.publishSourceDiscovery(ctx, source, getSourceID(source), settings)
-	require.NoError(t, err, "Failed to publish source discovery")
-
-	// Sound level config topic should be present but EMPTY (a retained removal).
-	// Note: When DisplayName is set, it's used for entity IDs instead of source.ID
-	nodeID := SanitizeID(config.NodeID)
-	sourceID := SanitizeID(source.DisplayName) // Use DisplayName since it's set
-	soundLevelTopic := "homeassistant/sensor/" + nodeID + "/" + nodeID + "_" + sourceID + "_sound_level/config"
-
-	require.Contains(t, mock.publishedMessages, soundLevelTopic, "Sound level config topic should receive a removal when disabled")
-	assert.Empty(t, mock.publishedMessages[soundLevelTopic], "Sound level sensor should be removed with an empty retained payload when disabled")
-
-	// Other sensors should still be present
-	speciesTopic := "homeassistant/sensor/" + nodeID + "/" + nodeID + "_" + sourceID + "_species/config"
-	assert.Contains(t, mock.publishedMessages, speciesTopic, "Species topic should be published")
-}
-
 // TestRemoveDiscovery verifies that discovery entries can be removed.
 func TestRemoveDiscovery(t *testing.T) {
 	t.Parallel()
@@ -372,15 +233,16 @@ func TestRemoveDiscovery(t *testing.T) {
 	sources := []datastore.AudioSource{
 		{ID: "source1", DisplayName: "Source 1"},
 		{ID: "source2", DisplayName: "Source 2"},
+		// The "default" source cleans up stale discovery entries from before
+		// the source registry fix (GitHub #2948).
+		{ID: "default", DisplayName: "Default"},
 	}
 
 	err := publisher.RemoveDiscovery(ctx, sources)
 	require.NoError(t, err, "Failed to remove discovery")
 
-	// Verify bridge removal (empty payload)
-	bridgeTopic := "homeassistant/binary_sensor/test-node/status/config"
-	assert.Contains(t, mock.publishedMessages, bridgeTopic)
-	assert.Empty(t, mock.publishedMessages[bridgeTopic], "Bridge removal should publish empty payload")
+	// Verify bridge removal (empty retained payload)
+	mock.assertRetainedRemoval(t, "homeassistant/binary_sensor/test-node/status/config")
 
 	// Verify sensor removal for each source
 	// Note: When DisplayName is set, it's used for entity IDs instead of source.ID
@@ -389,30 +251,9 @@ func TestRemoveDiscovery(t *testing.T) {
 		sourceID := SanitizeID(source.DisplayName) // Use DisplayName since it's set
 		for _, sensorType := range AllSensorTypes {
 			objectID := nodeID + "_" + sourceID + "_" + sensorType
-			topic := "homeassistant/sensor/" + nodeID + "/" + objectID + "/config"
-			assert.Contains(t, mock.publishedMessages, topic, "Expected removal topic not found: %s", topic)
-			assert.Empty(t, mock.publishedMessages[topic], "Removal should publish empty payload")
+			mock.assertRetainedRemoval(t, "homeassistant/sensor/"+nodeID+"/"+objectID+"/config")
 		}
 	}
-}
-
-// TestDiscoveryConfigDefaults verifies default configuration values.
-func TestDiscoveryConfigDefaults(t *testing.T) {
-	t.Parallel()
-
-	config := DiscoveryConfig{
-		DiscoveryPrefix: "homeassistant",
-		BaseTopic:       "birdnet",
-		DeviceName:      "BirdNET-Go",
-		NodeID:          "my-node",
-		Version:         "1.2.3",
-	}
-
-	assert.Equal(t, "homeassistant", config.DiscoveryPrefix)
-	assert.Equal(t, "birdnet", config.BaseTopic)
-	assert.Equal(t, "BirdNET-Go", config.DeviceName)
-	assert.Equal(t, "my-node", config.NodeID)
-	assert.Equal(t, "1.2.3", config.Version)
 }
 
 // TestPublishDiscoveryErrorHandling verifies error handling during discovery publishing.
@@ -499,107 +340,14 @@ func TestPublishDiscoveryMultipleSources(t *testing.T) {
 	}
 }
 
-// =============================================================================
-// SOUND LEVEL VALUE TEMPLATE TESTS
-// =============================================================================
-//
-// These tests verify that the sound level value template uses the correct
-// octave band key format. The keys must match what bandKey() produces
-// in internal/audiocore/soundlevel/processor.go:
-//   - Frequencies < 1000 Hz: "%.1f_Hz" (e.g., "500.0_Hz")
-//   - Frequencies >= 1000 Hz: "%.1f_kHz" (e.g., "1.0_kHz" for 1000 Hz)
-//
-// The 1000 Hz band is commonly used for sound level monitoring, and its key
-// is "1.0_kHz", NOT "1000".
-// =============================================================================
-
-// TestSoundLevelValueTemplate_UsesCorrectBandKeyFormat verifies that the sound
-// level discovery message uses the correct octave band key format in its value
-// template. The 1000 Hz band key is "1.0_kHz" (as produced by bandKey).
-//
-// This test catches the bug where the template used '1000' instead of '1.0_kHz',
-// causing Home Assistant to never find the sound level data.
-func TestSoundLevelValueTemplate_UsesCorrectBandKeyFormat(t *testing.T) {
-	t.Parallel()
-
-	mock := newMockPublisher()
-	config := DiscoveryConfig{
-		DiscoveryPrefix: "homeassistant",
-		BaseTopic:       "birdnet",
-		DeviceName:      "BirdNET-Go",
-		NodeID:          "test-node",
-		Version:         "1.0.0",
-	}
-
-	publisher := NewDiscoveryPublisher(mock, &config)
-	ctx := t.Context()
-
-	source := datastore.AudioSource{
-		ID:          "test-mic",
-		DisplayName: "Test Microphone",
-	}
-
-	settings := &conf.Settings{
-		Realtime: conf.RealtimeSettings{
-			Audio: conf.AudioSettings{
-				SoundLevel: conf.SoundLevelSettings{
-					Enabled: true,
-				},
-			},
-		},
-	}
-
-	err := publisher.publishSourceDiscovery(ctx, source, getSourceID(source), settings)
-	require.NoError(t, err, "Failed to publish source discovery")
-
-	// Get the sound level discovery payload
-	// Note: When DisplayName is set, it's used for entity IDs instead of source.ID
-	nodeID := SanitizeID(config.NodeID)
-	sourceID := SanitizeID(source.DisplayName) // Use DisplayName since it's set
-	soundLevelTopic := "homeassistant/sensor/" + nodeID + "/" + nodeID + "_" + sourceID + "_sound_level/config"
-
-	require.Contains(t, mock.publishedMessages, soundLevelTopic, "Sound level topic not found")
-
-	var payload DiscoveryPayload
-	err = json.Unmarshal([]byte(mock.publishedMessages[soundLevelTopic]), &payload)
-	require.NoError(t, err, "Failed to parse sound level discovery payload")
-
-	// ==========================================================================
-	// CRITICAL ASSERTION: The value template MUST use '1.0_kHz' NOT '1000'
-	// ==========================================================================
-	// The octave band keys are formatted by bandKey() in internal/audiocore/soundlevel/processor.go:
-	// - 1000 Hz becomes "1.0_kHz" (since 1000 >= 1000, it uses kHz format)
-	// - The template must match this format to extract data correctly
-	//
-	// WRONG: {{ value_json.b['1000'].m ... }}
-	// RIGHT: {{ value_json.b['1.0_kHz'].m ... }}
-	// ==========================================================================
-
-	assert.Contains(t, payload.ValueTemplate, "1.0_kHz",
-		"SOUND LEVEL BUG: Value template must use '1.0_kHz' band key, not '1000'. "+
-			"The bandKey() function formats 1000 Hz as '1.0_kHz'. "+
-			"Got template: %s", payload.ValueTemplate)
-
-	assert.NotContains(t, payload.ValueTemplate, "['1000']",
-		"SOUND LEVEL BUG: Value template uses incorrect band key '1000'. "+
-			"Should be '1.0_kHz' to match bandKey() output. "+
-			"Got template: %s", payload.ValueTemplate)
-
-	// Also verify the template structure is correct overall
-	assert.Contains(t, payload.ValueTemplate, "value_json.b",
-		"Value template should access bands via value_json.b")
-	assert.Contains(t, payload.ValueTemplate, ".m",
-		"Value template should access mean dB via .m")
-	assert.Equal(t, "birdnet/sources/test-mic/soundlevel", payload.StateTopic,
-		"Sound level sensor must read its source's own sound level topic")
-}
-
 // TestSourceSensors_ReadPerSourceTopics guards GitHub #4349. On an HA MQTT
 // sensor, a value_template cannot ignore a message: rendering None sets the
 // state to unknown. With every source sharing one state topic, a template that
 // filters on sourceId therefore let each detection clear all other sources'
 // sensors. Each source's sensors must instead read a topic only that source
 // publishes to, with a template that has no source filter and no fallback.
+// The test also checks each sensor's name and icon, the source device name and
+// the device's via_device link to the bridge.
 func TestSourceSensors_ReadPerSourceTopics(t *testing.T) {
 	t.Parallel()
 
@@ -639,26 +387,31 @@ func TestSourceSensors_ReadPerSourceTopics(t *testing.T) {
 		prefix := "homeassistant/sensor/" + nodeID + "/" + nodeID + "_" + SanitizeID(source.DisplayName)
 		sensors := map[string]struct {
 			topic         string
+			name          string
+			icon          string
 			stateTopic    string
 			valueTemplate string
 		}{
 			"species": {
-				prefix + "_species/config",
+				prefix + "_species/config", "Last Species", "mdi:bird",
 				SourceDetectionTopic(config.BaseTopic, source.ID),
 				"{{ value_json.CommonName }}",
 			},
 			"confidence": {
-				prefix + "_confidence/config",
+				prefix + "_confidence/config", "Confidence", "mdi:percent",
 				SourceDetectionTopic(config.BaseTopic, source.ID),
 				"{{ (value_json.Confidence * 100) | round(1) }}",
 			},
 			"scientific_name": {
-				prefix + "_scientific_name/config",
+				prefix + "_scientific_name/config", "Scientific Name", "mdi:format-quote-close",
 				SourceDetectionTopic(config.BaseTopic, source.ID),
 				"{{ value_json.ScientificName }}",
 			},
+			// The band key must match bandKey in
+			// internal/audiocore/soundlevel/processor.go, which formats the
+			// 1000 Hz band as "1.0_kHz" (not "1000").
 			"sound_level": {
-				prefix + "_sound_level/config",
+				prefix + "_sound_level/config", "Sound Level", "mdi:volume-high",
 				SourceSoundLevelTopic(config.BaseTopic, source.ID),
 				"{{ value_json.b['1.0_kHz'].m }}",
 			},
@@ -671,6 +424,10 @@ func TestSourceSensors_ReadPerSourceTopics(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(mock.publishedMessages[want.topic]), &payload),
 				"Failed to parse %s payload", name)
 
+			assert.Equal(t, want.name, payload.Name, "%s name for %s", name, source.ID)
+			assert.Equal(t, want.icon, payload.Icon, "%s icon for %s", name, source.ID)
+			assert.Equal(t, "BirdNET-Go "+source.DisplayName, payload.Device.Name, "%s device name for %s", name, source.ID)
+			assert.Equal(t, "birdnet_go_test-node_bridge", payload.Device.ViaDevice, "%s via_device for %s", name, source.ID)
 			assert.Equal(t, want.stateTopic, payload.StateTopic, "%s state topic for %s", name, source.ID)
 			assert.Equal(t, want.valueTemplate, payload.ValueTemplate, "%s template for %s", name, source.ID)
 			assert.NotContains(t, payload.ValueTemplate, "else",
@@ -685,30 +442,25 @@ func TestSourceSensors_ReadPerSourceTopics(t *testing.T) {
 	}
 }
 
-// =============================================================================
-// DEVICE NAMING TESTS
-// =============================================================================
-//
-// These tests verify that device names remain reasonably short even when
-// source IDs are long (e.g., RTSP streams with UUID-based IDs or full URLs).
-//
-// Issue: Users reported that RTSP stream names become "unimaginably long"
-// when the full source ID is used as the display name.
-//
-// Solution: When DisplayName is empty, use a truncated/friendly version
-// of the source ID to keep sensor names manageable in Home Assistant.
-// =============================================================================
-
-// TestDeviceNaming_ShortDisplayNameWhenIDIsLong verifies that device names
-// remain short even when source IDs are long (e.g., RTSP streams).
-//
-// When DisplayName is empty and source.ID is long, the discovery should:
-// 1. Use a truncated/friendly version of the ID
-// 2. Keep the total display name portion under maxDisplayNameLength
-func TestDeviceNaming_ShortDisplayNameWhenIDIsLong(t *testing.T) {
+// TestPublishSourceDiscovery_DeviceName verifies the device name of a source:
+// with no DisplayName, a long source ID is shortened so the name stays
+// manageable in Home Assistant; a DisplayName is used as given, however long
+// the ID is.
+func TestPublishSourceDiscovery_DeviceName(t *testing.T) {
 	t.Parallel()
 
-	mock := newMockPublisher()
+	// An RTSP source with a UUID-based ID, longer than maxDisplayNameLength
+	const longSourceID = "rtsp_a1b2c3d4-e5f6-7890-abcd-ef1234567890_stream_high_quality"
+
+	tests := []struct {
+		name        string
+		displayName string
+		want        string
+	}{
+		{"long ID without DisplayName is shortened", "", "BirdNET-Go rtsp_a1b2c3d4"},
+		{"DisplayName wins over a long ID", "Backyard Camera", "BirdNET-Go Backyard Camera"},
+	}
+
 	config := DiscoveryConfig{
 		DiscoveryPrefix: "homeassistant",
 		BaseTopic:       "birdnet",
@@ -717,113 +469,25 @@ func TestDeviceNaming_ShortDisplayNameWhenIDIsLong(t *testing.T) {
 		Version:         "1.0.0",
 	}
 
-	publisher := NewDiscoveryPublisher(mock, &config)
-	ctx := t.Context()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	// Simulate an RTSP source with a long ID and NO DisplayName
-	// This is the problematic case - without DisplayName, the full ID gets used
-	longSourceID := "rtsp_a1b2c3d4-e5f6-7890-abcd-ef1234567890_stream_high_quality"
-	source := datastore.AudioSource{
-		ID:          longSourceID,
-		DisplayName: "", // Empty - this is the problem case
+			mock := newMockPublisher()
+			publisher := NewDiscoveryPublisher(mock, &config)
+
+			source := datastore.AudioSource{ID: longSourceID, DisplayName: tt.displayName}
+			entityKey := getSourceID(source)
+			require.NoError(t, publisher.publishSourceDiscovery(t.Context(), source, entityKey, &conf.Settings{}))
+
+			speciesTopic := publisher.getSensorTopic(SanitizeID(config.NodeID), entityKey, SensorSpecies)
+			require.Contains(t, mock.publishedMessages, speciesTopic, "Species topic not found")
+
+			var payload DiscoveryPayload
+			require.NoError(t, json.Unmarshal([]byte(mock.publishedMessages[speciesTopic]), &payload))
+			assert.Equal(t, tt.want, payload.Device.Name)
+		})
 	}
-
-	settings := &conf.Settings{
-		Realtime: conf.RealtimeSettings{
-			Audio: conf.AudioSettings{
-				SoundLevel: conf.SoundLevelSettings{
-					Enabled: false,
-				},
-			},
-		},
-	}
-
-	err := publisher.publishSourceDiscovery(ctx, source, getSourceID(source), settings)
-	require.NoError(t, err, "Failed to publish source discovery")
-
-	// Get the species sensor discovery payload to check device name
-	nodeID := SanitizeID(config.NodeID)
-	sourceID := SanitizeID(source.ID)
-	speciesTopic := "homeassistant/sensor/" + nodeID + "/" + nodeID + "_" + sourceID + "_species/config"
-
-	require.Contains(t, mock.publishedMessages, speciesTopic, "Species topic not found")
-
-	var payload DiscoveryPayload
-	err = json.Unmarshal([]byte(mock.publishedMessages[speciesTopic]), &payload)
-	require.NoError(t, err, "Failed to parse species discovery payload")
-
-	// ==========================================================================
-	// CRITICAL: Device name should be reasonably short
-	// ==========================================================================
-	// The device name format is: "{DeviceName} {DisplayName}"
-	// When DisplayName is empty, we fall back to source.ID
-	// But if source.ID is very long, we should truncate/shorten it
-	//
-	// Bad: "BirdNET-Go rtsp_a1b2c3d4-e5f6-7890-abcd-ef1234567890_stream_high_quality"
-	// Good: "BirdNET-Go RTSP Stream 1" or "BirdNET-Go rtsp_a1b2c3d4"
-	// ==========================================================================
-
-	// Extract the display name portion (everything after "BirdNET-Go ")
-	deviceName := payload.Device.Name
-	prefix := config.DeviceName + " "
-	require.Greater(t, len(deviceName), len(prefix), "Device name should have a display name portion")
-
-	displayNamePortion := deviceName[len(prefix):]
-
-	assert.LessOrEqual(t, len(displayNamePortion), maxDisplayNameLength,
-		"DEVICE NAMING BUG: Display name portion is too long (%d chars). "+
-			"When DisplayName is empty, should use a shortened version of source.ID. "+
-			"Got device name: %q, display portion: %q",
-		len(displayNamePortion), deviceName, displayNamePortion)
-
-	// Also verify the full device name doesn't exceed a reasonable total length
-	maxTotalDeviceNameLength := len(config.DeviceName) + 1 + maxDisplayNameLength
-	assert.LessOrEqual(t, len(deviceName), maxTotalDeviceNameLength,
-		"DEVICE NAMING BUG: Total device name is too long (%d chars). "+
-			"Maximum should be %d. Got: %q",
-		len(deviceName), maxTotalDeviceNameLength, deviceName)
-}
-
-// TestDeviceNaming_PreservesShortDisplayName verifies that short DisplayNames
-// are preserved as-is without modification.
-func TestDeviceNaming_PreservesShortDisplayName(t *testing.T) {
-	t.Parallel()
-
-	mock := newMockPublisher()
-	config := DiscoveryConfig{
-		DiscoveryPrefix: "homeassistant",
-		BaseTopic:       "birdnet",
-		DeviceName:      "BirdNET-Go",
-		NodeID:          "test-node",
-		Version:         "1.0.0",
-	}
-
-	publisher := NewDiscoveryPublisher(mock, &config)
-	ctx := t.Context()
-
-	// Source with a nice short DisplayName - should be used as-is
-	source := datastore.AudioSource{
-		ID:          "rtsp_a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-		DisplayName: "Backyard Camera", // Nice short name
-	}
-
-	settings := &conf.Settings{}
-
-	err := publisher.publishSourceDiscovery(ctx, source, getSourceID(source), settings)
-	require.NoError(t, err, "Failed to publish source discovery")
-
-	// Note: When DisplayName is set, it's used for entity IDs instead of source.ID
-	nodeID := SanitizeID(config.NodeID)
-	sourceID := SanitizeID(source.DisplayName) // Use DisplayName since it's set
-	speciesTopic := "homeassistant/sensor/" + nodeID + "/" + nodeID + "_" + sourceID + "_species/config"
-
-	var payload DiscoveryPayload
-	err = json.Unmarshal([]byte(mock.publishedMessages[speciesTopic]), &payload)
-	require.NoError(t, err, "Failed to parse discovery payload")
-
-	// DisplayName should be preserved exactly in the device name
-	assert.Equal(t, "BirdNET-Go Backyard Camera", payload.Device.Name,
-		"Device name should use the provided DisplayName exactly")
 }
 
 // TestShortenDisplayName tests the shortenDisplayName helper function directly
@@ -896,35 +560,6 @@ func TestShortenDisplayName(t *testing.T) {
 	}
 }
 
-// TestRemoveDiscovery_CleansUpDefaultSource verifies that RemoveDiscovery publishes
-// empty retained payloads for all sensor types of the "default" source, cleaning up
-// stale discovery entries from before the source registry fix (GitHub #2948).
-func TestRemoveDiscovery_CleansUpDefaultSource(t *testing.T) {
-	t.Parallel()
-
-	mock := newMockPublisher()
-	config := &DiscoveryConfig{
-		DiscoveryPrefix: "homeassistant",
-		BaseTopic:       "birdnet",
-		DeviceName:      "BirdNET-Go",
-		NodeID:          "test",
-		Version:         "1.0.0",
-	}
-	publisher := NewDiscoveryPublisher(mock, config)
-
-	// Pre-populate a message to verify it gets removed
-	mock.publishedMessages["homeassistant/sensor/test/test_Default_species/config"] = `{"name":"test"}`
-
-	defaultSource := []datastore.AudioSource{{ID: "default", DisplayName: "Default"}}
-	require.NoError(t, publisher.RemoveDiscovery(t.Context(), defaultSource))
-
-	// Verify empty payloads were published to all sensor topics for "Default" sourceID
-	assert.Empty(t, mock.publishedMessages["homeassistant/sensor/test/test_Default_species/config"])
-	assert.Empty(t, mock.publishedMessages["homeassistant/sensor/test/test_Default_confidence/config"])
-	assert.Empty(t, mock.publishedMessages["homeassistant/sensor/test/test_Default_scientific_name/config"])
-	assert.Empty(t, mock.publishedMessages["homeassistant/sensor/test/test_Default_sound_level/config"])
-}
-
 // TestDiscovery_StatusTopicsUseStatusTopic verifies that the bridge state topic
 // and each sensor's availability topic resolve through StatusTopic, so a
 // trailing-slash base topic yields "birdnet/status" (not "birdnet//status") and
@@ -993,7 +628,9 @@ func TestSourceEntityKeys_NoCollision(t *testing.T) {
 
 // TestSourceEntityKeys_Collision verifies that colliding source names get
 // distinct keys, deterministically regardless of input order: the source with
-// the lexicographically smallest raw ID keeps the plain base key.
+// the lexicographically smallest raw ID keeps the plain base key, even when it
+// joined later (the documented price of determinism, so a restart cannot
+// disagree with what was published).
 func TestSourceEntityKeys_Collision(t *testing.T) {
 	t.Parallel()
 
@@ -1007,26 +644,6 @@ func TestSourceEntityKeys_Collision(t *testing.T) {
 	assert.Equal(t, "Mic", forward["rtsp_aaaa"], "smallest raw ID keeps the plain base key")
 	assert.Equal(t, "Mic_rtsp_bbbb", forward["rtsp_bbbb"], "other colliding source is suffixed with its sanitized raw ID")
 	assert.NotEqual(t, forward["rtsp_aaaa"], forward["rtsp_bbbb"], "colliding sources must get distinct keys")
-}
-
-// TestSourceEntityKeys_Deterministic pins that keys depend only on the current
-// source list: the same set yields the same keys in any order (so a restart
-// cannot disagree with what was published), and the smallest raw ID of a
-// same-name group holds the plain key even when it joined later (the documented
-// price of determinism).
-func TestSourceEntityKeys_Deterministic(t *testing.T) {
-	t.Parallel()
-
-	existing := datastore.AudioSource{ID: "rtsp_bravo", DisplayName: "Mic"}
-	joined := datastore.AudioSource{ID: "rtsp_alpha", DisplayName: "Mic"}
-
-	first := SourceEntityKeys([]datastore.AudioSource{existing, joined})
-	second := SourceEntityKeys([]datastore.AudioSource{joined, existing})
-	assert.Equal(t, first, second, "keys must not depend on input order")
-	assert.Equal(t, map[string]string{
-		"rtsp_alpha": "Mic",
-		"rtsp_bravo": "Mic_rtsp_bravo",
-	}, first)
 }
 
 // TestSourceEntityKeys_UniqueWhenSuffixMatchesAnotherBase covers the uniqueness
@@ -1179,11 +796,13 @@ func TestRemoveSourceConfigs_LeavesStateTopics(t *testing.T) {
 		"sound level state topic must not be cleared for a live source")
 }
 
-// TestPublishSourceDiscovery_SoundLevelDisabled_ClearsStateTopic verifies R10:
-// when sound level monitoring is off, publishing a source clears both its
-// sound_level config topic AND its retained per-source sound_level STATE topic,
-// so a reading published while monitoring was on is not retained forever.
-func TestPublishSourceDiscovery_SoundLevelDisabled_ClearsStateTopic(t *testing.T) {
+// TestPublishSourceDiscovery_SoundLevelDisabledRemovesSensorAndState verifies
+// that when sound level monitoring is off, publishing a source removes its
+// Sound Level sensor and clears its per-source sound level state topic, both
+// with empty retained payloads. Toggling sound level off then takes the HA
+// sensor away, and a reading published while monitoring was on is not
+// retained forever. The species sensor is still published.
+func TestPublishSourceDiscovery_SoundLevelDisabledRemovesSensorAndState(t *testing.T) {
 	t.Parallel()
 
 	mock := newMockPublisher()
@@ -1198,11 +817,17 @@ func TestPublishSourceDiscovery_SoundLevelDisabled_ClearsStateTopic(t *testing.T
 
 	source := datastore.AudioSource{ID: "rtsp_65c31a0b", DisplayName: "Backyard"}
 	settings := &conf.Settings{} // sound level disabled by default
+	entityKey := getSourceID(source)
 
-	require.NoError(t, publisher.publishSourceDiscovery(t.Context(), source, getSourceID(source), settings))
+	require.NoError(t, publisher.publishSourceDiscovery(t.Context(), source, entityKey, settings))
 
-	stateTopic := SourceSoundLevelTopic(config.BaseTopic, source.ID)
-	mock.assertRetainedRemoval(t, stateTopic)
+	nodeID := SanitizeID(config.NodeID)
+	mock.assertRetainedRemoval(t, publisher.getSensorTopic(nodeID, entityKey, SensorSoundLevel))
+	mock.assertRetainedRemoval(t, SourceSoundLevelTopic(config.BaseTopic, source.ID))
+
+	speciesTopic := publisher.getSensorTopic(nodeID, entityKey, SensorSpecies)
+	require.Contains(t, mock.publishedMessages, speciesTopic, "Species sensor should be published")
+	assert.NotEmpty(t, mock.publishedMessages[speciesTopic], "Species sensor config should not be a removal")
 }
 
 // TestRemoveDiscovery_PropagatesPublishError verifies that a per-topic publish

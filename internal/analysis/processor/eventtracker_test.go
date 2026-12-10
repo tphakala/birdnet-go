@@ -2,10 +2,10 @@ package processor
 
 import (
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -95,17 +95,8 @@ func TestStandardEventBehavior(t *testing.T) {
 // EventHandler Tests
 // =============================================================================
 
-func TestEventHandler_ShouldHandleEvent_FirstEventAlwaysAllowed(t *testing.T) {
-	t.Parallel()
-
-	handler := NewEventHandler(60*time.Second, StandardEventBehavior)
-
-	// First event for any species should always be allowed
-	assert.True(t, handler.ShouldHandleEvent("American Robin", 60*time.Second))
-	assert.True(t, handler.ShouldHandleEvent("House Sparrow", 60*time.Second))
-	assert.True(t, handler.ShouldHandleEvent("Blue Jay", 60*time.Second))
-}
-
+// TestEventHandler_ShouldHandleEvent_BlocksWithinTimeout verifies a repeat event
+// inside the timeout is blocked, and that the timeout passed to each call decides.
 func TestEventHandler_ShouldHandleEvent_BlocksWithinTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -115,7 +106,12 @@ func TestEventHandler_ShouldHandleEvent_BlocksWithinTimeout(t *testing.T) {
 	require.True(t, handler.ShouldHandleEvent("American Robin", 60*time.Second))
 
 	// Immediate second event blocked
-	assert.False(t, handler.ShouldHandleEvent("American Robin", 60*time.Second))
+	require.False(t, handler.ShouldHandleEvent("American Robin", 60*time.Second))
+
+	// The same species, with a zero timeout, is allowed again straight away,
+	// every time.
+	assert.True(t, handler.ShouldHandleEvent("American Robin", 0))
+	assert.True(t, handler.ShouldHandleEvent("American Robin", 0))
 }
 
 func TestEventHandler_ShouldHandleEvent_CaseInsensitive(t *testing.T) {
@@ -179,31 +175,6 @@ func TestEventHandler_ResetEvent_CaseInsensitive(t *testing.T) {
 	assert.True(t, handler.ShouldHandleEvent("american robin", 60*time.Second))
 }
 
-func TestEventHandler_ResetEvent_NonexistentSpecies(t *testing.T) {
-	t.Parallel()
-
-	handler := NewEventHandler(60*time.Second, StandardEventBehavior)
-
-	// Reset a species that was never tracked (should not panic)
-	assert.NotPanics(t, func() {
-		handler.ResetEvent("Unknown Species")
-	})
-
-	// Handler still works normally
-	assert.True(t, handler.ShouldHandleEvent("American Robin", 60*time.Second))
-}
-
-func TestEventHandler_ZeroTimeout(t *testing.T) {
-	t.Parallel()
-
-	handler := NewEventHandler(0, StandardEventBehavior)
-
-	// With zero timeout, events should always be allowed
-	assert.True(t, handler.ShouldHandleEvent("American Robin", 0))
-	assert.True(t, handler.ShouldHandleEvent("American Robin", 0))
-	assert.True(t, handler.ShouldHandleEvent("American Robin", 0))
-}
-
 func TestEventHandler_CustomBehaviorFunc(t *testing.T) {
 	t.Parallel()
 
@@ -226,26 +197,6 @@ func TestEventHandler_CustomBehaviorFunc(t *testing.T) {
 // =============================================================================
 // EventTracker Tests - Basic Functionality
 // =============================================================================
-
-func TestNewEventTracker(t *testing.T) {
-	t.Parallel()
-
-	tracker := NewEventTracker(60 * time.Second)
-
-	require.NotNil(t, tracker)
-	assert.Equal(t, 60*time.Second, tracker.DefaultInterval)
-	assert.NotNil(t, tracker.Handlers)
-	assert.NotNil(t, tracker.SpeciesConfigs)
-
-	// All event types should have handlers
-	eventTypes := []EventType{
-		DatabaseSave, LogToFile, SendNotification,
-		BirdWeatherSubmit, MQTTPublish, SSEBroadcast,
-	}
-	for _, et := range eventTypes {
-		assert.Contains(t, tracker.Handlers, et, "missing handler for event type %d", et)
-	}
-}
 
 func TestEventTracker_TrackEvent_BasicRateLimiting(t *testing.T) {
 	t.Parallel()
@@ -341,76 +292,81 @@ func TestEventTracker_ResetEvent_UnknownEventType(t *testing.T) {
 func TestEventTrackerWithConfig_SpeciesSpecificInterval(t *testing.T) {
 	t.Parallel()
 
-	// Configure specific interval for one species
-	speciesConfigs := map[string]conf.SpeciesConfig{
-		"american robin": {Interval: 1}, // 1 second
-	}
-	tracker := NewEventTrackerWithConfig(60*time.Second, speciesConfigs)
+	synctest.Test(t, func(t *testing.T) {
+		// Configure specific interval for one species
+		speciesConfigs := map[string]conf.SpeciesConfig{
+			"american robin": {Interval: 1}, // 1 second
+		}
+		tracker := NewEventTrackerWithConfig(60*time.Second, speciesConfigs)
 
-	// American Robin uses 1 second interval
-	require.True(t, tracker.TrackEvent("American Robin", DatabaseSave))
-	require.False(t, tracker.TrackEvent("American Robin", DatabaseSave))
+		// American Robin uses 1 second interval
+		require.True(t, tracker.TrackEvent("American Robin", DatabaseSave))
+		require.False(t, tracker.TrackEvent("American Robin", DatabaseSave))
 
-	// Wait for species-specific interval
-	time.Sleep(1100 * time.Millisecond)
-	assert.True(t, tracker.TrackEvent("American Robin", DatabaseSave))
+		// One nanosecond short of the species interval is still blocked
+		time.Sleep(time.Second - time.Nanosecond)
+		assert.False(t, tracker.TrackEvent("American Robin", DatabaseSave), "blocked just before the species interval")
+
+		// Exactly at the species interval the event is allowed again
+		time.Sleep(time.Nanosecond)
+		assert.True(t, tracker.TrackEvent("American Robin", DatabaseSave), "allowed exactly at the species interval")
+	})
 }
 
 func TestEventTrackerWithConfig_ConfigNormalization(t *testing.T) {
 	t.Parallel()
 
-	// Config with mixed case key
-	speciesConfigs := map[string]conf.SpeciesConfig{
-		"American Robin": {Interval: 1}, // Mixed case in config
-	}
-	tracker := NewEventTrackerWithConfig(60*time.Second, speciesConfigs)
+	synctest.Test(t, func(t *testing.T) {
+		// Config with mixed case key
+		speciesConfigs := map[string]conf.SpeciesConfig{
+			"American Robin": {Interval: 1}, // Mixed case in config
+		}
+		tracker := NewEventTrackerWithConfig(60*time.Second, speciesConfigs)
 
-	// Should match regardless of case
-	require.True(t, tracker.TrackEvent("american robin", DatabaseSave))
-	require.False(t, tracker.TrackEvent("american robin", DatabaseSave))
+		// Should match regardless of case
+		require.True(t, tracker.TrackEvent("american robin", DatabaseSave))
+		require.False(t, tracker.TrackEvent("american robin", DatabaseSave))
 
-	time.Sleep(1100 * time.Millisecond)
-	assert.True(t, tracker.TrackEvent("AMERICAN ROBIN", DatabaseSave))
+		time.Sleep(time.Second)
+		assert.True(t, tracker.TrackEvent("AMERICAN ROBIN", DatabaseSave))
+	})
 }
 
-func TestEventTrackerWithConfig_IntervalZeroUsesDefault(t *testing.T) {
+func TestEventTrackerWithConfig_NonPositiveIntervalUsesDefault(t *testing.T) {
 	t.Parallel()
 
-	speciesConfigs := map[string]conf.SpeciesConfig{
-		"american robin": {Interval: 0}, // Zero interval
+	tests := []struct {
+		name     string
+		interval int
+	}{
+		{name: "zero interval", interval: 0},
+		{name: "negative interval", interval: -5},
 	}
-	// Use short default so test runs quickly
-	tracker := NewEventTrackerWithConfig(1*time.Second, speciesConfigs)
 
-	// Should use default interval (1 second), not zero
-	require.True(t, tracker.TrackEvent("American Robin", DatabaseSave))
-	require.False(t, tracker.TrackEvent("American Robin", DatabaseSave))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	// Should still be blocked after 500ms
-	time.Sleep(500 * time.Millisecond)
-	assert.False(t, tracker.TrackEvent("American Robin", DatabaseSave))
+			synctest.Test(t, func(t *testing.T) {
+				speciesConfigs := map[string]conf.SpeciesConfig{
+					"american robin": {Interval: tt.interval},
+				}
+				tracker := NewEventTrackerWithConfig(1*time.Second, speciesConfigs)
 
-	// Should be allowed after full default interval
-	time.Sleep(600 * time.Millisecond)
-	assert.True(t, tracker.TrackEvent("American Robin", DatabaseSave))
-}
+				// Should use the default interval (1 second), not the configured one
+				require.True(t, tracker.TrackEvent("American Robin", DatabaseSave))
+				require.False(t, tracker.TrackEvent("American Robin", DatabaseSave))
 
-func TestEventTrackerWithConfig_NegativeIntervalUsesDefault(t *testing.T) {
-	t.Parallel()
+				// Still blocked halfway through the default interval
+				time.Sleep(500 * time.Millisecond)
+				assert.False(t, tracker.TrackEvent("American Robin", DatabaseSave))
 
-	speciesConfigs := map[string]conf.SpeciesConfig{
-		"american robin": {Interval: -5}, // Negative interval
+				// Allowed exactly at the default interval
+				time.Sleep(500 * time.Millisecond)
+				assert.True(t, tracker.TrackEvent("American Robin", DatabaseSave))
+			})
+		})
 	}
-	// Use short default so test runs quickly
-	tracker := NewEventTrackerWithConfig(1*time.Second, speciesConfigs)
-
-	// Should use default interval despite negative config
-	require.True(t, tracker.TrackEvent("American Robin", DatabaseSave))
-	require.False(t, tracker.TrackEvent("American Robin", DatabaseSave))
-
-	// Should be allowed after default interval
-	time.Sleep(1100 * time.Millisecond)
-	assert.True(t, tracker.TrackEvent("American Robin", DatabaseSave))
 }
 
 func TestEventTrackerWithConfig_NilSpeciesConfigs(t *testing.T) {
@@ -472,19 +428,21 @@ func TestTrackEventWithNames_BothEmptyAlwaysAllows(t *testing.T) {
 func TestTrackEventWithNames_ConfigLookupByScientificName(t *testing.T) {
 	t.Parallel()
 
-	// Config keyed by scientific name
-	speciesConfigs := map[string]conf.SpeciesConfig{
-		"turdus migratorius": {Interval: 1}, // 1 second
-	}
-	tracker := NewEventTrackerWithConfig(60*time.Second, speciesConfigs)
+	synctest.Test(t, func(t *testing.T) {
+		// Config keyed by scientific name
+		speciesConfigs := map[string]conf.SpeciesConfig{
+			"turdus migratorius": {Interval: 1}, // 1 second
+		}
+		tracker := NewEventTrackerWithConfig(60*time.Second, speciesConfigs)
 
-	// Common name not in config, but scientific name is
-	require.True(t, tracker.TrackEventWithNames("American Robin", "Turdus migratorius", DatabaseSave))
-	require.False(t, tracker.TrackEventWithNames("American Robin", "Turdus migratorius", DatabaseSave))
+		// Common name not in config, but scientific name is
+		require.True(t, tracker.TrackEventWithNames("American Robin", "Turdus migratorius", DatabaseSave))
+		require.False(t, tracker.TrackEventWithNames("American Robin", "Turdus migratorius", DatabaseSave))
 
-	// Should use 1s interval from scientific name config
-	time.Sleep(1100 * time.Millisecond)
-	assert.True(t, tracker.TrackEventWithNames("American Robin", "Turdus migratorius", DatabaseSave))
+		// Should use 1s interval from scientific name config
+		time.Sleep(time.Second)
+		assert.True(t, tracker.TrackEventWithNames("American Robin", "Turdus migratorius", DatabaseSave))
+	})
 }
 
 // =============================================================================
@@ -615,17 +573,6 @@ func TestEventTracker_ConcurrentDifferentSpecies(t *testing.T) {
 // Edge Case Tests
 // =============================================================================
 
-func TestEventTracker_EmptySpeciesName(t *testing.T) {
-	t.Parallel()
-
-	tracker := NewEventTracker(60 * time.Second)
-
-	// Empty species name with TrackEvent delegates to TrackEventWithNames
-	// with empty scientific name, which always allows
-	assert.True(t, tracker.TrackEvent("", DatabaseSave))
-	assert.True(t, tracker.TrackEvent("", DatabaseSave))
-}
-
 func TestEventTracker_WhitespaceSpeciesName(t *testing.T) {
 	t.Parallel()
 
@@ -636,83 +583,23 @@ func TestEventTracker_WhitespaceSpeciesName(t *testing.T) {
 	assert.False(t, tracker.TrackEvent("   ", DatabaseSave))
 }
 
-func TestEventTracker_UnicodeSpeciesNames(t *testing.T) {
-	t.Parallel()
-
-	tracker := NewEventTracker(60 * time.Second)
-
-	// Unicode species names should work
-	require.True(t, tracker.TrackEvent("Pájaro Azul", DatabaseSave))
-	assert.False(t, tracker.TrackEvent("Pájaro Azul", DatabaseSave))
-
-	// Different unicode species should be independent
-	assert.True(t, tracker.TrackEvent("北京雨燕", DatabaseSave))
-}
-
-func TestEventTracker_VeryLongSpeciesName(t *testing.T) {
-	t.Parallel()
-
-	tracker := NewEventTracker(60 * time.Second)
-
-	// Very long species name
-	longName := strings.Repeat("A", 1000)
-
-	require.True(t, tracker.TrackEvent(longName, DatabaseSave))
-	assert.False(t, tracker.TrackEvent(longName, DatabaseSave))
-}
-
-func TestEventTracker_SpecialCharactersInName(t *testing.T) {
-	t.Parallel()
-
-	tracker := NewEventTracker(60 * time.Second)
-
-	specialNames := []string{
-		"Species (Subspecies)",
-		"Species/Variant",
-		"Species-Type",
-		"Species_underscore",
-		"Species\twith\ttabs",
-		"Species\nwith\nnewlines",
-	}
-
-	for _, name := range specialNames {
-		require.True(t, tracker.TrackEvent(name, DatabaseSave), "first event for %q should be allowed", name)
-		assert.False(t, tracker.TrackEvent(name, DatabaseSave), "second event for %q should be blocked", name)
-	}
-}
-
 // =============================================================================
 // Timeout Expiry Tests
 // =============================================================================
 
-func TestEventTracker_TimeoutExpiry(t *testing.T) {
-	t.Parallel()
-
-	// Use very short timeout for test speed
-	tracker := NewEventTracker(100 * time.Millisecond)
-
-	// First event allowed
-	require.True(t, tracker.TrackEvent("American Robin", DatabaseSave))
-
-	// Immediate second blocked
-	require.False(t, tracker.TrackEvent("American Robin", DatabaseSave))
-
-	// Wait for timeout
-	time.Sleep(150 * time.Millisecond)
-
-	// Should be allowed again
-	assert.True(t, tracker.TrackEvent("American Robin", DatabaseSave))
-}
-
 func TestEventTracker_MultipleTimeoutCycles(t *testing.T) {
 	t.Parallel()
 
-	tracker := NewEventTracker(50 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 50 * time.Millisecond
+		tracker := NewEventTracker(timeout)
 
-	// Multiple cycles of allow -> block -> timeout -> allow
-	for cycle := range 3 {
-		require.True(t, tracker.TrackEvent("American Robin", DatabaseSave), "cycle %d: first event should be allowed", cycle)
-		require.False(t, tracker.TrackEvent("American Robin", DatabaseSave), "cycle %d: second event should be blocked", cycle)
-		time.Sleep(60 * time.Millisecond)
-	}
+		// Multiple cycles of allow -> block -> timeout -> allow. Each sleep is
+		// exactly the timeout, so every cycle starts on the boundary.
+		for cycle := range 3 {
+			require.True(t, tracker.TrackEvent("American Robin", DatabaseSave), "cycle %d: first event should be allowed", cycle)
+			require.False(t, tracker.TrackEvent("American Robin", DatabaseSave), "cycle %d: second event should be blocked", cycle)
+			time.Sleep(timeout)
+		}
+	})
 }

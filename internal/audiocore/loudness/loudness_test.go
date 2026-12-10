@@ -30,12 +30,12 @@ func TestClipPlanOptions(t *testing.T) {
 	assert.True(t, got.GateFallback)
 }
 
-// TestSoundscapePlanOptions pins the BirdWeather policy: capture format from
-// conf, -23 LUFS, -1 dBTP, a 30 dB clamp and no gate fallback.
+// TestSoundscapePlanOptions pins the BirdWeather policy: the given sample
+// rate, mono from conf, -23 LUFS, -1 dBTP, a 30 dB clamp and no gate fallback.
 func TestSoundscapePlanOptions(t *testing.T) {
 	t.Parallel()
-	got := SoundscapePlanOptions()
-	assert.Equal(t, conf.SampleRate, got.SampleRate)
+	got := SoundscapePlanOptions(32000)
+	assert.Equal(t, 32000, got.SampleRate)
 	assert.Equal(t, conf.NumChannels, got.Channels)
 	assert.InDelta(t, -23.0, got.TargetLUFS, 0)
 	assert.InDelta(t, -1.0, got.TruePeakDBTP, 0)

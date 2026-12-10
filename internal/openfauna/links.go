@@ -323,9 +323,8 @@ func ExternalLinks(scientificName, lang string, includeSupplementary bool) []Lin
 	// CanonicalName is identity for non-aliased names, so this is safe unconditionally.
 	scientificName = CanonicalName(scientificName)
 	var tier1 []Link
-	// lookupMetaShared, not LookupMeta: resolveLinks only reads the Links map, and
-	// the memoized entry is immutable once stored, so the defensive clone LookupMeta
-	// owes external callers is pure allocation on this per-species request path.
+	// resolveLinks only reads the Links map, and the memoized entry is immutable
+	// once stored, so the shared entry is read directly without a copy.
 	if meta, ok := lookupMetaShared(scientificName); ok && len(meta.Links) > 0 {
 		tier1 = resolveLinks(meta.Links, lang, sourcesReadOnly())
 	}

@@ -1,7 +1,7 @@
 # internal/openfauna
 
-Read-only, memory-frugal lookups of species common names (translations across 40+ locales) and
-taxonomic metadata, backed by a vendored, gzipped snapshot of the
+Read-only, memory-frugal lookups of species common names (translations across 40+ locales), taxonomy and external links,
+backed by a vendored, gzipped snapshot of the
 [OpenFauna](https://github.com/tphakala/openfauna) dataset embedded directly into the binary.
 
 OpenFauna is the upstream **data** repository (it maps scientific names to common names, taxonomy,
@@ -19,7 +19,10 @@ ix, err := openfauna.BuildIndex(scientificNames, "fi")
 if err != nil { /* handle */ }
 
 name, ok := ix.CommonName("Turdus merula") // "mustarastas"
-meta, ok := ix.Meta("Turdus merula")       // Class/Order/Family/FamilyCommon + Links map (source id -> {id, url?})
+
+// Taxonomy and external links for one species (memoized after the first scan):
+tax, ok := openfauna.LookupTaxonomy("Turdus merula")            // Class/Order/Family/FamilyCommon
+links := openfauna.ExternalLinks("Turdus merula", "en", false) // resolved through data/sources.json
 
 // For a one-off species outside your index (rare; scans the dataset, so cache it):
 name, ok = openfauna.Lookup("Barbastella barbastellus", "de")
@@ -31,7 +34,7 @@ codes := openfauna.Locales()
 v := openfauna.DataVersion() // e.g. "openfauna@eed01f8 2026-06-28"
 ```
 
-`BuildIndex` streams the embedded gzip once and keeps only the rows you ask for. Translations are CSV; metadata is newline-delimited JSON (`metadata.jsonl`), one species object per line with nested `taxonomy` and a `links` map keyed by source id. Unknown JSON fields (e.g. an upstream `media` array) are ignored, so additions upstream do not break this package or a shipped binary.
+`BuildIndex` streams the embedded translations gzip once and keeps only the rows you ask for. Taxonomy and links live in a separate newline-delimited JSON file (`metadata.jsonl`), one species object per line with nested `taxonomy` and a `links` map keyed by source id. It is read only by `LookupTaxonomy`, `ExternalLinks` and `PrimeCaches`, per species and memoized, so building an index never decodes it. Unknown JSON fields (e.g. an upstream `media` array) are ignored, so additions upstream do not break this package or a shipped binary.
 
 ## Embedded data
 

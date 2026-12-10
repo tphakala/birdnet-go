@@ -281,6 +281,28 @@ const (
 	MsgInferenceFailingMessage          = "notifications.content.inferenceFailing.message"
 	MsgInferenceFailingNonFiniteMessage = "notifications.content.inferenceFailing.nonFiniteMessage"
 
+	// OpenVINO GPU notice: the GPU fault latch tripped and GPU inference is stopped
+	// until the next restart.
+	MsgOpenVINOGPUStoppedTitle   = "notifications.content.openvinoGpu.stoppedTitle"
+	MsgOpenVINOGPUStoppedMessage = "notifications.content.openvinoGpu.stoppedMessage"
+
+	// OpenVINO GPU recovery notices (backend and OpenVINO device on auto): the models that
+	// ran on the failed GPU were rebuilt on the CPU, or only some of them could be.
+	MsgOpenVINOGPUMovedTitle          = "notifications.content.openvinoGpu.movedTitle"
+	MsgOpenVINOGPUMovedMessage        = "notifications.content.openvinoGpu.movedMessage"
+	MsgOpenVINOGPUMovedPartialMessage = "notifications.content.openvinoGpu.movedPartialMessage"
+
+	// OpenVINO refusal notices: models set to run on OpenVINO (an explicit selection) that
+	// OpenVINO cannot run are not loaded and never fall back to ONNX Runtime. One notice
+	// per group of reasons that share a fix.
+	MsgOpenVINORefusedTitle                    = "notifications.content.openvinoRefused.title"
+	MsgOpenVINORefusedNotBuiltMessage          = "notifications.content.openvinoRefused.notBuiltMessage"
+	MsgOpenVINORefusedDeviceMissingMessage     = "notifications.content.openvinoRefused.deviceMissingMessage"
+	MsgOpenVINORefusedNoDeviceMessage          = "notifications.content.openvinoRefused.noDeviceMessage"
+	MsgOpenVINORefusedModelUnsupportedMessage  = "notifications.content.openvinoRefused.modelUnsupportedMessage"
+	MsgOpenVINORefusedLoadFailedMessage        = "notifications.content.openvinoRefused.loadFailedMessage"
+	MsgOpenVINORefusedDeviceCheckFailedMessage = "notifications.content.openvinoRefused.deviceCheckFailedMessage"
+
 	// Analysis cadence notices: the first cadence plan of the process limits the
 	// analysis overlap to what the hardware sustains (capped), or even zero overlap
 	// exceeds it (overloaded).

@@ -554,6 +554,22 @@
         "notPersistentMessage": "Disse banene ligger på lagring som slettes når containeren gjenopprettes, for eksempel ved en oppdatering av imaget: {paths}. Knytt et volum eller en vertsmappe til dem i containerkonfigurasjonen din.",
         "anonymousVolumeTitle": "Data lagres i et anonymt containervolum",
         "anonymousVolumeMessage": "Disse banene ligger i anonyme volumer som container-kjøretiden opprettet fordi ingen volum var knyttet til dem: {paths}. En container som startes på nytt, for eksempel med docker run etter en oppdatering av imaget, får nye tomme volumer, så dataene ser ut til å være tapt. Knytt et navngitt volum eller en vertsmappe til dem."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "OpenVINO-GPU-en sviktet",
+        "stoppedMessage": "OpenVINO-GPU-en sluttet å virke, så BirdNET-Go har sluttet å bruke den til neste omstart. Modeller som er satt til å kjøre på GPU-en, oppdager ingenting før da. Start BirdNET-Go på nytt for å bruke GPU-en igjen, eller sett OpenVINO-enheten til CPU under Innstillinger > Analyse > Inferens.",
+        "movedTitle": "OpenVINO-GPU-en sviktet, modeller flyttet til CPU-en",
+        "movedMessage": "OpenVINO-GPU-en sluttet å virke, så BirdNET-Go har sluttet å bruke den til neste omstart og flyttet modellene som kjørte på den, til CPU-en. Oppdagelsen fortsetter. Start BirdNET-Go på nytt for å bruke GPU-en igjen.",
+        "movedPartialMessage": "OpenVINO-GPU-en sluttet å virke, så BirdNET-Go har sluttet å bruke den til neste omstart. Disse modellene kunne ikke flyttes til CPU-en og oppdager ingenting før da: {models}. Andre modeller som kjørte på GPU-en, kjører nå på CPU-en. Start BirdNET-Go på nytt for å bruke GPU-en igjen."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# modell er ikke lastet} other {# modeller er ikke lastet}}",
+        "notBuiltMessage": "Disse modellene er satt til å kjøre på OpenVINO, men denne versjonen av BirdNET-Go har ikke støtte for OpenVINO, så de er ikke lastet: {models}. Sett inferens-backend og OpenVINO-enheten til Automatisk under Innstillinger > Analyse > Inferens.",
+        "deviceMissingMessage": "Disse modellene er satt til å kjøre på OpenVINO-enheten {device}, som ikke kan brukes på dette systemet, så de er ikke lastet: {models}. Velg en annen OpenVINO-enhet, eller sett backend og OpenVINO-enheten til Automatisk, under Innstillinger > Analyse > Inferens.",
+        "noDeviceMessage": "Inferens-backend er satt til OpenVINO, men dette systemet har ingen OpenVINO-enhet som kan kjøre disse modellene, så de er ikke lastet: {models}. Sett backend til Automatisk eller ONNX Runtime under Innstillinger > Analyse > Inferens.",
+        "modelUnsupportedMessage": "Disse modellene er satt til å kjøre på OpenVINO, men modellfilene deres kan ikke kjøre på OpenVINO, så de er ikke lastet: {models}. Installer OpenVINO-varianten deres fra modellgalleriet i Innstillinger > Analyse > Modeller, eller sett backend og OpenVINO-enheten til Automatisk under Innstillinger > Analyse > Inferens.",
+        "loadFailedMessage": "OpenVINO kunne ikke laste disse modellene på {device}, så de er ikke lastet: {models}. Programloggen oppgir OpenVINO-feilen. Velg en annen OpenVINO-enhet, eller sett backend og OpenVINO-enheten til Automatisk, under Innstillinger > Analyse > Inferens.",
+        "deviceCheckFailedMessage": "Disse modellene er satt til å kjøre på OpenVINO, men kontrollen av OpenVINO-enheter mislyktes eller ble ikke ferdig i tide, så de er ikke lastet: {models}. Programloggen oppgir feilen. Start BirdNET-Go på nytt for å kontrollere igjen, eller sett backend og OpenVINO-enheten til Automatisk under Innstillinger > Analyse > Inferens."
       }
     },
     "loading": "Laster varsler..."
@@ -918,7 +934,7 @@
         "changed": "Art endret til {species}",
         "changeFailed": "Kunne ikke endre art. Prøv igjen.",
         "conflict": "Arten kan ikke endres nå: registreringen er beholdt (låst), eller det eldre databaseformatet er i bruk.",
-        "notKnownHere": "{species} har aldri blitt registrert eller forutsagt ved denne stasjonen, så den kan ikke velges ennå.",
+        "unknownSpecies": "{species} er ikke lenger på artslisten, så den kan ikke velges. Lukk dialogen og prøv igjen.",
         "predictionsTitle": "Andre prediksjoner",
         "noPredictions": "Modellen lagret ingen andre prediksjoner for dette opptaket.",
         "allSpecies": "Alle arter",
@@ -2053,7 +2069,9 @@
       "lastSuccessNever": "Ingen siden modellen ble lastet inn",
       "modelFailingHelp": "{reason} Prøv en annen versjon av denne modellen under Innstillinger > Analyse > Modeller, eller sjekk backend og presisjon som vises over.",
       "modelFailingReasonNonFinite": "Alle de siste analysene feilet fordi modellen returnerte ugyldige poeng (NaN eller uendelige), så den oppdager ingenting.",
-      "modelFailingReasonError": "Alle de siste analysene feilet fordi inferensen returnerte en feil, så modellen oppdager ingenting."
+      "modelFailingReasonError": "Alle de siste analysene feilet fordi inferensen returnerte en feil, så modellen oppdager ingenting.",
+      "modelFailingGPUFault": "Alle de siste analysene feilet fordi OpenVINO-GPU-en sviktet. Inferens på GPU-en er stoppet til BirdNET-Go startes på nytt. Løs det ved å sette OpenVINO-enheten til CPU i inferensinnstillingene, eller start BirdNET-Go på nytt for å prøve GPU-en igjen.",
+      "deviceFailed": "{device} (sviktet)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -6315,16 +6333,17 @@
       },
       "device": {
         "label": "OpenVINO-enhet",
-        "helpText": "Brukes for modeller som kjører på OpenVINO.",
-        "helpTextMultipleGpus": "Brukes for modeller som kjører på OpenVINO. Denne enheten har mer enn én GPU, så velg den modellene skal kjøre på.",
-        "notDetectedHint": "Den valgte GPU-en ble ikke funnet. Modellene kjører på ONNX Runtime til en annen enhet velges.",
+        "helpText": "Brukes for modeller som kjører på OpenVINO. Med en annen enhet enn Automatisk lastes ikke en modell som ikke kan kjøre der.",
+        "helpTextMultipleGpus": "Brukes for modeller som kjører på OpenVINO. Denne enheten har mer enn én GPU, så velg den modellene skal kjøre på. Med en annen enhet enn Automatisk lastes ikke en modell som ikke kan kjøre der.",
+        "notDetectedHint": "Den valgte GPU-en ble ikke funnet. Modeller som er satt til OpenVINO, lastes ikke før en annen enhet velges.",
         "options": {
           "auto": "Automatisk",
           "cpu": "CPU",
           "gpu": "GPU",
           "gpuDefault": "OpenVINO-standard: {name}",
           "gpuNamed": "{name} ({type})",
-          "notDetected": "{id} (ikke funnet)"
+          "notDetected": "{id} (ikke funnet)",
+          "failed": "{label} (sviktet)"
         },
         "gpuTypes": {
           "integrated": "integrert",
@@ -6334,6 +6353,8 @@
       "reloadNote": "Endring av backend eller enhet laster inn modellene på nytt, slik at deteksjonen tar en pause i noen sekunder.",
       "backendsLoading": "Sjekker hvilke kjøretider denne enheten støtter.",
       "backendsUnavailable": "Kunne ikke lese hvilke kjøretider denne enheten støtter. Backend og enhet kan endres når den er lastet inn.",
+      "gpuFailed": "OpenVINO-GPU-en sviktet i denne kjøringen, så BirdNET-Go har sluttet å bruke den til neste omstart. Sett OpenVINO-enheten til CPU nedenfor, eller start BirdNET-Go på nytt for å prøve GPU-en igjen.",
+      "gpuFailedMoved": "OpenVINO-GPU-en sviktet i denne kjøringen, så BirdNET-Go har sluttet å bruke den til neste omstart. Modellene som kjørte på den, flyttes til CPU-en, og et varsel nevner hver modell som ikke kunne flyttes. Start BirdNET-Go på nytt for å bruke GPU-en igjen.",
       "running": {
         "title": "Kjører nå",
         "description": "Kjøretiden og presisjonen hver aktiverte klassifikator kjører med.",

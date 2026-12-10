@@ -62,10 +62,18 @@ const validationCatchUpMinThreshold = 100
 // validationPreDelay is the delay before each validation attempt.
 const validationPreDelay = 3 * time.Second
 
-// catchUpMaxBatches is the safety limit for catch-up iterations per validation attempt.
-// Prevents infinite loop if records are created faster than migration can process.
-// With batch size of 100, this allows scanning up to 1M records (10000 * 100).
-const catchUpMaxBatches = 10000
+// catchUpScanBatchSize is the smallest number of legacy rows one read of the catch-up
+// scan fetches. Every legacy search also counts all rows after its cursor, so the smaller
+// the reads, the more a full scan costs. The IDs of a read go into one IN list, so it must
+// stay below SQLite's limit of 32766 bound parameters, and it must be a multiple of the
+// migration batch sizes because cancellation is checked every batchSize rows.
+const catchUpScanBatchSize = 5000
+
+// catchUpMaxGrowthBatches is how many reads the catch-up scan may make past the size the
+// legacy table had when the scan started. The scan goes on into rows added above
+// its cursor before its last read, so without this limit it would not end if rows arrived
+// faster than it reads them.
+const catchUpMaxGrowthBatches = 100
 
 // tailSyncInterval is the interval between tail sync checks after migration completes.
 // The worker stays alive in COMPLETED state to catch detections saved to the legacy
@@ -99,6 +107,9 @@ var ErrTooManyErrors = errors.NewStd("too many consecutive errors")
 // the background.
 var ErrWorkerStopTimeout = errors.NewStd("migration worker did not stop in time")
 
+// errDrainInterrupted ends a related data pass of an interrupted final drain.
+var errDrainInterrupted = errors.NewStd("final drain interrupted")
+
 // rateSample records a batch's timing for rate calculation.
 type rateSample struct {
 	records  int64
@@ -117,6 +128,7 @@ type Worker struct {
 	auxiliaryMigrator *AuxiliaryMigrator
 	logger            logger.Logger
 	batchSize         int
+	catchUpBatchSize  int // legacy rows per read of the catch-up scan
 	sleepBetween      time.Duration
 	timezone          *time.Location
 	useBatchMode      bool // Use efficient batch inserts (for MySQL)
@@ -138,6 +150,8 @@ type Worker struct {
 	done              chan struct{} // closed when the current run goroutine has exited; nil before the first Start
 	stopping          bool          // stopCh is already closed for the current run
 	skipFinalDrain    bool          // Abandon was requested: tail sync must not drain on exit
+	draining          bool          // the final drain is running
+	drainInterrupted  bool          // InterruptDrain was called during the running final drain
 	lastError         error
 	consecutiveErrors int
 	maxConsecErrors   int
@@ -253,6 +267,7 @@ func NewWorker(cfg *WorkerConfig) (*Worker, error) {
 		auxiliaryMigrator:  cfg.AuxiliaryMigrator,
 		logger:             cfg.Logger,
 		batchSize:          batchSize,
+		catchUpBatchSize:   max(batchSize, catchUpScanBatchSize),
 		sleepBetween:       sleepBetween,
 		timezone:           tz,
 		useBatchMode:       cfg.UseBatchMode,
@@ -343,7 +358,8 @@ func (w *Worker) Resume() {
 // Abandon skips the drain. A stop while migrating or validating exits without
 // it; a paused worker whose migration is completed drains too. It is safe to
 // call repeatedly and concurrently, and returns nil when the worker is not running. On timeout it returns an error wrapping
-// ErrWorkerStopTimeout and the worker keeps stopping in the background.
+// ErrWorkerStopTimeout and the worker keeps stopping in the background; a final
+// drain it is in goes on until it is complete or InterruptDrain ends it.
 func (w *Worker) Stop(ctx context.Context) error {
 	return w.stop(ctx, false)
 }
@@ -381,6 +397,40 @@ func (w *Worker) stop(ctx context.Context, skipDrain bool) error {
 	case <-ctx.Done():
 		return fmt.Errorf("%w: %w", ErrWorkerStopTimeout, ctx.Err())
 	}
+}
+
+// InterruptDrain ends the final drain if one is running and reports whether one was.
+// The drain checks for it between detections, batches and phases, after each legacy
+// read, and before each review that is compared and each lock that is removed; past a
+// check that sees it, it starts nothing new. What it is in the middle of is finished
+// and recorded: a detection, a batch of comments or predictions and the lock inserts
+// of a batch once their rows are read, the update of a review or the removal of a
+// lock, and the inserts of missing reviews once every review of the batch is compared
+// (an earlier interrupt leaves them out). No database call is cancelled. What the
+// drain did not reach is left for a later run of the worker, if there is one.
+// InterruptDrain does not wait for the worker (see Stop). It has no effect on a worker
+// that is not in its final drain, nor on the drain of a later run.
+func (w *Worker) InterruptDrain() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.drainInterrupted = w.draining
+	return w.draining
+}
+
+// isDrainInterrupted reports whether the running final drain was interrupted. It
+// is false outside the final drain.
+func (w *Worker) isDrainInterrupted() bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.drainInterrupted
+}
+
+// setDraining marks the start and the end of the final drain.
+func (w *Worker) setDraining(draining bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.draining = draining
+	w.drainInterrupted = false
 }
 
 // shouldSkipFinalDrain reports whether Abandon was requested for the current run.
@@ -424,7 +474,7 @@ const (
 // clearing running, so a caller that waited on done sees a worker that has made
 // its last write. When the loop ends while the migration is completed, run
 // performs the final drain (detections, then related data) before that, unless
-// Abandon was requested.
+// Abandon was requested; InterruptDrain can end that drain early.
 func (w *Worker) run(ctx context.Context, done chan struct{}) {
 	var panicked bool
 
@@ -527,7 +577,7 @@ func (w *Worker) runIteration(ctx context.Context) runAction {
 		if w.handleError(err, "failed to get migration state") {
 			return runActionReturn
 		}
-		time.Sleep(DefaultErrorBackoff)
+		w.waitErrorBackoff(ctx)
 		return runActionContinue
 	}
 
@@ -729,8 +779,8 @@ func (w *Worker) completeValidation(_ context.Context) runAction {
 }
 
 // processDirtyIDs fetches and migrates known dirty IDs from the state manager.
-// Dirty IDs are records that failed migration previously and are the most likely
-// cause of count mismatches. Iterates over batches until all dirty IDs are
+// Dirty IDs are records that failed migration previously, the most likely cause of
+// count mismatches, and the record an interrupted final drain ended at. Iterates over batches until all dirty IDs are
 // processed or no progress is made (to avoid infinite loops on persistent errors).
 // Returns the number of dirty IDs reconciled (migrated from legacy, or removed from v2 when
 // the legacy row was deleted).
@@ -856,9 +906,10 @@ func reconcileDeletedGhost(ctx context.Context, v2Repo repository.DetectionRepos
 
 // runCatchUp finds and migrates records that exist in legacy but not in V2.
 // Unlike processBatch which continues from LastMigratedID, this function
-// scans the entire legacy database to find actually missing records.
-// Returns the number of records caught up.
-// Has a safety limit (catchUpMaxBatches) to prevent infinite loops.
+// scans the entire legacy database to find actually missing records, and goes on into
+// rows added above its cursor before its last read. The number of reads is limited to
+// what the table size at the start of the scan needs plus catchUpMaxGrowthBatches.
+// A cancelled context ends the scan. Returns the number of records caught up.
 func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 	var totalCaught int64
 
@@ -874,7 +925,9 @@ func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 	var lastID uint
 	reachedEnd := false
 
-	for batch := range catchUpMaxBatches {
+	maxBatches := int64(catchUpMaxGrowthBatches) // the first read adds the size of the table
+
+	for batch := int64(0); batch < maxBatches; batch++ {
 		// Check for cancellation
 		select {
 		case <-ctx.Done():
@@ -885,11 +938,14 @@ func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 		// Fetch a batch of legacy records starting from lastID
 		filters := datastore.NewDetectionFilters().
 			WithMinID(lastID).
-			WithLimit(w.batchSize)
+			WithLimit(w.catchUpBatchSize)
 
-		results, _, err := w.legacy.Search(ctx, filters)
+		results, total, err := w.legacy.Search(ctx, filters)
 		if err != nil {
 			return totalCaught, fmt.Errorf("failed to fetch legacy records for catch-up: %w", err)
+		}
+		if batch == 0 {
+			maxBatches += total/int64(w.catchUpBatchSize) + 1
 		}
 
 		if len(results) == 0 {
@@ -920,7 +976,13 @@ func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 
 		// Find missing IDs and migrate them
 		var migratedInBatch int64
-		for _, id := range ids {
+		for i, id := range ids {
+			// Rows reached after a cancellation fail and are marked dirty. Checking every
+			// batchSize rows limits that to the rest of one block, however large the read is.
+			if i > 0 && i%w.batchSize == 0 && ctx.Err() != nil {
+				return totalCaught, ctx.Err()
+			}
+
 			if existingSet[id] {
 				continue // Already exists in V2
 			}
@@ -944,11 +1006,11 @@ func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 			w.logger.Info("catch-up batch found missing records",
 				logger.Int64("migrated", migratedInBatch),
 				logger.Int("batch_size", len(results)),
-				logger.Int("batch_number", batch+1))
+				logger.Int64("batch_number", batch+1))
 		}
 
 		// If we processed fewer than batch size, we're done
-		if len(results) < w.batchSize {
+		if len(results) < w.catchUpBatchSize {
 			reachedEnd = true
 			break
 		}
@@ -956,8 +1018,8 @@ func (w *Worker) runCatchUp(ctx context.Context) (int64, error) {
 
 	if !reachedEnd {
 		w.logger.Warn("catch-up exhausted batch budget without completing full scan",
-			logger.Int("max_batches", catchUpMaxBatches),
-			logger.Int("batch_size", w.batchSize),
+			logger.Int64("max_batches", maxBatches),
+			logger.Int("batch_size", w.catchUpBatchSize),
 			logger.Int64("records_caught", totalCaught),
 		)
 	}
@@ -1009,13 +1071,22 @@ func (w *Worker) handleCutoverState(ctx context.Context) runAction {
 }
 
 // finalDrain runs the last tail sync drain on exit unless Abandon was requested.
+// It ends early when InterruptDrain is called.
 func (w *Worker) finalDrain(reason string) {
 	if w.shouldSkipFinalDrain() {
 		w.logger.Info("tail sync: migration abandoned, skipping final drain", logger.String("reason", reason))
 		return
 	}
 	w.logger.Info("tail sync: performing final drain", logger.String("reason", reason))
+
+	w.setDraining(true)
+	defer w.setDraining(false)
+
 	w.drainLegacyRecords(context.Background())
+	if w.isDrainInterrupted() {
+		w.logger.Info("tail sync: final drain interrupted before the related data", logger.String("reason", reason))
+		return
+	}
 	w.drainRelatedData(context.Background())
 }
 
@@ -1026,7 +1097,7 @@ func (w *Worker) drainRelatedData(ctx context.Context) {
 	if w.relatedMigrator == nil {
 		return
 	}
-	result, err := w.relatedMigrator.SyncTail(ctx, true)
+	result, err := w.relatedMigrator.interruptible(w.isDrainInterrupted).SyncTail(ctx, true)
 	w.logRelatedTailSync(&result, err, operationFinalDrainRelated)
 }
 
@@ -1040,6 +1111,11 @@ func (w *Worker) logRelatedTailSync(result *TailSyncResult, err error, operation
 			w.logger.Debug("related data sync waiting for detections not yet in v2",
 				logger.String("operation", operation))
 		}
+	case errors.Is(err, errDrainInterrupted):
+		// The error also names what failed before the interrupt, if anything did.
+		w.logger.Info("related data tail sync ended early",
+			logger.String("operation", operation),
+			logger.Error(err))
 	case errors.Is(err, context.Canceled):
 		w.logger.Debug("related data tail sync interrupted by shutdown",
 			logger.String("operation", operation))
@@ -1171,7 +1247,10 @@ func (w *Worker) runTailSync(ctx context.Context) runAction {
 
 // tailSyncBatch processes a single batch of post-completion records.
 // Returns the number of records synced and whether we've reached the end
-// (fewer than batchSize records found, or an error occurred).
+// (fewer than batchSize records found, or an error occurred). An interrupt of the
+// final drain ends the batch after the row in progress. The rows up to there are
+// recorded like those of a complete batch, and the last of them is also marked
+// dirty, whether or not it was copied.
 func (w *Worker) tailSyncBatch(ctx context.Context) (synced int64, done bool) {
 	// Get current migration state to find the watermark
 	state, err := w.stateManager.GetState()
@@ -1200,6 +1279,9 @@ func (w *Worker) tailSyncBatch(ctx context.Context) (synced int64, done bool) {
 	// are tracked as dirty IDs for retry via processDirtyIDs.
 	var lastID uint
 	for _, result := range results {
+		if w.isDrainInterrupted() {
+			break
+		}
 		if result.ID > lastID {
 			lastID = result.ID
 		}
@@ -1218,6 +1300,17 @@ func (w *Worker) tailSyncBatch(ctx context.Context) (synced int64, done bool) {
 		synced++
 	}
 
+	// With every detection in v2 and none dirty, the next boot switches to v2 and
+	// hides the related rows that the interrupted drain no longer copies. A dirty id
+	// keeps that boot on the legacy schema, where the worker can catch up with both.
+	if lastID > 0 && w.isDrainInterrupted() {
+		if err := w.stateManager.AddDirtyID(lastID); err != nil {
+			w.logger.Error("tail sync: failed to mark the last detection of the interrupted drain",
+				logger.Uint64("id", uint64(lastID)),
+				logger.Error(err))
+		}
+	}
+
 	// Update the watermark so we don't re-process these records
 	if lastID > 0 {
 		if err := w.stateManager.IncrementProgress(lastID, synced); err != nil {
@@ -1234,7 +1327,7 @@ func (w *Worker) tailSyncBatch(ctx context.Context) (synced int64, done bool) {
 // between the last periodic sync and the system restart.
 func (w *Worker) drainLegacyRecords(ctx context.Context) {
 	var totalSynced int64
-	for {
+	for !w.isDrainInterrupted() {
 		synced, done := w.tailSyncBatch(ctx)
 		totalSynced += synced
 		if done || synced == 0 {
@@ -1254,7 +1347,7 @@ func (w *Worker) handleMigratingState(ctx context.Context) runAction {
 	batchDuration := time.Since(batchStart)
 
 	if err != nil {
-		return w.handleBatchError(err, batch)
+		return w.handleBatchError(ctx, err, batch)
 	}
 
 	w.resetConsecutiveErrors()
@@ -1270,7 +1363,7 @@ func (w *Worker) handleMigratingState(ctx context.Context) runAction {
 }
 
 // handleBatchError handles errors from batch processing.
-func (w *Worker) handleBatchError(err error, batch batchResult) runAction {
+func (w *Worker) handleBatchError(ctx context.Context, err error, batch batchResult) runAction {
 	if errors.Is(err, ErrMigrationPaused) || errors.Is(err, ErrMigrationCancelled) {
 		if batch.lastID > 0 {
 			if updateErr := w.stateManager.IncrementProgress(batch.lastID, int64(batch.migrated)); updateErr != nil {
@@ -1282,8 +1375,18 @@ func (w *Worker) handleBatchError(err error, batch batchResult) runAction {
 	if w.handleError(err, "batch processing failed") {
 		return runActionReturn
 	}
-	time.Sleep(DefaultErrorBackoff)
+	w.waitErrorBackoff(ctx)
 	return runActionContinue
+}
+
+// waitErrorBackoff waits before the worker tries again after an error. A stop or
+// a cancelled run context ends the wait.
+func (w *Worker) waitErrorBackoff(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-w.stopCh:
+	case <-time.After(DefaultErrorBackoff):
+	}
 }
 
 // resetConsecutiveErrors resets the consecutive error counter.
