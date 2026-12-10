@@ -25,6 +25,7 @@ package classifier
 import (
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"runtime"
 	"sort"
@@ -537,6 +538,15 @@ func (rfs *rangeFilterService) probableSpecies(date time.Time, week float32, set
 // the matcher that filters them describe one settings snapshot; the scoring and the
 // return values are otherwise exactly those documented on probableSpecies.
 func (rfs *rangeFilterService) probableSpeciesExcluding(date time.Time, week float32, settings *conf.Settings, excluder excludeMatcher) (probableSpecies []SpeciesScore, geomodel *LabelVocabulary, filterActive bool, state *rangeFilterState, err error) {
+	return rfs.probableSpeciesAtThreshold(date, week, settings, excluder, true)
+}
+
+// probableSpeciesAtThreshold is the body of probableSpeciesExcluding. applyThreshold
+// selects the inclusion threshold: true applies BirdNET.RangeFilter.Threshold (the
+// inclusion list), false scores every geomodel species (threshold 0). The occurrence
+// index uses false so a species' rarity band never depends on the inclusion
+// threshold: a user-included species scored below it keeps its genuine geomodel score.
+func (rfs *rangeFilterService) probableSpeciesAtThreshold(date time.Time, week float32, settings *conf.Settings, excluder excludeMatcher, applyThreshold bool) (probableSpecies []SpeciesScore, geomodel *LabelVocabulary, filterActive bool, state *rangeFilterState, err error) {
 	rfs.Debug("Applying range filter")
 
 	// coveredLabels is the classifier label space the loaded backend maps onto: v2.4's
@@ -566,6 +576,9 @@ func (rfs *rangeFilterService) probableSpeciesExcluding(date time.Time, week flo
 			logger.Float64("invalid_value", float64(threshold)),
 			logger.Float64("default_value", 0.01))
 		threshold = 0.01
+	}
+	if !applyThreshold {
+		threshold = occurrenceScoreFloor
 	}
 
 	if week == 0 {
@@ -640,6 +653,19 @@ func (rfs *rangeFilterService) probableSpeciesExcluding(date time.Time, week flo
 	// silently fall into the universal scoring path. Fail safe to "no filter" if it is
 	// ever reached anyway.
 	return failOpenScores(covered, excluder, settings, rfs.debug), nil, false, res.state, nil
+}
+
+// occurrenceScoreFloor is the threshold used when scoring for the occurrence index:
+// zero admits every geomodel species, whatever the inclusion threshold.
+const occurrenceScoreFloor float32 = 0
+
+// occurrenceScores scores targetDate for the occurrence index. Unlike probableSpecies
+// it ignores the inclusion threshold, so a species the user includes despite a
+// below-threshold geomodel score still carries that genuine score.
+func (rfs *rangeFilterService) occurrenceScores(targetDate time.Time, settings *conf.Settings) (scores []SpeciesScore, filterActive bool, state *rangeFilterState, err error) {
+	excluder := newExcludeMatcher(settings.Realtime.Species.Exclude, settings.BirdNET.Locale)
+	scores, _, filterActive, state, err = rfs.probableSpeciesAtThreshold(targetDate, 0.0, settings, excluder, false)
+	return scores, filterActive, state, err
 }
 
 // predictKind classifies the outcome of the shared locked prediction so each caller
@@ -866,9 +892,16 @@ func (rfs *rangeFilterService) getCachedSpeciesScores(targetDate time.Time, sett
 	// separate pre-call loadState, so the write-path genBefore == genNow check reflects the
 	// exact generation the scores were computed against and cannot spuriously reject a valid
 	// cache write when a reload lands between a pre-call sample and the prediction.
-	speciesScores, _, _, rfState, err := rfs.probableSpecies(targetDate, 0.0, settings)
+	speciesScores, filterActive, rfState, err := rfs.occurrenceScores(targetDate, settings)
 	if err != nil {
 		return nil, err
+	}
+	// Never cache or serve the synthetic fail-open scores (a backend unloaded, or a
+	// reload published no backend, after the caller's checks): they are all zero and
+	// would read as genuine "extremely rare" occurrences. An empty result sends the
+	// caller to its own fallback, which reports the score as not valid.
+	if !filterActive {
+		return map[string]float64{}, nil
 	}
 	genBefore := rfState.generation
 	scores := buildOccurrenceIndex(speciesScores)
@@ -912,41 +945,64 @@ func (rfs *rangeFilterService) getCachedSpeciesScores(targetDate time.Time, sett
 // occurrenceAtTime returns the occurrence probability for a species at a specific
 // time, ported from BirdNET.GetSpeciesOccurrenceAtTime. The caller supplies the
 // settings snapshot (the orchestrator's current settings).
-func (rfs *rangeFilterService) occurrenceAtTime(species string, detectionTime time.Time, settings *conf.Settings) float64 {
+//
+// valid reports whether occurrence is a genuine range-filter prediction for this
+// species. It is false, with occurrence 0, when no backend is loaded, no location is
+// configured, the prediction failed or was the synthetic fail-open fallback, or the
+// species has no geomodel score (including PassUnmappedSpecies backfill), so a caller
+// never mistakes a fallback zero for an "extremely rare" score (the same distinction
+// GetRarityContext's FilterActive makes, #3935).
+func (rfs *rangeFilterService) occurrenceAtTime(species string, detectionTime time.Time, settings *conf.Settings) (occurrence float64, valid bool) {
 	// Fast-path: no backend loaded, occurrence is 0. Lock-free read.
 	if rfs.loadState().backend == nil {
-		return 0.0
+		return 0.0, false
 	}
 
 	// If location not configured, the range filter is not active.
 	if !settings.BirdNET.LocationConfigured {
-		return 0.0
+		return 0.0, false
 	}
 
-	// Try cached scores first.
+	// Try cached scores first. getCachedSpeciesScores never returns (or caches) the
+	// synthetic fail-open scores, so a hit here is a genuine prediction.
 	cachedScores, err := rfs.getCachedSpeciesScores(detectionTime, settings)
 	if err == nil && len(cachedScores) > 0 {
 		if occurrence, found := lookupOccurrence(cachedScores, species); found {
-			return clampOccurrence(occurrence)
+			return indexedOccurrence(occurrence)
 		}
 	}
 
 	// Fallback on cache miss. Anchor to the local calendar day (matching
 	// getCachedSpeciesScores, which keys on the local DateOnly of detectionTime).
 	day := wallclock.Noon(detectionTime)
-	speciesScores, _, _, _, err := rfs.probableSpecies(day, 0.0, settings)
+	speciesScores, filterActive, _, err := rfs.occurrenceScores(day, settings)
 	if err != nil {
 		rfs.Debug("Error getting probable species for occurrence: %v", err)
-		return 0.0
+		return 0.0, false
+	}
+	// A backend unloaded between the fast-path check and this prediction yields the
+	// synthetic fail-open scores; those are not genuine predictions.
+	if !filterActive {
+		return 0.0, false
 	}
 
 	// Resolve through the same index the cache uses, so a cache miss cannot answer
 	// differently from a cache hit for the same species.
 	if occurrence, found := lookupOccurrence(buildOccurrenceIndex(speciesScores), species); found {
-		return clampOccurrence(occurrence)
+		return indexedOccurrence(occurrence)
 	}
 
-	return 0.0
+	return 0.0, false
+}
+
+// indexedOccurrence converts an occurrence-index value to the (occurrence, valid)
+// pair occurrenceAtTime returns. unscoredOccurrence and NaN are not genuine scores, so
+// they report 0 and not valid; anything else is clamped to [0, 1] and valid.
+func indexedOccurrence(indexed float64) (occurrence float64, valid bool) {
+	if indexed == unscoredOccurrence || math.IsNaN(indexed) {
+		return 0.0, false
+	}
+	return clampOccurrence(indexed), true
 }
 
 // ----- backend builders (moved from birdnet.go / model_onnx.go, converted from

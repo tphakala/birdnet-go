@@ -126,7 +126,7 @@ func TestSaveAudioAction_ExportTypeChangedAfterNaming_WritesStoredClipName(t *te
 
 			res := p.createDetectionResult(nameSettings, time.Now(), time.Now(), time.Now(),
 				"Parus major", "Great tit", "parmaj", "Parus major_Great Tit", 0.9,
-				datastore.AudioSource{ID: tt.sourceID}, "", 0, 0, tt.modelID, "Parus major")
+				datastore.AudioSource{ID: tt.sourceID}, "", 0, 0, false, tt.modelID, "Parus major")
 			res.ClipName = p.resolveClipName(nameSettings, &res, "Parus major", 0.9)
 			require.Equal(t, tt.wantExt, filepath.Ext(res.ClipName), "the name is built under the naming settings")
 

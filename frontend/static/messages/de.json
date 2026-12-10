@@ -2633,6 +2633,18 @@
           "unknownLatency": "Die Verarbeitungszeit konnte für {models} nicht gemessen werden und wird beim Begrenzen der Überlappung nicht berücksichtigt. Die Analyse kann dennoch in Verzug geraten.",
           "cpuNote": "Eine höhere Stärke analysiert überlappendes Audio häufiger, was für jeden aktivierten Klassifikator, für den dieser Filter gilt, und jede Audioquelle CPU-Zeit kostet. BirdNET-Go begrenzt die Überlappung automatisch auf das, was dieses Gerät verarbeiten kann."
         },
+        "rarityFilter": {
+          "title": "Seltenheitsfilter",
+          "description": "Für Arten, die an Ihrem Standort selten sind, mehr bestätigende Erkennungen verlangen",
+          "birdOnlyNote": "Der Seltenheitsfilter gilt nur für Vogel-Klassifikatoren. Er nutzt die Vorkommenswahrscheinlichkeit jeder Art aus dem Reichweitenfilter und erhöht die vom Falsch-Positiv-Filter verlangte Anzahl an Bestätigungen nur, senkt sie nie.",
+          "locationRequiredNote": "Es ist kein Standort konfiguriert. Der Seltenheitsfilter benötigt einen Standort und den Reichweitenfilter, um zu wissen, wie häufig eine Art ist, und bleibt daher wirkungslos, bis Sie einen festlegen.",
+          "enable": {
+            "label": "Seltenheitsfilter aktivieren",
+            "helpText": "Seltene Arten sind eher eine falsch erkannte häufige Art. Wenn aktiviert, benötigt eine Art, deren Vorkommenswahrscheinlichkeit unter einen der folgenden Bereiche fällt, mindestens so viele bestätigende Erkennungen, bevor sie akzeptiert wird. Jede Bestätigung ist ein Analysefenster, daher erfordern höhere Anzahlen eine höhere Überlappung."
+          },
+          "duplicateLimit": "Zwei Bänder haben dieselbe Vorkommensgrenze. Geben Sie jedem Band eine eigene Grenze.",
+          "noBands": "Der Seltenheitsfilter ist aktiv, hat aber keine Bänder. Fügen Sie mindestens ein Band hinzu oder schalten Sie den Filter aus."
+        },
         "rangeFilter": {
           "title": "Reichweitenfilter",
           "description": "Erkennungen auf wahrscheinliche Arten in Ihrer geografischen Region beschränken",
@@ -5390,6 +5402,24 @@
       "numberField": {
         "adjustedToMinimum": "Wert auf Minimum angepasst ({value})",
         "adjustedToMaximum": "Wert auf Maximum angepasst ({value})"
+      },
+      "rarityBands": {
+        "orderHint": "Eine Art verwendet den Bereich mit der niedrigsten Vorkommensgrenze, unter die sie fällt; die Reihenfolge der Bereiche spielt daher keine Rolle. Arten auf oder über jeder Grenze benötigen keine zusätzlichen Bestätigungen.",
+        "emptyState": "Keine Bereiche konfiguriert. Fügen Sie mindestens einen Bereich hinzu; der aktivierte Seltenheitsfilter kann ohne Bereiche nicht gespeichert werden.",
+        "bandLabel": "Bereich {number}",
+        "maxOccurrence": {
+          "label": "Vorkommen unter",
+          "helpText": "Gilt für Arten, deren Vorkommenswahrscheinlichkeit an Ihrem Standort unter diesem Wert liegt (0 bis 1)."
+        },
+        "minDetections": {
+          "label": "Erforderliche Bestätigungen",
+          "helpText": "Anzahl bestätigender Erkennungen, bevor eine Erkennung dieser Arten akzeptiert wird."
+        },
+        "addBand": "Bereich hinzufügen",
+        "removeBand": "Bereich {number} entfernen",
+        "lastBandRequired": "Der aktivierte Seltenheitsfilter benötigt mindestens einen Bereich. Deaktivieren Sie den Filter, um alle Bereiche zu entfernen.",
+        "maxBandsReached": "Sie können höchstens {max} Bereiche konfigurieren. Entfernen Sie einen Bereich, um einen weiteren hinzuzufügen.",
+        "disabledReason": "Die Einstellungen werden geladen oder gespeichert. Bänder können danach hinzugefügt werden."
       },
       "rtsp": {
         "addNewStream": "Neuen RTSP-Stream hinzufügen",

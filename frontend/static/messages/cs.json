@@ -2633,6 +2633,18 @@
           "unknownLatency": "Dobu zpracování se nepodařilo změřit pro {models}, proto se při omezování překryvu nezapočítává. Analýza se přesto může zpožďovat.",
           "cpuNote": "Vyšší síla analyzuje překrývající se zvuk častěji, což stojí čas CPU pro každý povolený klasifikátor, na který se tento filtr vztahuje, a pro každý zvukový zdroj. BirdNET-Go automaticky omezí překryv na to, co toto zařízení zvládne zpracovat."
         },
+        "rarityFilter": {
+          "title": "Filtr vzácnosti",
+          "description": "Vyžadovat více potvrzujících detekcí u druhů, které jsou ve vaší lokalitě vzácné",
+          "birdOnlyNote": "Filtr vzácnosti platí pouze pro klasifikátory ptáků. Používá pravděpodobnost výskytu každého druhu z filtru výskytu a počet potvrzení vyžadovaný filtrem falešně pozitivních detekcí pouze zvyšuje, nikdy nesnižuje.",
+          "locationRequiredNote": "Není nastavena žádná poloha. Filtr vzácnosti potřebuje polohu a filtr výskytu, aby věděl, jak běžný druh je, takže do nastavení polohy nemá žádný účinek.",
+          "enable": {
+            "label": "Povolit filtr vzácnosti",
+            "helpText": "Vzácný druh je častěji chybně určený běžný druh. Je-li filtr povolen, druh, jehož pravděpodobnost výskytu spadá pod některé z níže uvedených pásem, potřebuje před přijetím alespoň tolik potvrzujících detekcí. Každé potvrzení je jedno okno analýzy, takže vyšší počty vyžadují vyšší nastavení překryvu."
+          },
+          "duplicateLimit": "Dvě pásma mají stejný limit výskytu. Každému pásmu dejte jiný limit.",
+          "noBands": "Filtr vzácnosti je zapnutý, ale nemá žádná pásma. Přidejte alespoň jedno pásmo nebo filtr vypněte."
+        },
         "rangeFilter": {
           "title": "Filtr výskytu",
           "description": "Omezit detekci na druhy pravděpodobné ve vašem geografickém regionu",
@@ -5390,6 +5402,24 @@
       "numberField": {
         "adjustedToMinimum": "Hodnota byla upravena na minimum ({value})",
         "adjustedToMaximum": "Hodnota byla upravena na maximum ({value})"
+      },
+      "rarityBands": {
+        "orderHint": "Druh použije pásmo s nejnižší hranicí výskytu, pod kterou spadá, takže na pořadí pásem nezáleží. Druhy na nebo nad všemi hranicemi nepotřebují žádná další potvrzení.",
+        "emptyState": "Nejsou nastavena žádná pásma. Přidejte alespoň jedno pásmo; povolený filtr vzácnosti nelze bez pásem uložit.",
+        "bandLabel": "Pásmo {number}",
+        "maxOccurrence": {
+          "label": "Výskyt pod",
+          "helpText": "Platí pro druhy, jejichž pravděpodobnost výskytu ve vaší lokalitě je nižší než tato hodnota (0 až 1)."
+        },
+        "minDetections": {
+          "label": "Požadovaná potvrzení",
+          "helpText": "Počet potvrzujících detekcí potřebných před přijetím detekce těchto druhů."
+        },
+        "addBand": "Přidat pásmo",
+        "removeBand": "Odebrat pásmo {number}",
+        "lastBandRequired": "Povolený filtr vzácnosti potřebuje alespoň jedno pásmo. Chcete-li odebrat všechna pásma, filtr vypněte.",
+        "maxBandsReached": "Můžete nastavit nejvýše {max} pásem. Odeberte pásmo, chcete-li přidat další.",
+        "disabledReason": "Nastavení se načítá nebo ukládá. Pásma lze přidávat po dokončení."
       },
       "rtsp": {
         "addNewStream": "Přidat nový RTSP stream",
