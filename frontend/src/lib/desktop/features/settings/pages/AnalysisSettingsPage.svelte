@@ -2829,9 +2829,9 @@
           originalData={store.originalData.realtime?.rarityFilter}
           currentData={store.formData.realtime?.rarityFilter}
         >
-          <SettingsNote
-            ><span>{t('settings.main.sections.rarityFilter.birdOnlyNote')}</span></SettingsNote
-          >
+          <SettingsNote>
+            <span>{t('settings.main.sections.rarityFilter.birdOnlyNote')}</span>
+          </SettingsNote>
           {#if !birdnet?.locationConfigured}
             <SettingsNote>
               {#snippet icon()}<AlertTriangle class="size-4 text-[var(--text-warning)]" />{/snippet}
