@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -574,18 +575,34 @@ func (p *AudioPipelineService) restartAudioCapture() {
 // It is looked up per notification rather than cached, so a source renamed in
 // settings is labelled correctly without a restart.
 //
-// The fallback sanitizes the ID because legacy call paths can pass a raw
-// connection string, which may embed RTSP credentials that must never reach a
-// user-visible notification.
+// Both the display name and the ID fallback are sanitized, because a name can
+// be a pasted connection string and legacy call paths can pass a raw one, and
+// either may embed RTSP credentials that must never reach a notification.
 func (p *AudioPipelineService) livenessSourceName(sourceID string) string {
 	if p.engine != nil {
 		if registry := p.engine.Registry(); registry != nil {
 			if src, ok := registry.Get(sourceID); ok && src.DisplayName != "" {
-				return src.DisplayName
+				return sanitizeLivenessLabel(src.DisplayName)
 			}
 		}
 	}
-	return privacy.SanitizeRTSPUrl(sourceID)
+	return sanitizeLivenessLabel(sourceID)
+}
+
+// livenessUnknownSourceLabel is shown when a URL-like label cannot be sanitized.
+const livenessUnknownSourceLabel = "audio source"
+
+// sanitizeLivenessLabel strips credentials from URL-like labels and leaves
+// ordinary names unchanged. A label that looks like a URL but does not parse
+// cannot be sanitized, so a generic label is returned instead of the raw text.
+func sanitizeLivenessLabel(label string) string {
+	if !strings.Contains(label, "://") {
+		return label
+	}
+	if _, err := url.Parse(label); err != nil {
+		return livenessUnknownSourceLabel
+	}
+	return privacy.SanitizeRTSPUrl(label)
 }
 
 // RestartSource tears down and reinitializes a single audio source.
