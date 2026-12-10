@@ -26,11 +26,12 @@
     XCircle,
   } from '@lucide/svelte';
   import { navigation } from '$lib/stores/navigation.svelte';
-  import { untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { dropdown } from '$lib/utils/transitions';
   import { hasReviewPermission, isAuthenticated } from '$lib/utils/auth';
   import { loggers } from '$lib/utils/logger';
   import { buildAppUrl } from '$lib/utils/urlHelpers';
+  import { buildSearchUrl, readSearchQuery, type SearchQuery } from '$lib/utils/searchQuery';
   import {
     loadDictionary,
     searchScientificByCommon,
@@ -82,10 +83,10 @@
     name: string;
   }
 
-  type VerifiedStatus = 'any' | 'correct' | 'unverified' | 'false_positive';
-  type LockedStatus = 'any' | 'locked' | 'unlocked';
-  type TimeOfDayFilter = 'any' | 'day' | 'night' | 'sunrise' | 'sunset';
-  type SortBy = 'date_desc' | 'date_asc' | 'species_asc' | 'confidence_desc';
+  type VerifiedStatus = SearchQuery['verifiedStatus'];
+  type LockedStatus = SearchQuery['lockedStatus'];
+  type TimeOfDayFilter = SearchQuery['timeOfDay'];
+  type SortBy = SearchQuery['sortBy'];
 
   let clipExtractionEnabled = $derived($isAuthenticated);
   let canReview = $derived($hasReviewPermission);
@@ -191,6 +192,68 @@
   let expandedItems = $state(new Set<string>());
   let hasConfidenceError = $state(false);
   let showTooltip = $state<string | null>(null);
+  let searchController: AbortController | null = null;
+  let submittedQuery: SearchQuery | null = null;
+
+  onDestroy(() => searchController?.abort());
+
+  onMount(() => {
+    const searchPath = window.location.pathname;
+    restoreSearchFromUrl();
+
+    function handlePopState() {
+      // App routing tracks only the pathname, so query-only Back/Forward
+      // navigation leaves this component mounted. Ignore events leaving Search.
+      if (window.location.pathname === searchPath) restoreSearchFromUrl();
+    }
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  });
+
+  function restoreSearchFromUrl() {
+    const query = readSearchQuery(window.location.search);
+    clearSearchState();
+    advancedFilters = false;
+    if (!query) return;
+
+    speciesSearchTerm = query.species;
+    dateRange = { start: query.dateStart, end: query.dateEnd };
+    confidenceRange = { min: query.confidenceMin * 100, max: query.confidenceMax * 100 };
+    verifiedStatus = query.verifiedStatus;
+    lockedStatus = query.lockedStatus;
+    sourceFilter = query.deviceFilter;
+    timeOfDayFilter = query.timeOfDay;
+    sortBy = query.sortBy;
+    advancedFilters =
+      query.confidenceMin !== 0 ||
+      query.confidenceMax !== 1 ||
+      query.verifiedStatus !== 'any' ||
+      query.lockedStatus !== 'any' ||
+      query.deviceFilter !== '' ||
+      query.timeOfDay !== 'any';
+    void submitSearch(query.page);
+  }
+
+  function saveSearchToUrl(query: SearchQuery | null) {
+    try {
+      window.history.replaceState(
+        window.history.state,
+        '',
+        buildSearchUrl(window.location.href, query)
+      );
+    } catch (error) {
+      // Safari can reject frequent history writes. Searching must still work.
+      logger.warn('Failed to save search URL:', error);
+    }
+  }
+
+  function openDetection(id: string) {
+    // Re-selecting the active Search sidebar link can replace the URL with a
+    // bare path without remounting us. Preserve the submitted results' query,
+    // including when the user has edited the form without submitting again.
+    if (submittedQuery) saveSearchToUrl(submittedQuery);
+    navigation.navigate(`/ui/detections/${id}`);
+  }
 
   // Fetch available audio sources for the source filter dropdown.
   // The endpoint requires authentication, so skip the request for guests
@@ -271,10 +334,31 @@
     if (isLoading) return;
     if (!validateForm()) return;
 
+    const controller = new AbortController();
+    searchController = controller;
     isLoading = true;
     errorMessage = '';
     currentPage = page;
     expandedItems.clear(); // Reset expanded state when loading new results
+
+    // Capture the submitted values before dictionary/API requests can yield to
+    // edits or navigation. Replace this history entry so Back returns directly
+    // from a detection to the search, without stepping through sort/page changes.
+    const query: SearchQuery = {
+      species: speciesSearchTerm,
+      dateStart: dateRange.start,
+      dateEnd: dateRange.end,
+      confidenceMin: confidenceRange.min / 100,
+      confidenceMax: confidenceRange.max / 100,
+      verifiedStatus,
+      lockedStatus,
+      deviceFilter: sourceFilter,
+      timeOfDay: timeOfDayFilter,
+      page,
+      sortBy,
+    };
+    submittedQuery = query;
+    saveSearchToUrl(query);
 
     try {
       // Resolve the typed text to scientific names via the visitor's per-locale
@@ -298,23 +382,14 @@
       let resolvedScientific: string[] = [];
       if (PER_VISITOR_SPECIES_LOCALE_ENABLED) {
         await loadDictionary();
-        resolvedScientific = searchScientificByCommon(speciesSearchTerm);
+        resolvedScientific = searchScientificByCommon(query.species);
       }
+      if (controller.signal.aborted) return;
 
       // Build request body
       const requestBody = {
-        species: speciesSearchTerm,
+        ...query,
         speciesScientific: resolvedScientific,
-        dateStart: dateRange.start,
-        dateEnd: dateRange.end,
-        confidenceMin: confidenceRange.min / 100,
-        confidenceMax: confidenceRange.max / 100,
-        verifiedStatus: verifiedStatus,
-        lockedStatus: lockedStatus,
-        deviceFilter: sourceFilter,
-        timeOfDay: timeOfDayFilter,
-        page: currentPage,
-        sortBy: sortBy,
       };
 
       interface SearchResponse {
@@ -323,25 +398,35 @@
         pages: number;
       }
 
-      const data = await api.post<SearchResponse>('/api/v2/search', requestBody);
+      const data = await api.post<SearchResponse>('/api/v2/search', requestBody, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
 
       results = data.results ?? [];
       totalResults = data.total ?? 0;
       totalPages = data.pages ?? 1;
       formSubmitted = true;
     } catch (error: unknown) {
+      if (controller.signal.aborted) return;
       // Handle search error silently
       errorMessage = t('search.errors.searchFailed', {
         error: error instanceof Error ? error.message : 'Unknown error',
       });
       results = [];
     } finally {
-      isLoading = false;
+      if (searchController === controller) {
+        searchController = null;
+        isLoading = false;
+      }
     }
   }
 
-  // Reset form
-  function resetForm() {
+  function clearSearchState() {
+    searchController?.abort();
+    searchController = null;
+    submittedQuery = null;
+    isLoading = false;
     speciesSearchTerm = '';
     dateRange.start = '';
     dateRange.end = '';
@@ -351,10 +436,20 @@
     lockedStatus = 'any';
     sourceFilter = '';
     timeOfDayFilter = 'any';
+    sortBy = 'date_desc';
+    currentPage = 1;
+    totalPages = 1;
+    totalResults = 0;
     formSubmitted = false;
     results = [];
     errorMessage = '';
     expandedItems.clear();
+  }
+
+  // Reset form
+  function resetForm() {
+    clearSearchState();
+    saveSearchToUrl(null);
   }
 
   // Format date for display
@@ -1052,7 +1147,7 @@
                       {/if}
                       <button
                         class="btn btn-xs btn-square"
-                        onclick={() => navigation.navigate(`/ui/detections/${result.id}`)}
+                        onclick={() => openDetection(result.id)}
                         aria-label={t('search.detailsPanel.viewDetails', {
                           species: displayName || t('search.detailsPanel.unknownSpecies'),
                         })}
@@ -1333,7 +1428,7 @@
                     {/if}
                     <button
                       class="btn btn-outline btn-sm"
-                      onclick={() => navigation.navigate(`/ui/detections/${result.id}`)}
+                      onclick={() => openDetection(result.id)}
                       aria-label={t('search.detailsPanel.viewDetails', {
                         species: displayName || t('search.detailsPanel.unknownSpecies'),
                       })}
