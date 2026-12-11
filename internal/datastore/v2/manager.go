@@ -93,10 +93,11 @@ type Config struct {
 	DataDir string
 }
 
-// scrubErrorWithPaths scrubs an error message, replacing known file paths with
-// anonymized versions before applying general scrubbing. This is necessary because
-// privacy.ScrubMessage() does not handle file paths, but OS-level errors from
-// os.Rename, gorm.Open, etc. embed absolute paths that may contain usernames.
+// scrubErrorWithPaths scrubs an error message, replacing the values the caller
+// names with anonymized versions before applying general scrubbing. Those values
+// are file paths and also values that are not paths, such as the MySQL host,
+// database and user name. privacy.ScrubMessage has no pattern for a bare
+// database or user name, so such a value is removed only by this loop.
 func scrubErrorWithPaths(errMsg string, paths ...string) string {
 	result := errMsg
 	for _, p := range paths {
