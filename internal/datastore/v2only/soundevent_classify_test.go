@@ -31,108 +31,6 @@ func birdModelInfo() detection.ModelInfo {
 	}
 }
 
-// TestSave_PerchSoundClass_GetsNonBirdLabelType verifies that a Perch detection with a
-// non-bird raw label (e.g. "power_tool") is stored with the correct non-bird label type
-// and a nil taxonomic class, rather than the species label type and Aves class.
-func TestSave_PerchSoundClass_GetsNonBirdLabelType(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	note := &datastore.Note{
-		Date:           "2024-06-01",
-		Time:           "10:00:00",
-		ScientificName: "power",
-		CommonName:     "Power Tool",
-		Confidence:     0.92,
-		Model:          perchModelInfo(),
-		RawLabel:       "power_tool",
-	}
-
-	require.NoError(t, ds.Save(note, nil))
-
-	// Fetch the created label directly via the label repository.
-	ctx := t.Context()
-	perchModel, err := ds.model.GetOrCreate(ctx, "Perch", "1.0", "default", "multi", nil)
-	require.NoError(t, err)
-
-	label, err := ds.label.GetOrCreate(ctx, "power", perchModel.ID, ds.speciesLabelTypeID, nil)
-	require.NoError(t, err)
-
-	wantTypeID := ds.nonBirdLabelTypeIDs[soundevent.CategoryMechanical]
-	require.NotZero(t, wantTypeID, "CategoryMechanical must be registered in nonBirdLabelTypeIDs")
-
-	assert.Equal(t, wantTypeID, label.LabelTypeID,
-		"Perch sound class 'power_tool' must use the Mechanical non-bird label type")
-	assert.Nil(t, label.TaxonomicClassID,
-		"non-bird sound class must have nil taxonomic class, not Aves")
-}
-
-// TestSave_BirdLabel_GetsSpeciesLabelType verifies that a standard bird detection stored
-// under a bird model gets the species label type (backward-compatible).
-func TestSave_BirdLabel_GetsSpeciesLabelType(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	note := &datastore.Note{
-		Date:           "2024-06-01",
-		Time:           "11:00:00",
-		ScientificName: "Turdus merula",
-		CommonName:     "Common Blackbird",
-		Confidence:     0.88,
-		Model:          birdModelInfo(),
-		RawLabel:       "Turdus merula_Common Blackbird",
-	}
-
-	require.NoError(t, ds.Save(note, nil))
-
-	ctx := t.Context()
-	birdModel, err := ds.model.GetOrCreate(ctx, "BirdNET", "2.4", "default", "bird", nil)
-	require.NoError(t, err)
-
-	label, err := ds.label.GetOrCreate(ctx, "Turdus merula", birdModel.ID, ds.speciesLabelTypeID, ds.avesClassID)
-	require.NoError(t, err)
-
-	assert.Equal(t, ds.speciesLabelTypeID, label.LabelTypeID,
-		"bird detection must keep the species label type")
-	// For a bird model taxonomicClassForModel returns avesClassID.
-	require.NotNil(t, label.TaxonomicClassID,
-		"bird detection must have a non-nil taxonomic class")
-	assert.Equal(t, *ds.avesClassID, *label.TaxonomicClassID,
-		"bird detection taxonomic class must be Aves")
-}
-
-// TestSave_EmptyRawLabel_FallsBackToSpecies verifies backward compatibility: when RawLabel
-// is empty (non-processor paths or older callers), Save must behave exactly as before
-// (species label type, model's taxonomic class). soundevent.CategoryOf("") returns false so the
-// empty string naturally takes the species branch.
-func TestSave_EmptyRawLabel_FallsBackToSpecies(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	note := &datastore.Note{
-		Date:           "2024-06-01",
-		Time:           "12:00:00",
-		ScientificName: "Passer domesticus",
-		CommonName:     "House Sparrow",
-		Confidence:     0.75,
-		// RawLabel intentionally left empty - simulates older caller.
-	}
-
-	require.NoError(t, ds.Save(note, nil))
-
-	// The note was saved with the default BirdNET model (no Model field set).
-	// Fetch the created label.
-	ctx := t.Context()
-	defaultModel, err := ds.model.GetOrCreate(ctx, "BirdNET", "2.4", "default", "bird", nil)
-	require.NoError(t, err)
-
-	label, err := ds.label.GetOrCreate(ctx, "Passer domesticus", defaultModel.ID, ds.speciesLabelTypeID, ds.avesClassID)
-	require.NoError(t, err)
-
-	assert.Equal(t, ds.speciesLabelTypeID, label.LabelTypeID,
-		"empty RawLabel must fall back to species label type")
-}
-
 // TestSave_BatchMixed_CorrectLabelTypesPerPrediction verifies that when a Note has
 // both a bird prediction and a non-bird sound-class prediction in results, each
 // resolved label gets the correct label type: species for the bird, and the
@@ -346,55 +244,72 @@ func TestSave_LabelTypeForRawLabel_Helper(t *testing.T) {
 	})
 }
 
-// TestSave_MultipleNonBirdCategories verifies that different sound classes map to
-// their respective non-bird category types correctly.
-func TestSave_MultipleNonBirdCategories(t *testing.T) {
+// TestSave_LabelTypeByRawLabel verifies the label type and taxonomic class Save stores for a
+// label, chosen by its raw label: each non-bird sound class gets its category's label type and a
+// nil taxonomic class (rather than the species type and Aves), while a bird label and an empty
+// RawLabel (non-processor paths or older callers, which leave Model unset too) keep the species
+// label type and the bird model's Aves class. soundevent.CategoryOf("") returns false, so the
+// empty string naturally takes the species branch. Every row saves into one datastore under its
+// own scientific name and reads the label back without creating it, so the row fails if Save
+// never stored the label.
+func TestSave_LabelTypeByRawLabel(t *testing.T) {
+	ds, cleanup := setupTestDatastore(t)
+	defer cleanup()
+
 	tests := []struct {
-		rawLabel string
-		sciName  string
-		wantCat  soundevent.Category
+		name      string
+		rawLabel  string
+		sciName   string
+		saveModel detection.ModelInfo // zero value: Save falls back to the default model
+		readModel detection.ModelInfo
+		modelType entities.ModelType
+		wantCat   soundevent.Category // empty: species label type and the Aves class
 	}{
-		{"speech", "speech", soundevent.CategoryHuman},
-		{"power_tool", "power", soundevent.CategoryMechanical},
-		{"dog", "dog", soundevent.CategoryAnimal},
-		{"music", "music", soundevent.CategoryMusic},
-		{"rain", "rain", soundevent.CategoryEnvironment},
+		{"human", "speech", "speech", perchModelInfo(), perchModelInfo(), "multi", soundevent.CategoryHuman},
+		{"mechanical", "power_tool", "power", perchModelInfo(), perchModelInfo(), "multi", soundevent.CategoryMechanical},
+		{"animal", "dog", "dog", perchModelInfo(), perchModelInfo(), "multi", soundevent.CategoryAnimal},
+		{"music", "music", "music", perchModelInfo(), perchModelInfo(), "multi", soundevent.CategoryMusic},
+		{"environment", "rain", "rain", perchModelInfo(), perchModelInfo(), "multi", soundevent.CategoryEnvironment},
+		{"bird label", "Turdus merula_Common Blackbird", "Turdus merula", birdModelInfo(), birdModelInfo(), "bird", ""},
+		{"empty raw label", "", "Passer domesticus", detection.ModelInfo{}, birdModelInfo(), "bird", ""},
 	}
 
 	for _, tt := range tests {
-		t.Run(string(tt.wantCat), func(t *testing.T) {
-			// Each subtest needs its own datastore to avoid label conflicts.
-			ds, cleanup := setupTestDatastore(t)
-			defer cleanup()
-
-			note := &datastore.Note{
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, ds.Save(&datastore.Note{
 				Date:           "2024-06-01",
 				Time:           "17:00:00",
 				ScientificName: tt.sciName,
 				Confidence:     0.85,
-				Model:          perchModelInfo(),
+				Model:          tt.saveModel,
 				RawLabel:       tt.rawLabel,
-			}
-
-			require.NoError(t, ds.Save(note, nil))
+			}, nil))
 
 			ctx := t.Context()
-			perchModel, err := ds.model.GetOrCreate(ctx, "Perch", "1.0", "default", "multi", nil)
+			model, err := ds.model.GetOrCreate(ctx, tt.readModel.Name, tt.readModel.Version, tt.readModel.Variant, tt.modelType, nil)
 			require.NoError(t, err)
+
+			label, err := ds.label.GetByScientificNameAndModel(ctx, tt.sciName, model.ID)
+			require.NoError(t, err)
+
+			if tt.wantCat == "" {
+				assert.Equal(t, ds.speciesLabelTypeID, label.LabelTypeID,
+					"rawLabel=%q must keep the species label type", tt.rawLabel)
+				require.NotNil(t, label.TaxonomicClassID,
+					"species label under a bird model must have a taxonomic class")
+				assert.Equal(t, *ds.avesClassID, *label.TaxonomicClassID,
+					"species label under a bird model must have the Aves class")
+				return
+			}
 
 			wantTypeID := ds.nonBirdLabelTypeIDs[tt.wantCat]
 			require.NotZero(t, wantTypeID, "category %q must be in nonBirdLabelTypeIDs", tt.wantCat)
-
-			label, err := ds.label.GetOrCreate(ctx, tt.sciName, perchModel.ID, wantTypeID, nil)
-			require.NoError(t, err)
-
 			assert.Equal(t, wantTypeID, label.LabelTypeID,
 				"rawLabel=%q must yield category %q type", tt.rawLabel, tt.wantCat)
 			assert.Nil(t, label.TaxonomicClassID,
 				"non-bird label must have nil taxonomic class")
 		})
 	}
-
 }
 
 // TestSave_SpeciesLabelClassFollowsModelType pins the taxonomic class the save path
