@@ -265,6 +265,7 @@
   }
 
   function openDetection(id: string) {
+    if (isLoading) return;
     // Re-selecting the active Search sidebar link can replace the URL with a
     // bare path without remounting us. Preserve the submitted results' query,
     // including when the user has edited the form without submitting again.
@@ -1186,6 +1187,8 @@
                       <button
                         class="btn btn-xs btn-square"
                         onclick={() => openDetection(result.id)}
+                        disabled={isLoading}
+                        title={isLoading ? t('search.loadingResults') : undefined}
                         aria-label={t('search.detailsPanel.viewDetails', {
                           species: displayName || t('search.detailsPanel.unknownSpecies'),
                         })}
@@ -1500,6 +1503,8 @@
                     <button
                       class="btn btn-outline btn-sm"
                       onclick={() => openDetection(result.id)}
+                      disabled={isLoading}
+                      title={isLoading ? t('search.loadingResults') : undefined}
                       aria-label={t('search.detailsPanel.viewDetails', {
                         species: displayName || t('search.detailsPanel.unknownSpecies'),
                       })}

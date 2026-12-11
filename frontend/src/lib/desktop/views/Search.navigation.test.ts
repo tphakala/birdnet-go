@@ -246,6 +246,14 @@ describe('Search navigation state', () => {
       expect(container.querySelector('[data-skeleton]')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: '»' })).toBeDisabled();
       for (const button of screen.getAllByRole('button', {
+        name: 'search.detailsPanel.viewDetails',
+      })) {
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('title', 'search.loadingResults');
+        await fireEvent.click(button);
+      }
+      expect(window.location.pathname).toBe('/ui/search');
+      for (const button of screen.getAllByRole('button', {
         name: 'search.review.reviewDetection',
       })) {
         expect(button).toBeDisabled();
