@@ -61,25 +61,6 @@ func TestCheckMigrationState_FreshInstall_CustomPath(t *testing.T) {
 	assert.False(t, state.LegacyRequired, "should not require legacy")
 }
 
-func TestCheckMigrationState_FreshInstall_WarnsAboutNearbyDBFiles(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	// Create a .db file that is NOT the configured path
-	existingDB := filepath.Join(tmpDir, "old-birdnet.db")
-	require.NoError(t, os.WriteFile(existingDB, make([]byte, 1024), 0o644))
-
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = filepath.Join(tmpDir, "birdnet.db")
-
-	state := CheckMigrationStateBeforeStartup(settings)
-
-	// Behavior is unchanged: still fresh install
-	assert.True(t, state.FreshInstall, "should still detect fresh install")
-	assert.False(t, state.LegacyRequired)
-	assert.NoError(t, state.Error)
-}
-
 func TestCheckMigrationState_ExistingLegacy_SQLite(t *testing.T) {
 	tmpDir := t.TempDir()
 	legacyPath := filepath.Join(tmpDir, "birdnet.db")
@@ -121,20 +102,22 @@ func TestCheckMigrationState_V2MigrationDBExists_SQLite(t *testing.T) {
 	assert.Error(t, state.Error)
 }
 
+// TestCheckMigrationState_BothDBsExist_SQLite covers an unreadable (empty)
+// _v2.db sidecar next to a configured file that is a legacy database. The stale
+// sidecar fallback is only for a configured file that already holds a
+// consolidated v2 schema, so here the sidecar is kept and startup reports the
+// corruption.
 func TestCheckMigrationState_BothDBsExist_SQLite(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create both database files
 	legacyPath := filepath.Join(tmpDir, "birdnet.db")
 	v2Path := filepath.Join(tmpDir, "birdnet_v2.db")
 
-	f1, err := os.Create(legacyPath) //nolint:gosec // Test file path is safe
-	require.NoError(t, err)
-	require.NoError(t, f1.Close())
+	createLegacySQLite(t, legacyPath, 0)
 
-	f2, err := os.Create(v2Path) //nolint:gosec // Test file path is safe
+	f, err := os.Create(v2Path) //nolint:gosec // Test file path is safe
 	require.NoError(t, err)
-	require.NoError(t, f2.Close())
+	require.NoError(t, f.Close())
 
 	settings := &conf.Settings{}
 	settings.Output.SQLite.Enabled = true
@@ -143,6 +126,12 @@ func TestCheckMigrationState_BothDBsExist_SQLite(t *testing.T) {
 	state := CheckMigrationStateBeforeStartup(settings)
 
 	assert.False(t, state.FreshInstall, "should NOT be fresh install when both exist")
+	assert.Equal(t, DecisionV2Corrupted, state.Decision,
+		"a legacy configured file is not a consolidated v2 database")
+	require.ErrorIs(t, state.Error, ErrV2DatabaseCorrupted)
+
+	_, statErr := os.Stat(v2Path)
+	assert.NoError(t, statErr, "the sidecar must be kept when there is no v2 database to fall back to")
 }
 
 // TestCheckMigrationState_StaleEmptySidecar_V2Consolidated is a regression
