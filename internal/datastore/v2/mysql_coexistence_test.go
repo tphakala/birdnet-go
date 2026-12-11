@@ -922,6 +922,28 @@ func TestMySQL_DropVerifiedEmptyTables_RowInAnyTableDropsNothing(t *testing.T) {
 	}))
 }
 
+const (
+	// testTableLockWaitSeconds is the lock wait of a boot that blocks on a table lock
+	// another session holds for the whole boot: short, so the timeout tests stay fast.
+	testTableLockWaitSeconds = 1
+	// tableLockWaitGuardEnv is only a name for t.Setenv, see setTableLockWaitForTest.
+	tableLockWaitGuardEnv = "BIRDNET_TEST_TABLE_LOCK_WAIT_SECONDS"
+)
+
+// setTableLockWaitForTest sets mixedSchemaLockWaitSeconds for the rest of the test and
+// restores the previous value in t.Cleanup. The variable is package state, so the
+// test must not be parallel: the t.Setenv call exists to enforce that, because it
+// panics when the test or an ancestor calls t.Parallel, and makes a later t.Parallel
+// in the test panic. Cleanups run last in, first out, so a later call in the same
+// test (for example back to the default) is undone before an earlier one.
+func setTableLockWaitForTest(t *testing.T, seconds int) {
+	t.Helper()
+	t.Setenv(tableLockWaitGuardEnv, strconv.Itoa(seconds))
+	previous := mixedSchemaLockWaitSeconds
+	mixedSchemaLockWaitSeconds = seconds
+	t.Cleanup(func() { mixedSchemaLockWaitSeconds = previous })
+}
+
 // TestMySQL_StartupDetection_MixedSchema_DropFailureRefusesAndRetries holds a table
 // lock on one table of the drop set from another session so the reconcile cannot take
 // its write locks. The boot must refuse with the failed step and the error number in the
@@ -991,6 +1013,7 @@ func TestMySQL_StartupDetection_MixedSchema_DropFailureRefusesAndRetries(t *test
 
 			// Another session reads the table under a table lock; a write lock must wait for
 			// it. The checks run after the callback so a failed assertion cannot skip the unlock.
+			setTableLockWaitForTest(t, testTableLockWaitSeconds)
 			var state StartupState
 			require.NoError(t, coexTestDB.Connection(func(tx *gorm.DB) error {
 				if err := tx.Exec("LOCK TABLES `" + tt.lockTable + "` READ").Error; err != nil {
@@ -1010,6 +1033,9 @@ func TestMySQL_StartupDetection_MixedSchema_DropFailureRefusesAndRetries(t *test
 					"the completed marker stays so the next boot keeps the enhanced database")
 			}
 
+			// The retry does not wait on a lock, so it runs with the production bound
+			// and cannot fail on a short wait under load.
+			setTableLockWaitForTest(t, defaultMixedSchemaLockWaitSeconds)
 			state = checkMySQLMigrationState(settings)
 			require.NoError(t, state.Error)
 			assert.Equal(t, tt.wantDecision, state.Decision, "the next boot retries and succeeds")
