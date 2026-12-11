@@ -27,8 +27,9 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// Shared testcontainer state for all tests in this file.
-// Tests MUST NOT use t.Parallel(); they share one database and mutate schema.
+// Shared testcontainer state for the integration-tagged tests of this package
+// that use the shared database. Those tests MUST NOT use t.Parallel(); they
+// share one database and mutate schema.
 var (
 	coexTestContainer *containers.MySQLContainer
 	coexTestDB        *gorm.DB
