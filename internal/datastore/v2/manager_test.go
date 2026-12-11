@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -586,6 +587,81 @@ func TestReportInitFailure_SentryNotInitialized(t *testing.T) {
 	// Should not panic when Sentry hub is not initialized
 	assert.NotPanics(t, func() {
 		reportInitFailure("sqlite", "AutoMigrate", fmt.Errorf("disk full"), "/tmp/test.db")
+	})
+}
+
+// checkpointStopTimeout bounds StopPeriodicCheckpoint in tests: a Stop that never
+// cancels the checkpoint goroutine blocks forever in WaitGroup.Wait, and the
+// bound makes that fail in seconds instead of at the go test timeout.
+const checkpointStopTimeout = 5 * time.Second
+
+// stopCheckpointWithin runs StopPeriodicCheckpoint on its own goroutine and
+// fails the test when it panics or does not return within checkpointStopTimeout.
+// The panic is recovered there because a panic on another goroutine cannot be
+// caught from the test goroutine and would end the whole test binary.
+func stopCheckpointWithin(t *testing.T, mgr *SQLiteManager) {
+	t.Helper()
+	done := make(chan any, 1)
+	go func() {
+		defer func() { done <- recover() }()
+		mgr.StopPeriodicCheckpoint()
+	}()
+	select {
+	case panicValue := <-done:
+		if panicValue != nil {
+			t.Fatalf("StopPeriodicCheckpoint panicked: %v", panicValue)
+		}
+	case <-time.After(checkpointStopTimeout):
+		t.Fatalf("StopPeriodicCheckpoint did not return within %s", checkpointStopTimeout)
+	}
+}
+
+func TestSQLiteManager_PeriodicCheckpoint(t *testing.T) {
+	t.Parallel()
+
+	t.Run("start and stop cleanly", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mgr.Close() })
+
+		// Start should not panic
+		assert.NotPanics(t, func() {
+			mgr.StartPeriodicCheckpoint()
+		})
+
+		// Stop should not panic or hang
+		stopCheckpointWithin(t, mgr)
+	})
+
+	t.Run("stop is idempotent", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mgr.Close() })
+
+		mgr.StartPeriodicCheckpoint()
+		stopCheckpointWithin(t, mgr)
+
+		// Second stop should not panic
+		stopCheckpointWithin(t, mgr)
+	})
+
+	t.Run("manual checkpoint succeeds", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mgr.Close() })
+
+		// Initialize schema to create tables and WAL entries
+		require.NoError(t, mgr.Initialize())
+
+		// Manual PASSIVE checkpoint should succeed
+		err = mgr.DB().Exec("PRAGMA wal_checkpoint(PASSIVE)").Error
+		assert.NoError(t, err, "PASSIVE WAL checkpoint should succeed")
 	})
 }
 
