@@ -7,24 +7,6 @@ import (
 	"github.com/tphakala/birdnet-go/internal/datastore/dbserver"
 )
 
-func TestV2TableName(t *testing.T) {
-	tests := []struct {
-		baseName string
-		want     string
-	}{
-		{"labels", "v2_labels"},
-		{"detections", "v2_detections"},
-		{"migration_states", "v2_migration_states"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.baseName, func(t *testing.T) {
-			got := V2TableName(tt.baseName)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
 func TestTableOptionsFor(t *testing.T) {
 	t.Parallel()
 

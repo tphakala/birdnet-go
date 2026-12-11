@@ -987,24 +987,6 @@ func (m *SQLiteManager) TablePrefix() string {
 	return ""
 }
 
-// ExistsFromPath checks if a v2 migration database exists for the given configured path.
-// This derives the v2 migration path and checks if that file exists.
-// This is a helper function for detecting database state before creating a manager.
-func ExistsFromPath(configuredPath string) bool {
-	v2Path := V2MigrationPathFromConfigured(configuredPath)
-	_, err := os.Stat(v2Path)
-	return err == nil
-}
-
-// ExistsFromDataDir checks if a v2 migration database exists at the given data directory.
-// This is a backwards-compatible helper that assumes configured path is DataDir/birdnet.db.
-//
-// Deprecated: Use ExistsFromPath with the actual configured path instead.
-func ExistsFromDataDir(dataDir string) bool {
-	configuredPath := filepath.Join(dataDir, "birdnet.db")
-	return ExistsFromPath(configuredPath)
-}
-
 // GetDataDirFromLegacyPath extracts the data directory from a legacy database path.
 // For example, "/data/birdnet.db" -> "/data"
 func GetDataDirFromLegacyPath(legacyPath string) string {

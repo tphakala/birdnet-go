@@ -145,9 +145,6 @@ func TestSQLiteManager_Exists(t *testing.T) {
 	tmpDir := t.TempDir()
 	configuredPath := filepath.Join(tmpDir, "birdnet.db")
 
-	// Before creating manager, database doesn't exist
-	assert.False(t, ExistsFromPath(configuredPath))
-
 	mgr, err := NewSQLiteManager(Config{ConfiguredPath: configuredPath})
 	require.NoError(t, err)
 
@@ -155,7 +152,7 @@ func TestSQLiteManager_Exists(t *testing.T) {
 	assert.True(t, mgr.Exists())
 
 	require.NoError(t, mgr.Close())
-	assert.True(t, ExistsFromPath(configuredPath))
+	assert.True(t, mgr.Exists())
 }
 
 func TestSQLiteManager_Delete(t *testing.T) {
