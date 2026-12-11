@@ -16,8 +16,10 @@ import (
 // Initialize. It binds the related sync cursors to an attempt and records an
 // auxiliary outcome, and checks that each attempt marker copied in SQL
 // (related_sync_started_at, auxiliary_data_started_at) compares equal to
-// started_at after a round trip (datetime(3) on both sides). A marker that never
-// compared equal would silently disable the tail sync on MySQL and MariaDB.
+// started_at after a round trip (datetime(3) on both sides). A related sync marker
+// that never compared equal would silently disable the tail sync on MySQL and
+// MariaDB, and an auxiliary marker that never compared equal would make the
+// recorded outcome read as unknown.
 //
 // It runs on the prefixed tables only: StateManager reaches the table through the
 // GORM model, so the table prefix does not change the SQL under test.

@@ -34,7 +34,8 @@ const (
 // TestVerifyMySQLLegacyMigrated, and returns the manager's handle with the row
 // count of every table right after Initialize. Cases add plain legacy tables
 // beside it, with only the columns the proof reads and no foreign keys, so a case
-// can drop notes without ceremony; resetProofState removes what a case added.
+// can drop notes without ceremony; resetProofState drops those tables again and
+// empties the two v2 tables the cases fill.
 func proofFixture(t *testing.T) (db *gorm.DB, baseline map[string]int64) {
 	t.Helper()
 	dropAllTables(t, coexTestDB, coexTestDBName)
@@ -46,8 +47,9 @@ func proofFixture(t *testing.T) (db *gorm.DB, baseline map[string]int64) {
 
 // resetProofState returns the database to its state right after Initialize: it
 // drops the legacy tables a case created and empties the two v2 tables a case
-// fills. A case that touches anything else is caught by the guard at the start of
-// the next case.
+// fills. A case that leaves a table or a row count different from the state right
+// after Initialize fails the guard at the start of the next case; a change to an
+// existing row that keeps the counts is not caught.
 func resetProofState(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	require.NoError(t, db.Exec(proofDropLegacySQL).Error)

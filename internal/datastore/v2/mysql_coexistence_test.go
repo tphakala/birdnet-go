@@ -1068,8 +1068,10 @@ func TestMySQL_StartupDetection_FreshV2Only_ReturnsCompleted(t *testing.T) {
 // scan) and pins which server-side faults are unknown and which are a definite
 // "none". The legacy notes table holds one row (id 1) and v2_detections is empty, so
 // the watermark decides the answer. The subtests share one fixture and run in
-// order: each leaves the fixture as the next one expects it, and the two that
-// destroy a table come last.
+// order, each starting from the state the previous one left: the second raises
+// the watermark, the row-missing one sets it back to 0 and restores its row, and
+// the next two drop v2_detections and then notes for good. The last subtest needs
+// no fixture.
 func TestMySQL_HasUnmigratedLegacyRecords_Outcomes(t *testing.T) {
 	settings := func() *conf.Settings {
 		return buildTestSettings(coexTestHost, coexTestPort, coexTestDBName, coexTestUser, coexTestPassword)
