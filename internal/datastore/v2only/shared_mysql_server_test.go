@@ -38,8 +38,8 @@ const (
 
 // sharedMySQL is the one server every MySQL test in this package uses, with a
 // database per test from newSharedMySQLDatabase. It starts on first use, so a
-// run that selects no MySQL test starts nothing, and a start failure is
-// reported by (and rerun with) the test that hit it.
+// run that selects no MySQL test starts nothing; a failed start is not retried,
+// so every MySQL test of that process fails with the same error.
 //
 // GLOBAL server settings (time_zone) are shared by every test, so a test may
 // change one only through a helper that restores it when the test ends and
