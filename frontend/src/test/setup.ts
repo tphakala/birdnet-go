@@ -249,6 +249,11 @@ const translations: Record<string, string> = {
   'shortcuts.keys.period': 'Period',
   'settings.audio.soundCards.deleteConfirm': 'Remove sound card source "{name}"?',
   'settings.audio.streams.deleteConfirm': 'Remove stream "{name}"?',
+  // Alert notification messages, including the source-prefixed error wrapper
+  // and one classified error resolved into it via the error_key param.
+  'notifications.content.alert.errorWithSource': '{source_name}: {error}',
+  'notifications.content.alert.error.timeout':
+    'Connection timed out - the service may be slow or unreachable',
 };
 
 vi.mock('$lib/i18n', () => ({
