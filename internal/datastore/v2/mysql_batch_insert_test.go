@@ -15,19 +15,33 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestMySQL_BatchInserts_SkipRowsDuplicatedInOneStatement runs every
-// multi-row "skip duplicates" insert through the production MySQL DSN with a
-// single statement that holds two rows sharing a unique key. MySQL 8.4 rejects
-// such a statement (Error 1869) when the skip is written as an assignment of
-// the auto-increment column, which loses the whole batch. Comments have no
-// unique key, so both rows must be kept.
-func TestMySQL_BatchInserts_SkipRowsDuplicatedInOneStatement(t *testing.T) {
+// TestMySQL_BatchInserts builds the v2 schema once and runs the batch insert
+// checks against it. Each check owns its model, label type and detection ids,
+// and counts only the rows it created, so the checks do not depend on each
+// other or on their order.
+func TestMySQL_BatchInserts(t *testing.T) {
 	dropAllTables(t, coexTestDB, coexTestDBName)
 
 	mgr := newTestMySQLManager(t, true)
 	require.NoError(t, mgr.Initialize())
 	t.Cleanup(func() { _ = mgr.Close() })
 
+	t.Run("rows duplicated in one statement are skipped", func(t *testing.T) {
+		checkBatchInsertsSkipRowsDuplicatedInOneStatement(t, mgr)
+	})
+	t.Run("label names the server treats as equal", func(t *testing.T) {
+		checkLabelBatchGetOrCreateMapsNamesTheServerTreatsAsEqual(t, mgr)
+	})
+}
+
+// checkBatchInsertsSkipRowsDuplicatedInOneStatement runs every multi-row "skip
+// duplicates" insert through the production MySQL DSN with a single statement
+// that holds two rows sharing a unique key. MySQL 8.4 rejects such a statement
+// (Error 1869) when the skip is written as an assignment of the auto-increment
+// column, which loses the whole batch. Comments have no unique key, so both rows
+// must be kept.
+func checkBatchInsertsSkipRowsDuplicatedInOneStatement(t *testing.T, mgr *MySQLManager) {
+	t.Helper()
 	ctx := t.Context()
 	db := mgr.DB()
 
@@ -51,7 +65,6 @@ func TestMySQL_BatchInserts_SkipRowsDuplicatedInOneStatement(t *testing.T) {
 	}
 
 	detRepo := repository.NewDetectionRepository(db, nil, true, true)
-	labelRepo := repository.NewLabelRepository(db, nil, true, true)
 	weatherRepo := repository.NewWeatherRepository(db, nil, true, true)
 
 	t.Run("predictions keep the first row", func(t *testing.T) {
@@ -86,16 +99,6 @@ func TestMySQL_BatchInserts_SkipRowsDuplicatedInOneStatement(t *testing.T) {
 			{DetectionID: predID, LabelID: missingLabelID, Confidence: 0.5, Rank: 5},
 		})
 		require.Error(t, err)
-	})
-
-	t.Run("labels differing only in case", func(t *testing.T) {
-		_, err := labelRepo.BatchGetOrCreate(ctx, []string{"Picus Canus", "Picus canus"}, model.ID, labelType.ID, nil)
-		require.NoError(t, err)
-
-		var count int64
-		require.NoError(t, db.Table("v2_labels").
-			Where("scientific_name LIKE ? AND model_id = ?", "Picus%", model.ID).Count(&count).Error)
-		assert.Equal(t, int64(1), count)
 	})
 
 	t.Run("reviews", func(t *testing.T) {
@@ -150,18 +153,13 @@ func TestMySQL_BatchInserts_SkipRowsDuplicatedInOneStatement(t *testing.T) {
 	})
 }
 
-// TestMySQL_LabelBatchGetOrCreate_MapsNamesTheServerTreatsAsEqual proves that
+// checkLabelBatchGetOrCreateMapsNamesTheServerTreatsAsEqual proves that
 // BatchGetOrCreate returns every requested name as a key. The v2 tables use the
 // server's default collation, which is case-insensitive, so a request for "X y"
 // matches a stored "X Y" row: the map must hold the requested spelling, and no
 // second row may be created.
-func TestMySQL_LabelBatchGetOrCreate_MapsNamesTheServerTreatsAsEqual(t *testing.T) {
-	dropAllTables(t, coexTestDB, coexTestDBName)
-
-	mgr := newTestMySQLManager(t, true)
-	require.NoError(t, mgr.Initialize())
-	t.Cleanup(func() { _ = mgr.Close() })
-
+func checkLabelBatchGetOrCreateMapsNamesTheServerTreatsAsEqual(t *testing.T, mgr *MySQLManager) {
+	t.Helper()
 	ctx := t.Context()
 	db := mgr.DB()
 
