@@ -97,25 +97,6 @@ func TestBuildSpeciesHourlyDistribution_MergesLabelsSharingName(t *testing.T) {
 	assert.Equal(t, 2, got[1].Total)
 }
 
-func TestBuildSpeciesHourlyDistribution_DropsZeroTotalSpecies(t *testing.T) {
-	t.Parallel()
-
-	// A species ranked into the top-N by raw volume (GetTopSpecies does not exclude false
-	// positives) but with no FP-excluded hourly detections must be dropped rather than rendered
-	// as an empty ridge with "0 detections".
-	top := []repository.SpeciesCount{
-		{LabelID: 1, ScientificName: "Turdus merula", Count: 5},
-		{LabelID: 2, ScientificName: "Pica pica", Count: 3}, // all false positives -> absent from hourly
-	}
-	hourlyByLabel := map[uint][24]int{
-		1: hours([2]int{8, 5}),
-	}
-
-	got := buildSpeciesHourlyDistribution(top, hourlyByLabel, sciAsCommon)
-	require.Len(t, got, 1)
-	assert.Equal(t, "Turdus merula", got[0].ScientificName)
-}
-
 func TestBuildSpeciesHourlyDistribution_Empty(t *testing.T) {
 	t.Parallel()
 

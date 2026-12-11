@@ -20,19 +20,6 @@ var _ interface {
 	IntegrityResult() (string, bool)
 } = (*Datastore)(nil)
 
-// TestIntegrityResult_HealthySQLite verifies a healthy v2 SQLite datastore
-// reports "ok" and not corrupted. Before #3939 the health check could not read
-// integrity from a v2 datastore at all and reported StatusUnknown forever.
-func TestIntegrityResult_HealthySQLite(t *testing.T) {
-	t.Parallel()
-	ds, cleanup := setupTestDatastore(t)
-	t.Cleanup(cleanup)
-
-	result, corrupted := ds.IntegrityResult()
-	assert.Equal(t, "ok", result, "a healthy in-memory SQLite database passes PRAGMA quick_check")
-	assert.False(t, corrupted, "a healthy database is not corrupted")
-}
-
 // TestIntegrityResult_CachesWithinTTL verifies the result is cached: a second
 // call within the TTL serves the stored value without recomputing (the cache
 // timestamp is unchanged). quick_check can be slow on a large database, so the

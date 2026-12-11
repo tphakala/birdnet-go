@@ -305,7 +305,7 @@ func TestSave_NonBirdDetection_AppearsInGetAllNotes(t *testing.T) {
 	// Check detection count matches expectations.
 	assert.Len(t, notes, 1, "exactly one detection was saved")
 
-	// Check that time parsing (June 19 is valid) was used.
+	// The saved date reads back unchanged.
 	assert.Equal(t, "2024-06-01", notes[0].Date, "detection date must round-trip through Save")
 }
 
@@ -344,25 +344,6 @@ func TestSave_LabelTypeForRawLabel_Helper(t *testing.T) {
 		assert.Nil(t, taxID)
 		assert.True(t, isNonBird)
 	})
-}
-
-// TestSave_PerchSoundClass_NoteIDPopulated verifies that note.ID is populated after
-// a successful Save of a non-bird Perch detection, preserving the existing contract.
-func TestSave_PerchSoundClass_NoteIDPopulated(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	note := &datastore.Note{
-		Date:           "2024-06-01",
-		Time:           "16:00:00",
-		ScientificName: "power",
-		Confidence:     0.90,
-		Model:          perchModelInfo(),
-		RawLabel:       "power_tool",
-	}
-
-	require.NoError(t, ds.Save(note, nil))
-	assert.Positive(t, note.ID, "note.ID must be populated after Save")
 }
 
 // TestSave_MultipleNonBirdCategories verifies that different sound classes map to

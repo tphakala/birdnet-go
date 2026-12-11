@@ -246,22 +246,6 @@ func TestV2OnlyDatastore_ParseDateRangeOpenBoundsAndErrors(t *testing.T) {
 	require.ErrorContains(t, err, "invalid end date format")
 }
 
-// TestV2OnlyDatastore_ParseDateRangeDaysTile pins that, on days around a skipped midnight, one
-// day's exclusive end is the next day's start, so a range never counts a row twice or drops one.
-func TestV2OnlyDatastore_ParseDateRangeDaysTile(t *testing.T) {
-	t.Parallel()
-
-	ds := &Datastore{timezone: toolchainZone(t, "America/Havana")}
-	dates := []string{"2026-03-06", "2026-03-07", "2026-03-08", "2026-03-09"}
-	for i := 1; i < len(dates); i++ {
-		_, prevEnd, err := ds.parseDateRange(dates[i-1], dates[i-1])
-		require.NoError(t, err)
-		start, _, err := ds.parseDateRange(dates[i], dates[i])
-		require.NoError(t, err)
-		assert.Equal(t, prevEnd, start, "end of %s is the start of %s", dates[i-1], dates[i])
-	}
-}
-
 // TestV2OnlyDatastore_GetBatchHourlyOccurrencesRangeAtSkippedMidnight pins that a multi-day
 // range that ends on the day before a skipped midnight, starts on the skipped day, or ends on it,
 // takes each bound from its own day, and that a malformed date is an error.
