@@ -45,6 +45,7 @@
   // Change back to true to re-enable spinners for testing
   const ENABLE_LOADING_SPINNERS = false;
   const SEARCH_SKELETON_ROWS = 5;
+  const SEARCH_LOADING_STATUS_ID = 'search-loading-status';
 
   // Map user's temperature preference to TemperatureUnit format
   // Settings store uses 'celsius'/'fahrenheit', but formatters use 'metric'/'imperial'/'standard'
@@ -103,6 +104,7 @@
    * Toggle the quick-review dropdown for a search result.
    */
   function toggleReviewMenu(resultId: string) {
+    if (isLoading) return;
     reviewOpenForId = reviewOpenForId === resultId ? null : resultId;
   }
 
@@ -427,7 +429,7 @@
       formSubmitted = true;
     } catch (error: unknown) {
       if (controller.signal.aborted) return;
-      // Handle search error silently
+      currentPage = page;
       errorMessage = t('search.errors.searchFailed', {
         error: error instanceof Error ? error.message : 'Unknown error',
       });
@@ -480,7 +482,7 @@
 
   // Handle pagination
   function goToPage(page: number) {
-    if (page < 1 || page > totalPages) return;
+    if (isLoading || page < 1 || page > totalPages) return;
     submitSearch(page);
   }
 
@@ -856,7 +858,11 @@
         {#if formSubmitted}
           <div class="flex items-center gap-4">
             {#if isLoading}
-              <SkeletonStatus label={t('search.loadingResults')} className="text-sm" />
+              <SkeletonStatus
+                id={SEARCH_LOADING_STATUS_ID}
+                label={t('search.loadingResults')}
+                className="text-sm"
+              />
             {:else}
               <span class="text-sm text-[var(--color-base-content)] opacity-70" aria-live="polite">
                 {formatResultsCount(totalResults)}
@@ -926,7 +932,11 @@
             </div>
           </div>
         {:else if initialLoading}
-          <SkeletonStatus label={t('search.loadingResults')} className="text-sm" />
+          <SkeletonStatus
+            id={SEARCH_LOADING_STATUS_ID}
+            label={t('search.loadingResults')}
+            className="text-sm"
+          />
         {/if}
       </div>
 
@@ -1140,7 +1150,8 @@
                               e.stopPropagation();
                               toggleReviewMenu(result.id);
                             }}
-                            disabled={isLoading}
+                            aria-disabled={isLoading}
+                            aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
                             title={isLoading ? t('search.loadingResults') : undefined}
                             aria-label={t('search.review.reviewDetection', {
                               species: displayName || t('search.detailsPanel.unknownSpecies'),
@@ -1158,7 +1169,8 @@
                             >
                               <button
                                 class="review-dropdown-item correct"
-                                disabled={isLoading}
+                                aria-disabled={isLoading}
+                                aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
                                 title={isLoading ? t('search.loadingResults') : undefined}
                                 onclick={e => {
                                   e.stopPropagation();
@@ -1170,7 +1182,8 @@
                               </button>
                               <button
                                 class="review-dropdown-item false-positive"
-                                disabled={isLoading}
+                                aria-disabled={isLoading}
+                                aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
                                 title={isLoading ? t('search.loadingResults') : undefined}
                                 onclick={e => {
                                   e.stopPropagation();
@@ -1187,7 +1200,8 @@
                       <button
                         class="btn btn-xs btn-square"
                         onclick={() => openDetection(result.id)}
-                        disabled={isLoading}
+                        aria-disabled={isLoading}
+                        aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
                         title={isLoading ? t('search.loadingResults') : undefined}
                         aria-label={t('search.detailsPanel.viewDetails', {
                           species: displayName || t('search.detailsPanel.unknownSpecies'),
@@ -1443,7 +1457,8 @@
                             e.stopPropagation();
                             toggleReviewMenu(result.id);
                           }}
-                          disabled={isLoading}
+                          aria-disabled={isLoading}
+                          aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
                           title={isLoading ? t('search.loadingResults') : undefined}
                           aria-label={t('search.review.reviewDetection', {
                             species: displayName || t('search.detailsPanel.unknownSpecies'),
@@ -1462,7 +1477,8 @@
                           >
                             <button
                               class="review-dropdown-item correct"
-                              disabled={isLoading}
+                              aria-disabled={isLoading}
+                              aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
                               title={isLoading ? t('search.loadingResults') : undefined}
                               onclick={e => {
                                 e.stopPropagation();
@@ -1474,7 +1490,8 @@
                             </button>
                             <button
                               class="review-dropdown-item false-positive"
-                              disabled={isLoading}
+                              aria-disabled={isLoading}
+                              aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
                               title={isLoading ? t('search.loadingResults') : undefined}
                               onclick={e => {
                                 e.stopPropagation();
@@ -1503,7 +1520,8 @@
                     <button
                       class="btn btn-outline btn-sm"
                       onclick={() => openDetection(result.id)}
-                      disabled={isLoading}
+                      aria-disabled={isLoading}
+                      aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
                       title={isLoading ? t('search.loadingResults') : undefined}
                       aria-label={t('search.detailsPanel.viewDetails', {
                         species: displayName || t('search.detailsPanel.unknownSpecies'),
@@ -1554,7 +1572,9 @@
             <button
               class="join-item btn"
               onclick={() => goToPage(currentPage - 1)}
-              disabled={isLoading || currentPage <= 1}
+              aria-disabled={isLoading || currentPage <= 1}
+              aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
+              title={isLoading ? t('search.loadingResults') : undefined}
             >
               «
             </button>
@@ -1564,7 +1584,9 @@
             <button
               class="join-item btn"
               onclick={() => goToPage(currentPage + 1)}
-              disabled={isLoading || currentPage >= totalPages}
+              aria-disabled={isLoading || currentPage >= totalPages}
+              aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
+              title={isLoading ? t('search.loadingResults') : undefined}
             >
               »
             </button>
@@ -1576,6 +1598,11 @@
 </div>
 
 <style>
+  button[aria-disabled='true'] {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
   .card-padding {
     padding: 1rem;
   }

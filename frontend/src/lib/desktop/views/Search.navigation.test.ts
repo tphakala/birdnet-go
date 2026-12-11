@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/svelte';
 import { createComponentTestFactory } from '../../../test/render-helpers';
-import { api } from '$lib/utils/api';
+import { api, fetchWithCSRF } from '$lib/utils/api';
 import { buildSearchUrl, type SearchQuery } from '$lib/utils/searchQuery';
 import { navigation } from '$lib/stores/navigation.svelte';
 import Search from './Search.svelte';
@@ -244,11 +244,20 @@ describe('Search navigation state', () => {
       expect(screen.getByText('search.loadingResults')).toBeVisible();
       expect(screen.getAllByText('Sitta canadensis').length).toBeGreaterThan(0);
       expect(container.querySelector('[data-skeleton]')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: '»' })).toBeDisabled();
+      const nextPage = screen.getByRole('button', { name: '»' });
+      expect(nextPage).toHaveAttribute('aria-disabled', 'true');
+      expect(nextPage).toHaveAccessibleDescription('search.loadingResults');
+      nextPage.focus();
+      expect(nextPage).toHaveFocus();
+      await fireEvent.click(nextPage);
+      expect(api.post).toHaveBeenCalledTimes(2);
       for (const button of screen.getAllByRole('button', {
         name: 'search.detailsPanel.viewDetails',
       })) {
-        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('aria-disabled', 'true');
+        expect(button).toHaveAccessibleDescription('search.loadingResults');
+        button.focus();
+        expect(button).toHaveFocus();
         expect(button).toHaveAttribute('title', 'search.loadingResults');
         await fireEvent.click(button);
       }
@@ -256,14 +265,41 @@ describe('Search navigation state', () => {
       for (const button of screen.getAllByRole('button', {
         name: 'search.review.reviewDetection',
       })) {
-        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('aria-disabled', 'true');
+        expect(button).toHaveAccessibleDescription('search.loadingResults');
+        button.focus();
+        expect(button).toHaveFocus();
         expect(button).toHaveAttribute('title', 'search.loadingResults');
+        await fireEvent.click(button);
       }
       for (const button of screen.getAllByRole('button', { name: 'search.review.markCorrect' })) {
-        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('aria-disabled', 'true');
+        expect(button).toHaveAccessibleDescription('search.loadingResults');
+        button.focus();
+        expect(button).toHaveFocus();
+        await fireEvent.click(button);
       }
+      expect(fetchWithCSRF).not.toHaveBeenCalled();
     }
   );
+
+  it('keeps pagination aligned with the attempted URL after a page request fails', async () => {
+    searchTest.render();
+    await fireEvent.click(screen.getByRole('button', { name: 'common.search' }));
+    await waitForResults();
+    vi.mocked(api.post).mockRejectedValueOnce(new Error('Network failure'));
+    await fireEvent.click(screen.getByRole('button', { name: '»' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+    expect(new URLSearchParams(window.location.search).get('page')).toBe('2');
+    expect(screen.getByRole('button', { name: '«' })).toHaveAttribute('aria-disabled', 'false');
+    await fireEvent.click(screen.getByRole('button', { name: '»' }));
+    await waitForResults();
+    expect(api.post).toHaveBeenLastCalledWith(
+      '/api/v2/search',
+      expect.objectContaining({ page: 3 }),
+      expect.anything()
+    );
+  });
 
   it('preserves the submitted query when opening details after re-selecting Search', async () => {
     const first = searchTest.render();
