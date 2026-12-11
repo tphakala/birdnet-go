@@ -672,6 +672,13 @@
       "page": "{current}. oldal / {total}",
       "goToPrevious": "Előző oldal",
       "goToNext": "Következő oldal"
+    },
+    "box": {
+      "placeholder": "Észlelések keresése",
+      "clearSearch": "Keresés törlése",
+      "removeFilter": "Szűrő eltávolítása",
+      "filterSyntax": "Szűrőszintaxis:",
+      "removeFromHistory": "Eltávolítás az előzményekből"
     }
   },
   "error": {

@@ -672,6 +672,13 @@
       "page": "Sivu {current}/{total}",
       "goToPrevious": "Edelliselle sivulle",
       "goToNext": "Seuraavalle sivulle"
+    },
+    "box": {
+      "placeholder": "Hae havaintoja",
+      "clearSearch": "Tyhjennä haku",
+      "removeFilter": "Poista suodatin",
+      "filterSyntax": "Suodatinsyntaksi:",
+      "removeFromHistory": "Poista historiasta"
     }
   },
   "error": {
