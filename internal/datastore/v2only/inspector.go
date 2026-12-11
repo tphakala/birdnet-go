@@ -356,50 +356,6 @@ func (ds *Datastore) GetDetectionRate24h() ([]datastore.HourlyCount, error) {
 	return results, nil
 }
 
-// GetDetectionRateDaily returns daily detection counts for the specified number of days,
-// read from the v2 detections table under the manager's table prefix.
-// Buckets are UTC dates on every engine, labelled "2006-01-02".
-func (ds *Datastore) GetDetectionRateDaily(days int) ([]datastore.DailyCount, error) {
-	if days <= 0 {
-		return nil, fmt.Errorf("days must be positive, got %d", days)
-	}
-
-	db := ds.manager.DB()
-	table := ds.detectionsTableName()
-
-	var results []datastore.DailyCount
-	var err error
-
-	if ds.manager.IsMySQL() {
-		// Zone-free label and window, as in GetDetectionRate24h.
-		err = db.Raw(`
-			SELECT DATE_FORMAT(DATE_ADD('1970-01-01', INTERVAL detected_at SECOND), '%Y-%m-%d') AS date,
-			       COUNT(*) AS count
-			FROM `+table+`
-			WHERE detected_at > UNIX_TIMESTAMP() - ? * ?
-			GROUP BY date
-			ORDER BY date
-		`, days, secondsPerDay).Scan(&results).Error
-	} else {
-		err = db.Raw(`
-			SELECT strftime('%Y-%m-%d', detected_at, 'unixepoch') AS date,
-			       COUNT(*) AS count
-			FROM `+table+`
-			WHERE detected_at > unixepoch('now', ?)
-			GROUP BY date
-			ORDER BY date
-		`, fmt.Sprintf("-%d days", days)).Scan(&results).Error
-	}
-
-	if err != nil {
-		return nil, fmt.Errorf("get daily detection rate: %w", err)
-	}
-	if results == nil {
-		results = []datastore.DailyCount{}
-	}
-	return results, nil
-}
-
 // quoteIdentifier wraps a SQL identifier in double quotes for safe use in queries.
 func quoteIdentifier(name string) string {
 	escaped := strings.ReplaceAll(name, `"`, `""`)

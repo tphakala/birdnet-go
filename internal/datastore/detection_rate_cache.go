@@ -12,9 +12,6 @@ type DetectionRateCache struct {
 	mu        sync.RWMutex
 	hourly    []HourlyCount
 	hourlyExp time.Time
-	daily     []DailyCount
-	dailyDays int
-	dailyExp  time.Time
 	ttl       time.Duration
 }
 
@@ -46,31 +43,5 @@ func (c *DetectionRateCache) GetHourly(fetchFn func() ([]HourlyCount, error)) ([
 	}
 	c.hourly = data
 	c.hourlyExp = time.Now().Add(c.ttl)
-	return slices.Clone(data), nil
-}
-
-// GetDaily returns cached daily counts, refreshing via fetchFn if expired or days changed.
-func (c *DetectionRateCache) GetDaily(days int, fetchFn func(int) ([]DailyCount, error)) ([]DailyCount, error) {
-	c.mu.RLock()
-	if time.Now().Before(c.dailyExp) && c.daily != nil && c.dailyDays == days {
-		data := slices.Clone(c.daily)
-		c.mu.RUnlock()
-		return data, nil
-	}
-	c.mu.RUnlock()
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if time.Now().Before(c.dailyExp) && c.daily != nil && c.dailyDays == days {
-		return slices.Clone(c.daily), nil
-	}
-
-	data, err := fetchFn(days)
-	if err != nil {
-		return nil, err
-	}
-	c.daily = data
-	c.dailyDays = days
-	c.dailyExp = time.Now().Add(c.ttl)
 	return slices.Clone(data), nil
 }
