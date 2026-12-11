@@ -1600,7 +1600,7 @@
 <style>
   button[aria-disabled='true'] {
     cursor: not-allowed;
-    opacity: 0.5;
+    color: var(--text-muted);
   }
 
   .card-padding {
