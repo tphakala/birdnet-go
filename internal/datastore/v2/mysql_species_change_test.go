@@ -59,19 +59,28 @@ func newSpeciesChangeFixture(t *testing.T, useV2Prefix bool) *speciesChangeFixtu
 	require.NoError(t, db.Create(teal).Error)
 	require.NoError(t, db.Create(mallard).Error)
 
+	repo := repository.NewDetectionRepository(db, nil, useV2Prefix, true)
+	f := &speciesChangeFixture{mgr: mgr, repo: repo, teal: teal, mallard: mallard}
+	f.det = f.addTealDetection(t)
+	return f
+}
+
+// addTealDetection seeds one more detection of teal in the same shape as the
+// fixture's first one: a prediction row for teal and a false_positive review.
+func (f *speciesChangeFixture) addTealDetection(t *testing.T) *entities.Detection {
+	t.Helper()
+	db := f.mgr.DB()
 	det := &entities.Detection{
-		LabelID: teal.ID, ModelID: model.ID, Confidence: speciesChangeConfidence, DetectedAt: speciesChangeDetectedAt,
+		LabelID: f.teal.ID, ModelID: f.teal.ModelID, Confidence: speciesChangeConfidence, DetectedAt: speciesChangeDetectedAt,
 	}
 	require.NoError(t, db.Create(det).Error)
 	require.NoError(t, db.Create(&entities.DetectionPrediction{
-		DetectionID: det.ID, LabelID: teal.ID, Confidence: speciesChangeAlternate, Rank: 1,
+		DetectionID: det.ID, LabelID: f.teal.ID, Confidence: speciesChangeAlternate, Rank: 1,
 	}).Error)
-
-	repo := repository.NewDetectionRepository(db, nil, useV2Prefix, true)
-	require.NoError(t, repo.SaveReview(t.Context(), &entities.DetectionReview{
+	require.NoError(t, f.repo.SaveReview(t.Context(), &entities.DetectionReview{
 		DetectionID: det.ID, Verified: entities.VerificationFalsePositive,
 	}))
-	return &speciesChangeFixture{mgr: mgr, repo: repo, teal: teal, mallard: mallard, det: det}
+	return det
 }
 
 // injectBeforeDetectionUpdate registers a callback that runs inject once, just
@@ -97,7 +106,11 @@ func (f *speciesChangeFixture) injectBeforeDetectionUpdate(t *testing.T, inject 
 // first original (MySQL evaluates SET left to right, so an UPDATE that assigns
 // label_id first would store the new label as the original), that the review
 // upsert works inside the transaction, and that a locked or a missing detection is
-// refused.
+// refused. It also commits a lock, or a delete, from a second connection just
+// before the guarded UPDATE of a species change. The change must report the lock
+// or the missing detection and write nothing. This measures that the UPDATE, the
+// first statement of its transaction, sees what the reads before the transaction
+// could not.
 func TestMySQL_ChangeSpecies(t *testing.T) {
 	for _, useV2Prefix := range []bool{true, false} {
 		t.Run(fmt.Sprintf("useV2Prefix=%t", useV2Prefix), func(t *testing.T) {
@@ -172,43 +185,31 @@ func TestMySQL_ChangeSpecies(t *testing.T) {
 			var class entities.TaxonomicClass
 			require.NoError(t, f.mgr.DB().First(&class, *created.TaxonomicClassID).Error)
 			assert.Equal(t, entities.TaxonomicClassAves, class.Name)
-		})
-	}
-}
 
-// TestMySQL_ChangeSpecies_LockOrDeleteFromAnotherConnection commits a lock, or a
-// delete, from a second connection just before the guarded UPDATE of a species
-// change. The change must report the lock or the missing detection and write
-// nothing. This measures that the UPDATE, the first statement of its transaction,
-// sees what the reads before the transaction could not.
-func TestMySQL_ChangeSpecies_LockOrDeleteFromAnotherConnection(t *testing.T) {
-	for _, useV2Prefix := range []bool{true, false} {
-		t.Run(fmt.Sprintf("useV2Prefix=%t", useV2Prefix), func(t *testing.T) {
-			t.Run("a lock", func(t *testing.T) {
-				f := newSpeciesChangeFixture(t, useV2Prefix)
-				ctx := t.Context()
+			t.Run("a lock from another connection", func(t *testing.T) {
+				target := f.addTealDetection(t)
 				f.injectBeforeDetectionUpdate(t, func(db *gorm.DB) {
-					require.NoError(t, db.Create(&entities.DetectionLock{DetectionID: f.det.ID}).Error)
+					require.NoError(t, db.Create(&entities.DetectionLock{DetectionID: target.ID}).Error)
 				})
 
-				require.ErrorIs(t, f.repo.ChangeSpecies(ctx, f.det.ID, speciesChangeMallardName, nil), repository.ErrDetectionLocked)
+				require.ErrorIs(t, f.repo.ChangeSpecies(ctx, target.ID, speciesChangeMallardName, nil), repository.ErrDetectionLocked)
 
-				got, err := f.repo.Get(ctx, f.det.ID)
+				got, err := f.repo.Get(ctx, target.ID)
 				require.NoError(t, err)
 				assert.Equal(t, f.teal.ID, got.LabelID)
 				assert.Nil(t, got.OriginalLabelID)
-				review, err := f.repo.GetReview(ctx, f.det.ID)
+				review, err := f.repo.GetReview(ctx, target.ID)
 				require.NoError(t, err)
 				assert.Equal(t, entities.VerificationFalsePositive, review.Verified)
 			})
 
-			t.Run("a delete", func(t *testing.T) {
-				f := newSpeciesChangeFixture(t, useV2Prefix)
+			t.Run("a delete from another connection", func(t *testing.T) {
+				target := f.addTealDetection(t)
 				f.injectBeforeDetectionUpdate(t, func(db *gorm.DB) {
-					require.NoError(t, db.Delete(&entities.Detection{}, f.det.ID).Error)
+					require.NoError(t, db.Delete(&entities.Detection{}, target.ID).Error)
 				})
 
-				require.ErrorIs(t, f.repo.ChangeSpecies(t.Context(), f.det.ID, speciesChangeMallardName, nil), repository.ErrDetectionNotFound)
+				require.ErrorIs(t, f.repo.ChangeSpecies(ctx, target.ID, speciesChangeMallardName, nil), repository.ErrDetectionNotFound)
 			})
 		})
 	}
