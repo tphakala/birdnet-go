@@ -35,9 +35,8 @@ func seedDetection(t *testing.T, id uint, clipName *string) {
 }
 
 // TestMySQL_DetectionRepository builds the v2 schema once and runs the detection
-// repository checks against it. Each check seeds detections under its own ids
-// (the constants below and in each check), so the checks do not depend on each
-// other or on their order.
+// repository checks against it. Each check seeds detections under its own ids,
+// so the checks do not depend on each other or on their order.
 func TestMySQL_DetectionRepository(t *testing.T) {
 	dropAllTables(t, coexTestDB, coexTestDBName)
 

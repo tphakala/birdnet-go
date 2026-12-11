@@ -21,8 +21,8 @@ import (
 // (the foreign keys would make Delete fail).
 //
 // The discard check goes first because it counts whole tables; the other two
-// read only the rows of their own source and time range. The Delete at the end
-// is asserted under both layouts.
+// read only their own rows: the hourly check by source id, the reads check by
+// its own time ranges. The Delete at the end is asserted under both layouts.
 func TestMySQL_PrivacyFilterRepositories(t *testing.T) {
 	for _, useV2Prefix := range []bool{true, false} {
 		t.Run(fmt.Sprintf("useV2Prefix=%t", useV2Prefix), func(t *testing.T) {
@@ -49,7 +49,7 @@ func TestMySQL_PrivacyFilterRepositories(t *testing.T) {
 
 // exercisePrivacyHourlyAdditiveUpsertMySQL adds hourly deltas for one source
 // and checks that the rows of that source accumulate: hits, margin and discards
-// add up, and the max score keeps the highest value whatever the order.
+// add up, and the max score keeps the highest value.
 func exercisePrivacyHourlyAdditiveUpsertMySQL(t *testing.T, db *gorm.DB, useV2Prefix bool) {
 	t.Helper()
 	src := entities.AudioSource{SourceURI: "mysql-test", NodeName: "n", SourceType: entities.SourceTypeFile}
