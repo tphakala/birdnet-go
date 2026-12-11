@@ -228,25 +228,6 @@ func (s *SQLiteStore) GetDetectionRate24h() ([]HourlyCount, error) {
 	return results, nil
 }
 
-// GetDetectionRateDaily returns daily detection counts for the specified number of days.
-func (s *SQLiteStore) GetDetectionRateDaily(days int) ([]DailyCount, error) {
-	if days <= 0 {
-		return nil, fmt.Errorf("sqlite: days must be positive, got %d", days)
-	}
-	var results []DailyCount
-	err := s.DB.Raw(`
-		SELECT strftime('%Y-%m-%d', date) AS date, COUNT(*) AS count
-		FROM notes
-		WHERE date > datetime('now', ?)
-		GROUP BY date
-		ORDER BY date
-	`, fmt.Sprintf("-%d days", days)).Scan(&results).Error
-	if err != nil {
-		return nil, fmt.Errorf("sqlite: get daily detection rate: %w", err)
-	}
-	return results, nil
-}
-
 // quoteIdentifier wraps a SQL identifier in double quotes for safe use in queries.
 func quoteIdentifier(name string) string {
 	// Double any existing double quotes to escape them

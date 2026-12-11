@@ -103,25 +103,6 @@ func (s *MySQLStore) GetDetectionRate24h() ([]HourlyCount, error) {
 	return results, nil
 }
 
-// GetDetectionRateDaily returns daily detection counts for the specified number of days.
-func (s *MySQLStore) GetDetectionRateDaily(days int) ([]DailyCount, error) {
-	if days <= 0 {
-		return nil, fmt.Errorf("mysql: days must be positive, got %d", days)
-	}
-	var results []DailyCount
-	err := s.DB.Raw(`
-		SELECT DATE_FORMAT(date, '%Y-%m-%d') AS date, COUNT(*) AS count
-		FROM notes
-		WHERE date > DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? DAY)
-		GROUP BY date
-		ORDER BY date
-	`, days).Scan(&results).Error
-	if err != nil {
-		return nil, fmt.Errorf("mysql: get daily detection rate: %w", err)
-	}
-	return results, nil
-}
-
 // --- MySQL status helpers ---
 
 // queryGlobalStatus executes SHOW GLOBAL STATUS and returns a map of variable names to values.
