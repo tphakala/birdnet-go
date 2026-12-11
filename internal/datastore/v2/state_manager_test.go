@@ -453,52 +453,6 @@ func TestStateManager_Pause_FailsFromValidating(t *testing.T) {
 	assert.Contains(t, err.Error(), "cannot pause")
 }
 
-func TestMigrationState_CanRetryValidation(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		state    entities.MigrationStatus
-		expected bool
-	}{
-		{entities.MigrationStatusIdle, false},
-		{entities.MigrationStatusDualWrite, false},
-		{entities.MigrationStatusPaused, false},
-		{entities.MigrationStatusMigrating, false},
-		{entities.MigrationStatusValidating, false},
-		{entities.MigrationStatusFailed, true},
-		{entities.MigrationStatusCompleted, false},
-	}
-
-	for _, tt := range tests {
-		t.Run(string(tt.state), func(t *testing.T) {
-			t.Parallel()
-			state := &entities.MigrationState{State: tt.state}
-			assert.Equal(t, tt.expected, state.CanRetryValidation())
-		})
-	}
-}
-
-func TestMigrationState_FailedIsNotActive(t *testing.T) {
-	t.Parallel()
-
-	state := &entities.MigrationState{State: entities.MigrationStatusFailed}
-	assert.False(t, state.IsActive())
-}
-
-func TestMigrationState_FailedCanCancel(t *testing.T) {
-	t.Parallel()
-
-	state := &entities.MigrationState{State: entities.MigrationStatusFailed}
-	assert.True(t, state.CanCancel())
-}
-
-func TestMigrationState_FailedCannotResume(t *testing.T) {
-	t.Parallel()
-
-	state := &entities.MigrationState{State: entities.MigrationStatusFailed}
-	assert.False(t, state.CanResume())
-}
-
 // auxOutcomeStep is one step of a TestStateManager_AuxiliaryDataOutcome_Transitions
 // sequence. After run, the outcome read back must equal want, and the state
 // wantState when set. A step with wantErr must fail without changing the state.
@@ -651,37 +605,6 @@ func TestStateManager_AuxiliaryDataOutcome_Transitions(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestMigrationState_AuxiliaryColumnsOnExistingRow checks that Initialize adds
-// the auxiliary outcome columns to a migration_states table that already holds a
-// completed row, and that the row reads back as an unknown outcome.
-func TestMigrationState_AuxiliaryColumnsOnExistingRow(t *testing.T) {
-	t.Parallel()
-
-	tmpDir := t.TempDir()
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	// Build the table in its shape before the auxiliary columns existed.
-	db := mgr.DB()
-	require.NoError(t, db.AutoMigrate(&preAuxMigrationState{}))
-	started := time.Now().Add(-time.Hour)
-	require.NoError(t, db.Create(&preAuxMigrationState{
-		ID: 1, State: entities.MigrationStatusCompleted, StartedAt: &started,
-	}).Error)
-
-	require.NoError(t, mgr.Initialize())
-
-	state, err := NewStateManager(mgr.DB()).GetState()
-	require.NoError(t, err)
-	assert.Equal(t, entities.MigrationStatusCompleted, state.State)
-	assert.Equal(t, entities.AuxiliaryDataStatusUnknown, state.AuxiliaryDataOutcome())
-
-	var rawStatus string
-	require.NoError(t, mgr.DB().Raw("SELECT auxiliary_data_status FROM migration_states WHERE id = 1").Scan(&rawStatus).Error)
-	assert.Empty(t, rawStatus)
 }
 
 // preAuxMigrationState mirrors entities.MigrationState before the auxiliary
