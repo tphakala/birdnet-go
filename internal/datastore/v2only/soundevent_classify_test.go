@@ -247,9 +247,8 @@ func TestSave_LabelTypeForRawLabel_Helper(t *testing.T) {
 // TestSave_LabelTypeByRawLabel verifies the label type and taxonomic class Save stores for a
 // label, chosen by its raw label: each non-bird sound class gets its category's label type and a
 // nil taxonomic class (rather than the species type and Aves), while a bird label and an empty
-// RawLabel (non-processor paths or older callers, which leave Model unset too) keep the species
-// label type and the bird model's Aves class. soundevent.CategoryOf("") returns false, so the
-// empty string naturally takes the species branch. Every row saves into one datastore under its
+// RawLabel keep the species label type and the bird model's Aves class. soundevent.CategoryOf("")
+// returns false, so the empty string naturally takes the species branch. Every row saves into one datastore under its
 // own scientific name and reads the label back without creating it, so the row fails if Save
 // never stored the label.
 func TestSave_LabelTypeByRawLabel(t *testing.T) {
