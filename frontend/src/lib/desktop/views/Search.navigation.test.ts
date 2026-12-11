@@ -5,6 +5,7 @@ import { api } from '$lib/utils/api';
 import { buildSearchUrl, type SearchQuery } from '$lib/utils/searchQuery';
 import { navigation } from '$lib/stores/navigation.svelte';
 import Search from './Search.svelte';
+import { flushSync } from 'svelte';
 
 vi.mock('$lib/desktop/components/data/WeatherInfo.svelte');
 vi.mock('$lib/desktop/features/dashboard/components/SourceBadge.svelte');
@@ -19,7 +20,7 @@ vi.mock('$lib/utils/api', () => ({
 
 vi.mock('$lib/utils/auth', async () => {
   const { readable } = await import('svelte/store');
-  return { isAuthenticated: readable(false), hasReviewPermission: readable(false) };
+  return { isAuthenticated: readable(false), hasReviewPermission: readable(true) };
 });
 
 vi.mock('$lib/stores/settings', async () => {
@@ -205,6 +206,57 @@ describe('Search navigation state', () => {
     expect(window.location.search).toBe('');
   });
 
+  it('keeps a bare Back entry clear when effects flush between popstate listeners', async () => {
+    searchTest.render();
+    await act(() => navigation.navigate('/ui/search'));
+    await fireEvent.input(screen.getByRole('textbox'), { target: { value: species } });
+    await fireEvent.click(screen.getByRole('button', { name: 'common.search' }));
+    await waitForResults();
+    const capturePop = () => {
+      navigation.handlePopState();
+      // Native events can flush microtasks between App's capture listener and
+      // Search's listener; JSDOM otherwise hides that browser ordering.
+      flushSync();
+    };
+    window.addEventListener('popstate', capturePop, { capture: true });
+    try {
+      await goBack();
+      await waitFor(() => expect(screen.getByText('search.noSearchPerformed')).toBeInTheDocument());
+      expect(window.location.search).toBe('');
+      expect(screen.getByRole('textbox')).toHaveValue('');
+      expect(api.post).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener('popstate', capturePop, { capture: true });
+    }
+  });
+
+  it.each(['search.sortOptions.confidenceDesc', '»'])(
+    'keeps loaded results visible while requesting %s',
+    async buttonName => {
+      const { container } = searchTest.render();
+      await fireEvent.click(screen.getByRole('button', { name: 'common.search' }));
+      await waitForResults();
+      await fireEvent.click(
+        screen.getAllByRole('button', { name: 'search.review.reviewDetection' })[0]
+      );
+      vi.mocked(api.post).mockReturnValueOnce(new Promise(() => {}));
+      await fireEvent.click(screen.getByRole('button', { name: buttonName }));
+      expect(screen.getByText('search.loadingResults')).toBeVisible();
+      expect(screen.getAllByText('Sitta canadensis').length).toBeGreaterThan(0);
+      expect(container.querySelector('[data-skeleton]')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '»' })).toBeDisabled();
+      for (const button of screen.getAllByRole('button', {
+        name: 'search.review.reviewDetection',
+      })) {
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('title', 'search.loadingResults');
+      }
+      for (const button of screen.getAllByRole('button', { name: 'search.review.markCorrect' })) {
+        expect(button).toBeDisabled();
+      }
+    }
+  );
+
   it('preserves the submitted query when opening details after re-selecting Search', async () => {
     const first = searchTest.render();
     await fireEvent.input(screen.getByRole('textbox'), { target: { value: species } });
@@ -243,6 +295,9 @@ describe('Search navigation state', () => {
     const { container } = searchTest.render();
     await waitFor(() => expect(screen.getByText('search.loadingResults')).toBeVisible());
     expect(container.querySelector('[data-skeleton]')).toBeInTheDocument();
+    expect(container.querySelectorAll('thead th')).toHaveLength(7);
+    expect(container.querySelector('tbody tr')?.children).toHaveLength(7);
+    expect(screen.getAllByText('search.loadingResults')).toHaveLength(1);
     expect(screen.queryByText('search.noSearchPerformed')).not.toBeInTheDocument();
   });
 

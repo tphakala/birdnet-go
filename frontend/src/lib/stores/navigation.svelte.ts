@@ -37,6 +37,8 @@ export interface NavigationStore {
   currentPath: string;
   /** Reactive query string, including '?', independent of page routing. */
   currentSearch: string;
+  /** Origin of the last route transition; writeUrl does not change it. */
+  navigationType: 'push' | 'replace' | 'popstate' | null;
   /** Pushes a history entry. Resolves true once applied, false when the user chose Stay or the move was dropped. */
   navigate: (url: string) => Promise<boolean>;
   /** Like navigate, but replaces the current history entry. */
@@ -107,6 +109,7 @@ interface ParsedUrl {
  * for routing, while using proxy-aware URLs for the browser address bar.
  */
 export function createNavigation(): NavigationStore {
+  let navigationType = $state<NavigationStore['navigationType']>(null);
   let currentSearch = $state(typeof window === 'undefined' ? '' : window.location.search);
   let currentPath = $state(
     (() => {
@@ -182,6 +185,7 @@ export function createNavigation(): NavigationStore {
   function applyUrl(target: ParsedUrl, mode: 'push' | 'replace'): void {
     const { path, search, suffix } = target;
     leavingByHistory = false;
+    navigationType = mode;
     currentPath = path;
     currentSearch = search;
 
@@ -263,6 +267,7 @@ export function createNavigation(): NavigationStore {
       decision = unsavedChanges.request(target, { path: currentPath, search: currentSearch });
     }
     if (decision === null) {
+      navigationType = 'popstate';
       currentPath = target.path;
       syncFromLocation();
       return true;
@@ -296,6 +301,9 @@ export function createNavigation(): NavigationStore {
     },
     get currentSearch() {
       return currentSearch;
+    },
+    get navigationType() {
+      return navigationType;
     },
     navigate,
     redirect,

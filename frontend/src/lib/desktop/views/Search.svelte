@@ -4,6 +4,7 @@
   import AudioPlayer from '$lib/desktop/components/media/AudioPlayer.svelte';
   import SpectrogramImage from '$lib/desktop/components/media/SpectrogramImage.svelte';
   import MobileAudioPlayer from '$lib/desktop/components/media/MobileAudioPlayer.svelte';
+  import SkeletonStatus from '$lib/desktop/components/ui/SkeletonStatus.svelte';
   import Skeleton from '$lib/desktop/components/ui/Skeleton.svelte';
   import DatePicker from '$lib/desktop/components/ui/DatePicker.svelte';
   import { handleBirdImageError } from '$lib/desktop/components/ui/image-utils';
@@ -43,6 +44,7 @@
   // SPINNER CONTROL: Set to false to disable loading spinners (reduces flickering)
   // Change back to true to re-enable spinners for testing
   const ENABLE_LOADING_SPINNERS = false;
+  const SEARCH_SKELETON_ROWS = 5;
 
   // Map user's temperature preference to TemperatureUnit format
   // Settings store uses 'celsius'/'fahrenheit', but formatters use 'metric'/'imperial'/'standard'
@@ -136,6 +138,7 @@
     resultId: string,
     status: 'correct' | 'false_positive'
   ): Promise<void> {
+    if (isLoading) return;
     closeReviewMenu();
     try {
       await fetchWithCSRF(`/api/v2/detections/${resultId}/review`, {
@@ -179,6 +182,7 @@
   let formSubmitted = $state(false);
   let advancedFilters = $state(false);
   let isLoading = $state(false);
+  const initialLoading = $derived(isLoading && !formSubmitted);
   let currentPage = $state(1);
   let totalPages = $state(1);
   let results = $state<SearchResult[]>([]);
@@ -201,10 +205,11 @@
   $effect(() => {
     const path = navigation.currentPath;
     const search = navigation.currentSearch;
+    const navigationType = navigation.navigationType;
     untrack(() => {
       // Reselecting Search keeps this view mounted but pushes a bare URL.
       // Persist only the applied query; draft form edits must remain unsaved.
-      if (/^\/ui\/search$/.test(path) && !search && submittedQuery) {
+      if (navigationType === 'push' && /^\/ui\/search$/.test(path) && !search && submittedQuery) {
         saveSearchToUrl(submittedQuery);
       }
     });
@@ -350,7 +355,6 @@
     searchController = controller;
     isLoading = true;
     errorMessage = '';
-    currentPage = page;
     expandedItems.clear(); // Reset expanded state when loading new results
 
     // Capture the submitted values before dictionary/API requests can yield to
@@ -415,6 +419,7 @@
       });
       if (controller.signal.aborted) return;
 
+      currentPage = page;
       results = data.results ?? [];
       totalResults = data.total ?? 0;
       totalPages = data.pages ?? 1;
@@ -849,9 +854,13 @@
         <!-- Results Count & Sorting -->
         {#if formSubmitted}
           <div class="flex items-center gap-4">
-            <span class="text-sm text-[var(--color-base-content)] opacity-70" aria-live="polite">
-              {formatResultsCount(totalResults)}
-            </span>
+            {#if isLoading}
+              <SkeletonStatus label={t('search.loadingResults')} className="text-sm" />
+            {:else}
+              <span class="text-sm text-[var(--color-base-content)] opacity-70" aria-live="polite">
+                {formatResultsCount(totalResults)}
+              </span>
+            {/if}
             <div class="dropdown dropdown-end">
               <div
                 tabindex={isLoading ? -1 : 0}
@@ -915,6 +924,8 @@
               </ul>
             </div>
           </div>
+        {:else if initialLoading}
+          <SkeletonStatus label={t('search.loadingResults')} className="text-sm" />
         {/if}
       </div>
 
@@ -944,27 +955,11 @@
         </div>
       {/if}
 
-      <!-- Loading indicator -->
-      {#if isLoading}
-        <div
-          class="mt-6 bg-[var(--color-base-200)] rounded-lg p-4 flex flex-col items-center justify-center min-h-[200px]"
-          aria-live="polite"
-          aria-busy="true"
-        >
-          <Skeleton className="h-8 w-full" />
-          <Skeleton className="h-8 w-full mt-3" />
-          <Skeleton className="h-8 w-full mt-3" />
-          <p class="text-[var(--color-base-content)] opacity-50 text-center mt-4">
-            {t('search.loadingResults')}
-          </p>
-        </div>
-      {/if}
-
       <!-- Search results - table for md+, cards for mobile -->
-      {#if formSubmitted && !isLoading && results.length > 0}
+      {#if initialLoading || (formSubmitted && results.length > 0)}
         <!-- Desktop/tablet table -->
         <div class="overflow-x-auto mt-4 hidden md:block" aria-labelledby="search-results-heading">
-          <table class="table w-full">
+          <table class="table w-full" aria-busy={isLoading}>
             <thead>
               <tr>
                 <th scope="col">{t('search.tableHeaders.dateTime')}</th>
@@ -977,6 +972,32 @@
               </tr>
             </thead>
             <tbody>
+              {#if initialLoading}
+                {#each { length: SEARCH_SKELETON_ROWS } as _, index (index)}
+                  <tr
+                    aria-hidden="true"
+                    class={index % 2 === 0
+                      ? 'bg-[var(--color-base-100)]'
+                      : 'bg-[var(--color-base-200)]'}
+                  >
+                    <td><Skeleton className="h-4 w-28" /></td>
+                    <td><Skeleton className="h-4 w-16" /></td>
+                    <td>
+                      <div class="flex items-center gap-2">
+                        <Skeleton className="w-12 h-9 shrink-0 rounded-md" />
+                        <div class="space-y-1">
+                          <Skeleton className="h-4 w-32" />
+                          <Skeleton className="h-3 w-24" />
+                        </div>
+                      </div>
+                    </td>
+                    <td><Skeleton className="h-4 w-24" /></td>
+                    <td><Skeleton className="h-5 w-20" /></td>
+                    <td><Skeleton className="h-5 w-28" /></td>
+                    <td><Skeleton className="h-8 w-20" /></td>
+                  </tr>
+                {/each}
+              {/if}
               <!-- Loop through results -->
               {#each results as result, index (result.id)}
                 {@const displayName = localizeSpeciesName(result.scientificName, result.commonName)}
@@ -1118,6 +1139,8 @@
                               e.stopPropagation();
                               toggleReviewMenu(result.id);
                             }}
+                            disabled={isLoading}
+                            title={isLoading ? t('search.loadingResults') : undefined}
                             aria-label={t('search.review.reviewDetection', {
                               species: displayName || t('search.detailsPanel.unknownSpecies'),
                             })}
@@ -1134,6 +1157,8 @@
                             >
                               <button
                                 class="review-dropdown-item correct"
+                                disabled={isLoading}
+                                title={isLoading ? t('search.loadingResults') : undefined}
                                 onclick={e => {
                                   e.stopPropagation();
                                   submitVerification(result.id, 'correct');
@@ -1144,6 +1169,8 @@
                               </button>
                               <button
                                 class="review-dropdown-item false-positive"
+                                disabled={isLoading}
+                                title={isLoading ? t('search.loadingResults') : undefined}
                                 onclick={e => {
                                   e.stopPropagation();
                                   submitVerification(result.id, 'false_positive');
@@ -1288,7 +1315,34 @@
         </div>
 
         <!-- Mobile card list -->
-        <div class="md:hidden mt-4 space-y-2" aria-labelledby="search-results-heading">
+        <div
+          class="md:hidden mt-4 space-y-2"
+          aria-labelledby="search-results-heading"
+          aria-busy={isLoading}
+        >
+          {#if initialLoading}
+            {#each { length: SEARCH_SKELETON_ROWS } as _, index (index)}
+              <div class="bg-[var(--color-base-100)] rounded-lg p-3" aria-hidden="true">
+                <div class="flex items-start gap-3">
+                  <div class="w-16 shrink-0 space-y-1">
+                    <Skeleton className="h-4 w-full" />
+                    <Skeleton className="h-6 w-full" />
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center gap-2">
+                      <Skeleton className="w-12 h-9 shrink-0 rounded-md" />
+                      <div class="space-y-1">
+                        <Skeleton className="h-4 w-32" />
+                        <Skeleton className="h-3 w-24" />
+                      </div>
+                    </div>
+                    <Skeleton className="mt-2 h-5 w-40" />
+                    <Skeleton className="mt-2 h-8 w-20" />
+                  </div>
+                </div>
+              </div>
+            {/each}
+          {/if}
           {#each results as result (result.id)}
             {@const displayName = localizeSpeciesName(result.scientificName, result.commonName)}
             <section class="bg-[var(--color-base-100)] rounded-lg p-3">
@@ -1386,6 +1440,8 @@
                             e.stopPropagation();
                             toggleReviewMenu(result.id);
                           }}
+                          disabled={isLoading}
+                          title={isLoading ? t('search.loadingResults') : undefined}
                           aria-label={t('search.review.reviewDetection', {
                             species: displayName || t('search.detailsPanel.unknownSpecies'),
                           })}
@@ -1403,6 +1459,8 @@
                           >
                             <button
                               class="review-dropdown-item correct"
+                              disabled={isLoading}
+                              title={isLoading ? t('search.loadingResults') : undefined}
                               onclick={e => {
                                 e.stopPropagation();
                                 submitVerification(result.id, 'correct');
@@ -1413,6 +1471,8 @@
                             </button>
                             <button
                               class="review-dropdown-item false-positive"
+                              disabled={isLoading}
+                              title={isLoading ? t('search.loadingResults') : undefined}
                               onclick={e => {
                                 e.stopPropagation();
                                 submitVerification(result.id, 'false_positive');
@@ -1468,7 +1528,7 @@
       {/if}
 
       <!-- Empty state - when search returns no results -->
-      {#if formSubmitted && !isLoading && results.length === 0 && !errorMessage}
+      {#if formSubmitted && results.length === 0 && !errorMessage}
         <div
           class="mt-6 bg-[var(--color-base-200)] rounded-lg p-4 flex flex-col items-center justify-center min-h-[200px]"
         >
@@ -1483,13 +1543,13 @@
       {/if}
 
       <!-- Pagination - visible when results are available -->
-      {#if formSubmitted && !isLoading && totalPages > 1}
+      {#if formSubmitted && totalPages > 1}
         <div class="flex justify-center mt-6">
           <div class="join">
             <button
               class="join-item btn"
               onclick={() => goToPage(currentPage - 1)}
-              disabled={currentPage <= 1}
+              disabled={isLoading || currentPage <= 1}
             >
               «
             </button>
@@ -1499,7 +1559,7 @@
             <button
               class="join-item btn"
               onclick={() => goToPage(currentPage + 1)}
-              disabled={currentPage >= totalPages}
+              disabled={isLoading || currentPage >= totalPages}
             >
               »
             </button>
