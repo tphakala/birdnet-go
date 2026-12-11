@@ -9,7 +9,7 @@ import (
 )
 
 // mysqlTestServerZone is a fixed, non-whole-hour offset so the old
-// FROM_UNIXTIME buckets differ from the UTC ones in both the hour and the day.
+// FROM_UNIXTIME buckets differ from the UTC ones in the hour label.
 const mysqlTestServerZone = "+05:45"
 
 // TestV2OnlyDatastore_DetectionRateLabelsUTC_MySQL runs the detection rate label
