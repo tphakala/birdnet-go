@@ -191,9 +191,9 @@ func TestVerifyMySQLLegacyMigrated(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Cleanup(func() { resetProofState(t, db) })
 			require.Equal(t, baseline, tableRowCounts(t),
 				"an earlier case left tables or rows behind; resetProofState must undo what it seeds")
-			t.Cleanup(func() { resetProofState(t, db) })
 			tt.setup(proofSeed{t: t, db: db})
 
 			ctx := t.Context()

@@ -1116,13 +1116,12 @@ func TestMySQL_HasUnmigratedLegacyRecords_Outcomes(t *testing.T) {
 		var saved entities.MigrationState
 		require.NoError(t, mgr.DB().First(&saved).Error)
 		require.NoError(t, coexTestDB.Exec("DELETE FROM v2_migration_states").Error)
+		// Put the row back for the subtests that follow, even when an assertion fails.
+		t.Cleanup(func() { require.NoError(t, mgr.DB().Create(&saved).Error) })
 
 		hasUnmigrated, err := HasUnmigratedLegacyRecords(settings(), testStartupLogger())
 		require.NoError(t, err)
 		assert.False(t, hasUnmigrated)
-
-		// Put the row back for the subtests that follow.
-		require.NoError(t, mgr.DB().Create(&saved).Error)
 	})
 
 	t.Run("a failing tail query is unknown", func(t *testing.T) {
