@@ -18,6 +18,26 @@ import (
 	"gorm.io/gorm"
 )
 
+// Station coordinates for the fresh-install tests (Helsinki). InitializeFreshInstall builds a
+// sun calculator that resolves the station's time zone, and the first resolution for each
+// distinct coordinate pair loads the zone finder. The fresh-install tests that reach that setup
+// share this one pair, so they pay that load once between them.
+const (
+	freshInstallLatitude  = 60.1699
+	freshInstallLongitude = 24.9384
+)
+
+// freshInstallSettings returns settings for a SQLite fresh install at dbPath with the shared
+// station coordinates.
+func freshInstallSettings(dbPath string) *conf.Settings {
+	settings := &conf.Settings{}
+	settings.Output.SQLite.Enabled = true
+	settings.Output.SQLite.Path = dbPath
+	settings.BirdNET.Latitude = freshInstallLatitude
+	settings.BirdNET.Longitude = freshInstallLongitude
+	return settings
+}
+
 func TestInitializeFreshInstall_SQLite(t *testing.T) {
 	// Reset database mode for test isolation
 	v2.ResetDatabaseMode()
@@ -26,9 +46,7 @@ func TestInitializeFreshInstall_SQLite(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "birdnet.db")
 
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = dbPath
+	settings := freshInstallSettings(dbPath)
 
 	ds, err := InitializeFreshInstall(settings, nil, nil)
 	require.NoError(t, err)
@@ -66,9 +84,7 @@ func TestInitializeFreshInstall_SQLite_CustomPath(t *testing.T) {
 	tmpDir := t.TempDir()
 	customPath := filepath.Join(tmpDir, "custom", "birds", "detections.db")
 
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = customPath
+	settings := freshInstallSettings(customPath)
 
 	ds, err := InitializeFreshInstall(settings, nil, nil)
 	require.NoError(t, err)
@@ -91,9 +107,7 @@ func TestInitializeFreshInstall_MigrationStateCompleted(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "birdnet.db")
 
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = dbPath
+	settings := freshInstallSettings(dbPath)
 
 	ds, err := InitializeFreshInstall(settings, nil, nil)
 	require.NoError(t, err)
@@ -116,9 +130,7 @@ func TestInitializeFreshInstall_CanSaveAndRetrieve(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "birdnet.db")
 
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = dbPath
+	settings := freshInstallSettings(dbPath)
 
 	ds, err := InitializeFreshInstall(settings, nil, nil)
 	require.NoError(t, err)
@@ -174,18 +186,12 @@ func TestInitializeFreshInstall_ConfiguresSunCalc(t *testing.T) {
 	t.Cleanup(v2.ResetDatabaseMode)
 
 	const (
-		// Mid-latitude station: civil dawn is defined on every day of the year.
-		stationLatitude  = 50.0
-		stationLongitude = 10.0
-		onsetDate        = "2026-05-15"
-		minuteStep       = 5
+		// Civil dawn is defined on this date at the shared station latitude.
+		onsetDate  = "2026-05-15"
+		minuteStep = 5
 	)
 
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = filepath.Join(t.TempDir(), "birdnet.db")
-	settings.BirdNET.Latitude = stationLatitude
-	settings.BirdNET.Longitude = stationLongitude
+	settings := freshInstallSettings(filepath.Join(t.TempDir(), "birdnet.db"))
 
 	// The sun calculator reads the published settings snapshot, so publish this test's settings
 	// (and restore the previous snapshot) rather than depend on whatever another test left.
