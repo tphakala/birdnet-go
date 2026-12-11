@@ -1007,7 +1007,8 @@ func TestV2OnlyDatastore_ThresholdEvent(t *testing.T) {
 	// Get recent events
 	recent, err := ds.GetRecentThresholdEvents(10)
 	require.NoError(t, err)
-	assert.Len(t, recent, 1)
+	require.Len(t, recent, 1)
+	assert.Equal(t, "house sparrow", recent[0].SpeciesName)
 }
 
 // TestV2OnlyDatastore_ThresholdReads_ErrorTelemetry pins #1019 and #1068: the v2only
@@ -1066,35 +1067,6 @@ func TestV2OnlyDatastore_ThresholdReads_ErrorTelemetry(t *testing.T) {
 		_, _, _, _, errStats := ds.GetDynamicThresholdStats()
 		assertDatastoreWrapped(t, errStats, "GetDynamicThresholdStats")
 	})
-}
-
-// TestV2OnlyDatastore_ThresholdEvent_Retrieval verifies that GetThresholdEvents and
-// GetRecentThresholdEvents return events for the species.
-func TestV2OnlyDatastore_ThresholdEvent_Retrieval(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	event := &datastore.ThresholdEvent{
-		SpeciesName:   "parus major",
-		PreviousLevel: 0,
-		NewLevel:      1,
-		PreviousValue: 0.6,
-		NewValue:      0.7,
-		ChangeReason:  "high_confidence",
-		Confidence:    0.95,
-		CreatedAt:     time.Now(),
-	}
-	require.NoError(t, ds.SaveThresholdEvent(event))
-
-	events, err := ds.GetThresholdEvents("parus major", 10)
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-	assert.Equal(t, "parus major", events[0].SpeciesName)
-
-	recent, err := ds.GetRecentThresholdEvents(10)
-	require.NoError(t, err)
-	require.Len(t, recent, 1)
-	assert.Equal(t, "parus major", recent[0].SpeciesName)
 }
 
 // TestV2OnlyDatastore_SearchNotes_CommonName reproduces issue #3378: a French-locale instance
@@ -1326,62 +1298,49 @@ func saveTestNote(t *testing.T, ds *Datastore, date, timeStr, species string, co
 	require.NoError(t, err)
 }
 
-// TestV2OnlyDatastore_SpeciesDetections_LoadsRelations verifies that SpeciesDetections
-// returns notes with all relations loaded (label, review, lock).
-func TestV2OnlyDatastore_SpeciesDetections_LoadsRelations(t *testing.T) {
+// TestV2OnlyDatastore_ReadsLoadRelations verifies that the note list reads return notes with
+// their label, review and lock relations loaded. GetAllNotes is the regression guard for the
+// fix in PR #2016 (review and lock visible there). Every read sees the same saved note.
+func TestV2OnlyDatastore_ReadsLoadRelations(t *testing.T) {
 	ds, cleanup := setupTestDatastore(t)
 	defer cleanup()
 
-	// Save a note
+	// Save a note at 12:30 and add a review and a lock.
 	saveTestNote(t, ds, "2024-01-15", "12:30:00", "Passer domesticus", 0.85)
 
-	// Add review and lock
 	review := &datastore.NoteReview{NoteID: 1, Verified: "correct"}
-	err := ds.SaveNoteReview(review)
-	require.NoError(t, err)
+	require.NoError(t, ds.SaveNoteReview(review))
+	require.NoError(t, ds.LockNote("1"))
 
-	err = ds.LockNote("1")
-	require.NoError(t, err)
+	reads := []struct {
+		name string
+		read func() ([]datastore.Note, error)
+	}{
+		{"SpeciesDetections", func() ([]datastore.Note, error) {
+			return ds.SpeciesDetections("Passer domesticus", "2024-01-15", "", 0, true, 10, 0)
+		}},
+		// Hour 12, duration 1 hour.
+		{"GetHourlyDetections", func() ([]datastore.Note, error) {
+			return ds.GetHourlyDetections("2024-01-15", "12", 1, 10, 0)
+		}},
+		{"GetAllNotes", ds.GetAllNotes},
+	}
 
-	// Query via SpeciesDetections
-	notes, err := ds.SpeciesDetections("Passer domesticus", "2024-01-15", "", 0, true, 10, 0)
-	require.NoError(t, err)
-	require.Len(t, notes, 1)
+	for _, tt := range reads {
+		t.Run(tt.name, func(t *testing.T) {
+			notes, err := tt.read()
+			require.NoError(t, err)
+			require.Len(t, notes, 1)
 
-	// These require label loading (Search doesn't load relations)
-	assert.Equal(t, "Passer domesticus", notes[0].ScientificName, "ScientificName should be populated from label")
-	assert.InDelta(t, 0.85, notes[0].Confidence, 0.001)
+			// These come from the label relation.
+			assert.Equal(t, "Passer domesticus", notes[0].ScientificName, "ScientificName should be populated from label")
+			assert.InDelta(t, 0.85, notes[0].Confidence, 0.001)
 
-	// These require review/lock loading
-	assert.Equal(t, "correct", notes[0].Verified, "Verified should be populated from review")
-	assert.True(t, notes[0].Locked, "Locked should be true when lock exists")
-}
-
-// TestV2OnlyDatastore_GetHourlyDetections_LoadsRelations verifies that GetHourlyDetections
-// returns notes with all relations loaded.
-func TestV2OnlyDatastore_GetHourlyDetections_LoadsRelations(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	// Save a note at 12:30
-	saveTestNote(t, ds, "2024-01-15", "12:30:00", "Passer domesticus", 0.85)
-
-	// Add review and lock
-	review := &datastore.NoteReview{NoteID: 1, Verified: "correct"}
-	err := ds.SaveNoteReview(review)
-	require.NoError(t, err)
-
-	err = ds.LockNote("1")
-	require.NoError(t, err)
-
-	// Query via GetHourlyDetections (hour 12, duration 1 hour)
-	notes, err := ds.GetHourlyDetections("2024-01-15", "12", 1, 10, 0)
-	require.NoError(t, err)
-	require.Len(t, notes, 1)
-
-	assert.Equal(t, "Passer domesticus", notes[0].ScientificName, "ScientificName should be populated")
-	assert.Equal(t, "correct", notes[0].Verified, "Verified should be populated from review")
-	assert.True(t, notes[0].Locked, "Locked should be true when lock exists")
+			// These come from the review and lock relations.
+			assert.Equal(t, "correct", notes[0].Verified, "Verified should be populated from review")
+			assert.True(t, notes[0].Locked, "Locked should be true when lock exists")
+		})
+	}
 }
 
 // TestV2OnlyDatastore_SavePersistsAllFields verifies that Save() persists
@@ -1458,31 +1417,6 @@ func TestV2OnlyDatastore_DetectionToNote_MapsSourceAndComments(t *testing.T) {
 	if len(got.Comments) > 0 {
 		assert.Equal(t, "Confirmed by ear", got.Comments[0].Entry)
 	}
-}
-
-// TestV2OnlyDatastore_ReviewAndLockVisibleInGetAllNotes is a regression guard
-// for the fix in PR #2016. Verifies review/lock are visible in GetAllNotes.
-func TestV2OnlyDatastore_ReviewAndLockVisibleInGetAllNotes(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	saveTestNote(t, ds, "2024-01-15", "12:30:00", "Passer domesticus", 0.85)
-
-	// Add review and lock
-	review := &datastore.NoteReview{NoteID: 1, Verified: "correct"}
-	err := ds.SaveNoteReview(review)
-	require.NoError(t, err)
-
-	err = ds.LockNote("1")
-	require.NoError(t, err)
-
-	// Retrieve via GetAllNotes
-	notes, err := ds.GetAllNotes()
-	require.NoError(t, err)
-	require.Len(t, notes, 1)
-
-	assert.Equal(t, "correct", notes[0].Verified, "Verified should be populated in GetAllNotes")
-	assert.True(t, notes[0].Locked, "Locked should be true in GetAllNotes")
 }
 
 // TestV2OnlyDatastore_ConcatenatedLabelExtraction verifies that all read paths

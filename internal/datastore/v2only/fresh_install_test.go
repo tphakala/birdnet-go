@@ -75,6 +75,34 @@ func TestInitializeFreshInstall_SQLite(t *testing.T) {
 	state, err := v2.NewStateManager(db).GetState()
 	require.NoError(t, err)
 	assert.Equal(t, entities.AuxiliaryDataStatusNotRequired, state.AuxiliaryDataOutcome())
+
+	t.Run("MigrationStateCompleted", func(t *testing.T) {
+		// Check the migration state by re-checking startup state
+		// The state should be COMPLETED
+		startup := v2.CheckMigrationStateBeforeStartup(settings)
+		assert.Equal(t, entities.MigrationStatusCompleted, startup.MigrationStatus,
+			"migration status should be COMPLETED for fresh install")
+		assert.True(t, startup.V2Available, "v2 should be available")
+		assert.False(t, startup.LegacyRequired, "legacy should not be required")
+		assert.False(t, startup.FreshInstall, "should not be detected as fresh install after initialization")
+	})
+
+	t.Run("CanSaveAndRetrieve", func(t *testing.T) {
+		// Save a detection
+		note := &datastore.Note{
+			Date:           "2024-01-26",
+			Time:           "12:00:00",
+			ScientificName: "Turdus merula",
+			Confidence:     0.95,
+		}
+		require.NoError(t, ds.Save(note, nil))
+
+		// Retrieve it
+		retrieved, err := ds.GetLastDetections(1)
+		require.NoError(t, err)
+		require.Len(t, retrieved, 1)
+		assert.Equal(t, "Turdus merula", retrieved[0].ScientificName)
+	})
 }
 
 func TestInitializeFreshInstall_SQLite_CustomPath(t *testing.T) {
@@ -98,59 +126,6 @@ func TestInitializeFreshInstall_SQLite_CustomPath(t *testing.T) {
 	dirInfo, err := os.Stat(filepath.Dir(customPath))
 	require.NoError(t, err)
 	assert.True(t, dirInfo.IsDir())
-}
-
-func TestInitializeFreshInstall_MigrationStateCompleted(t *testing.T) {
-	v2.ResetDatabaseMode()
-	defer v2.ResetDatabaseMode()
-
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "birdnet.db")
-
-	settings := freshInstallSettings(dbPath)
-
-	ds, err := InitializeFreshInstall(settings, nil, nil)
-	require.NoError(t, err)
-	defer func() { _ = ds.Close() }()
-
-	// Check the migration state by re-checking startup state
-	// The state should be COMPLETED
-	state := v2.CheckMigrationStateBeforeStartup(settings)
-	assert.Equal(t, entities.MigrationStatusCompleted, state.MigrationStatus,
-		"migration status should be COMPLETED for fresh install")
-	assert.True(t, state.V2Available, "v2 should be available")
-	assert.False(t, state.LegacyRequired, "legacy should not be required")
-	assert.False(t, state.FreshInstall, "should not be detected as fresh install after initialization")
-}
-
-func TestInitializeFreshInstall_CanSaveAndRetrieve(t *testing.T) {
-	v2.ResetDatabaseMode()
-	defer v2.ResetDatabaseMode()
-
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "birdnet.db")
-
-	settings := freshInstallSettings(dbPath)
-
-	ds, err := InitializeFreshInstall(settings, nil, nil)
-	require.NoError(t, err)
-	defer func() { _ = ds.Close() }()
-
-	// Save a detection
-	note := &datastore.Note{
-		Date:           "2024-01-26",
-		Time:           "12:00:00",
-		ScientificName: "Turdus merula",
-		Confidence:     0.95,
-	}
-	err = ds.Save(note, nil)
-	require.NoError(t, err)
-
-	// Retrieve it
-	retrieved, err := ds.GetLastDetections(1)
-	require.NoError(t, err)
-	require.Len(t, retrieved, 1)
-	assert.Equal(t, "Turdus merula", retrieved[0].ScientificName)
 }
 
 func TestInitializeFreshInstall_NoDatabase(t *testing.T) {
