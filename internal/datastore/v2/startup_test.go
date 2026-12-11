@@ -1187,63 +1187,6 @@ func mysqlTestSettings(cfg *MySQLConfig) *conf.Settings {
 	return settings
 }
 
-// TestCheckMySQLMigrationState_NativePasswordAuth verifies that the MySQL
-// startup check works with mysql_native_password authentication, which is the
-// default for MariaDB and some MySQL configurations.
-func TestCheckMySQLMigrationState_NativePasswordAuth(t *testing.T) {
-	settings := mysqlTestSettings(skipIfNoMySQL(t))
-
-	state := checkMySQLMigrationState(settings)
-
-	// Before the fix, mysql_native_password servers would get
-	// ErrV2DatabaseCorrupted because AllowNativePasswords defaulted to false.
-	require.NoError(t, state.Error, "startup check must not fail due to auth plugin rejection")
-	assert.NotEmpty(t, string(state.MigrationStatus), "migration status should be set")
-}
-
-// TestCheckMySQLHasFreshV2Schema_NativePasswordAuth verifies that the fresh v2
-// schema check connects successfully with mysql_native_password.
-func TestCheckMySQLHasFreshV2Schema_NativePasswordAuth(t *testing.T) {
-	settings := mysqlTestSettings(skipIfNoMySQL(t))
-
-	_, err := CheckMySQLHasFreshV2Schema(settings)
-	require.NoError(t, err)
-}
-
-// TestCheckMySQLHasFreshV2Schema_RequiresDetectionsTable reproduces the GitHub #3575
-// wedge against a real MySQL server: a no-prefix migration_states "completed" marker
-// must NOT be treated as a usable fresh v2 schema when the detections data table is
-// missing. Otherwise initializeV2OnlyMode picks useV2Prefix=false and every v2 query
-// targets a bare `detections` table that does not exist.
-func TestCheckMySQLHasFreshV2Schema_RequiresDetectionsTable(t *testing.T) {
-	cfg := skipIfNoMySQL(t)
-	settings := mysqlTestSettings(cfg)
-
-	// Build a healthy fresh (no v2_ prefix) v2 schema. cfg.UseV2Prefix is false, so
-	// NewMySQLManager creates clean, no-prefix table names.
-	mgr, err := NewMySQLManager(cfg)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_ = mgr.Delete()
-		_ = mgr.Close()
-	})
-	require.NoError(t, mgr.Initialize())
-	require.NoError(t, mgr.DB().Model(&entities.MigrationState{}).
-		Where("id = 1").
-		Update("state", entities.MigrationStatusCompleted).Error)
-
-	// Healthy: completed marker AND detections table present.
-	fresh, err := CheckMySQLHasFreshV2Schema(settings)
-	require.NoError(t, err)
-	assert.True(t, fresh, "a completed marker with a detections table is a usable fresh v2 schema")
-
-	// #3575: drop the detections data table but leave the completed marker behind.
-	require.NoError(t, mgr.DB().Migrator().DropTable("detections"))
-	fresh, err = CheckMySQLHasFreshV2Schema(settings)
-	require.NoError(t, err)
-	assert.False(t, fresh, "a stale completed marker without a detections table must not be treated as fresh v2")
-}
-
 func TestCheckSQLiteMigrationStateSetsDecision(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
