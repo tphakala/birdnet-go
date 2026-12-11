@@ -615,7 +615,8 @@ func TestDetectionRepository_ListReadsNeverReturnUnresolvedSpecies(t *testing.T)
 	const (
 		species  = "Parus major"
 		rowCount = 3
-		// maxCancelPoint is far above the number of context checks one read makes.
+		// maxCancelPoint bounds the cancel points tried; it is far above the number of context
+		// checks one read makes, so the early stop below ends each read's loop first.
 		maxCancelPoint = 500
 	)
 	for i := range rowCount {
@@ -639,6 +640,11 @@ func TestDetectionRepository_ListReadsNeverReturnUnresolvedSpecies(t *testing.T)
 					require.Equal(t, species, r.Species.ScientificName, "context ended after %d checks", limit)
 				}
 				completed = true
+				// The read finished without reaching its cancel point, so every higher
+				// limit repeats the same uncancelled read.
+				if ctx.checks.Load() <= int64(limit) {
+					break
+				}
 			}
 			assert.True(t, completed, "no cancel point let the read finish")
 		})

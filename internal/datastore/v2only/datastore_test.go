@@ -807,7 +807,11 @@ func TestV2OnlyDatastore_DeleteDynamicThreshold_NotFoundSemantics(t *testing.T) 
 		ds, cleanup := setupTestDatastore(t)
 		defer cleanup()
 
-		require.NoError(t, ds.Close())
+		// Drop the table instead of closing the pool: a closed pool reads as a retryable
+		// lock error (lockPattern at internal/datastore/errors_helper.go:51 matches
+		// "database is closed") and burns the full retry backoff, as in
+		// internal/datastore/v2/migration/worker_test.go:708-709.
+		require.NoError(t, ds.manager.DB().Migrator().DropTable(&entities.DynamicThreshold{}))
 
 		err := ds.DeleteDynamicThreshold("never saved")
 		require.Error(t, err)
