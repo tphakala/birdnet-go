@@ -35,6 +35,7 @@ BirdNET-Go is an independent project and is not BirdNET. It is powered by [BirdN
 - [BirdNET Range Filter](guide.md#birdnet-range-filter) - Location and time-based species filtering
 - [Training a Custom Classifier](training-a-custom-classifier.md) - Training and using a custom classifier model
 - [Web Dashboard](guide.md#web-dashboard) - Using the visualization dashboard
+- [Species Guide](species-guide.md) - Offline species enrichment (taxonomy, common names, reference links), similar-species comparison, and per-species notes
 - [Remote Internet Access](cloudflare_tunnel_guide.md) - Exposing BirdNET-Go to the internet securely
 - [Weather Integration](guide.md#weather-integration) - Connecting to weather data providers
 - [Audio Processing](guide.md#audio-processing) - Advanced audio processing capabilities
