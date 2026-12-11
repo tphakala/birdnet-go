@@ -731,15 +731,6 @@ func (m *StateManager) ShouldReadFromV2() (bool, error) {
 	}
 }
 
-// GetProgress returns the current migration progress.
-func (m *StateManager) GetProgress() (migratedRecords, totalRecords int64, lastMigratedID uint, err error) {
-	state, err := m.GetState()
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	return state.MigratedRecords, state.TotalRecords, state.LastMigratedID, nil
-}
-
 // ============================================================================
 // Dirty ID Tracking
 // ============================================================================

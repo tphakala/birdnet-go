@@ -72,7 +72,7 @@ func exercisePrivacyHourlyAdditiveUpsertMySQL(t *testing.T, db *gorm.DB, useV2Pr
 
 	table := "privacy_filter_hourlies"
 	if useV2Prefix {
-		table = V2TableName(table)
+		table = v2TablePrefix + table
 	}
 	var rows []entities.PrivacyFilterHourly
 	require.NoError(t, db.Table(table).Where("source_id = ?", src.ID).Order("id").Find(&rows).Error)

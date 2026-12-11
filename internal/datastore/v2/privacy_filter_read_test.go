@@ -171,7 +171,7 @@ func exercisePrivacyReads(t *testing.T, db *gorm.DB, useV2Prefix, isMySQL bool) 
 	// A page larger than one hit batch attaches every discard's own hit.
 	discardTable, hitTable := "privacy_filter_discards", "privacy_filter_discard_hits"
 	if useV2Prefix {
-		discardTable, hitTable = V2TableName(discardTable), V2TableName(hitTable)
+		discardTable, hitTable = v2TablePrefix+discardTable, v2TablePrefix+hitTable
 	}
 	bulk := make([]entities.PrivacyFilterDiscard, 0, readTestBulkRows)
 	for i := range readTestBulkRows {

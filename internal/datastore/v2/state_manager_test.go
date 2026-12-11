@@ -339,21 +339,6 @@ func TestStateManager_UpdatePhaseProgress_KeepsWatermark(t *testing.T) {
 	assert.Equal(t, int64(3000), state.TotalRecords)
 }
 
-func TestStateManager_GetProgress(t *testing.T) {
-	sm, cleanup := setupStateManager(t)
-	defer cleanup()
-
-	require.NoError(t, sm.StartMigration(1000))
-	require.NoError(t, sm.TransitionToDualWrite())
-	require.NoError(t, sm.IncrementProgress(500, 500))
-
-	migrated, total, lastID, err := sm.GetProgress()
-	require.NoError(t, err)
-	assert.Equal(t, int64(500), migrated)
-	assert.Equal(t, int64(1000), total)
-	assert.Equal(t, uint(500), lastID)
-}
-
 func TestStateManager_Fail(t *testing.T) {
 	sm, cleanup := setupStateManager(t)
 	defer cleanup()
