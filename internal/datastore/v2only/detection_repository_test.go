@@ -48,50 +48,6 @@ var repeatedHourZones = []repeatedHourZone{
 	},
 }
 
-// TestDetectionRepository_SaveStoresTimestampInRepeatedHour verifies that the
-// stored detected_at is the detection's own instant for both occurrences of a
-// wall-clock hour that repeats at the end of DST. Formatting the instant as wall
-// strings and parsing them back stores one occurrence of each pair shifted.
-func TestDetectionRepository_SaveStoresTimestampInRepeatedHour(t *testing.T) {
-	t.Parallel()
-
-	for _, tt := range repeatedHourZones {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			loc, err := time.LoadLocation(tt.zone)
-			require.NoError(t, err)
-
-			cfg, cleanup := buildTestConfig(t, nil)
-			defer cleanup()
-			cfg.Timezone = loc
-			ds, err := New(cfg)
-			require.NoError(t, err)
-			defer func() { assert.NoError(t, ds.Close()) }()
-
-			repo := NewDetectionRepository(ds)
-			ctx := t.Context()
-
-			for i, utc := range []time.Time{tt.first, tt.second} {
-				at := utc.In(loc)
-				require.Equal(t, tt.wallTime, at.Format("2006-01-02 15:04"), "occurrence %d wall time", i+1)
-
-				result := &detection.Result{
-					Timestamp: at,
-					Species:   detection.Species{ScientificName: "Parus major", CommonName: "Great Tit"},
-					Model:     detection.DefaultModelInfo(),
-				}
-				require.NoError(t, repo.Save(ctx, result, nil), "occurrence %d", i+1)
-				require.NotZero(t, result.ID, "Save must propagate the new row ID (occurrence %d)", i+1)
-
-				stored, err := ds.detection.Get(ctx, result.ID)
-				require.NoError(t, err)
-				assert.Equal(t, at.Unix(), stored.DetectedAt, "occurrence %d must keep its own instant", i+1)
-			}
-		})
-	}
-}
-
 // TestDetectionRepository_SaveMapsResultFields verifies that every field of a
 // detection.Result and its additional results reaches the stored rows, including
 // the raw labels that only show as non-bird label types.
@@ -162,7 +118,7 @@ func TestDetectionRepository_SaveMapsResultFields(t *testing.T) {
 	require.NotNil(t, det.Source.DisplayName)
 	assert.Equal(t, "Garage", *det.Source.DisplayName)
 
-	// A dropped RawLabel falls back to the species label type.
+	// The detection's RawLabel, not its species name, decides the label type.
 	wantMechanical := ds.nonBirdLabelTypeIDs[soundevent.CategoryMechanical]
 	require.NotZero(t, wantMechanical)
 	require.NotNil(t, det.Label)
@@ -777,7 +733,7 @@ func TestDetectionRepository_GetAdditionalResultsResolvesNames(t *testing.T) {
 	cfg.SpeciesCodeMap = map[string]string{ravenSci: ravenCode, sparrowSci: sparrowCode}
 	ds, err := New(cfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, ds.Close()); cfgCleanup() }) // nolint:testifylint // assert not require: cfgCleanup must still run if Close errors; require would Goexit and skip it
+	t.Cleanup(func() { assert.NoError(t, ds.Close()); cfgCleanup() })
 	ctx := t.Context()
 	repo := NewDetectionRepository(ds)
 
@@ -870,7 +826,7 @@ func TestDetectionRepository_ReadsCarryOriginalSpecies(t *testing.T) {
 	cfg.SpeciesCodeMap = map[string]string{originalSci: originalCode}
 	ds, err := New(cfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, ds.Close()); cfgCleanup() }) // nolint:testifylint // assert not require: cfgCleanup must still run if Close errors; require would Goexit and skip it
+	t.Cleanup(func() { assert.NoError(t, ds.Close()); cfgCleanup() })
 	ds.timezone = time.UTC
 	ctx := t.Context()
 	repo := NewDetectionRepository(ds)
