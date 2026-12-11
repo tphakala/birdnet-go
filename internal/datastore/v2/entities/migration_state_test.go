@@ -39,3 +39,42 @@ func TestMigrationState_AuxiliaryDataOutcome(t *testing.T) {
 		})
 	}
 }
+
+// TestMigrationState_StatusPredicates pins IsActive, CanPause, CanResume,
+// CanCancel and CanRetryValidation for every status. The api v2 migration
+// status endpoint reports CanPause, CanResume, CanCancel and
+// CanRetryValidation to the UI (internal/api/v2/imports/migration.go:392-395).
+func TestMigrationState_StatusPredicates(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		state              MigrationStatus
+		active             bool
+		canPause           bool
+		canResume          bool
+		canCancel          bool
+		canRetryValidation bool
+	}{
+		{MigrationStatusIdle, false, false, false, false, false},
+		{MigrationStatusInitializing, true, false, false, true, false},
+		{MigrationStatusDualWrite, true, true, false, true, false},
+		{MigrationStatusPaused, false, false, true, true, false},
+		{MigrationStatusMigrating, true, true, false, true, false},
+		{MigrationStatusValidating, true, false, false, true, false},
+		{MigrationStatusCutover, true, false, false, true, false},
+		{MigrationStatusCompleted, false, false, false, false, false},
+		{MigrationStatusFailed, false, false, false, true, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(string(tt.state), func(t *testing.T) {
+			t.Parallel()
+			state := &MigrationState{State: tt.state}
+			assert.Equal(t, tt.active, state.IsActive(), "IsActive")
+			assert.Equal(t, tt.canPause, state.CanPause(), "CanPause")
+			assert.Equal(t, tt.canResume, state.CanResume(), "CanResume")
+			assert.Equal(t, tt.canCancel, state.CanCancel(), "CanCancel")
+			assert.Equal(t, tt.canRetryValidation, state.CanRetryValidation(), "CanRetryValidation")
+		})
+	}
+}

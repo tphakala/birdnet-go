@@ -8,10 +8,20 @@ import (
 	"github.com/tphakala/birdnet-go/internal/datastore/v2/entities"
 )
 
-// TestInitialize_AddsOriginalLabelColumn verifies that AutoMigrate adds the
-// nullable original_label_id column to a detections table created without it,
-// that old rows read NULL and survive, and that it adds the column alone.
-func TestInitialize_AddsOriginalLabelColumn(t *testing.T) {
+// TestInitialize_UpgradeAddsNullableColumnsToPopulatedTables verifies that
+// Initialize upgrades populated tables created before their nullable columns
+// existed, without losing rows. One database holds an old row in detections,
+// without clip_sample_rate and original_label_id, and one in hourly_weathers,
+// without precipitation and precipitation_type. After the second Initialize:
+//   - each column is back and the schema passes validateV2SchemaIntegrity;
+//   - old rows read NULL and survive, which requires the columns to stay
+//     nullable.
+//
+// Before the upgrade it also checks that the fresh schema gives
+// original_label_id no index and no foreign key: a foreign key would make
+// AutoMigrate rebuild the table on SQLite, an index would make the migration
+// heavier.
+func TestInitialize_UpgradeAddsNullableColumnsToPopulatedTables(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
@@ -22,11 +32,9 @@ func TestInitialize_AddsOriginalLabelColumn(t *testing.T) {
 	db := mgr.DB()
 	colsWith, err := sqliteColumnLister(db, "detections")
 	require.NoError(t, err)
+	require.Contains(t, colsWith, "clip_sample_rate")
 	require.Contains(t, colsWith, "original_label_id")
 
-	// The column is a plain nullable column: an index on it would make the
-	// migration heavier, and a foreign key would make AutoMigrate rebuild the
-	// table on SQLite.
 	var indexed int64
 	require.NoError(t, db.Raw(
 		"SELECT COUNT(*) FROM pragma_index_list('detections') il "+
@@ -38,21 +46,31 @@ func TestInitialize_AddsOriginalLabelColumn(t *testing.T) {
 		Scan(&foreignKeys).Error)
 	require.Zero(t, foreignKeys, "original_label_id has no foreign key")
 
-	// Simulate a database created before the column existed, with one old row.
+	// Simulate a database created before the detection columns existed, with one old row.
 	require.NoError(t, db.Exec("PRAGMA foreign_keys=OFF").Error)
 	require.NoError(t, db.Exec(
 		"INSERT INTO detections (model_id, label_id, detected_at, confidence, clip_name) VALUES (1, 1, 1000, 0.9, 'old.wav')").Error)
+	require.NoError(t, db.Exec("ALTER TABLE detections DROP COLUMN clip_sample_rate").Error)
 	require.NoError(t, db.Exec("ALTER TABLE detections DROP COLUMN original_label_id").Error)
 	colsWithout, err := sqliteColumnLister(db, "detections")
 	require.NoError(t, err)
+	require.NotContains(t, colsWithout, "clip_sample_rate")
 	require.NotContains(t, colsWithout, "original_label_id")
 	require.NoError(t, db.Exec("PRAGMA foreign_keys=ON").Error)
 
-	require.NoError(t, mgr.Initialize())
+	// Rebuild hourly_weathers as it was before the precipitation columns
+	// existed, holding one observation.
+	require.NoError(t, db.Exec("ALTER TABLE hourly_weathers DROP COLUMN precipitation").Error)
+	require.NoError(t, db.Exec("ALTER TABLE hourly_weathers DROP COLUMN precipitation_type").Error)
+	require.NoError(t, db.Exec("INSERT INTO hourly_weathers (daily_events_id, time) VALUES (1, CURRENT_TIMESTAMP)").Error)
+
+	require.NoError(t, mgr.Initialize(), "populated old tables must upgrade")
+	require.NoError(t, mgr.validateV2SchemaIntegrity())
 
 	colsAfter, err := sqliteColumnLister(db, "detections")
 	require.NoError(t, err)
-	assert.ElementsMatch(t, colsWith, colsAfter, "AutoMigrate adds exactly the original_label_id column")
+	assert.Contains(t, colsAfter, "clip_sample_rate", "AutoMigrate must add the clip_sample_rate column")
+	assert.ElementsMatch(t, colsWith, colsAfter, "AutoMigrate adds exactly the clip_sample_rate and original_label_id columns")
 
 	var nullable int64
 	require.NoError(t, db.Raw(
@@ -62,7 +80,26 @@ func TestInitialize_AddsOriginalLabelColumn(t *testing.T) {
 
 	var det entities.Detection
 	require.NoError(t, db.First(&det).Error)
+	assert.Nil(t, det.ClipSampleRate, "pre-existing rows read NULL")
 	assert.Nil(t, det.OriginalLabelID, "pre-existing rows read NULL")
 	require.NotNil(t, det.ClipName)
 	assert.Equal(t, "old.wav", *det.ClipName, "the existing row survives")
+
+	weatherCols, err := sqliteColumnLister(db, "hourly_weathers")
+	require.NoError(t, err)
+	assert.Contains(t, weatherCols, "precipitation", "AutoMigrate must add the precipitation column")
+	assert.Contains(t, weatherCols, "precipitation_type", "AutoMigrate must add the precipitation_type column")
+
+	var row struct {
+		Rows       int64
+		NullPrecip int64
+		NullType   int64
+	}
+	require.NoError(t, db.Raw(`SELECT COUNT(*) AS rows,
+		COALESCE(SUM(precipitation IS NULL), 0) AS null_precip,
+		COALESCE(SUM(precipitation_type IS NULL), 0) AS null_type
+		FROM hourly_weathers`).Scan(&row).Error)
+	assert.Equal(t, int64(1), row.Rows, "the existing observation must survive the upgrade")
+	assert.Equal(t, int64(1), row.NullPrecip, "old rows must read NULL precipitation")
+	assert.Equal(t, int64(1), row.NullType, "old rows must read NULL precipitation_type")
 }
