@@ -9,16 +9,18 @@ import (
 )
 
 // TestInitialize_UpgradeAddsNullableColumnsToPopulatedTables verifies that
-// Initialize upgrades populated tables created before three nullable columns
+// Initialize upgrades populated tables created before their nullable columns
 // existed, without losing rows. One database holds an old row in detections,
 // without clip_sample_rate and original_label_id, and one in hourly_weathers,
 // without precipitation and precipitation_type. After the second Initialize:
 //   - each column is back and the schema passes validateV2SchemaIntegrity;
 //   - old rows read NULL and survive, which requires the columns to stay
-//     nullable;
-//   - original_label_id is added alone: no index, no foreign key (a foreign
-//     key would make AutoMigrate rebuild the table on SQLite, an index would
-//     make the migration heavier).
+//     nullable.
+//
+// Before the upgrade it also checks that the fresh schema gives
+// original_label_id no index and no foreign key: a foreign key would make
+// AutoMigrate rebuild the table on SQLite, an index would make the migration
+// heavier.
 func TestInitialize_UpgradeAddsNullableColumnsToPopulatedTables(t *testing.T) {
 	tmpDir := t.TempDir()
 
