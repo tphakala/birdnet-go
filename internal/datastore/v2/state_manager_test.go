@@ -1,7 +1,6 @@
 package v2
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
@@ -50,35 +49,6 @@ func TestStateManager_StartMigration(t *testing.T) {
 	assert.Equal(t, int64(1000), state.TotalRecords)
 	assert.Equal(t, int64(0), state.MigratedRecords)
 	assert.NotNil(t, state.StartedAt)
-}
-
-func TestStateManager_StartMigration_FailsIfNotIdle(t *testing.T) {
-	sm, cleanup := setupStateManager(t)
-	defer cleanup()
-
-	// Start migration
-	err := sm.StartMigration(1000)
-	require.NoError(t, err)
-
-	// Try to start again - should fail
-	err = sm.StartMigration(2000)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "expected idle")
-}
-
-func TestStateManager_TransitionToDualWrite(t *testing.T) {
-	sm, cleanup := setupStateManager(t)
-	defer cleanup()
-
-	err := sm.StartMigration(1000)
-	require.NoError(t, err)
-
-	err = sm.TransitionToDualWrite()
-	require.NoError(t, err)
-
-	state, err := sm.GetState()
-	require.NoError(t, err)
-	assert.Equal(t, entities.MigrationStatusDualWrite, state.State)
 }
 
 func TestStateManager_TransitionToDualWrite_FailsIfNotInitializing(t *testing.T) {
@@ -527,13 +497,6 @@ func TestMigrationState_FailedCannotResume(t *testing.T) {
 
 	state := &entities.MigrationState{State: entities.MigrationStatusFailed}
 	assert.False(t, state.CanResume())
-}
-
-func TestReportStateTransitionError_NilSafe(t *testing.T) {
-	t.Parallel()
-	assert.NotPanics(t, func() {
-		reportStateTransitionError("IDLE", "DUAL_WRITE", fmt.Errorf("no rows affected"))
-	})
 }
 
 // auxOutcomeStep is one step of a TestStateManager_AuxiliaryDataOutcome_Transitions

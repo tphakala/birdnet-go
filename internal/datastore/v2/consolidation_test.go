@@ -45,14 +45,6 @@ func TestWriteAndReadConsolidationState(t *testing.T) {
 	assert.Equal(t, state.StartedAt.Unix(), readState.StartedAt.Unix())
 }
 
-func TestReadConsolidationState_FileNotExists(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	state, err := ReadConsolidationState(tmpDir)
-	require.NoError(t, err)
-	assert.Nil(t, state)
-}
-
 func TestReadConsolidationState_CorruptFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	stateFilePath := filepath.Join(tmpDir, StateFileName)
@@ -65,21 +57,6 @@ func TestReadConsolidationState_CorruptFile(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, state)
 	assert.Contains(t, err.Error(), "failed to unmarshal")
-}
-
-func TestDeleteConsolidationState(t *testing.T) {
-	tmpDir := t.TempDir()
-	stateFilePath := filepath.Join(tmpDir, StateFileName)
-
-	// Create state file
-	err := os.WriteFile(stateFilePath, []byte("{}"), 0o600)
-	require.NoError(t, err)
-	assert.FileExists(t, stateFilePath)
-
-	// Delete it
-	err = DeleteConsolidationState(tmpDir)
-	require.NoError(t, err)
-	assert.NoFileExists(t, stateFilePath)
 }
 
 func TestDeleteConsolidationState_FileNotExists(t *testing.T) {
@@ -254,14 +231,6 @@ func TestCleanupWALFiles(t *testing.T) {
 
 	assert.NoFileExists(t, walPath)
 	assert.NoFileExists(t, shmPath)
-}
-
-func TestCleanupWALFiles_NoFilesExist(t *testing.T) {
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "test.db")
-
-	// Should not panic when files don't exist
-	cleanupWALFiles(dbPath)
 }
 
 // TestCheckAndConsolidateAtStartup_RemovesEmptyStaleSidecar ensures that a

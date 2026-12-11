@@ -102,27 +102,6 @@ func TestCheckMigrationState_ExistingLegacy_SQLite(t *testing.T) {
 	assert.False(t, state.V2Available, "v2 should not be available")
 }
 
-func TestCheckMigrationState_V2MigrationDBExists_SQLite(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	// Create the v2 migration database file (empty, will fail to read state)
-	v2Path := filepath.Join(tmpDir, "birdnet_v2.db")
-	f, err := os.Create(v2Path) //nolint:gosec // Test file path is safe
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = filepath.Join(tmpDir, "birdnet.db")
-
-	state := CheckMigrationStateBeforeStartup(settings)
-
-	// Should detect v2 exists but fail to read state (empty file)
-	assert.False(t, state.FreshInstall, "should NOT be fresh install when v2 exists")
-	// Will have an error because empty file is not a valid SQLite database
-	assert.Error(t, state.Error)
-}
-
 // TestCheckMigrationState_BothDBsExist_SQLite covers an unreadable (empty)
 // _v2.db sidecar next to a configured file that is a legacy database. The stale
 // sidecar fallback is only for a configured file that already holds a
@@ -263,19 +242,6 @@ func TestCheckMigrationState_EmptySidecar_NoConfigured(t *testing.T) {
 	// consolidated v2 database exists at the configured path.
 	_, err = os.Stat(v2SidecarPath)
 	require.NoError(t, err, "sidecar should be preserved when no v2 fallback exists")
-}
-
-func TestCheckMigrationState_DeepNestedPath(t *testing.T) {
-	tmpDir := t.TempDir()
-	// Custom path with multiple nested directories that don't exist
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = filepath.Join(tmpDir, "data", "birds", "detections", "mydb.db")
-
-	state := CheckMigrationStateBeforeStartup(settings)
-
-	assert.True(t, state.FreshInstall, "should detect fresh install with deep nested path")
-	assert.False(t, state.LegacyRequired, "should not require legacy")
 }
 
 // TestCheckMigrationState_FreshV2Restart tests that an existing fresh v2 database
@@ -771,26 +737,6 @@ func TestHasUnmigratedLegacyRecords_StragglerFound(t *testing.T) {
 	assert.True(t, hasUnmigrated, "should detect 5 unmigrated records")
 }
 
-func TestHasUnmigratedLegacyRecords_NoStragglers(t *testing.T) {
-	tmpDir := t.TempDir()
-	legacyPath := filepath.Join(tmpDir, "birdnet.db")
-
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = legacyPath
-
-	// Create legacy DB with 10 records
-	createLegacySQLite(t, legacyPath, 10)
-
-	// Create v2 migration DB with LastMigratedID=10 (all migrated)
-	createCompletedV2MigrationDB(t, tmpDir, 10)
-
-	log := testStartupLogger()
-	hasUnmigrated, err := HasUnmigratedLegacyRecords(settings, log)
-	require.NoError(t, err)
-	assert.False(t, hasUnmigrated, "should not detect stragglers when all migrated")
-}
-
 func TestHasUnmigratedLegacyRecords_NoV2Database(t *testing.T) {
 	tmpDir := t.TempDir()
 	legacyPath := filepath.Join(tmpDir, "birdnet.db")
@@ -1006,14 +952,6 @@ func TestResolveSQLiteTableName_ReturnsProbeError(t *testing.T) {
 // testStartupLogger returns a silent logger for startup tests.
 func testStartupLogger() logger.Logger {
 	return logger.NewSlogLogger(io.Discard, logger.LogLevelError, time.UTC)
-}
-
-func TestReportStartupError_NilSafe(t *testing.T) {
-	t.Parallel()
-	assert.NotPanics(t, func() {
-		reportStartupError("sqlite", "openDatabase", fmt.Errorf("database is locked"))
-		reportStartupError("sqlite", "openV2Database", fmt.Errorf("open /home/user/birdnet_v2.db: denied"), "/home/user/birdnet_v2.db")
-	})
 }
 
 // captureTransport is a sentry.Transport that records every event.

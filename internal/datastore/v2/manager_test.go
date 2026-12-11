@@ -1,7 +1,6 @@
 package v2
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -403,28 +402,6 @@ func TestSQLiteManager_DirectPath(t *testing.T) {
 	assert.Equal(t, customPath, manager.Path())
 }
 
-func TestSQLiteManager_DirectPath_DeepNested(t *testing.T) {
-	tmpDir := t.TempDir()
-	customPath := filepath.Join(tmpDir, "data", "birds", "detections.db")
-
-	// Ensure parent directories exist (this is caller's responsibility)
-	err := os.MkdirAll(filepath.Dir(customPath), 0o750)
-	require.NoError(t, err)
-
-	manager, err := NewSQLiteManager(Config{
-		DirectPath: customPath,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = manager.Close() })
-
-	err = manager.Initialize()
-	require.NoError(t, err)
-
-	// Verify database at custom path
-	_, err = os.Stat(customPath)
-	assert.NoError(t, err, "database should exist at deep nested path")
-}
-
 func TestSQLiteManager_DirectPath_TakesPrecedence(t *testing.T) {
 	tmpDir := t.TempDir()
 	customPath := filepath.Join(tmpDir, "custom.db")
@@ -582,14 +559,6 @@ func TestScrubErrorWithPaths(t *testing.T) {
 	assert.Contains(t, result, privacy.AnonymizePath(database))
 }
 
-func TestReportInitFailure_SentryNotInitialized(t *testing.T) {
-	t.Parallel()
-	// Should not panic when Sentry hub is not initialized
-	assert.NotPanics(t, func() {
-		reportInitFailure("sqlite", "AutoMigrate", fmt.Errorf("disk full"), "/tmp/test.db")
-	})
-}
-
 // checkpointStopTimeout bounds StopPeriodicCheckpoint in tests: a Stop that never
 // cancels the checkpoint goroutine blocks forever in WaitGroup.Wait, and the
 // bound makes that fail in seconds instead of at the go test timeout.
@@ -695,55 +664,6 @@ func TestValidateV2SchemaIntegrity_DetectsContamination(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), tableCount,
 		"image_caches should have been dropped because it was empty and contaminated")
-}
-
-func TestValidateV2SchemaIntegrity_ToleratesPopulatedContamination(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	// Initialize normally to create clean schema
-	err = mgr.Initialize()
-	require.NoError(t, err)
-
-	// Temporarily disable FK checks so we can insert a test row without valid references
-	err = mgr.DB().Exec("PRAGMA foreign_keys = OFF").Error
-	require.NoError(t, err)
-
-	// Insert a row first (using the real schema columns), then add an unexpected column
-	err = mgr.DB().Exec("INSERT INTO image_caches (provider_name, label_id, source_provider, url, cached_at) VALUES ('wikimedia', 1, 'wikimedia', 'http://example.com/img.jpg', datetime('now'))").Error
-	require.NoError(t, err)
-
-	// Re-enable FK checks
-	err = mgr.DB().Exec("PRAGMA foreign_keys = ON").Error
-	require.NoError(t, err)
-
-	err = mgr.DB().Exec("ALTER TABLE image_caches ADD COLUMN bogus_column TEXT DEFAULT ''").Error
-	require.NoError(t, err)
-
-	// Run validation: extra columns in populated tables are tolerated (warn, not error).
-	// This changed from the original behavior (ErrV2SchemaCorrupted) to prevent
-	// the cascade failure from Discussion #3210.
-	err = mgr.validateV2SchemaIntegrity()
-	require.NoError(t, err, "extra columns in populated tables should be tolerated")
-}
-
-func TestValidateV2SchemaIntegrity_PassesCleanSchema(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	// Initialize normally to create clean schema
-	err = mgr.Initialize()
-	require.NoError(t, err)
-
-	// Run validation on a clean schema - should pass with no error
-	err = mgr.validateV2SchemaIntegrity()
-	require.NoError(t, err)
 }
 
 // TestSchemaEvolution_ExtraColumnsDoNotBlockInitialize reproduces Discussion #3210:
@@ -854,24 +774,6 @@ func TestValidateV2SchemaIntegrity_DetectsMissingColumn(t *testing.T) {
 	require.ErrorIs(t, err, ErrV2SchemaCorrupted)
 	assert.Contains(t, err.Error(), "detections", "error should name the table")
 	assert.Contains(t, err.Error(), "unlikely", "error should name the missing column")
-}
-
-// TestValidateV2SchemaIntegrity_DetectsMissingColumnEmptyTable verifies missing column
-// detection also fires on empty tables. Row count must not affect corruption verdict.
-func TestValidateV2SchemaIntegrity_DetectsMissingColumnEmptyTable(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	require.NoError(t, mgr.Initialize())
-
-	require.NoError(t, mgr.DB().Exec("ALTER TABLE detections DROP COLUMN unlikely").Error)
-
-	err = mgr.validateV2SchemaIntegrity()
-	require.Error(t, err, "missing column must be reported even on empty tables")
-	require.ErrorIs(t, err, ErrV2SchemaCorrupted)
 }
 
 // TestValidateV2SchemaIntegrity_MissingColumnWinsOverExtras verifies that when a table

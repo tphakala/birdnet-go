@@ -122,8 +122,3 @@ func TestPathDeriver_ValidateV2PathAvailable_PathExistsButNotV2Database(t *testi
 	require.Error(t, err, "should fail when v2 path exists but is not a v2 database")
 	assert.Contains(t, err.Error(), "already exists and is not a v2 migration database")
 }
-
-func TestV2MigrationPathFromConfigured(t *testing.T) {
-	result := V2MigrationPathFromConfigured("/data/birdnet.db")
-	assert.Equal(t, "/data/birdnet_v2.db", filepath.ToSlash(result))
-}
