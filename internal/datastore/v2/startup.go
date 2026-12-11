@@ -1487,11 +1487,18 @@ const (
 	mixedSchemaImageCaches     = "image_caches"
 	mixedSchemaLabelIDColumn   = "label_id"
 	mixedSchemaNotNull         = "NO"
-	// mixedSchemaLockWaitSeconds bounds the wait for the table locks of a drop. A
-	// session that holds a write on one of the tables makes the drop fail, and the
-	// startup check refuses, which is the safe outcome.
-	mixedSchemaLockWaitSeconds = 3
+	// defaultMixedSchemaLockWaitSeconds is the production value of
+	// mixedSchemaLockWaitSeconds.
+	defaultMixedSchemaLockWaitSeconds = 3
 )
+
+// mixedSchemaLockWaitSeconds bounds the wait for the table locks of a drop. A
+// session that holds a write on one of the tables makes the drop fail, and the
+// startup check refuses, which is the safe outcome. The conversion of an empty
+// table to utf8mb4 uses the same bound (convertTableIfEmpty). It is a variable
+// only so a test that holds a lock can shorten the wait; production code never
+// assigns it.
+var mixedSchemaLockWaitSeconds = defaultMixedSchemaLockWaitSeconds
 
 // What a failed reconcile step was doing, for the refusal text.
 const (
