@@ -29,7 +29,8 @@ func openTempIDTable(t *testing.T, path, table string, ids []uint) *gorm.DB {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	require.NoError(t, db.Exec("CREATE TABLE "+table+" (id INTEGER PRIMARY KEY)").Error)
-	// One transaction: autocommitted, each insert on a file database is its own commit.
+	// Insert in one transaction: outside one, each insert autocommits, and on a file
+	// database each autocommit is its own commit.
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
 		for _, id := range ids {
 			if err := tx.Exec("INSERT INTO "+table+" (id) VALUES (?)", id).Error; err != nil {
