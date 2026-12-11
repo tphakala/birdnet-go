@@ -76,11 +76,10 @@ func TestMain(m *testing.M) {
 func startSharedMySQL() error {
 	ctx := context.Background() //nolint:gocritic // the server outlives any one test
 	c, err := containers.NewMySQLContainer(ctx, &containers.MySQLConfig{
-		Database:     sharedMySQLBootstrapDB,
-		RootPassword: "test",
-		Username:     sharedMySQLUser,
-		Password:     sharedMySQLPassword,
-		ImageTag:     "8.4",
+		Database: sharedMySQLBootstrapDB,
+		Username: sharedMySQLUser,
+		Password: sharedMySQLPassword,
+		ImageTag: "8.4",
 	})
 	if err != nil {
 		return err
