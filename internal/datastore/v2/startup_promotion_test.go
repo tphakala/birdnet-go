@@ -29,9 +29,16 @@ func openTempIDTable(t *testing.T, path, table string, ids []uint) *gorm.DB {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	require.NoError(t, db.Exec("CREATE TABLE "+table+" (id INTEGER PRIMARY KEY)").Error)
-	for _, id := range ids {
-		require.NoError(t, db.Exec("INSERT INTO "+table+" (id) VALUES (?)", id).Error)
-	}
+	// Insert in one transaction: outside one, each insert autocommits, and on a file
+	// database each autocommit is its own commit.
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		for _, id := range ids {
+			if err := tx.Exec("INSERT INTO "+table+" (id) VALUES (?)", id).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
 	return db
 }
 
@@ -121,6 +128,13 @@ func TestLegacyTailMissingFromV2(t *testing.T) {
 			name:           "one tail record absent from v2",
 			notes:          seq(1, 15),
 			detections:     []uint{11, 12, 13, 14}, // 15 missing
+			lastMigratedID: 10,
+			wantMissing:    true,
+		},
+		{
+			name:           "every tail record absent from v2",
+			notes:          seq(1, 15),
+			detections:     nil,
 			lastMigratedID: 10,
 			wantMissing:    true,
 		},
@@ -558,6 +572,11 @@ func TestResumeConsolidation_PreservesUncheckpointedV2WAL(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, resumed, "an interrupted step-8 consolidation must resume")
 	assert.Equal(t, configuredPath, newPath)
+
+	// The sidecar was renamed to the configured path and the state file was cleaned up.
+	assert.FileExists(t, configuredPath)
+	assert.NoFileExists(t, v2Path)
+	assert.NoFileExists(t, filepath.Join(tmpDir, StateFileName))
 
 	promoted, err := gorm.Open(sqlite.Open(readOnlyDSN(configuredPath)), &gorm.Config{
 		Logger: gormlogger.Default.LogMode(gormlogger.Silent),

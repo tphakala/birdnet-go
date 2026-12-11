@@ -23,6 +23,8 @@ func TestNewSQLiteManager(t *testing.T) {
 	assert.NotNil(t, mgr.DB())
 	assert.Equal(t, filepath.Join(tmpDir, "birdnet_v2.db"), mgr.Path())
 	assert.False(t, mgr.IsMySQL())
+	// SQLite uses separate file, no prefix needed
+	assert.Empty(t, mgr.TablePrefix())
 }
 
 // TestNewSQLiteManager_AppliesPerformancePragmas verifies the cold-read tuning
@@ -174,17 +176,6 @@ func TestSQLiteManager_Delete(t *testing.T) {
 	// Database file should be removed
 	_, err = os.Stat(dbPath)
 	assert.True(t, os.IsNotExist(err))
-}
-
-func TestSQLiteManager_TablePrefix(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	// SQLite uses separate file, no prefix needed
-	assert.Empty(t, mgr.TablePrefix())
 }
 
 func TestGetDataDirFromLegacyPath(t *testing.T) {
@@ -377,31 +368,6 @@ func TestSQLiteManager_SourceDeleteSetsNull(t *testing.T) {
 	assert.InDelta(t, det.Confidence, reloadedDet.Confidence, 0.0001)
 }
 
-func TestSQLiteManager_DirectPath(t *testing.T) {
-	tmpDir := t.TempDir()
-	customPath := filepath.Join(tmpDir, "mydb.db")
-
-	manager, err := NewSQLiteManager(Config{
-		DirectPath: customPath, // Use exact path
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = manager.Close() })
-
-	err = manager.Initialize()
-	require.NoError(t, err)
-
-	// Verify database was created at exact path
-	_, err = os.Stat(customPath)
-	require.NoError(t, err, "database should exist at direct path")
-
-	// Verify no _v2 database was created
-	_, err = os.Stat(filepath.Join(tmpDir, "birdnet_v2.db"))
-	assert.True(t, os.IsNotExist(err), "should NOT create _v2 database")
-
-	// Verify the Path() method returns the direct path
-	assert.Equal(t, customPath, manager.Path())
-}
-
 func TestSQLiteManager_DirectPath_TakesPrecedence(t *testing.T) {
 	tmpDir := t.TempDir()
 	customPath := filepath.Join(tmpDir, "custom.db")
@@ -423,6 +389,9 @@ func TestSQLiteManager_DirectPath_TakesPrecedence(t *testing.T) {
 
 	_, err = os.Stat(filepath.Join(tmpDir, "birdnet_v2.db"))
 	assert.True(t, os.IsNotExist(err), "should NOT use DataDir")
+
+	// Verify the Path() method returns the direct path
+	assert.Equal(t, customPath, manager.Path())
 }
 
 // TestSQLiteManager_NoReverseForeignKey verifies that GORM doesn't create

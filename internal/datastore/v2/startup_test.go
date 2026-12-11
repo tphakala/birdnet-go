@@ -33,32 +33,36 @@ import (
 	"gorm.io/gorm/schema"
 )
 
+// TestCheckMigrationState_FreshInstall_SQLite pins the fresh-install state when
+// neither the configured database nor the v2 sidecar exists, for a configured path
+// in an existing directory and for one in a directory that does not exist yet.
 func TestCheckMigrationState_FreshInstall_SQLite(t *testing.T) {
-	// Create temp directory with no database files
-	tmpDir := t.TempDir()
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = filepath.Join(tmpDir, "birdnet.db")
+	tests := []struct {
+		name string
+		// relPath is the configured path relative to an empty temp directory.
+		relPath string
+	}{
+		{name: "default path in an existing directory", relPath: "birdnet.db"},
+		{name: "custom path in a missing directory", relPath: filepath.Join("custom", "mybirds.db")},
+	}
 
-	state := CheckMigrationStateBeforeStartup(settings)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Create temp directory with no database files
+			tmpDir := t.TempDir()
+			settings := &conf.Settings{}
+			settings.Output.SQLite.Enabled = true
+			settings.Output.SQLite.Path = filepath.Join(tmpDir, tt.relPath)
 
-	assert.True(t, state.FreshInstall, "should detect fresh install")
-	assert.False(t, state.LegacyRequired, "should not require legacy")
-	assert.False(t, state.V2Available, "v2 should not be available")
-	assert.NoError(t, state.Error)
-}
+			state := CheckMigrationStateBeforeStartup(settings)
 
-func TestCheckMigrationState_FreshInstall_CustomPath(t *testing.T) {
-	// User configured custom database path
-	tmpDir := t.TempDir()
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = filepath.Join(tmpDir, "custom", "mybirds.db")
-
-	state := CheckMigrationStateBeforeStartup(settings)
-
-	assert.True(t, state.FreshInstall, "should detect fresh install with custom path")
-	assert.False(t, state.LegacyRequired, "should not require legacy")
+			require.NoError(t, state.Error)
+			assert.True(t, state.FreshInstall, "should detect fresh install")
+			assert.False(t, state.LegacyRequired, "should not require legacy")
+			assert.False(t, state.V2Available, "v2 should not be available")
+			assert.Equal(t, DecisionFreshInstall, state.Decision)
+		})
+	}
 }
 
 // TestCheckMigrationState_FreshInstall_StrayDBFile pins that a stray .db file
@@ -717,26 +721,6 @@ func createCompletedV2MigrationDB(t *testing.T, dir string, lastMigratedID uint)
 	require.NoError(t, mgr.Close())
 }
 
-func TestHasUnmigratedLegacyRecords_StragglerFound(t *testing.T) {
-	tmpDir := t.TempDir()
-	legacyPath := filepath.Join(tmpDir, "birdnet.db")
-
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = legacyPath
-
-	// Create legacy DB with 15 records
-	createLegacySQLite(t, legacyPath, 15)
-
-	// Create v2 migration DB with LastMigratedID=10 (5 stragglers)
-	createCompletedV2MigrationDB(t, tmpDir, 10)
-
-	log := testStartupLogger()
-	hasUnmigrated, err := HasUnmigratedLegacyRecords(settings, log)
-	require.NoError(t, err)
-	assert.True(t, hasUnmigrated, "should detect 5 unmigrated records")
-}
-
 func TestHasUnmigratedLegacyRecords_NoV2Database(t *testing.T) {
 	tmpDir := t.TempDir()
 	legacyPath := filepath.Join(tmpDir, "birdnet.db")
@@ -1123,19 +1107,6 @@ func mysqlTestSettings(cfg *MySQLConfig) *conf.Settings {
 	settings.Output.MySQL.Password = cfg.Password
 	settings.Output.MySQL.Database = cfg.Database
 	return settings
-}
-
-func TestCheckSQLiteMigrationStateSetsDecision(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = filepath.Join(dir, "birdnet.db")
-
-	// Neither configured DB nor sidecar exists: fresh install.
-	state := CheckMigrationStateBeforeStartup(settings)
-	assert.True(t, state.FreshInstall)
-	assert.Equal(t, DecisionFreshInstall, state.Decision)
 }
 
 // probedRows builds a probed table entry holding n rows (n < 0 means the count could

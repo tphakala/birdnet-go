@@ -164,53 +164,6 @@ func TestResumeConsolidation_AlreadyComplete(t *testing.T) {
 	assert.NoFileExists(t, stateFilePath)
 }
 
-func TestResumeConsolidation_ResumeFromStep8(t *testing.T) {
-	tmpDir := t.TempDir()
-	log := newTestLogger()
-
-	configuredPath := filepath.Join(tmpDir, "birdnet.db")
-	v2Path := filepath.Join(tmpDir, "birdnet_v2.db")
-	backupPath := filepath.Join(tmpDir, "birdnet.db.20260202-120000.old")
-
-	// Create a v2 database at v2Path (simulating step 7 completed but not step 8)
-	mgr, err := NewSQLiteManager(Config{DirectPath: v2Path})
-	require.NoError(t, err)
-	err = mgr.Initialize()
-	require.NoError(t, err)
-	err = mgr.DB().Model(&entities.MigrationState{}).Where("id = 1").Update("state", entities.MigrationStatusCompleted).Error
-	require.NoError(t, err)
-	require.NoError(t, mgr.Close())
-
-	// Create backup file (simulating legacy was renamed)
-	err = os.WriteFile(backupPath, []byte("legacy content"), 0o600)
-	require.NoError(t, err)
-
-	// Write state file
-	state := &ConsolidationState{
-		LegacyPath:     configuredPath,
-		V2Path:         v2Path,
-		BackupPath:     backupPath,
-		ConfiguredPath: configuredPath,
-		StartedAt:      time.Now(),
-	}
-	err = WriteConsolidationState(tmpDir, state, newTestLogger())
-	require.NoError(t, err)
-
-	// Resume should complete the rename
-	resumed, path, err := ResumeConsolidation(tmpDir, log)
-	require.NoError(t, err)
-	assert.True(t, resumed)
-	assert.Equal(t, configuredPath, path)
-
-	// V2 should now be at configured path
-	assert.FileExists(t, configuredPath)
-	assert.NoFileExists(t, v2Path)
-
-	// State file should be cleaned up
-	stateFilePath := filepath.Join(tmpDir, StateFileName)
-	assert.NoFileExists(t, stateFilePath)
-}
-
 func TestCleanupWALFiles(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
