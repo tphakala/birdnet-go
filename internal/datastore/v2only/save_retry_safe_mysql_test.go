@@ -3,7 +3,6 @@
 package v2only
 
 import (
-	"context"
 	"database/sql"
 	"net"
 	"strconv"
@@ -41,8 +40,6 @@ const (
 	mysqlPacketHeaderLen = 4
 	// proxyReadBufferSize holds one client packet; the statements here are small.
 	proxyReadBufferSize = 64 * 1024
-	// retrySafeTestDatabase is the throwaway database of the test.
-	retrySafeTestDatabase = "retry_safe_test"
 )
 
 // faultProxy is a TCP proxy in front of the database that can stop accepting
@@ -240,32 +237,13 @@ func (p *faultProxy) handle(client net.Conn) {
 	}
 }
 
-// newFaultProxyStore starts a MySQL container, puts a faultProxy in front of it
-// and opens a Datastore through the proxy. The returned direct connection goes
-// straight to the server, so rows can be counted without the proxy's faults.
-// MYSQL_TEST_IMAGE selects the server.
+// newFaultProxyStore puts a faultProxy in front of a fresh database of the
+// shared MySQL server (see sharedMySQL) and opens a Datastore through the proxy.
+// The returned direct connection goes straight to the server, so rows can be
+// counted without the proxy's faults. MYSQL_TEST_IMAGE selects the server.
 func newFaultProxyStore(t *testing.T) (ds *Datastore, proxy *faultProxy, direct *sql.DB) {
 	t.Helper()
-	ctx := t.Context()
-
-	cfg := &containers.MySQLConfig{
-		Database:     retrySafeTestDatabase,
-		RootPassword: "test",
-		Username:     "testuser",
-		Password:     "testpass",
-		ImageTag:     "8.4",
-	}
-	container, err := containers.NewMySQLContainer(ctx, cfg)
-	require.NoError(t, err, "failed to start MySQL container")
-	t.Cleanup(func() {
-		if err := container.Terminate(context.Background()); err != nil { //nolint:gocritic // cleanup must outlive the test context
-			t.Logf("failed to terminate MySQL container: %v", err)
-		}
-	})
-	host, err := container.GetHost(ctx)
-	require.NoError(t, err)
-	port, err := container.GetPort(ctx)
-	require.NoError(t, err)
+	host, port, database := newSharedMySQLDatabase(t)
 	proxy = newFaultProxy(t, net.JoinHostPort(host, strconv.Itoa(port)))
 	proxyHost, proxyPort, err := net.SplitHostPort(proxy.addr)
 	require.NoError(t, err)
@@ -273,7 +251,7 @@ func newFaultProxyStore(t *testing.T) (ds *Datastore, proxy *faultProxy, direct 
 	testLogger := logger.NewConsoleLogger("v2only_retry_safe_test", logger.LogLevelError)
 	manager, err := v2.NewMySQLManager(&v2.MySQLConfig{
 		Host: proxyHost, Port: proxyPort,
-		Username: cfg.Username, Password: cfg.Password, Database: cfg.Database,
+		Username: sharedMySQLUser, Password: sharedMySQLPassword, Database: database,
 		Logger: testLogger,
 	})
 	require.NoError(t, err)
@@ -289,7 +267,7 @@ func newFaultProxyStore(t *testing.T) (ds *Datastore, proxy *faultProxy, direct 
 	sqlDB.SetMaxIdleConns(0)
 
 	// Rows are counted over a direct connection, never through the proxy.
-	direct, err = sql.Open("mysql", container.GetDSN())
+	direct, err = sql.Open("mysql", sharedMySQLDSN(sharedMySQLUser, database))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = direct.Close() })
 	return ds, proxy, direct
