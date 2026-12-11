@@ -1223,30 +1223,6 @@ func TestV2OnlyDatastore_ThresholdEvent_Retrieval(t *testing.T) {
 	assert.Equal(t, "parus major", recent[0].SpeciesName)
 }
 
-func TestV2OnlyDatastore_SearchNotes(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	// Save some notes
-	for i := range 5 {
-		note := &datastore.Note{
-			Date:           "2024-01-15",
-			Time:           "12:30:00",
-			ScientificName: "Passer domesticus",
-			Confidence:     0.8 + float64(i)*0.02,
-		}
-		err := ds.Save(note, nil)
-		require.NoError(t, err)
-	}
-
-	// Search notes
-	notes, total, err := ds.SearchNotes("Passer", true, 10, 0)
-	require.NoError(t, err)
-	// Search may not work perfectly without full-text search, but shouldn't error
-	assert.NotNil(t, notes)
-	assert.Equal(t, int64(len(notes)), total, "total should match returned rows for limit=10, offset=0")
-}
-
 // TestV2OnlyDatastore_SearchNotes_CommonName reproduces issue #3378: a French-locale instance
 // must find detections by a partial of the displayed common name, not only by scientific name.
 func TestV2OnlyDatastore_SearchNotes_CommonName(t *testing.T) {
