@@ -608,11 +608,9 @@ func stopCheckpointWithin(t *testing.T, mgr *SQLiteManager) {
 	}()
 	select {
 	case panicValue := <-done:
-		if panicValue != nil {
-			t.Fatalf("StopPeriodicCheckpoint panicked: %v", panicValue)
-		}
+		require.Nil(t, panicValue, "StopPeriodicCheckpoint panicked")
 	case <-time.After(checkpointStopTimeout):
-		t.Fatalf("StopPeriodicCheckpoint did not return within %s", checkpointStopTimeout)
+		require.FailNow(t, "StopPeriodicCheckpoint did not return within "+checkpointStopTimeout.String())
 	}
 }
 
