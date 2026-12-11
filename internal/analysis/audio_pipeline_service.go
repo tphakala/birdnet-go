@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -577,7 +576,7 @@ func (p *AudioPipelineService) restartAudioCapture() {
 //
 // Both the display name and the ID fallback are sanitized, because a name can
 // be a pasted connection string and legacy call paths can pass a raw one, and
-// either may embed RTSP credentials that must never reach a notification.
+// either may embed credentials that must never reach a notification.
 func (p *AudioPipelineService) livenessSourceName(sourceID string) string {
 	if p.engine != nil {
 		if registry := p.engine.Registry(); registry != nil {
@@ -589,20 +588,22 @@ func (p *AudioPipelineService) livenessSourceName(sourceID string) string {
 	return sanitizeLivenessLabel(sourceID)
 }
 
-// livenessUnknownSourceLabel is shown when a URL-like label cannot be sanitized.
-const livenessUnknownSourceLabel = "audio source"
-
-// sanitizeLivenessLabel strips credentials from URL-like labels and leaves
-// ordinary names unchanged. A label that looks like a URL but does not parse
-// cannot be sanitized, so a generic label is returned instead of the raw text.
+// sanitizeLivenessLabel removes the credentials from a label that carries a URL
+// authority and leaves every other name unchanged.
+//
+// privacy.RedactURLUserinfo does the redaction rather than url.Parse, because
+// the shapes that matter here are the ones parsing gets wrong: a password
+// containing "/" makes url.Parse read the credentials as the host, and a
+// malformed percent escape makes it fail outright. It also redacts whatever the
+// scheme, where privacy.SanitizeStreamUrl only covers the stream protocols.
+//
+// The guard keeps it to labels that carry an authority, so an ordinary name
+// with an "@" in it, such as "Feeder @ Backyard", is not redacted.
 func sanitizeLivenessLabel(label string) string {
-	if !strings.Contains(label, "://") {
+	if !strings.Contains(label, "://") && !strings.HasPrefix(label, "//") {
 		return label
 	}
-	if _, err := url.Parse(label); err != nil {
-		return livenessUnknownSourceLabel
-	}
-	return privacy.SanitizeRTSPUrl(label)
+	return privacy.RedactURLUserinfo(label)
 }
 
 // RestartSource tears down and reinitializes a single audio source.
