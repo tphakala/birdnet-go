@@ -38,19 +38,19 @@ const (
 
 // sharedMySQL is the one server every MySQL test in this package uses, with a
 // database per test from newSharedMySQLDatabase. It starts on first use, so a
-// run that selects no MySQL test starts nothing; a failed start is not retried,
-// so every MySQL test of that process fails with the same error.
+// run that selects no MySQL test starts nothing. A failed start fails only the
+// test that attempted it; the next MySQL test tries again, so one transient
+// start failure does not fail every MySQL test of the process.
 //
 // GLOBAL server settings (time_zone) are shared by every test, so a test may
 // change one only through a helper that restores it when the test ends and
 // calls t.Setenv, which keeps the test from running in parallel.
 var sharedMySQL struct {
-	once      sync.Once
+	mu        sync.Mutex
 	container *containers.MySQLContainer
 	host      string
 	port      int
 	admin     *sql.DB
-	err       error
 }
 
 // sharedMySQLSeq numbers the per-test databases of this process.
@@ -70,10 +70,11 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// startSharedMySQL starts the shared server and opens the admin pool. It runs
-// once, from sharedMySQL.once, and records any failure in sharedMySQL.err.
-func startSharedMySQL() {
-	ctx := context.Background() //nolint:gocritic // runs once for the whole package, not for one test
+// startSharedMySQL starts the shared server and opens the admin pool. The
+// caller holds sharedMySQL.mu. On failure it terminates any container it
+// started and leaves sharedMySQL unset, so the next call starts afresh.
+func startSharedMySQL() error {
+	ctx := context.Background() //nolint:gocritic // the server outlives any one test
 	c, err := containers.NewMySQLContainer(ctx, &containers.MySQLConfig{
 		Database:     sharedMySQLBootstrapDB,
 		RootPassword: "test",
@@ -82,19 +83,29 @@ func startSharedMySQL() {
 		ImageTag:     "8.4",
 	})
 	if err != nil {
-		sharedMySQL.err = err
-		return
+		return err
+	}
+	host, err := c.GetHost(ctx)
+	if err == nil {
+		sharedMySQL.port, err = c.GetPort(ctx)
+	}
+	if err != nil {
+		if termErr := c.Terminate(ctx); termErr != nil {
+			fmt.Fprintf(os.Stderr, "failed to terminate the MySQL container of a failed start: %v\n", termErr)
+		}
+		return err
+	}
+	sharedMySQL.host = host
+	admin, err := sql.Open("mysql", sharedMySQLDSN("root", ""))
+	if err != nil {
+		if termErr := c.Terminate(ctx); termErr != nil {
+			fmt.Fprintf(os.Stderr, "failed to terminate the MySQL container of a failed start: %v\n", termErr)
+		}
+		return err
 	}
 	sharedMySQL.container = c
-	if sharedMySQL.host, err = c.GetHost(ctx); err != nil {
-		sharedMySQL.err = err
-		return
-	}
-	if sharedMySQL.port, err = c.GetPort(ctx); err != nil {
-		sharedMySQL.err = err
-		return
-	}
-	sharedMySQL.admin, sharedMySQL.err = sql.Open("mysql", sharedMySQLDSN("root", ""))
+	sharedMySQL.admin = admin
+	return nil
 }
 
 // sharedMySQLDSN returns a DSN for user on the shared server and database.
@@ -112,13 +123,17 @@ func sharedMySQLDSN(user, database string) string {
 }
 
 // startedSharedMySQL skips the test when no container runtime is available and
-// otherwise returns once the shared server is up, failing the test if it could
-// not start.
+// otherwise returns once the shared server is up, starting it if no earlier
+// test did, and fails the test if it could not start.
 func startedSharedMySQL(t *testing.T) {
 	t.Helper()
 	containers.SkipIfContainerRuntimeUnavailable(t)
-	sharedMySQL.once.Do(startSharedMySQL)
-	require.NoError(t, sharedMySQL.err, "failed to start the shared MySQL server")
+	sharedMySQL.mu.Lock()
+	defer sharedMySQL.mu.Unlock()
+	if sharedMySQL.admin != nil {
+		return
+	}
+	require.NoError(t, startSharedMySQL(), "failed to start the shared MySQL server")
 }
 
 // newSharedMySQLDatabase creates an empty database on the shared server, grants
