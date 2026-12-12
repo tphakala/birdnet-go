@@ -1411,12 +1411,13 @@ func TestUsageCleanupReportsFailedReading(t *testing.T) {
 // replaces the global settings snapshot.
 func TestUsageCleanupStopsAtFractionalThreshold(t *testing.T) {
 	baseDir := t.TempDir()
-	settings := conftest.NewTestSettings().WithAudioExport(baseDir, "wav", "96k").Apply()
-	t.Cleanup(func() { conftest.NewTestSettings().Apply() })
+	settings := conftest.NewTestSettings().WithAudioExport(baseDir, "wav", "96k").Build()
 	retention := &settings.Realtime.Audio.Export.Retention
 	retention.Policy = "usage"
 	retention.MaxUsage = "95.5%"
 	retention.MinClips = 0
+	conftest.SetTestSettings(settings)
+	t.Cleanup(func() { conftest.NewTestSettings().Apply() })
 	const content = "audio"
 	for day := 1; day <= 4; day++ {
 		writeFileIn(t, baseDir, fmt.Sprintf("2020/01/bubo_bubo_80p_2020010%dT000000Z.wav", day), content)
@@ -1524,10 +1525,11 @@ func TestUnfinishedScanIsNotLoggedAsCompleted(t *testing.T) {
 		for _, quitDuringScan := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/quit %t", policy.name, quitDuringScan), func(t *testing.T) {
 				baseDir := t.TempDir()
-				settings := conftest.NewTestSettings().WithAudioExport(baseDir, "wav", "96k").Apply()
-				t.Cleanup(func() { conftest.NewTestSettings().Apply() })
+				settings := conftest.NewTestSettings().WithAudioExport(baseDir, "wav", "96k").Build()
 				settings.Realtime.Audio.Export.Retention.Policy = policy.name
 				settings.Realtime.Audio.Export.Retention.MaxUsage = "0%" // the skip check never ends the run before the scan
+				conftest.SetTestSettings(settings)
+				t.Cleanup(func() { conftest.NewTestSettings().Apply() })
 				// The confidence does not parse, and a scan without any valid clip fails.
 				writeFileIn(t, baseDir, "2020/01/bubo_bubo_xxp_20200101T000000Z.wav", "audio")
 				quit := make(chan struct{})
@@ -1549,9 +1551,10 @@ func TestUnfinishedScanIsNotLoggedAsCompleted(t *testing.T) {
 // empty disk when the disk reading fails. Not parallel: it replaces the global settings
 // snapshot.
 func TestNoClipsWithFailedReadingIsAnError(t *testing.T) {
-	settings := conftest.NewTestSettings().WithAudioExport(t.TempDir(), "wav", "96k").Apply()
-	t.Cleanup(func() { conftest.NewTestSettings().Apply() })
+	settings := conftest.NewTestSettings().WithAudioExport(t.TempDir(), "wav", "96k").Build()
 	settings.Realtime.Audio.Export.Retention.Policy = "age"
+	conftest.SetTestSettings(settings)
+	t.Cleanup(func() { conftest.NewTestSettings().Apply() })
 
 	errRead := errors.NewStd("statfs failed")
 	_, _, _, proceed, result := prepareInitialCleanup(make(chan struct{}), &MockDB{},
