@@ -49,6 +49,13 @@ const usageRefreshEveryDeletions = 50
 // Returns a CleanupResult containing error, number of clips removed, current disk utilization percentage,
 // and whether a follow-up run should start soon (MoreWork).
 func UsageBasedCleanup(quit <-chan struct{}, db Interface) CleanupResult {
+	return usageBasedCleanup(quit, db, GetDetailedDiskUsage)
+}
+
+// usageBasedCleanup implements UsageBasedCleanup. readDiskUsage takes the reading of
+// checkInitialUsage only, the second check of a run; it is a parameter so tests can fake it.
+// The skip check before it and the deletion loop after it read the real disk.
+func usageBasedCleanup(quit <-chan struct{}, db Interface, readDiskUsage func(path string) (DiskSpaceInfo, error)) CleanupResult {
 	// Log the start of the cleanup run with structured logger
 	GetLogger().Info("Usage-based cleanup run started",
 		logger.String("policy", "usage"))
@@ -99,8 +106,8 @@ func UsageBasedCleanup(quit <-chan struct{}, db Interface) CleanupResult {
 		logger.Int("usage_threshold", usageThreshold))
 
 	// Get initial detailed disk usage and check if cleanup is needed *now*
-	// Only proceed if current usage is above the threshold
-	initialUsagePercent, diskInfo, proceedAfterUsageCheck, err := checkInitialUsage(baseDir, usageThreshold)
+	// Only proceed if current usage is at or above the threshold
+	initialUsagePercent, diskInfo, proceedAfterUsageCheck, err := checkInitialUsage(baseDir, usageThreshold, readDiskUsage)
 	if !proceedAfterUsageCheck {
 		// Early completion - disk usage already below threshold
 		duration := time.Since(startTime)
@@ -397,14 +404,15 @@ func getFinalUsagePercent(baseDir string, lastKnownGoodUsagePercent int) int {
 }
 
 // checkInitialUsage performs the initial disk usage check and determines if cleanup should proceed.
-// Usage-based cleanup only starts if current usage is above threshold.
+// Usage-based cleanup only starts if current usage, in whole percent, is at or above the threshold.
+// readDiskUsage takes the disk reading.
 // Returns:
 // - initialUsagePercent: current disk usage percentage
 // - diskInfo: detailed disk space information
 // - proceed: whether cleanup should proceed based on usage
 // - err: any error encountered getting disk info
-func checkInitialUsage(baseDir string, usageThreshold int) (initialUsagePercent int, diskInfo DiskSpaceInfo, proceed bool, err error) {
-	diskInfo, err = GetDetailedDiskUsage(baseDir)
+func checkInitialUsage(baseDir string, usageThreshold int, readDiskUsage func(path string) (DiskSpaceInfo, error)) (initialUsagePercent int, diskInfo DiskSpaceInfo, proceed bool, err error) {
+	diskInfo, err = readDiskUsage(baseDir)
 	if err != nil {
 		return 0, DiskSpaceInfo{}, false, fmt.Errorf("failed to get initial disk usage: %w", err)
 	}

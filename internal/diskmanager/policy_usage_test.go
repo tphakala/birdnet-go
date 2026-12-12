@@ -1300,3 +1300,52 @@ func TestProcessUsageDeletionLoopStats(t *testing.T) {
 		assert.Equal(t, 70, lastUsagePct, "the fallback subtracts the clip's size")
 	})
 }
+
+// TestUsageCheckProceedsWhenNotSkipped verifies that a reading the skip check lets through
+// also starts the cleanup run. If the two disagree, every pass scans all clips and deletes
+// nothing.
+func TestUsageCheckProceedsWhenNotSkipped(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		maxUsage    string
+		usedBytes   uint64 // of 1000
+		wantSkip    bool
+		wantProceed bool
+	}{
+		{"exactly at a whole threshold", "95%", 950, false, true},
+		{"just below a whole threshold", "95%", 949, true, false},
+		{"exactly at a fractional threshold", "95.5%", 955, false, true},
+		// The second check compares whole percent, so it would proceed on its own here.
+		{"just below a fractional threshold", "95.5%", 954, true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			read := func(string) (DiskSpaceInfo, error) {
+				return DiskSpaceInfo{TotalBytes: 1000, UsedBytes: tt.usedBytes}, nil
+			}
+			threshold, err := conf.ParsePercentage(tt.maxUsage, configKeyRetentionMaxUsage)
+			require.NoError(t, err)
+
+			skip, _, err := shouldSkipUsageBasedCleanup(&conf.RetentionSettings{MaxUsage: tt.maxUsage}, "clips", read)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantSkip, skip)
+
+			_, _, proceed, err := checkInitialUsage("clips", int(threshold), read)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantProceed, proceed)
+		})
+	}
+
+	t.Run("read error", func(t *testing.T) {
+		t.Parallel()
+		errRead := errors.NewStd("statfs failed")
+		_, _, proceed, err := checkInitialUsage("clips", 80, func(string) (DiskSpaceInfo, error) {
+			return DiskSpaceInfo{}, errRead
+		})
+		require.ErrorIs(t, err, errRead)
+		assert.False(t, proceed)
+	})
+}
