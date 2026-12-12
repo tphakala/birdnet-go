@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+	"testing/synctest"
 
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
@@ -77,6 +78,21 @@ func TestNewCoreIsolatedExportPaths(t *testing.T) {
 	require.NotNil(t, a.SFS)
 	require.NotNil(t, b.SFS)
 	assert.NotEqual(t, a.SFS.BaseDir(), b.SFS.BaseDir(), "each core should get its own export dir")
+}
+
+// TestNewCoreContextOutlivesBubble pins that a core built outside a synctest bubble can
+// be used inside one and outside it afterwards. A regression does not fail this test, it
+// ends the test binary with "synctest channel from outside bubble".
+func TestNewCoreContextOutlivesBubble(t *testing.T) {
+	core := NewCore(t)
+	synctest.Test(t, func(t *testing.T) {
+		assert.NotNil(t, core.Context().Done())
+	})
+	select {
+	case <-core.Context().Done():
+		assert.Fail(t, "the core context must live until the test ends")
+	default:
+	}
 }
 
 // TestNewCoreRefusesParallelTestBeforeAllocating pins that NewCore refuses a
