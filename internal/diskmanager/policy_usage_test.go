@@ -1489,10 +1489,19 @@ func TestUsageLoopRechecksBeforeStopping(t *testing.T) {
 			wantDeleted: 10, wantReadings: 1,
 		},
 		{
-			// New clips take the space the run frees. The periodic reading must count them.
+			// New clips take the space the run frees. The periodic reading must count them. With
+			// 40 bytes available, one clip does not bring the estimate below the target.
 			name: "clips written during the run", availableBytes: 40, refreshInterval: 1,
 			reading:     func(uint64) DiskSpaceInfo { return DiskSpaceInfo{TotalBytes: usedBytes + 40, UsedBytes: usedBytes} },
 			wantDeleted: clipCount, wantReadings: clipCount - 1,
+		},
+		{
+			// 200 bytes are freed elsewhere. A periodic reading is real, so it needs no recheck.
+			name: "a periodic reading below the target", refreshInterval: 3,
+			reading: func(freed uint64) DiskSpaceInfo {
+				return DiskSpaceInfo{TotalBytes: usedBytes, UsedBytes: usedBytes - freed - 200}
+			},
+			wantDeleted: 3, wantReadings: 1, wantSkipNext: true,
 		},
 	}
 	for _, tt := range tests {
