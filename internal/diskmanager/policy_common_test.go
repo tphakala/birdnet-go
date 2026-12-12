@@ -189,6 +189,18 @@ func TestShouldSkipUsageBasedCleanup(t *testing.T) {
 		})
 	}
 
+	// Multiplying this size by 100 rounds down in floating point.
+	t.Run("full disk of a size that rounds down", func(t *testing.T) {
+		t.Parallel()
+		read := func(string) (DiskSpaceInfo, error) {
+			return DiskSpaceInfo{TotalBytes: 360287970189641, UsedBytes: 360287970189641}, nil
+		}
+		skip, utilization, err := shouldSkipUsageBasedCleanup(&conf.RetentionSettings{MaxUsage: "100%"}, "clips", read)
+		require.NoError(t, err)
+		assert.False(t, skip)
+		assert.Equal(t, 100, utilization)
+	})
+
 	// A failed reading must not look like an empty disk, which would skip cleanup.
 	t.Run("read error", func(t *testing.T) {
 		t.Parallel()

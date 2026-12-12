@@ -11,12 +11,15 @@ type DiskSpaceInfo struct {
 	UsedBytes  uint64
 }
 
-// usagePercent returns the used share of the disk in percent, or 0 for a filesystem
-// that reports no size. It multiplies before dividing: 57/100*100 is just below 57 in
-// floating point and would miss a 57% threshold.
+// usagePercent returns the used share of the disk in percent: 0 for a filesystem that
+// reports no size, and exactly 100 for a full one whatever its size. It multiplies before
+// dividing: 57/100*100 is just below 57 in floating point and would miss a 57% threshold.
 func (d DiskSpaceInfo) usagePercent() float64 {
 	if d.TotalBytes == 0 {
 		return 0
+	}
+	if d.UsedBytes >= d.TotalBytes {
+		return percentScale
 	}
 	return float64(d.UsedBytes) * percentScale / float64(d.TotalBytes)
 }
