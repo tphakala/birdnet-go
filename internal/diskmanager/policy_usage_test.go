@@ -1386,6 +1386,33 @@ func TestUsageCleanupReportsFailedReading(t *testing.T) {
 	assert.Regexp(t, `level=ERROR .*Usage-based cleanup failed.*statfs failed`, out)
 }
 
+// TestUsageCleanupStopsAtFractionalThreshold verifies that a whole run deletes down to a
+// fractional threshold, not to the whole percent below or above it. Not parallel: it
+// replaces the global settings snapshot.
+func TestUsageCleanupStopsAtFractionalThreshold(t *testing.T) {
+	baseDir := t.TempDir()
+	settings := conftest.NewTestSettings().WithAudioExport(baseDir, "wav", "96k").Apply()
+	t.Cleanup(func() { conftest.NewTestSettings().Apply() })
+	retention := &settings.Realtime.Audio.Export.Retention
+	retention.Policy = "usage"
+	retention.MaxUsage = "95.5%"
+	retention.MinClips = 0
+	const content = "audio"
+	for day := 1; day <= 4; day++ {
+		writeFileIn(t, baseDir, fmt.Sprintf("2020/01/bubo_bubo_80p_2020010%dT000000Z.wav", day), content)
+	}
+
+	// Usage is 96.2% with four clips left, then 95.7%, 95.2% and 94.7%.
+	result := usageBasedCleanup(make(chan struct{}), &MockDB{}, func(string) (DiskSpaceInfo, error) {
+		left, err := os.ReadDir(filepath.Join(baseDir, "2020", "01"))
+		return DiskSpaceInfo{TotalBytes: 1000, UsedBytes: uint64(942 + len(left)*len(content))}, err
+	})
+
+	require.NoError(t, result.Err)
+	assert.Equal(t, 2, result.ClipsRemoved)
+	assert.Equal(t, 95, result.DiskUtilization)
+}
+
 // TestUsageLoopRechecksBeforeStopping verifies when the deletion loop trusts a disk reading
 // over its estimate. Every case starts at 1000 bytes used with clips of 10 bytes.
 func TestUsageLoopRechecksBeforeStopping(t *testing.T) {
