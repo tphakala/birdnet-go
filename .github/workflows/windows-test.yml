@@ -156,10 +156,10 @@ jobs:
       - name: Install unzip
         run: |
           # Git for Windows no longer ships unzip (since 2.56.1.windows.2), so take
-          # it from the MSYS2 on the runner image. Git Bash puts its own tools
-          # first, so only commands it lacks resolve to the MSYS2 directory.
+          # it from the MSYS2 on the runner image. The steps that need it append
+          # the MSYS2 directory to their own PATH: GITHUB_PATH would put it in
+          # front, and later steps would run the MSYS2 bash instead of Git Bash.
           /c/msys64/usr/bin/pacman -Sy --noconfirm unzip
-          printf '%s\n' 'C:\msys64\usr\bin' >> "$GITHUB_PATH"
 
       - name: Setup TensorFlow headers
         run: |
@@ -175,6 +175,7 @@ jobs:
 
       - name: Setup TensorFlow Lite library
         run: |
+          export PATH="$PATH:/c/msys64/usr/bin" # unzip
           # Download the native Windows TFLite DLL and copy it to the name mingw
           # ld resolves for -ltensorflowlite_c (the release cross-build links the
           # same way via the tensorflowlite_c.dll symlink). Native NTFS lacks the
@@ -188,6 +189,7 @@ jobs:
 
       - name: Setup ONNX Runtime
         run: |
+          export PATH="$PATH:/c/msys64/usr/bin" # unzip
           # Inlined instead of the setup-onnxruntime composite action. The action
           # would work here too (it caches under runner.temp, where actions/cache
           # and Git Bash agree), but this job is weekly and label-gated, so it
