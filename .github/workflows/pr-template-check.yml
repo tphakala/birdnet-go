@@ -14,6 +14,12 @@ name: PR Template Check
 # commit this workflow file comes from, and reads the PR title and body as data
 # from the event payload. Never check out or run the pull request's code
 # in this workflow.
+#
+# GitHub blocks pull_request_target in public repositories unless an Actions
+# policy allows it. The policy that does (Settings > Actions > Policies) names
+# this file by path and allows only pull_request_target. Update it if this file is
+# renamed or gets another trigger; otherwise every run ends in startup_failure and
+# no pull request is checked.
 on:
   pull_request_target:
     # synchronize re-runs the check on every push to the pull request.
