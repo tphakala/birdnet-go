@@ -18,7 +18,7 @@ vi.mock('$lib/i18n', () => ({
       ],
       [
         'settings.audio.audioClipRetention.maxUsageHelp',
-        'Delete oldest clips when the audio directory uses more than this percentage of available disk space.',
+        'Delete the oldest clips when usage of the disk that stores them reaches this percentage. All files on the disk count, not only clips.',
       ],
     ]);
 

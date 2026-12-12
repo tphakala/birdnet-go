@@ -4102,7 +4102,7 @@
         "maxAgeLabel": "Maximális kor",
         "maxAgeHelp": "Törölje a megadott korú hangmintákat. Formátum: szám + egység (h=óra, d=nap, w=hét, m=hónap). Példák: '7d' 7 nap, '4w' 4 hét.",
         "maxUsageLabel": "Maximális lemez használat",
-        "maxUsageHelp": "Törölje a legrégibb klipeket, ha a hang könyvtár a rendelkezésre álló lemezterület nagyobb százalékát használja.",
+        "maxUsageHelp": "Törölje a legrégebbi klipeket, ha az azokat tároló lemez használata eléri ezt a százalékot. A lemezen lévő összes fájl számít, nem csak a klipek.",
         "minClipsLabel": "Minimális mintaszám fajonként",
         "minClipsHelp": "Mindig tartson meg legalább ennyi mintát minden madár fajhoz, a kor vagy lemez használattól függetlenül. Segít megőrizni a ritka felvételeket.",
         "keepSpectrograms": "Spektrogram képek megtartása",

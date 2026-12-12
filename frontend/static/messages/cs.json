@@ -4102,7 +4102,7 @@
         "maxAgeLabel": "Maximální stáří",
         "maxAgeHelp": "Smazat zvukové klipy starší než toto trvání. Formát: číslo následované jednotkou (h=hodiny, d=dny, w=týdny, m=měsíce). Příklady: '7d' pro 7 dní, '4w' pro 4 týdny.",
         "maxUsageLabel": "Maximální využití disku",
-        "maxUsageHelp": "Smazat nejstarší klipy, když adresář se zvukem využívá více než toto procento dostupného místa na disku.",
+        "maxUsageHelp": "Smazat nejstarší klipy, když využití disku, na kterém jsou uloženy, dosáhne tohoto procenta. Počítají se všechny soubory na disku, nejen klipy.",
         "minClipsLabel": "Minimální počet klipů na druh",
         "minClipsHelp": "Vždy ponechat alespoň tento počet klipů pro každý druh ptáka bez ohledu na stáří nebo využití disku. Pomáhá zachovat vzácné nahrávky.",
         "keepSpectrograms": "Ponechat obrázky spektrogramů",

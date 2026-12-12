@@ -600,17 +600,18 @@ func TestPrepareInitialCleanup_QuitDuringScanIsNotAnError(t *testing.T) {
 	writeFileIn(t, baseDir, "2020/01/bubo_bubo_80p_20200101T000001Z.wav", "a")
 
 	open := make(chan struct{})
-	files, _, _, proceed, _ := prepareInitialCleanup(open, &MockDB{})
+	files, _, _, proceed, _ := prepareInitialCleanup(open, &MockDB{}, GetDetailedDiskUsage)
 	require.True(t, proceed, "control: without a quit the scan proceeds")
 	require.Len(t, files, 1)
 
 	closed := make(chan struct{})
 	close(closed)
 	var result CleanupResult
-	files, _, _, proceed, result = prepareInitialCleanup(closed, &MockDB{})
+	files, _, _, proceed, result = prepareInitialCleanup(closed, &MockDB{}, GetDetailedDiskUsage)
 	assert.False(t, proceed)
 	assert.Empty(t, files)
-	assert.NoError(t, result.Err, "a scan cancelled by shutdown is not an error")
+	require.NoError(t, result.Err, "a scan cancelled by shutdown is not an error")
+	assert.Equal(t, unknownUsagePercent, result.DiskUtilization, "the disk usage was not read")
 }
 
 func TestDeletionRun_SlowDeletionLengthensTheWait(t *testing.T) {

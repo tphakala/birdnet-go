@@ -4102,7 +4102,7 @@
         "maxAgeLabel": "Maksymalny Wiek",
         "maxAgeHelp": "Usuń klipy audio starsze niż ten okres. Format: liczba po której następuje jednostka (h=godziny, d=dni, w=tygodnie, m=miesiące). Przykłady: '7d' dla 7 dni, '4w' dla 4 tygodni.",
         "maxUsageLabel": "Maksymalne Użycie Dysku",
-        "maxUsageHelp": "Usuń najstarsze klipy, gdy katalog audio wykorzystuje więcej niż ten procent dostępnego miejsca na dysku.",
+        "maxUsageHelp": "Usuń najstarsze klipy, gdy użycie dysku, na którym są zapisane, osiągnie ten procent. Liczą się wszystkie pliki na dysku, nie tylko klipy.",
         "minClipsLabel": "Minimalne Klipy na Gatunek",
         "minClipsHelp": "Zawsze zachowuj co najmniej tyle klipów dla każdego gatunku ptaków, niezależnie od wieku lub użycia dysku. Pomaga zachować rzadkie nagrania.",
         "keepSpectrograms": "Zachowaj Obrazy Spektrogramów",

@@ -4102,7 +4102,7 @@
         "maxAgeLabel": "Maximum Leeftijd",
         "maxAgeHelp": "Verwijder audio clips ouder dan deze duur. Formaat: nummer gevolgd door eenheid (h=uren, d=dagen, w=weken, m=maanden). Voorbeelden: '7d' voor 7 dagen, '4w' voor 4 weken.",
         "maxUsageLabel": "Maximum Schijf Gebruik",
-        "maxUsageHelp": "Verwijder oudste clips wanneer de audio map meer dan dit percentage van beschikbare schijfruimte gebruikt.",
+        "maxUsageHelp": "Verwijder de oudste clips wanneer het gebruik van de schijf waarop ze staan dit percentage bereikt. Alle bestanden op de schijf tellen mee, niet alleen clips.",
         "minClipsLabel": "Minimum Clips per Soort",
         "minClipsHelp": "Behoud altijd tenminste zoveel clips voor elke vogelsoort, ongeacht leeftijd of schijfgebruik. Helpt zeldzame opnames te bewaren.",
         "keepSpectrograms": "Behoud Spectrogram Afbeeldingen",

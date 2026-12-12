@@ -4102,7 +4102,7 @@
         "maxAgeLabel": "Maksimal alder",
         "maxAgeHelp": "Slett lydklipp eldre enn denne varigheten. Format: tall etterfulgt av enhet (t=timer, d=dager, u=uker, m=måneder). Eksempler: «7d» for 7 dager, «4u» for 4 uker.",
         "maxUsageLabel": "Maksimal diskbruk",
-        "maxUsageHelp": "Slett eldste klipp når lydmappen bruker mer enn denne prosentandelen av tilgjengelig diskplass.",
+        "maxUsageHelp": "Slett de eldste klippene når bruken av disken de er lagret på, når denne prosentandelen. Alle filer på disken teller med, ikke bare klipp.",
         "minClipsLabel": "Minimum klipp per art",
         "minClipsHelp": "Behold alltid minst dette antallet klipp for hver fugleart, uavhengig av alder eller diskbruk. Bidrar til å bevare sjeldne opptak.",
         "keepSpectrograms": "Behold spektrogrambilder",

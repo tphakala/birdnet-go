@@ -4102,7 +4102,7 @@
         "maxAgeLabel": "Maximales Alter",
         "maxAgeHelp": "Audioclips löschen, die älter als diese Dauer sind. Format: Zahl gefolgt von Einheit (h=Stunden, d=Tage, w=Wochen, m=Monate). Beispiele: '7d' für 7 Tage, '4w' für 4 Wochen.",
         "maxUsageLabel": "Maximale Festplattennutzung",
-        "maxUsageHelp": "Älteste Clips löschen, wenn das Audioverzeichnis mehr als diesen Prozentsatz des verfügbaren Speicherplatzes verwendet.",
+        "maxUsageHelp": "Älteste Clips löschen, wenn die Nutzung der Festplatte, auf der sie gespeichert sind, diesen Prozentsatz erreicht. Alle Dateien auf der Festplatte zählen mit, nicht nur Clips.",
         "minClipsLabel": "Minimale Clips pro Art",
         "minClipsHelp": "Mindestens so viele Clips für jede Vogelart behalten, unabhängig von Alter oder Festplattennutzung. Hilft, seltene Aufnahmen zu bewahren.",
         "keepSpectrograms": "Spektrogrammbilder behalten",
