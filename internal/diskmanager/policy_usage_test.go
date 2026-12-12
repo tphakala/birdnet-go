@@ -1480,13 +1480,18 @@ func TestUsageLoopRechecksBeforeStopping(t *testing.T) {
 			wantDeleted: 11, wantReadings: 1,
 		},
 		{
-			name: "a clip vanished after the recheck", refreshInterval: 50, vanishedClip: 8, reading: neverGrows,
+			// The estimate falls below the target with the 6th clip, when a periodic reading is due.
+			name: "the first stop falls on a periodic reading", refreshInterval: 6, reading: neverGrows,
+			wantDeleted: 11, wantReadings: 1,
+		},
+		{
+			name: "a clip found gone after the recheck", refreshInterval: 50, vanishedClip: 8, reading: neverGrows,
 			wantDeleted: 10, wantReadings: 1,
 		},
 		{
 			// New clips take the space the run frees. The periodic reading must count them.
-			name: "clips written during the run", availableBytes: 50, refreshInterval: 1,
-			reading:     func(uint64) DiskSpaceInfo { return DiskSpaceInfo{TotalBytes: usedBytes + 50, UsedBytes: usedBytes} },
+			name: "clips written during the run", availableBytes: 40, refreshInterval: 1,
+			reading:     func(uint64) DiskSpaceInfo { return DiskSpaceInfo{TotalBytes: usedBytes + 40, UsedBytes: usedBytes} },
 			wantDeleted: clipCount, wantReadings: clipCount - 1,
 		},
 	}

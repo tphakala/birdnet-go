@@ -311,13 +311,14 @@ func processUsageDeletionLoop(files []FileInfo, speciesMonthCount map[string]map
 		default:
 		}
 
-		refreshUsageDataIfNeeded(deletedCount, baseDir, params)
-
-		currentUsagePercent := params.diskInfo.usagePercent()
-		if currentUsagePercent < params.usageThreshold && !params.rechecked {
+		// The recheck comes first: a periodic reading would replace an estimate that is already
+		// below the threshold, and the run could go past its first stop more than once.
+		if params.diskInfo.usagePercent() < params.usageThreshold && !params.rechecked {
 			recheckEstimate(baseDir, params)
-			currentUsagePercent = params.diskInfo.usagePercent()
+		} else {
+			refreshUsageDataIfNeeded(deletedCount, baseDir, params)
 		}
+		currentUsagePercent := params.diskInfo.usagePercent()
 		if params.diskInfo.TotalBytes > 0 {
 			lastKnownGoodUsagePercent = currentUsagePercent
 		}
