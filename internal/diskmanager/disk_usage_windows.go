@@ -46,7 +46,6 @@ func GetDetailedDiskUsage(path string) (DiskSpaceInfo, error) {
 		descriptiveErr := errors.New(fmt.Errorf("diskmanager: failed to get Windows detailed disk usage: %w", err)).
 			Component("diskmanager").
 			Category(errors.CategoryDiskUsage).
-			Context("path", path).
 			Context("operation", "get_detailed_disk_usage").
 			Timing("detailed_disk_usage_check", time.Since(startTime)).
 			Build()
