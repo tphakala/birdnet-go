@@ -348,6 +348,18 @@ describe('sanitizeNotificationMessage', () => {
     expect(result).toBe('Start\nEnd');
   });
 
+  it('keeps a line that only starts with a URL', () => {
+    // An error event names its source first, and a source can be configured
+    // with a URL as its name.
+    const message = 'http://cam.local/live: Connection timed out';
+    expect(sanitizeNotificationMessage(message)).toBe(message);
+  });
+
+  it('keeps a source-prefixed line and still drops a bare link', () => {
+    const message = 'https://cam.local/live: Stream ended\nhttps://example.com/image.jpg';
+    expect(sanitizeNotificationMessage(message)).toBe('https://cam.local/live: Stream ended');
+  });
+
   it('returns empty string for empty input', () => {
     expect(sanitizeNotificationMessage('')).toBe('');
   });

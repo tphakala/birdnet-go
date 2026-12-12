@@ -389,6 +389,11 @@ export function deduplicateNotifications(
  * Sanitize notification message for UI display by removing URLs
  * This removes image URLs and detection links that are meant for push notifications
  * but should not be displayed in the UI's bell icon or toast notifications
+ *
+ * Only a line that is nothing but a link is dropped. A line that merely starts
+ * with one is kept, because an error message names its source first and that
+ * source may be configured as a URL ("http://cam/live: Connection timed out").
+ * Dropping the whole line there would leave an empty notification body.
  * @param message - The message to sanitize
  * @returns The sanitized message with URLs removed
  */
@@ -398,7 +403,8 @@ export function sanitizeNotificationMessage(message: string): string {
     .split('\n')
     .filter(line => {
       const trimmed = line.trim();
-      return !trimmed.startsWith('http://') && !trimmed.startsWith('https://');
+      const isLink = trimmed.startsWith('http://') || trimmed.startsWith('https://');
+      return !isLink || /\s/.test(trimmed);
     })
     .join('\n')
     .trim();
