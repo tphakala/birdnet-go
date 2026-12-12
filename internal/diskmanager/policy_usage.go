@@ -102,24 +102,18 @@ func UsageBasedCleanup(quit <-chan struct{}, db Interface) CleanupResult {
 	// Only proceed if current usage is above the threshold
 	initialUsagePercent, diskInfo, proceedAfterUsageCheck, err := checkInitialUsage(baseDir, usageThreshold)
 	if !proceedAfterUsageCheck {
-		// If checkInitialUsage returned an error, use that. Otherwise, use the initial result's utilization.
-		finalUtilization := initialResult.DiskUtilization
-		if err == nil { // If no error from checkInitialUsage, it means usage was below threshold
-			finalUtilization = initialUsagePercent
-		}
-
 		// Early completion - disk usage already below threshold
 		duration := time.Since(startTime)
 		GetLogger().Info("Usage-based cleanup run completed",
 			logger.String("policy", "usage"),
 			logger.String("result", "usage below threshold"),
 			logger.Int("files_removed", 0),
-			logger.Int("disk_utilization", finalUtilization),
+			logger.Int("disk_utilization", initialUsagePercent),
 			logger.Int("usage_threshold", usageThreshold),
 			logger.String("timestamp", time.Now().Format(time.RFC3339)),
 			logger.Int64("duration_ms", duration.Milliseconds()))
 
-		return CleanupResult{Err: err, ClipsRemoved: 0, DiskUtilization: finalUtilization}
+		return CleanupResult{Err: err, ClipsRemoved: 0, DiskUtilization: initialUsagePercent}
 	}
 
 	// Create a map to keep track of the number of files per species per subdirectory (Month folder)
@@ -206,12 +200,9 @@ type usageLoopParams struct {
 }
 
 // calculateUsagePercent computes the current estimated disk usage percentage.
-// Returns the calculated percentage and updates lastKnownGoodUsagePercent if valid.
+// It returns 0 when totalBytes is 0.
 func calculateUsagePercent(estimatedUsedBytes, totalBytes uint64) int {
-	if totalBytes > 0 {
-		return int((estimatedUsedBytes * 100) / totalBytes) // #nosec G115 -- percentage calculation, result bounded by 100
-	}
-	return 0
+	return int(DiskSpaceInfo{TotalBytes: totalBytes, UsedBytes: estimatedUsedBytes}.usagePercent())
 }
 
 // decrementSpeciesMonthCount lowers the remaining-clip count of the file's species
@@ -391,7 +382,7 @@ func getFinalUsagePercent(baseDir string, lastKnownGoodUsagePercent int) int {
 	}
 
 	if finalDiskInfo.TotalBytes > 0 {
-		finalUsagePercent := int((finalDiskInfo.UsedBytes * 100) / finalDiskInfo.TotalBytes) // #nosec G115 -- percentage calculation, result bounded by 100
+		finalUsagePercent := calculateUsagePercent(finalDiskInfo.UsedBytes, finalDiskInfo.TotalBytes)
 		log.Debug("Final accurate disk usage calculated",
 			logger.String("policy", "usage"),
 			logger.Int("final_usage", finalUsagePercent))
@@ -413,32 +404,12 @@ func getFinalUsagePercent(baseDir string, lastKnownGoodUsagePercent int) int {
 // - proceed: whether cleanup should proceed based on usage
 // - err: any error encountered getting disk info
 func checkInitialUsage(baseDir string, usageThreshold int) (initialUsagePercent int, diskInfo DiskSpaceInfo, proceed bool, err error) {
-	// Try to get detailed disk usage info first
 	diskInfo, err = GetDetailedDiskUsage(baseDir)
 	if err != nil {
-		// Try fallback to percentage-only method if detailed info fails
-		initialUsagePercentFloat, fallbackErr := GetDiskUsage(baseDir)
-		if fallbackErr != nil {
-			err = fmt.Errorf("failed to get initial disk usage (both detailed and percentage): %w, %w", err, fallbackErr)
-			return 0, DiskSpaceInfo{}, false, err
-		}
-		initialUsagePercent = int(initialUsagePercentFloat)
-		if initialUsagePercent < usageThreshold {
-			GetLogger().Debug("Initial disk usage (fallback) below threshold, no cleanup needed",
-				logger.String("policy", "usage"),
-				logger.Int("initial_usage", initialUsagePercent),
-				logger.Int("threshold", usageThreshold))
-			return initialUsagePercent, DiskSpaceInfo{}, false, nil // No error, just don't proceed
-		}
-		// Fallback succeeded, but usage is high. Cannot proceed reliably without detailed info.
-		err = fmt.Errorf("failed to get initial detailed disk usage (%w), cannot proceed reliably", err)
-		return initialUsagePercent, DiskSpaceInfo{}, false, err
+		return 0, DiskSpaceInfo{}, false, fmt.Errorf("failed to get initial disk usage: %w", err)
 	}
 
-	// Detailed usage obtained successfully
-	if diskInfo.TotalBytes > 0 {
-		initialUsagePercent = int((diskInfo.UsedBytes * 100) / diskInfo.TotalBytes) // #nosec G115 -- percentage calculation, result bounded by 100
-	}
+	initialUsagePercent = calculateUsagePercent(diskInfo.UsedBytes, diskInfo.TotalBytes)
 
 	// Update disk usage metrics
 	updateDiskUsageMetrics(diskInfo)

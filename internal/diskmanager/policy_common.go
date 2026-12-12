@@ -637,6 +637,13 @@ func hasKeptSpectrogram(audioPath string, dirCache map[string][]os.DirEntry) ren
 //   - utilization: current disk usage as integer percentage
 //   - err: error if check failed (nil on success)
 func ShouldSkipUsageBasedCleanup(retention *conf.RetentionSettings, baseDir string) (skip bool, utilization int, err error) {
+	return shouldSkipUsageBasedCleanup(retention, baseDir, GetDetailedDiskUsage)
+}
+
+// shouldSkipUsageBasedCleanup implements ShouldSkipUsageBasedCleanup. readDiskUsage takes
+// the disk reading; it is a parameter so tests can fake it.
+func shouldSkipUsageBasedCleanup(retention *conf.RetentionSettings, baseDir string,
+	readDiskUsage func(path string) (DiskSpaceInfo, error)) (skip bool, utilization int, err error) {
 	// Apply default if the config value is empty (e.g. user cleared the field via the UI).
 	maxUsage := strings.TrimSpace(retention.MaxUsage)
 	if maxUsage == "" {
@@ -649,23 +656,14 @@ func ShouldSkipUsageBasedCleanup(retention *conf.RetentionSettings, baseDir stri
 		return false, 0, parseErr
 	}
 
-	// Get current disk usage percentage
-	currentUsage, usageErr := GetDiskUsage(baseDir)
+	spaceInfo, usageErr := readDiskUsage(baseDir)
 	if usageErr != nil {
 		return false, 0, usageErr
 	}
+	updateDiskUsageMetrics(spaceInfo)
 
+	currentUsage := spaceInfo.usagePercent()
 	utilization = int(currentUsage)
-
-	// Update metrics with actual disk space info (not placeholder)
-	spaceInfo, err := GetDetailedDiskUsage(baseDir)
-	if err == nil {
-		updateDiskUsageMetrics(spaceInfo)
-	} else {
-		GetLogger().Warn("Failed to get detailed disk usage for metrics",
-			logger.String("base_dir", baseDir),
-			logger.Error(err))
-	}
 
 	// Check if below threshold
 	if currentUsage < usageThresholdFloat {
