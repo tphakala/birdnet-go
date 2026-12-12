@@ -49,7 +49,7 @@ func (m *DiskManagerMetrics) initMetrics() error {
 
 	m.diskTotalBytes = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "diskmanager_disk_total_bytes",
-		Help: "Total disk space in bytes",
+		Help: "Used plus available disk space in bytes, without space reserved for root",
 	})
 
 	m.diskUtilizationPercentage = prometheus.NewGauge(prometheus.GaugeOpts{
