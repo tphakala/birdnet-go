@@ -24,9 +24,10 @@ func TestCleanupSummaryNotKeepingUp(t *testing.T) {
 		s    cleanupSummary
 		want bool
 	}{
-		// Usage is a whole percent, so a working drain on a large disk can leave it
-		// unchanged over one run; that must not WARN.
+		// A working drain on a large disk can leave the whole percent unchanged over one
+		// run; that must not WARN.
 		{"usage, budget stop, usage unchanged", cleanupSummary{stats: cleanupStats{StopReason: stopTimeBudget}, usageBefore: 90, usageAfter: 90, usageThreshold: 80}, false},
+		{"usage, budget stop, usage rising within the same whole percent", cleanupSummary{stats: cleanupStats{StopReason: stopTimeBudget}, usageBefore: 90.2, usageAfter: 90.7, usageThreshold: 80}, false},
 		{"usage, budget stop, usage rising", cleanupSummary{stats: cleanupStats{StopReason: stopTimeBudget}, usageBefore: 90, usageAfter: 92, usageThreshold: 80}, true},
 		{"usage, budget stop, usage falling", cleanupSummary{stats: cleanupStats{StopReason: stopTimeBudget}, usageBefore: 90, usageAfter: 85, usageThreshold: 80}, false},
 		{"age policy", cleanupSummary{stats: cleanupStats{StopReason: stopTimeBudget}, usageBefore: unknownUsagePercent, usageAfter: 90, usageThreshold: unknownUsagePercent}, false},
@@ -50,8 +51,8 @@ func TestCleanupSummaryUsageStillOverTarget(t *testing.T) {
 
 	tests := []struct {
 		name           string
-		usageAfter     int
-		usageThreshold int
+		usageAfter     float64
+		usageThreshold float64
 		want           bool
 	}{
 		{"over target", 95, 80, true},
@@ -139,13 +140,13 @@ func TestLogCleanupSummaryWarnEmission(t *testing.T) {
 		s := &cleanupSummary{
 			policy: "usage", stats: cleanupStats{Scanned: 10, Deleted: 2, BytesFreed: 2048, StopReason: stopExhausted},
 			duration:    time.Second,
-			usageBefore: 95, usageAfter: 94, usageThreshold: 80,
+			usageBefore: 97, usageAfter: 95.7, usageThreshold: 95.5,
 		}
 		out := logtest.Capture(t, func() { logCleanupSummary(s) })
 		assert.Contains(t, out, "level=WARN", "finishing above target must escalate to WARN")
 		assert.Contains(t, out, "at or above the configured target")
-		assert.Contains(t, out, "usage_after_pct=94")
-		assert.Contains(t, out, "usage_threshold_pct=80")
+		assert.Contains(t, out, "usage_after_pct=95.7")
+		assert.Contains(t, out, "usage_threshold_pct=95.5")
 	})
 
 	t.Run("healthy usage run does not WARN", func(t *testing.T) {

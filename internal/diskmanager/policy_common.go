@@ -669,7 +669,7 @@ func shouldSkipUsageBasedCleanup(retention *conf.RetentionSettings, baseDir stri
 	if currentUsage < usageThresholdFloat {
 		GetLogger().Info("Disk usage below threshold, skipping cleanup",
 			logger.Int("current_usage", utilization),
-			logger.Int("threshold", int(usageThresholdFloat)),
+			logger.Float64("threshold", usageThresholdFloat),
 			logger.String("base_dir", baseDir))
 		return true, utilization, nil
 	}
@@ -682,7 +682,7 @@ func shouldSkipUsageBasedCleanup(retention *conf.RetentionSettings, baseDir stri
 // If proceed is false, it also returns a completed CleanupResult.
 // The directory walk is cancelled when quit closes; that is reported as a
 // no-action result, not as an error.
-func prepareInitialCleanup(quit <-chan struct{}, db Interface) (files []FileInfo, baseDir string, retention conf.RetentionSettings, proceed bool, result CleanupResult) {
+func prepareInitialCleanup(quit <-chan struct{}, db Interface, readDiskUsage func(path string) (DiskSpaceInfo, error)) (files []FileInfo, baseDir string, retention conf.RetentionSettings, proceed bool, result CleanupResult) {
 	settings := conf.Setting()
 	baseDir = settings.Realtime.Audio.Export.Path
 	retention = settings.Realtime.Audio.Export.Retention // Return the whole retention struct
@@ -694,7 +694,7 @@ func prepareInitialCleanup(quit <-chan struct{}, db Interface) (files []FileInfo
 	// OPTIMIZATION: For usage-based policy, check disk usage BEFORE scanning all files
 	// This avoids wasting CPU/IO scanning thousands of files when cleanup isn't needed
 	if retention.Policy == "usage" {
-		skip, utilization, err := ShouldSkipUsageBasedCleanup(&retention, baseDir)
+		skip, utilization, err := shouldSkipUsageBasedCleanup(&retention, baseDir, readDiskUsage)
 		if err != nil {
 			GetLogger().Warn("Failed to check disk usage for early exit",
 				logger.String("policy", "usage"),
@@ -713,14 +713,14 @@ func prepareInitialCleanup(quit <-chan struct{}, db Interface) (files []FileInfo
 		GetLogger().Info("cleanup interrupted by shutdown during scan",
 			logger.String("policy", retention.Policy),
 			logger.String("base_dir", baseDir))
-		return nil, baseDir, retention, false, CleanupResult{}
+		return nil, baseDir, retention, false, CleanupResult{DiskUtilization: unknownUsagePercent}
 	}
 	if err != nil {
 		// Try to get current disk usage for the result even if file listing failed
-		currentUsage, diskErr := GetDiskUsage(baseDir)
-		utilization := 0
+		diskInfo, diskErr := readDiskUsage(baseDir)
+		utilization := unknownUsagePercent
 		if diskErr == nil {
-			utilization = int(currentUsage)
+			utilization = int(diskInfo.usagePercent())
 		}
 		result = CleanupResult{Err: fmt.Errorf("failed to get audio files for cleanup: %w", err), ClipsRemoved: 0, DiskUtilization: utilization}
 
@@ -739,11 +739,15 @@ func prepareInitialCleanup(quit <-chan struct{}, db Interface) (files []FileInfo
 
 	if len(files) == 0 {
 		// Get current disk utilization even if no files were processed
-		currentUsage, diskErr := GetDiskUsage(baseDir)
-		utilization := 0
-		if diskErr == nil {
-			utilization = int(currentUsage)
+		diskInfo, diskErr := readDiskUsage(baseDir)
+		if diskErr != nil {
+			GetLogger().Error("No audio files found for cleanup, and the disk usage could not be read",
+				logger.String("policy", retention.Policy),
+				logger.String("base_dir", baseDir),
+				logger.Error(diskErr))
+			return nil, baseDir, retention, false, CleanupResult{Err: fmt.Errorf("failed to get disk usage: %w", diskErr)}
 		}
+		utilization := int(diskInfo.usagePercent())
 		result = CleanupResult{Err: nil, ClipsRemoved: 0, DiskUtilization: utilization}
 
 		GetLogger().Info("No eligible audio files found for cleanup",
@@ -763,9 +767,11 @@ func prepareInitialCleanup(quit <-chan struct{}, db Interface) (files []FileInfo
 
 // CleanupResult contains the results of a cleanup operation
 type CleanupResult struct {
-	Err             error // Any error that occurred during cleanup
-	ClipsRemoved    int   // Number of clips that were removed
-	DiskUtilization int   // Current disk utilization percentage after cleanup
+	Err          error // Any error that occurred during cleanup
+	ClipsRemoved int   // Number of clips that were removed
+	// DiskUtilization is the disk utilization percentage after cleanup, -1 when shutdown
+	// ended the run before it was read. It carries no information when Err is set.
+	DiskUtilization int
 	// MoreWork reports that the run stopped before finishing (the retention
 	// settings changed, or its time budget ran out after it deleted at least one
 	// clip with deletable candidates left). The caller should schedule the next
@@ -832,22 +838,22 @@ type cleanupSummary struct {
 	policy           string
 	stats            cleanupStats
 	duration         time.Duration
-	keepSpectrograms bool // when true, .png spectrograms are left on disk beside deleted audio (GitHub #4059)
-	usageBefore      int  // disk usage % at run start; unknownUsagePercent if not measured/applicable
-	usageAfter       int  // disk usage % at run end; unknownUsagePercent if not measured
-	usageThreshold   int  // target usage %; <= 0 means not applicable (age policy)
+	keepSpectrograms bool    // when true, .png spectrograms are left on disk beside deleted audio (GitHub #4059)
+	usageBefore      float64 // disk usage % at run start; unknownUsagePercent if not measured/applicable
+	usageAfter       float64 // disk usage % at run end; unknownUsagePercent if not measured
+	usageThreshold   float64 // target usage %; <= 0 means not applicable (age policy)
 }
 
 // notKeepingUp reports that a usage-based run used its whole time budget and
 // the disk usage rose during it: clips are arriving faster than the paced
-// deletion removes them. Usage is a whole percent, so an unchanged value is not
+// deletion removes them. It compares whole percents, so an unchanged one is not
 // enough; on a large disk one run of a working drain can free less than 1%.
 // Only meaningful for the usage policy, and only when both usage values were
 // measured.
 func (s *cleanupSummary) notKeepingUp() bool {
 	return s.usageThreshold > 0 && s.stats.StopReason == stopTimeBudget &&
 		s.usageBefore != unknownUsagePercent && s.usageAfter != unknownUsagePercent &&
-		s.usageAfter > s.usageBefore
+		int(s.usageAfter) > int(s.usageBefore)
 }
 
 // usageStillOverTarget reports that a usage-based run finished with the disk
@@ -863,13 +869,13 @@ func (s *cleanupSummary) usageStillOverTarget() bool {
 // misleading -1 for a policy that has no usage target (e.g. the age policy).
 func appendUsageFields(fields []logger.Field, s *cleanupSummary) []logger.Field {
 	if s.usageBefore != unknownUsagePercent {
-		fields = append(fields, logger.Int("usage_before_pct", s.usageBefore))
+		fields = append(fields, logger.Float64("usage_before_pct", s.usageBefore))
 	}
 	if s.usageAfter != unknownUsagePercent {
-		fields = append(fields, logger.Int("usage_after_pct", s.usageAfter))
+		fields = append(fields, logger.Float64("usage_after_pct", s.usageAfter))
 	}
 	if s.usageThreshold > 0 {
-		fields = append(fields, logger.Int("usage_threshold_pct", s.usageThreshold))
+		fields = append(fields, logger.Float64("usage_threshold_pct", s.usageThreshold))
 	}
 	return fields
 }

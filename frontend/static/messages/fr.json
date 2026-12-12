@@ -4102,7 +4102,7 @@
         "maxAgeLabel": "Âge maximum",
         "maxAgeHelp": "Supprimer les clips audio plus anciens que cette durée. Format : nombre suivi de l'unité (h=heures, d=jours, w=semaines, m=mois). Exemples : '7d' pour 7 jours, '4w' pour 4 semaines.",
         "maxUsageLabel": "Utilisation maximale du disque",
-        "maxUsageHelp": "Supprimer les clips les plus anciens lorsque le répertoire audio utilise plus que ce pourcentage de l'espace disque disponible.",
+        "maxUsageHelp": "Supprimer les clips les plus anciens lorsque l'utilisation du disque qui les contient atteint ce pourcentage. Tous les fichiers du disque comptent, pas seulement les clips.",
         "minClipsLabel": "Clips minimum par espèce",
         "minClipsHelp": "Toujours conserver au moins ce nombre de clips pour chaque espèce d'oiseau, quel que soit l'âge ou l'utilisation du disque. Aide à préserver les enregistrements rares.",
         "keepSpectrograms": "Conserver les images de spectrogramme",

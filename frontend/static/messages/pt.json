@@ -4102,7 +4102,7 @@
         "maxAgeLabel": "Idade máxima",
         "maxAgeHelp": "Excluir clipes de áudio mais antigos do que esta duração. Formato: número seguido de unidade (h=horas, d=dias, w=semanas, m=meses). Exemplos: '7d' para 7 dias, '4w' para 4 semanas.",
         "maxUsageLabel": "Uso máximo do disco",
-        "maxUsageHelp": "Excluir os clipes mais antigos quando o diretório de áudio usar mais do que esta porcentagem do espaço disponível em disco.",
+        "maxUsageHelp": "Excluir os clipes mais antigos quando o uso do disco onde estão armazenados atingir esta porcentagem. Todos os arquivos do disco contam, não apenas os clipes.",
         "minClipsLabel": "Clipes mínimos por espécie",
         "minClipsHelp": "Sempre manter pelo menos este número de clipes para cada espécie de pássaro, independentemente da idade ou uso do disco. Ajuda a preservar gravações raras.",
         "keepSpectrograms": "Manter imagens de espectrograma",

@@ -4102,7 +4102,7 @@
         "maxAgeLabel": "Maksimālais vecums",
         "maxAgeHelp": "Dzēst audio klipus, kas vecāki par šo ilgumu. Formāts: skaitlis, kam seko vienība (h=stundas, d=dienas, w=nedēļas, m=mēneši). Piemēri: '7d' - 7 dienas, '4w' - 4 nedēļas.",
         "maxUsageLabel": "Maksimālais diska lietojums",
-        "maxUsageHelp": "Dzēst vecākos klipus, kad audio direktorija izmanto vairāk nekā šo procentuālo daļu no pieejamās diska vietas.",
+        "maxUsageHelp": "Dzēst vecākos klipus, kad tā diska lietojums, kurā tie glabājas, sasniedz šo procentuālo daļu. Tiek ņemti vērā visi diskā esošie faili, ne tikai klipi.",
         "minClipsLabel": "Minimālais klipu skaits pa sugām",
         "minClipsHelp": "Vienmēr saglabāt vismaz šādu klipu skaitu katrai putnu sugai neatkarīgi no vecuma vai diska lietojuma. Palīdz saglabāt retus ierakstus.",
         "keepSpectrograms": "Saglabāt spektrogrammu attēlus",

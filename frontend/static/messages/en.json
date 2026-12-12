@@ -4102,7 +4102,7 @@
         "maxAgeLabel": "Maximum Age",
         "maxAgeHelp": "Delete audio clips older than this duration. Format: number followed by unit (h=hours, d=days, w=weeks, m=months). Examples: '7d' for 7 days, '4w' for 4 weeks.",
         "maxUsageLabel": "Maximum Disk Usage",
-        "maxUsageHelp": "Delete oldest clips when the audio directory uses more than this percentage of available disk space.",
+        "maxUsageHelp": "Delete the oldest clips when usage of the disk that stores them reaches this percentage. All files on the disk count, not only clips.",
         "minClipsLabel": "Minimum Clips per Species",
         "minClipsHelp": "Always keep at least this many clips for each bird species, regardless of age or disk usage. Helps preserve rare recordings.",
         "keepSpectrograms": "Keep Spectrogram Images",

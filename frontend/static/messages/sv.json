@@ -4102,7 +4102,7 @@
         "maxAgeLabel": "Maximal ålder",
         "maxAgeHelp": "Ta bort ljudklipp äldre än denna varaktighet. Format: nummer följt av enhet (h=timmar, d=dagar, w=veckor, m=månader). Exempel: '7d' för 7 dagar, '4w' för 4 veckor.",
         "maxUsageLabel": "Maximal diskanvändning",
-        "maxUsageHelp": "Ta bort äldsta klipp när ljudkatalogen använder mer än denna procentandel av tillgängligt diskutrymme.",
+        "maxUsageHelp": "Ta bort de äldsta klippen när användningen av disken de är lagrade på når denna procentandel. Alla filer på disken räknas, inte bara klipp.",
         "minClipsLabel": "Minsta antal klipp per art",
         "minClipsHelp": "Behåll alltid minst så här många klipp för varje fågelart, oavsett ålder eller diskanvändning. Hjälper till att bevara sällsynta inspelningar.",
         "keepSpectrograms": "Behåll spektrogrambilder",

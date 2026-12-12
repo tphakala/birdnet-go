@@ -4102,7 +4102,7 @@
         "maxAgeLabel": "Enimmäisikä",
         "maxAgeHelp": "Poista tätä vanhemmat äänileikkeet. Muoto: numero ja yksikkö (h=tunnit, d=päivät, w=viikot, m=kuukaudet). Esimerkkejä: '7d' 7 päivälle, '4w' 4 viikolle.",
         "maxUsageLabel": "Levyn enimmäiskäyttö",
-        "maxUsageHelp": "Poista vanhimmat leikkeet, kun äänihakemisto käyttää enemmän kuin tämän prosenttiosuuden käytettävissä olevasta levytilasta.",
+        "maxUsageHelp": "Poista vanhimmat leikkeet, kun leikkeet sisältävän levyn käyttö saavuttaa tämän prosenttiosuuden. Kaikki levyn tiedostot lasketaan mukaan, ei vain leikkeitä.",
         "minClipsLabel": "Vähimmäisleikkeet lajia kohden",
         "minClipsHelp": "Säilytä aina vähintään tämä määrä leikkeitä jokaiselle lintulajille iästä tai levyn käytöstä riippumatta. Auttaa säilyttämään harvinaisia tallenteita.",
         "keepSpectrograms": "Säilytä spektrogrammikuvat",

@@ -98,16 +98,9 @@ func AgeBasedCleanup(quit <-chan struct{}, db Interface) CleanupResult {
 		logger.String("timestamp", time.Now().Format(time.RFC3339)))
 
 	// Perform initial setup (get files, settings, check if proceed)
-	files, baseDir, retention, proceed, initialResult := prepareInitialCleanup(quit, db)
+	files, baseDir, retention, proceed, initialResult := prepareInitialCleanup(quit, db, GetDetailedDiskUsage)
 	if !proceed {
-		GetLogger().Info("Age-based cleanup run completed",
-			logger.String("policy", "age"),
-			logger.String("result", "no action needed"),
-			logger.Int("files_removed", 0),
-			logger.Int("disk_utilization", initialResult.DiskUtilization),
-			logger.String("timestamp", time.Now().Format(time.RFC3339)),
-			logger.Int64("duration_ms", 0))
-		return initialResult
+		return initialResult // prepareInitialCleanup logged the reason
 	}
 
 	startTime := time.Now() // Track cleanup duration
@@ -190,9 +183,9 @@ func AgeBasedCleanup(quit <-chan struct{}, db Interface) CleanupResult {
 	// enough, or errored) is visible even when the final usage check fails.
 	// The age policy has no usage target, so usageBefore/usageThreshold are not
 	// applicable; usageAfter is reported when the final lookup succeeded.
-	usageAfter := unknownUsagePercent
+	usageAfter := float64(unknownUsagePercent)
 	if diskErr == nil {
-		usageAfter = int(diskUsage)
+		usageAfter = diskUsage
 	}
 	logCleanupSummary(&cleanupSummary{
 		policy:           "age",
