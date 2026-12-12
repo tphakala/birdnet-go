@@ -1116,6 +1116,26 @@ func TestProcessUsageDeletionLoopStats(t *testing.T) {
 		}, stats)
 	})
 
+	t.Run("a failed periodic reading keeps the estimate", func(t *testing.T) {
+		t.Parallel()
+		testDir := t.TempDir()
+		files := []FileInfo{
+			makeUsageTestFile(t, testDir, "species_a", 100, false),
+			makeUsageTestFile(t, testDir, "species_b", 100, false),
+			makeUsageTestFile(t, testDir, "species_c", 100, false),
+		}
+
+		// The estimate goes from 95% to 85% and 75%, and every reading fails.
+		params := newUsageLoopTestParams(1000, 950, 80, 0)
+		params.refreshInterval = 1
+		run, _ := newTestRun(t)
+		deletedCount, _, _, stats, loopErr := processUsageDeletionLoop(files, buildSpeciesSubDirCountMap(files), params, testDir, run)
+
+		require.NoError(t, loopErr)
+		assert.Equal(t, 2, deletedCount)
+		assert.Equal(t, stopBelowThreshold, stats.StopReason)
+	})
+
 	t.Run("time budget stop does not tally remaining files", func(t *testing.T) {
 		t.Parallel()
 		testDir := t.TempDir()
