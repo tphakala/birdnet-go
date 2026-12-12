@@ -2,6 +2,9 @@
 
 package diskmanager
 
+// percentScale converts a fraction to percent.
+const percentScale = 100
+
 // DiskSpaceInfo holds the disk space a process without root privileges can use.
 type DiskSpaceInfo struct {
 	TotalBytes uint64 // UsedBytes plus the space still available
@@ -15,7 +18,7 @@ func (d DiskSpaceInfo) usagePercent() float64 {
 	if d.TotalBytes == 0 {
 		return 0
 	}
-	return float64(d.UsedBytes) * 100 / float64(d.TotalBytes)
+	return float64(d.UsedBytes) * percentScale / float64(d.TotalBytes)
 }
 
 // GetDiskUsage returns the disk usage percentage for the given path, based on the

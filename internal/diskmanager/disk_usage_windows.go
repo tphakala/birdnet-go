@@ -26,9 +26,8 @@ func GetDetailedDiskUsage(path string) (DiskSpaceInfo, error) {
 		return DiskSpaceInfo{}, errors.Newf("diskmanager: failed to convert path to UTF16: %w", err).
 			Component("diskmanager").
 			Category(errors.CategoryDiskUsage).
-			Context("path", path).
-			Context("operation", "utf16_conversion").
 			Timing("detailed_disk_usage_check", time.Since(startTime)).
+			Context("operation", "utf16_conversion"). // After Timing, which sets its own operation
 			Build()
 	}
 
