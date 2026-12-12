@@ -46,7 +46,9 @@ func GetAvailableSpace(baseDir string) (uint64, error) {
 	if stat.Bsize <= 0 {
 		return 0, fmt.Errorf("diskmanager: invalid block size %d from filesystem", stat.Bsize)
 	}
-	bsize := uint64(stat.Bsize) //nolint:unconvert // stat.Bsize is int64 on Linux, int32 on Darwin, uint64 on FreeBSD
+	bsize := uint64(stat.Bsize) //nolint:unconvert // Bsize is already uint64 on FreeBSD, but not on Linux or Darwin; validated as positive above
+	// Bavail is signed on FreeBSD and goes negative once usage enters the root reserve.
+	// Converting it then would wrap to a huge free space value, so report none instead.
 	if stat.Bavail > 0 {
 		return uint64(stat.Bavail) * bsize, nil //nolint:unconvert // stat.Bavail is int64 on FreeBSD
 	}
@@ -87,8 +89,9 @@ func GetDetailedDiskUsage(path string) (DiskSpaceInfo, error) {
 		return DiskSpaceInfo{}, descriptiveErr
 	}
 
-	bsize := uint64(stat.Bsize) //nolint:unconvert // stat.Bsize is int64 on Linux, int32 on Darwin, uint64 on FreeBSD
+	bsize := uint64(stat.Bsize) //nolint:unconvert // Bsize is already uint64 on FreeBSD, but not on Linux or Darwin; validated as positive above
 	totalBytes := stat.Blocks * bsize
+	// Space available to a non-root user. See GetAvailableSpace for the Bavail check.
 	var freeBytes uint64
 	if stat.Bavail > 0 {
 		freeBytes = uint64(stat.Bavail) * bsize //nolint:unconvert // stat.Bavail is int64 on FreeBSD
