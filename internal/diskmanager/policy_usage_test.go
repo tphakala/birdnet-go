@@ -1449,6 +1449,13 @@ func TestUsageLoopRechecksBeforeStopping(t *testing.T) {
 	neverGrows := func(freed uint64) DiskSpaceInfo {
 		return DiskSpaceInfo{TotalBytes: usedBytes - freed, UsedBytes: usedBytes - freed}
 	}
+	// freedElsewhere reads the same until 80 bytes are freed, and 50% after that.
+	freedElsewhere := func(freed uint64) DiskSpaceInfo {
+		if freed < 80 {
+			return neverGrows(freed)
+		}
+		return DiskSpaceInfo{TotalBytes: usedBytes, UsedBytes: usedBytes / 2}
+	}
 	tests := []struct {
 		name            string
 		availableBytes  uint64
@@ -1475,9 +1482,13 @@ func TestUsageLoopRechecksBeforeStopping(t *testing.T) {
 			wantDeleted: 1, wantReadings: 1,
 		},
 		{
-			// The run goes on once. A periodic reading after that would keep it going.
+			// The run goes on once. The periodic reading after that must not keep it going.
 			name: "available space never grows", refreshInterval: 8, reading: neverGrows,
-			wantDeleted: 11, wantReadings: 1,
+			wantDeleted: 11, wantReadings: 2,
+		},
+		{
+			name: "space freed elsewhere after the recheck", refreshInterval: 8, reading: freedElsewhere,
+			wantDeleted: 8, wantReadings: 2, wantSkipNext: true,
 		},
 		{
 			// The estimate falls below the target with the 6th clip, when a periodic reading is due.
@@ -1486,7 +1497,11 @@ func TestUsageLoopRechecksBeforeStopping(t *testing.T) {
 		},
 		{
 			name: "a clip found gone after the recheck", refreshInterval: 50, vanishedClip: 8, reading: neverGrows,
-			wantDeleted: 10, wantReadings: 1,
+			wantDeleted: 10, wantReadings: 2,
+		},
+		{
+			name: "a clip found gone with space freed elsewhere", refreshInterval: 50, vanishedClip: 8, reading: freedElsewhere,
+			wantDeleted: 8, wantReadings: 2, wantSkipNext: true,
 		},
 		{
 			// New clips take the space the run frees. The periodic reading must count them. With
