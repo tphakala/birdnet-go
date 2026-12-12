@@ -35,7 +35,8 @@ const (
 
 // usageRefreshEveryDeletions is how often (in deletions) the loop replaces its
 // estimate of used bytes with a real disk usage reading. A clip found already
-// gone also triggers a reading (see updateUsageAfterVanishedFile).
+// gone also triggers a reading (see updateUsageAfterVanishedFile). Both end once
+// recheckEstimate ran.
 const usageRefreshEveryDeletions = 50
 
 // UsageBasedCleanup removes clips from the filesystem based on disk usage and the number of clips per species.
@@ -199,6 +200,7 @@ type usageLoopParams struct {
 	minClipsPerSpecies int           // Minimum number of clips to preserve per species per directory
 	refreshInterval    int           // How often to refresh actual disk usage (every N deletions)
 	keepSpectrograms   bool          // Whether to keep spectrograms when deleting audio files
+	rechecked          bool          // Whether recheckEstimate ran; no disk reading replaces the estimate after it
 
 	// readDiskUsage takes a real disk reading. It is a field so tests can fake it.
 	readDiskUsage func(path string) (DiskSpaceInfo, error)
@@ -225,8 +227,13 @@ func (p *usageLoopParams) subtractFromEstimate(file *FileInfo) {
 // estimate still counts it depends on when the last disk reading was taken, so it
 // takes a fresh reading: keeping the old estimate would let the run over-delete,
 // and subtracting the size could count the file twice and stop the run early. When
-// the reading fails it subtracts the size, which errs on the side of keeping clips.
+// the reading fails, or after recheckEstimate, it subtracts the size, which errs on
+// the side of keeping clips.
 func updateUsageAfterVanishedFile(file *FileInfo, baseDir string, params *usageLoopParams) {
+	if params.rechecked {
+		params.subtractFromEstimate(file)
+		return
+	}
 	info, err := params.readDiskUsage(baseDir)
 	if err != nil {
 		GetLogger().Debug("Failed to read disk usage after a vanished clip, subtracting its size",
@@ -247,9 +254,10 @@ func updateUsageAfterVanishedFile(file *FileInfo, baseDir string, params *usageL
 // The used bytes of the reading count only when they are below the estimate. A higher value
 // can mean that the filesystem does not show the freed space yet, or that a snapshot holds
 // it, and trusting it would delete clips that need not go. When the reading fails the
-// estimate stands. The loop calls this once per run: on a filesystem whose available space
-// never grows, every reading would keep the run going until no clip is left.
+// estimate stands. It is the last reading the loop uses: on a filesystem whose available
+// space never grows, every further one could keep the run going until no clip is left.
 func recheckEstimate(baseDir string, params *usageLoopParams) {
+	params.rechecked = true
 	info, err := params.readDiskUsage(baseDir)
 	if err != nil {
 		GetLogger().Warn("Failed to check disk usage before ending cleanup, using the estimated usage",
@@ -282,7 +290,6 @@ func processUsageDeletionLoop(files []FileInfo, speciesMonthCount map[string]map
 
 	deletedCount = 0
 	errorCount := 0
-	rechecked := false // whether recheckEstimate already ran; once per run, see there
 	lastKnownGoodUsagePercent = params.diskInfo.usagePercent()
 
 	log := GetLogger()
@@ -307,8 +314,7 @@ func processUsageDeletionLoop(files []FileInfo, speciesMonthCount map[string]map
 		refreshUsageDataIfNeeded(deletedCount, baseDir, params)
 
 		currentUsagePercent := params.diskInfo.usagePercent()
-		if currentUsagePercent < params.usageThreshold && !rechecked {
-			rechecked = true
+		if currentUsagePercent < params.usageThreshold && !params.rechecked {
 			recheckEstimate(baseDir, params)
 			currentUsagePercent = params.diskInfo.usagePercent()
 		}
@@ -532,9 +538,9 @@ func sortFilesForUsage(files []FileInfo, speciesMonthCount map[string]map[string
 }
 
 // refreshUsageDataIfNeeded replaces the estimate in params.diskInfo with a real disk reading
-// every params.refreshInterval deletions, which limits the I/O impact.
+// every params.refreshInterval deletions, which limits the I/O impact, until recheckEstimate ran.
 func refreshUsageDataIfNeeded(deletedCount int, baseDir string, params *usageLoopParams) {
-	if deletedCount == 0 || deletedCount%params.refreshInterval != 0 {
+	if params.rechecked || deletedCount == 0 || deletedCount%params.refreshInterval != 0 {
 		return
 	}
 	log := GetLogger()

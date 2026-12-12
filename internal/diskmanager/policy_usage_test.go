@@ -1445,10 +1445,15 @@ func TestUsageLoopRechecksBeforeStopping(t *testing.T) {
 		usedBytes = 1000
 		maxUsage  = "95%"
 	)
+	// neverGrows reads 100% whatever is deleted: without a limit every clip would go.
+	neverGrows := func(freed uint64) DiskSpaceInfo {
+		return DiskSpaceInfo{TotalBytes: usedBytes - freed, UsedBytes: usedBytes - freed}
+	}
 	tests := []struct {
 		name            string
 		availableBytes  uint64
 		refreshInterval int
+		vanishedClip    int // index of a clip removed after the scan; 0 for none
 		reading         func(freed uint64) DiskSpaceInfo
 		wantDeleted     int
 		wantReadings    int
@@ -1470,12 +1475,13 @@ func TestUsageLoopRechecksBeforeStopping(t *testing.T) {
 			wantDeleted: 1, wantReadings: 1,
 		},
 		{
-			// Usage stays at 100% whatever is deleted: without a limit every clip would go.
-			name: "available space never grows", refreshInterval: 50,
-			reading: func(freed uint64) DiskSpaceInfo {
-				return DiskSpaceInfo{TotalBytes: usedBytes - freed, UsedBytes: usedBytes - freed}
-			},
+			// The run goes on once. A periodic reading after that would keep it going.
+			name: "available space never grows", refreshInterval: 8, reading: neverGrows,
 			wantDeleted: 11, wantReadings: 1,
+		},
+		{
+			name: "a clip vanished after the recheck", refreshInterval: 50, vanishedClip: 8, reading: neverGrows,
+			wantDeleted: 10, wantReadings: 1,
 		},
 		{
 			// New clips take the space the run frees. The periodic reading must count them.
@@ -1491,6 +1497,9 @@ func TestUsageLoopRechecksBeforeStopping(t *testing.T) {
 			files := makeDrainFiles(t, dir, clipCount)
 			for i := range files {
 				files[i].Size = clipSize
+			}
+			if tt.vanishedClip > 0 {
+				require.NoError(t, os.Remove(files[tt.vanishedClip].Path))
 			}
 			readings := 0
 			read := func(string) (DiskSpaceInfo, error) {
