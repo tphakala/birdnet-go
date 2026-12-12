@@ -4,6 +4,8 @@
   import AudioPlayer from '$lib/desktop/components/media/AudioPlayer.svelte';
   import SpectrogramImage from '$lib/desktop/components/media/SpectrogramImage.svelte';
   import MobileAudioPlayer from '$lib/desktop/components/media/MobileAudioPlayer.svelte';
+  import SkeletonStatus from '$lib/desktop/components/ui/SkeletonStatus.svelte';
+  import Skeleton from '$lib/desktop/components/ui/Skeleton.svelte';
   import DatePicker from '$lib/desktop/components/ui/DatePicker.svelte';
   import { handleBirdImageError } from '$lib/desktop/components/ui/image-utils';
   import TimeOfDayIcon, { isTimeOfDay } from '$lib/desktop/components/ui/TimeOfDayIcon.svelte';
@@ -26,11 +28,12 @@
     XCircle,
   } from '@lucide/svelte';
   import { navigation } from '$lib/stores/navigation.svelte';
-  import { untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { dropdown } from '$lib/utils/transitions';
   import { hasReviewPermission, isAuthenticated } from '$lib/utils/auth';
   import { loggers } from '$lib/utils/logger';
   import { buildAppUrl } from '$lib/utils/urlHelpers';
+  import { buildSearchUrl, readSearchQuery, type SearchQuery } from '$lib/utils/searchQuery';
   import {
     loadDictionary,
     searchScientificByCommon,
@@ -41,6 +44,8 @@
   // SPINNER CONTROL: Set to false to disable loading spinners (reduces flickering)
   // Change back to true to re-enable spinners for testing
   const ENABLE_LOADING_SPINNERS = false;
+  const SEARCH_SKELETON_ROWS = 5;
+  const SEARCH_LOADING_STATUS_ID = 'search-loading-status';
 
   // Map user's temperature preference to TemperatureUnit format
   // Settings store uses 'celsius'/'fahrenheit', but formatters use 'metric'/'imperial'/'standard'
@@ -82,10 +87,10 @@
     name: string;
   }
 
-  type VerifiedStatus = 'any' | 'correct' | 'unverified' | 'false_positive';
-  type LockedStatus = 'any' | 'locked' | 'unlocked';
-  type TimeOfDayFilter = 'any' | 'day' | 'night' | 'sunrise' | 'sunset';
-  type SortBy = 'date_desc' | 'date_asc' | 'species_asc' | 'confidence_desc';
+  type VerifiedStatus = SearchQuery['verifiedStatus'];
+  type LockedStatus = SearchQuery['lockedStatus'];
+  type TimeOfDayFilter = SearchQuery['timeOfDay'];
+  type SortBy = SearchQuery['sortBy'];
 
   let clipExtractionEnabled = $derived($isAuthenticated);
   let canReview = $derived($hasReviewPermission);
@@ -99,6 +104,7 @@
    * Toggle the quick-review dropdown for a search result.
    */
   function toggleReviewMenu(resultId: string) {
+    if (isLoading) return;
     reviewOpenForId = reviewOpenForId === resultId ? null : resultId;
   }
 
@@ -134,6 +140,7 @@
     resultId: string,
     status: 'correct' | 'false_positive'
   ): Promise<void> {
+    if (isLoading) return;
     closeReviewMenu();
     try {
       await fetchWithCSRF(`/api/v2/detections/${resultId}/review`, {
@@ -177,6 +184,7 @@
   let formSubmitted = $state(false);
   let advancedFilters = $state(false);
   let isLoading = $state(false);
+  const initialLoading = $derived(isLoading && !formSubmitted);
   let currentPage = $state(1);
   let totalPages = $state(1);
   let results = $state<SearchResult[]>([]);
@@ -191,6 +199,81 @@
   let expandedItems = $state(new Set<string>());
   let hasConfidenceError = $state(false);
   let showTooltip = $state<string | null>(null);
+  let searchController: AbortController | null = null;
+  let submittedQuery: SearchQuery | null = null;
+
+  onDestroy(() => searchController?.abort());
+
+  $effect(() => {
+    const path = navigation.currentPath;
+    const search = navigation.currentSearch;
+    const navigationType = navigation.navigationType;
+    untrack(() => {
+      // Reselecting Search keeps this view mounted but pushes a bare URL.
+      // Persist only the applied query; draft form edits must remain unsaved.
+      if (navigationType === 'push' && /^\/ui\/search$/.test(path) && !search && submittedQuery) {
+        saveSearchToUrl(submittedQuery);
+      }
+    });
+  });
+
+  onMount(() => {
+    const searchPath = window.location.pathname;
+    restoreSearchFromUrl();
+
+    function handlePopState() {
+      // App routing tracks only the pathname, so query-only Back/Forward
+      // navigation leaves this component mounted. Ignore events leaving Search.
+      if (window.location.pathname === searchPath) restoreSearchFromUrl();
+    }
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  });
+
+  function restoreSearchFromUrl() {
+    const query = readSearchQuery(window.location.search);
+    clearSearchState();
+    advancedFilters = false;
+    if (!query) return;
+
+    speciesSearchTerm = query.species;
+    dateRange = { start: query.dateStart, end: query.dateEnd };
+    confidenceRange = {
+      min: Math.round(query.confidenceMin * 100),
+      max: Math.round(query.confidenceMax * 100),
+    };
+    verifiedStatus = query.verifiedStatus;
+    lockedStatus = query.lockedStatus;
+    sourceFilter = query.deviceFilter;
+    timeOfDayFilter = query.timeOfDay;
+    sortBy = query.sortBy;
+    advancedFilters =
+      query.confidenceMin !== 0 ||
+      query.confidenceMax !== 1 ||
+      query.verifiedStatus !== 'any' ||
+      query.lockedStatus !== 'any' ||
+      query.deviceFilter !== '' ||
+      query.timeOfDay !== 'any';
+    void submitSearch(query.page);
+  }
+
+  function saveSearchToUrl(query: SearchQuery | null) {
+    try {
+      navigation.writeUrl(buildSearchUrl(window.location.href, query));
+    } catch (error) {
+      // Safari can reject frequent history writes. Searching must still work.
+      logger.warn('Failed to save search URL:', error);
+    }
+  }
+
+  function openDetection(id: string) {
+    if (isLoading) return;
+    // Re-selecting the active Search sidebar link can replace the URL with a
+    // bare path without remounting us. Preserve the submitted results' query,
+    // including when the user has edited the form without submitting again.
+    if (submittedQuery) saveSearchToUrl(submittedQuery);
+    navigation.navigate(`/ui/detections/${id}`);
+  }
 
   // Fetch available audio sources for the source filter dropdown.
   // The endpoint requires authentication, so skip the request for guests
@@ -271,10 +354,30 @@
     if (isLoading) return;
     if (!validateForm()) return;
 
+    const controller = new AbortController();
+    searchController = controller;
     isLoading = true;
     errorMessage = '';
-    currentPage = page;
     expandedItems.clear(); // Reset expanded state when loading new results
+
+    // Capture the submitted values before dictionary/API requests can yield to
+    // edits or navigation. Replace this history entry so Back returns directly
+    // from a detection to the search, without stepping through sort/page changes.
+    const query: SearchQuery = {
+      species: speciesSearchTerm,
+      dateStart: dateRange.start,
+      dateEnd: dateRange.end,
+      confidenceMin: confidenceRange.min / 100,
+      confidenceMax: confidenceRange.max / 100,
+      verifiedStatus,
+      lockedStatus,
+      deviceFilter: sourceFilter,
+      timeOfDay: timeOfDayFilter,
+      page,
+      sortBy,
+    };
+    submittedQuery = query;
+    saveSearchToUrl(query);
 
     try {
       // Resolve the typed text to scientific names via the visitor's per-locale
@@ -298,23 +401,14 @@
       let resolvedScientific: string[] = [];
       if (PER_VISITOR_SPECIES_LOCALE_ENABLED) {
         await loadDictionary();
-        resolvedScientific = searchScientificByCommon(speciesSearchTerm);
+        resolvedScientific = searchScientificByCommon(query.species);
       }
+      if (controller.signal.aborted) return;
 
       // Build request body
       const requestBody = {
-        species: speciesSearchTerm,
+        ...query,
         speciesScientific: resolvedScientific,
-        dateStart: dateRange.start,
-        dateEnd: dateRange.end,
-        confidenceMin: confidenceRange.min / 100,
-        confidenceMax: confidenceRange.max / 100,
-        verifiedStatus: verifiedStatus,
-        lockedStatus: lockedStatus,
-        deviceFilter: sourceFilter,
-        timeOfDay: timeOfDayFilter,
-        page: currentPage,
-        sortBy: sortBy,
       };
 
       interface SearchResponse {
@@ -323,25 +417,36 @@
         pages: number;
       }
 
-      const data = await api.post<SearchResponse>('/api/v2/search', requestBody);
+      const data = await api.post<SearchResponse>('/api/v2/search', requestBody, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
 
+      currentPage = page;
       results = data.results ?? [];
       totalResults = data.total ?? 0;
       totalPages = data.pages ?? 1;
       formSubmitted = true;
     } catch (error: unknown) {
-      // Handle search error silently
+      if (controller.signal.aborted) return;
+      currentPage = page;
       errorMessage = t('search.errors.searchFailed', {
         error: error instanceof Error ? error.message : 'Unknown error',
       });
       results = [];
     } finally {
-      isLoading = false;
+      if (searchController === controller) {
+        searchController = null;
+        isLoading = false;
+      }
     }
   }
 
-  // Reset form
-  function resetForm() {
+  function clearSearchState() {
+    searchController?.abort();
+    searchController = null;
+    submittedQuery = null;
+    isLoading = false;
     speciesSearchTerm = '';
     dateRange.start = '';
     dateRange.end = '';
@@ -351,10 +456,20 @@
     lockedStatus = 'any';
     sourceFilter = '';
     timeOfDayFilter = 'any';
+    sortBy = 'date_desc';
+    currentPage = 1;
+    totalPages = 1;
+    totalResults = 0;
     formSubmitted = false;
     results = [];
     errorMessage = '';
     expandedItems.clear();
+  }
+
+  // Reset form
+  function resetForm() {
+    clearSearchState();
+    saveSearchToUrl(null);
   }
 
   // Format date for display
@@ -367,7 +482,7 @@
 
   // Handle pagination
   function goToPage(page: number) {
-    if (page < 1 || page > totalPages) return;
+    if (isLoading || page < 1 || page > totalPages) return;
     submitSearch(page);
   }
 
@@ -742,9 +857,17 @@
         <!-- Results Count & Sorting -->
         {#if formSubmitted}
           <div class="flex items-center gap-4">
-            <span class="text-sm text-[var(--color-base-content)] opacity-70" aria-live="polite">
-              {formatResultsCount(totalResults)}
-            </span>
+            {#if isLoading}
+              <SkeletonStatus
+                id={SEARCH_LOADING_STATUS_ID}
+                label={t('search.loadingResults')}
+                className="text-sm"
+              />
+            {:else}
+              <span class="text-sm text-[var(--color-base-content)] opacity-70" aria-live="polite">
+                {formatResultsCount(totalResults)}
+              </span>
+            {/if}
             <div class="dropdown dropdown-end">
               <div
                 tabindex={isLoading ? -1 : 0}
@@ -808,6 +931,12 @@
               </ul>
             </div>
           </div>
+        {:else if initialLoading}
+          <SkeletonStatus
+            id={SEARCH_LOADING_STATUS_ID}
+            label={t('search.loadingResults')}
+            className="text-sm"
+          />
         {/if}
       </div>
 
@@ -820,7 +949,7 @@
       {/if}
 
       <!-- When no search performed yet -->
-      {#if !formSubmitted}
+      {#if !formSubmitted && !isLoading && !errorMessage}
         <div
           class="mt-6 bg-[var(--color-base-200)] rounded-lg p-4 flex flex-col items-center justify-center min-h-[200px]"
           aria-labelledby="search-results-heading"
@@ -837,28 +966,11 @@
         </div>
       {/if}
 
-      <!-- Loading indicator -->
-      {#if ENABLE_LOADING_SPINNERS && isLoading && formSubmitted}
-        <div
-          class="mt-6 bg-[var(--color-base-200)] rounded-lg p-4 flex flex-col items-center justify-center min-h-[200px]"
-          aria-live="polite"
-          aria-busy="true"
-        >
-          <span
-            class="loading loading-spinner loading-lg text-[var(--text-primary)]"
-            aria-hidden="true"
-          ></span>
-          <p class="text-[var(--color-base-content)] opacity-50 text-center mt-4">
-            {t('search.loadingResults')}
-          </p>
-        </div>
-      {/if}
-
       <!-- Search results - table for md+, cards for mobile -->
-      {#if formSubmitted && !isLoading && results.length > 0}
+      {#if initialLoading || (formSubmitted && results.length > 0)}
         <!-- Desktop/tablet table -->
         <div class="overflow-x-auto mt-4 hidden md:block" aria-labelledby="search-results-heading">
-          <table class="table w-full">
+          <table class="table w-full" aria-busy={isLoading}>
             <thead>
               <tr>
                 <th scope="col">{t('search.tableHeaders.dateTime')}</th>
@@ -871,6 +983,32 @@
               </tr>
             </thead>
             <tbody>
+              {#if initialLoading}
+                {#each { length: SEARCH_SKELETON_ROWS } as _, index (index)}
+                  <tr
+                    aria-hidden="true"
+                    class={index % 2 === 0
+                      ? 'bg-[var(--color-base-100)]'
+                      : 'bg-[var(--color-base-200)]'}
+                  >
+                    <td><Skeleton className="h-4 w-28" /></td>
+                    <td><Skeleton className="h-4 w-16" /></td>
+                    <td>
+                      <div class="flex items-center gap-2">
+                        <Skeleton className="w-12 h-9 shrink-0 rounded-md" />
+                        <div class="space-y-1">
+                          <Skeleton className="h-4 w-32" />
+                          <Skeleton className="h-3 w-24" />
+                        </div>
+                      </div>
+                    </td>
+                    <td><Skeleton className="h-4 w-24" /></td>
+                    <td><Skeleton className="h-5 w-20" /></td>
+                    <td><Skeleton className="h-5 w-28" /></td>
+                    <td><Skeleton className="h-8 w-20" /></td>
+                  </tr>
+                {/each}
+              {/if}
               <!-- Loop through results -->
               {#each results as result, index (result.id)}
                 {@const displayName = localizeSpeciesName(result.scientificName, result.commonName)}
@@ -1012,6 +1150,9 @@
                               e.stopPropagation();
                               toggleReviewMenu(result.id);
                             }}
+                            aria-disabled={isLoading}
+                            aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
+                            title={isLoading ? t('search.loadingResults') : undefined}
                             aria-label={t('search.review.reviewDetection', {
                               species: displayName || t('search.detailsPanel.unknownSpecies'),
                             })}
@@ -1028,6 +1169,9 @@
                             >
                               <button
                                 class="review-dropdown-item correct"
+                                aria-disabled={isLoading}
+                                aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
+                                title={isLoading ? t('search.loadingResults') : undefined}
                                 onclick={e => {
                                   e.stopPropagation();
                                   submitVerification(result.id, 'correct');
@@ -1038,6 +1182,9 @@
                               </button>
                               <button
                                 class="review-dropdown-item false-positive"
+                                aria-disabled={isLoading}
+                                aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
+                                title={isLoading ? t('search.loadingResults') : undefined}
                                 onclick={e => {
                                   e.stopPropagation();
                                   submitVerification(result.id, 'false_positive');
@@ -1052,7 +1199,10 @@
                       {/if}
                       <button
                         class="btn btn-xs btn-square"
-                        onclick={() => navigation.navigate(`/ui/detections/${result.id}`)}
+                        onclick={() => openDetection(result.id)}
+                        aria-disabled={isLoading}
+                        aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
+                        title={isLoading ? t('search.loadingResults') : undefined}
                         aria-label={t('search.detailsPanel.viewDetails', {
                           species: displayName || t('search.detailsPanel.unknownSpecies'),
                         })}
@@ -1182,7 +1332,34 @@
         </div>
 
         <!-- Mobile card list -->
-        <div class="md:hidden mt-4 space-y-2" aria-labelledby="search-results-heading">
+        <div
+          class="md:hidden mt-4 space-y-2"
+          aria-labelledby="search-results-heading"
+          aria-busy={isLoading}
+        >
+          {#if initialLoading}
+            {#each { length: SEARCH_SKELETON_ROWS } as _, index (index)}
+              <div class="bg-[var(--color-base-100)] rounded-lg p-3" aria-hidden="true">
+                <div class="flex items-start gap-3">
+                  <div class="w-16 shrink-0 space-y-1">
+                    <Skeleton className="h-4 w-full" />
+                    <Skeleton className="h-6 w-full" />
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center gap-2">
+                      <Skeleton className="w-12 h-9 shrink-0 rounded-md" />
+                      <div class="space-y-1">
+                        <Skeleton className="h-4 w-32" />
+                        <Skeleton className="h-3 w-24" />
+                      </div>
+                    </div>
+                    <Skeleton className="mt-2 h-5 w-40" />
+                    <Skeleton className="mt-2 h-8 w-20" />
+                  </div>
+                </div>
+              </div>
+            {/each}
+          {/if}
           {#each results as result (result.id)}
             {@const displayName = localizeSpeciesName(result.scientificName, result.commonName)}
             <section class="bg-[var(--color-base-100)] rounded-lg p-3">
@@ -1280,6 +1457,9 @@
                             e.stopPropagation();
                             toggleReviewMenu(result.id);
                           }}
+                          aria-disabled={isLoading}
+                          aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
+                          title={isLoading ? t('search.loadingResults') : undefined}
                           aria-label={t('search.review.reviewDetection', {
                             species: displayName || t('search.detailsPanel.unknownSpecies'),
                           })}
@@ -1297,6 +1477,9 @@
                           >
                             <button
                               class="review-dropdown-item correct"
+                              aria-disabled={isLoading}
+                              aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
+                              title={isLoading ? t('search.loadingResults') : undefined}
                               onclick={e => {
                                 e.stopPropagation();
                                 submitVerification(result.id, 'correct');
@@ -1307,6 +1490,9 @@
                             </button>
                             <button
                               class="review-dropdown-item false-positive"
+                              aria-disabled={isLoading}
+                              aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
+                              title={isLoading ? t('search.loadingResults') : undefined}
                               onclick={e => {
                                 e.stopPropagation();
                                 submitVerification(result.id, 'false_positive');
@@ -1333,7 +1519,10 @@
                     {/if}
                     <button
                       class="btn btn-outline btn-sm"
-                      onclick={() => navigation.navigate(`/ui/detections/${result.id}`)}
+                      onclick={() => openDetection(result.id)}
+                      aria-disabled={isLoading}
+                      aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
+                      title={isLoading ? t('search.loadingResults') : undefined}
                       aria-label={t('search.detailsPanel.viewDetails', {
                         species: displayName || t('search.detailsPanel.unknownSpecies'),
                       })}
@@ -1362,7 +1551,7 @@
       {/if}
 
       <!-- Empty state - when search returns no results -->
-      {#if formSubmitted && !isLoading && results.length === 0 && !errorMessage}
+      {#if formSubmitted && results.length === 0 && !errorMessage}
         <div
           class="mt-6 bg-[var(--color-base-200)] rounded-lg p-4 flex flex-col items-center justify-center min-h-[200px]"
         >
@@ -1377,13 +1566,15 @@
       {/if}
 
       <!-- Pagination - visible when results are available -->
-      {#if formSubmitted && !isLoading && totalPages > 1}
+      {#if formSubmitted && totalPages > 1}
         <div class="flex justify-center mt-6">
           <div class="join">
             <button
               class="join-item btn"
               onclick={() => goToPage(currentPage - 1)}
-              disabled={currentPage <= 1}
+              aria-disabled={isLoading || currentPage <= 1}
+              aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
+              title={isLoading ? t('search.loadingResults') : undefined}
             >
               «
             </button>
@@ -1393,7 +1584,9 @@
             <button
               class="join-item btn"
               onclick={() => goToPage(currentPage + 1)}
-              disabled={currentPage >= totalPages}
+              aria-disabled={isLoading || currentPage >= totalPages}
+              aria-describedby={isLoading ? SEARCH_LOADING_STATUS_ID : undefined}
+              title={isLoading ? t('search.loadingResults') : undefined}
             >
               »
             </button>
@@ -1405,6 +1598,11 @@
 </div>
 
 <style>
+  button[aria-disabled='true'] {
+    cursor: not-allowed;
+    color: var(--text-muted);
+  }
+
   .card-padding {
     padding: 1rem;
   }
