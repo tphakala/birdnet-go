@@ -63,11 +63,11 @@ func GetDetailedDiskUsage(path string) (DiskSpaceInfo, error) {
 	return diskSpaceInfoFromStatfs(&stat), nil
 }
 
-// diskSpaceInfoFromStatfs converts block counts to bytes the way df does: the total is
-// used plus available space. Blocks that are neither used nor available, such as the
-// ext4 root reserve or the unpaired part of an uneven btrfs RAID1, are left out, so
-// usage reaches 100% when a non-root process runs out of space. stat.Bsize must be
-// positive.
+// diskSpaceInfoFromStatfs converts block counts to bytes. The total is used plus
+// available space, the sum df divides by for its Use% column, not the size of the
+// filesystem. Blocks that are neither used nor available, such as the ext4 root reserve
+// or the unpaired part of an uneven btrfs RAID1, are left out, so usage reaches 100%
+// when a non-root process runs out of space. stat.Bsize must be positive.
 func diskSpaceInfoFromStatfs(stat *syscall.Statfs_t) DiskSpaceInfo {
 	bsize := uint64(stat.Bsize) //nolint:unconvert // Bsize is already uint64 on FreeBSD, but not on Linux or Darwin
 	// Some filesystems report more free blocks than blocks; used must not wrap around.
