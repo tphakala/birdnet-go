@@ -11,8 +11,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/conf/conftest"
 	mock_diskmanager "github.com/tphakala/birdnet-go/internal/diskmanager/mocks"
 	"github.com/tphakala/birdnet-go/internal/errors"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 )
 
 // MockFileInfo implements os.FileInfo for testing
@@ -1348,4 +1350,29 @@ func TestUsageCheckProceedsWhenNotSkipped(t *testing.T) {
 		require.ErrorIs(t, err, errRead)
 		assert.False(t, proceed)
 	})
+}
+
+// TestUsageCleanupReportsFailedReading verifies that a run whose disk reading fails is
+// logged as failed, not as a run that found usage below the threshold. Not parallel: it
+// replaces the global settings snapshot and logger.
+func TestUsageCleanupReportsFailedReading(t *testing.T) {
+	baseDir := t.TempDir()
+	settings := conftest.NewTestSettings().WithAudioExport(baseDir, "wav", "96k").Apply()
+	t.Cleanup(func() { conftest.NewTestSettings().Apply() })
+	retention := &settings.Realtime.Audio.Export.Retention
+	retention.Policy = "usage"
+	retention.MaxUsage = "0%" // usage is never below 0%, so the skip check lets the run through
+	writeFileIn(t, baseDir, "2020/01/bubo_bubo_80p_20200101T000000Z.wav", "audio")
+
+	errRead := errors.NewStd("statfs failed")
+	var result CleanupResult
+	out := logtest.Capture(t, func() {
+		result = usageBasedCleanup(make(chan struct{}), &MockDB{}, func(string) (DiskSpaceInfo, error) {
+			return DiskSpaceInfo{}, errRead
+		})
+	})
+
+	require.ErrorIs(t, result.Err, errRead)
+	assert.NotContains(t, out, "usage below threshold")
+	assert.Regexp(t, `level=ERROR .*Usage-based cleanup failed.*statfs failed`, out)
 }

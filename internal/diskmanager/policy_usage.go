@@ -108,6 +108,15 @@ func usageBasedCleanup(quit <-chan struct{}, db Interface, readDiskUsage func(pa
 	// Get initial detailed disk usage and check if cleanup is needed *now*
 	// Only proceed if current usage is at or above the threshold
 	initialUsagePercent, diskInfo, proceedAfterUsageCheck, err := checkInitialUsage(baseDir, usageThreshold, readDiskUsage)
+	if err != nil {
+		GetLogger().Error("Usage-based cleanup failed",
+			logger.String("policy", "usage"),
+			logger.Error(err),
+			logger.Int("files_removed", 0),
+			logger.String("timestamp", time.Now().Format(time.RFC3339)),
+			logger.Int64("duration_ms", time.Since(startTime).Milliseconds()))
+		return CleanupResult{Err: err}
+	}
 	if !proceedAfterUsageCheck {
 		// Early completion - disk usage already below threshold
 		duration := time.Since(startTime)
@@ -120,7 +129,7 @@ func usageBasedCleanup(quit <-chan struct{}, db Interface, readDiskUsage func(pa
 			logger.String("timestamp", time.Now().Format(time.RFC3339)),
 			logger.Int64("duration_ms", duration.Milliseconds()))
 
-		return CleanupResult{Err: err, ClipsRemoved: 0, DiskUtilization: initialUsagePercent}
+		return CleanupResult{Err: nil, ClipsRemoved: 0, DiskUtilization: initialUsagePercent}
 	}
 
 	// Create a map to keep track of the number of files per species per subdirectory (Month folder)
