@@ -153,6 +153,14 @@ jobs:
       - name: Verify gcc
         run: gcc --version
 
+      - name: Install unzip
+        run: |
+          # Git for Windows no longer ships unzip (since 2.56.1.windows.2), so take
+          # it from the MSYS2 on the runner image. Git Bash puts its own tools
+          # first, so only commands it lacks resolve to the MSYS2 directory.
+          /c/msys64/usr/bin/pacman -Sy --noconfirm unzip
+          printf '%s\n' 'C:\msys64\usr\bin' >> "$GITHUB_PATH"
+
       - name: Setup TensorFlow headers
         run: |
           # Scripted directly rather than via Task: the Taskfile has no MSYS
