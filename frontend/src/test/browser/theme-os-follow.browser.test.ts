@@ -1,6 +1,6 @@
 /**
- * Browser Mode Test: the theme store follows real prefers-color-scheme change events until the
- * user picks a theme. jsdom has no matchMedia, so the unit test runs against a hand-written stub;
+ * Browser Mode Test: the theme store follows real prefers-color-scheme change events in System
+ * mode: until the user picks Light or Dark, and again after they pick System. jsdom has no matchMedia, so the unit test runs against a hand-written stub;
  * this one proves the listener is wired to a real MediaQueryList.
  */
 import { afterEach, expect, it } from 'vitest';
@@ -54,4 +54,23 @@ it('real OS changes are followed until a theme is chosen', async () => {
   await emulate('dark');
   expect(get(theme)).toBe('light');
   expect(localStorage.getItem('theme')).toBe('light');
+});
+
+it('after a fixed choice, System follows real OS changes again', async () => {
+  localStorage.setItem('theme', 'light');
+  await emulate('light');
+  cleanup = theme.initialize();
+
+  await emulate('dark');
+  expect(get(theme)).toBe('light');
+
+  theme.setMode('system');
+  expect(get(theme)).toBe('dark');
+  expect(localStorage.getItem('theme')).toBeNull();
+
+  await emulate('light');
+  expect(get(theme)).toBe('light');
+  expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+  await emulate('dark');
+  expect(get(theme)).toBe('dark');
 });

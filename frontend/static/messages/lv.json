@@ -225,8 +225,12 @@
     "dashboard": "Informācijas panelis",
     "liveAudio": "Tiešraides audio",
     "settingsMenu": "Iestatījumu izvēlne",
-    "switchToDarkTheme": "Pārslēgt uz tumšo tēmu",
-    "switchToLightTheme": "Pārslēgt uz gaišo tēmu",
+    "theme": {
+      "label": "Motīvs",
+      "light": "Gaišs",
+      "dark": "Tumšs",
+      "system": "Sistēma"
+    },
     "github": "GitHub",
     "detections": "Noteikšanas",
     "search": "Meklēšana",

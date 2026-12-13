@@ -10,7 +10,10 @@
  * and not through `$lib/utils/storage`.
  */
 
-/** localStorage key holding an explicit theme choice, as the raw string `light` or `dark`. */
+/**
+ * localStorage key holding an explicit theme choice, as the raw string `light` or `dark`. No
+ * value means the System choice: follow the OS.
+ */
 export const THEME_STORAGE_KEY = 'theme';
 
 /** Media query that matches when the operating system prefers a dark colour scheme. */
@@ -32,19 +35,26 @@ export function readStoredTheme() {
 }
 
 /**
- * Resolves the theme to show: the stored choice, else the OS preference, else light.
- * Never throws.
- * @returns {'light' | 'dark'} The resolved theme.
+ * Reads the OS colour scheme preference. Never throws.
+ * @returns {'light' | 'dark'} Dark when the OS prefers dark, else light (also when matchMedia
+ *   is unavailable).
  */
-export function resolveTheme() {
-  const stored = readStoredTheme();
-  if (stored) return stored;
+export function readSystemTheme() {
   try {
     if (window.matchMedia(PREFERS_DARK_QUERY).matches) return 'dark';
   } catch {
     // matchMedia is unavailable
   }
   return 'light';
+}
+
+/**
+ * Resolves the theme to show: the stored choice, else the OS preference, else light.
+ * Never throws.
+ * @returns {'light' | 'dark'} The resolved theme.
+ */
+export function resolveTheme() {
+  return readStoredTheme() ?? readSystemTheme();
 }
 
 /**

@@ -225,8 +225,12 @@
     "dashboard": "Irányítópult",
     "liveAudio": "Élő hang",
     "settingsMenu": "Beállítások menü",
-    "switchToDarkTheme": "Váltás sötét témára",
-    "switchToLightTheme": "Váltás világos témára",
+    "theme": {
+      "label": "Téma",
+      "light": "Világos",
+      "dark": "Sötét",
+      "system": "Rendszer"
+    },
     "github": "GitHub",
     "detections": "Észlelések",
     "search": "Keresés",

@@ -225,8 +225,12 @@
     "dashboard": "Yleiskatsaus",
     "liveAudio": "Live-ääni",
     "settingsMenu": "Asetusvalikko",
-    "switchToDarkTheme": "Vaihda tummaan teemaan",
-    "switchToLightTheme": "Vaihda vaaleaan teemaan",
+    "theme": {
+      "label": "Teema",
+      "light": "Vaalea",
+      "dark": "Tumma",
+      "system": "Järjestelmä"
+    },
     "github": "GitHub",
     "detections": "Havainnot",
     "search": "Haku",
