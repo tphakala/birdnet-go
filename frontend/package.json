@@ -146,8 +146,6 @@
     "svelte"
   ],
   "overrides": {
-    "flatted": "3.4.4",
-    "lru-cache": "11.5.3",
     "fast-uri": "3.1.9"
   }
 }
