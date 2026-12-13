@@ -26,8 +26,10 @@ import HeaderSettingsMenuShortcutsHost from './HeaderSettingsMenu.shortcuts.test
 // flow through the same mock).
 const EDIT_LABEL = t('dashboard.editMode.editDashboard');
 const RESET_LABEL = t('dashboard.editMode.resetDashboard');
-const SWITCH_TO_DARK_LABEL = t('navigation.switchToDarkTheme');
-const SWITCH_TO_LIGHT_LABEL = t('navigation.switchToLightTheme');
+const THEME_LABEL = t('navigation.theme.label');
+const LIGHT_LABEL = t('navigation.theme.light');
+const DARK_LABEL = t('navigation.theme.dark');
+const SYSTEM_LABEL = t('navigation.theme.system');
 const REPORT_BUG_LABEL = t('navigation.reportBug');
 const MENU_LABEL = t('navigation.settingsMenu');
 
@@ -62,7 +64,7 @@ describe('HeaderSettingsMenu dashboard customization gating (#4112)', () => {
     expect(menu.queryByText(RESET_LABEL)).toBeNull();
 
     // Neutral, guest-safe items remain available.
-    expect(menu.getByText(SWITCH_TO_DARK_LABEL)).toBeInTheDocument();
+    expect(menu.getByRole('radiogroup', { name: THEME_LABEL })).toBeInTheDocument();
     expect(menu.getByText(REPORT_BUG_LABEL)).toBeInTheDocument();
   });
 
@@ -80,16 +82,44 @@ describe('HeaderSettingsMenu dashboard customization gating (#4112)', () => {
     expect(menu.getByText(RESET_LABEL)).toBeInTheDocument();
   });
 
-  it('names the theme item by the theme it switches to', async () => {
+  it('offers Light, Dark and System, and checks the mode in force', async () => {
     theme.set('light');
     const menu = await renderAndOpen({});
-    expect(menu.getByRole('button', { name: SWITCH_TO_DARK_LABEL })).toBeInTheDocument();
-    expect(menu.queryByRole('button', { name: SWITCH_TO_LIGHT_LABEL })).toBeNull();
+    const group = within(menu.getByRole('radiogroup', { name: THEME_LABEL }));
+    const light = group.getByRole('radio', { name: LIGHT_LABEL });
+    const dark = group.getByRole('radio', { name: DARK_LABEL });
+    const system = group.getByRole('radio', { name: SYSTEM_LABEL });
+    expect(light).toHaveAttribute('aria-checked', 'true');
+    expect(light).toHaveAttribute('tabindex', '0');
+    expect(dark).toHaveAttribute('aria-checked', 'false');
+    expect(dark).toHaveAttribute('tabindex', '-1');
 
-    await fireEvent.click(menu.getByRole('button', { name: SWITCH_TO_DARK_LABEL }));
+    await fireEvent.click(dark);
+    expect(get(theme)).toBe('dark');
+    expect(localStorage.getItem('theme')).toBe('dark');
+    expect(dark).toHaveAttribute('aria-checked', 'true');
+    expect(light).toHaveAttribute('aria-checked', 'false');
 
-    expect(menu.getByRole('button', { name: SWITCH_TO_LIGHT_LABEL })).toBeInTheDocument();
-    expect(menu.queryByRole('button', { name: SWITCH_TO_DARK_LABEL })).toBeNull();
+    // System clears the stored choice, so the page follows the OS again
+    await fireEvent.click(system);
+    expect(get(theme.mode)).toBe('system');
+    expect(localStorage.getItem('theme')).toBeNull();
+    expect(system).toHaveAttribute('aria-checked', 'true');
+    expect(dark).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('moves between the theme modes with the arrow keys', async () => {
+    theme.set('light');
+    const menu = await renderAndOpen({});
+    const light = menu.getByRole('radio', { name: LIGHT_LABEL });
+    light.focus();
+
+    await fireEvent.keyDown(light, { key: 'ArrowLeft' });
+
+    const system = menu.getByRole('radio', { name: SYSTEM_LABEL });
+    expect(system).toHaveFocus();
+    expect(system).toHaveAttribute('aria-checked', 'true');
+    expect(get(theme.mode)).toBe('system');
   });
 
   describe('focus after the Reset Dashboard confirmation closes', () => {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { theme } from '$lib/stores/theme';
+  import { theme, themeMode, type ThemeMode } from '$lib/stores/theme';
   import { scheme } from '$lib/stores/scheme';
   import { dashboardEditMode } from '$lib/stores/dashboardEditMode';
   import { settingsStore } from '$lib/stores/settings';
@@ -15,6 +15,7 @@
     Settings,
     Sun,
     Moon,
+    Monitor,
     Pencil,
     RotateCcw,
     Bug,
@@ -29,6 +30,8 @@
   import Kbd from '$lib/desktop/components/ui/Kbd.svelte';
   import { HELP_SHORTCUT_ID, shortcuts } from '$lib/stores/shortcuts.svelte';
   import { DASHBOARD_PATH } from '$lib/utils/loginRedirect';
+  import { radioGroupKeys } from '$lib/utils/radioGroupKeys';
+  import { generateId } from '$lib/utils/uuid';
 
   const logger = getLogger('dashboard');
 
@@ -68,14 +71,18 @@
     isOpen = !isOpen;
   }
 
-  // The item names its action: "Switch to dark theme", not just "Theme"
-  let themeToggleLabel = $derived(
-    t($theme === 'dark' ? 'navigation.switchToLightTheme' : 'navigation.switchToDarkTheme')
-  );
+  const THEME_LABEL_ID = generateId('theme-mode-label');
 
-  function handleThemeToggle() {
-    theme.toggle();
-    // Menu stays open after theme toggle for visual feedback
+  // System follows the OS colour scheme, live
+  const THEME_MODES = [
+    { id: 'light', labelKey: 'navigation.theme.light', icon: Sun },
+    { id: 'dark', labelKey: 'navigation.theme.dark', icon: Moon },
+    { id: 'system', labelKey: 'navigation.theme.system', icon: Monitor },
+  ] as const satisfies ReadonlyArray<{ id: ThemeMode; labelKey: string; icon: typeof Sun }>;
+
+  function handleThemeMode(mode: ThemeMode) {
+    theme.setMode(mode);
+    // Menu stays open after a theme change for visual feedback
   }
 
   function handleEditDashboard() {
@@ -221,15 +228,40 @@
       aria-label={t('navigation.settingsMenu')}
     >
       <div class="p-1">
-        <!-- Theme toggle -->
-        <button onclick={handleThemeToggle} class={MENU_ITEM_CLASS}>
-          {#if $theme === 'dark'}
-            <Sun class="size-4 shrink-0 text-[var(--color-base-content)]/70" />
-          {:else}
-            <Moon class="size-4 shrink-0 text-[var(--color-base-content)]/70" />
-          {/if}
-          <span>{themeToggleLabel}</span>
-        </button>
+        <!-- Theme: Light, Dark or System -->
+        <div class="flex items-center justify-between gap-3 px-3 py-1.5">
+          <span id={THEME_LABEL_ID} class="text-sm text-[var(--color-base-content)]">
+            {t('navigation.theme.label')}
+          </span>
+          <div
+            class="inline-flex divide-x divide-[var(--color-base-300)] overflow-hidden rounded-lg border border-[var(--color-base-300)]"
+            role="radiogroup"
+            aria-labelledby={THEME_LABEL_ID}
+            use:radioGroupKeys
+          >
+            {#each THEME_MODES as opt (opt.id)}
+              {@const checked = $themeMode === opt.id}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                tabindex={checked ? 0 : -1}
+                aria-label={t(opt.labelKey)}
+                title={t(opt.labelKey)}
+                onclick={() => handleThemeMode(opt.id)}
+                data-testid={`theme-mode-${opt.id}`}
+                class={cn(
+                  'focus-ring-inset flex items-center justify-center px-2.5 py-1.5 transition-colors duration-150',
+                  checked
+                    ? 'bg-[var(--color-primary)] text-[var(--color-primary-content)] forced-color-adjust-none forced-colors:bg-[Highlight] forced-colors:text-[HighlightText]'
+                    : 'text-[var(--color-base-content)]/70 hover:bg-[var(--color-base-content)]/10'
+                )}
+              >
+                <opt.icon class="size-4" />
+              </button>
+            {/each}
+          </div>
+        </div>
 
         <!-- Edit Dashboard (authenticated users only; guests view read-only) -->
         {#if isAdmin}

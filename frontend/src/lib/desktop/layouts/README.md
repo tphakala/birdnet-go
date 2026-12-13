@@ -50,7 +50,7 @@ The top bar, laid out as three sections:
 
 - Left: a menu button that toggles the drawer (hidden at `lg` and wider) and the page title
 - Center: the search box when `showSearch` is true, otherwise a spacer that keeps the layout stable
-- Right: the quiet hours indicator, the audio level indicator, the notification bell, and the settings menu (shown from the `md` breakpoint up, it holds the theme toggle)
+- Right: the quiet hours indicator, the audio level indicator, the notification bell, and the settings menu (shown from the `md` breakpoint up, it holds the theme picker)
 
 **Props:**
 
@@ -107,7 +107,8 @@ What `src/App.svelte` does with a route:
 ## Theme Management
 
 - The saved theme is applied before first paint by the inline script in `index.html` and kept by the theme store
-- The theme toggle is in the header settings menu, which is shown from the `md` breakpoint up
+- The theme picker (Light, Dark or System) is in the header settings menu, which is shown from the `md` breakpoint up
+- System follows the OS colour scheme, also when it changes while the page is open; it is stored as no value, the same as a first visit
 - The theme is applied through the `data-theme` attribute on the document element
 
 ## Security Integration

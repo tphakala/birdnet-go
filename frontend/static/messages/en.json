@@ -225,8 +225,12 @@
     "dashboard": "Dashboard",
     "liveAudio": "Live Audio",
     "settingsMenu": "Settings menu",
-    "switchToDarkTheme": "Switch to dark theme",
-    "switchToLightTheme": "Switch to light theme",
+    "theme": {
+      "label": "Theme",
+      "light": "Light",
+      "dark": "Dark",
+      "system": "System"
+    },
     "github": "GitHub",
     "detections": "Detections",
     "search": "Search",

@@ -225,8 +225,12 @@
     "dashboard": "Übersicht",
     "liveAudio": "Live-Audio",
     "settingsMenu": "Einstellungsmenü",
-    "switchToDarkTheme": "Zum dunklen Design wechseln",
-    "switchToLightTheme": "Zum hellen Design wechseln",
+    "theme": {
+      "label": "Design",
+      "light": "Hell",
+      "dark": "Dunkel",
+      "system": "System"
+    },
     "github": "GitHub",
     "detections": "Erkennungen",
     "search": "Suche",

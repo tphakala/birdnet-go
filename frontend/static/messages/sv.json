@@ -225,8 +225,12 @@
     "dashboard": "Instrumentpanel",
     "liveAudio": "Direktljud",
     "settingsMenu": "Inställningsmeny",
-    "switchToDarkTheme": "Byt till mörkt tema",
-    "switchToLightTheme": "Byt till ljust tema",
+    "theme": {
+      "label": "Tema",
+      "light": "Ljust",
+      "dark": "Mörkt",
+      "system": "System"
+    },
     "github": "GitHub",
     "detections": "Detektioner",
     "search": "Sök",

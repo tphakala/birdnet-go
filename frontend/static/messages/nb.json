@@ -225,8 +225,12 @@
     "dashboard": "Dashbord",
     "liveAudio": "Direktelyd",
     "settingsMenu": "Innstillingsmeny",
-    "switchToDarkTheme": "Bytt til mørkt tema",
-    "switchToLightTheme": "Bytt til lyst tema",
+    "theme": {
+      "label": "Tema",
+      "light": "Lyst",
+      "dark": "Mørkt",
+      "system": "System"
+    },
     "github": "GitHub",
     "detections": "Registreringer",
     "search": "Søk",

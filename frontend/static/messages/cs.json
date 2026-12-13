@@ -225,8 +225,12 @@
     "dashboard": "Nástěnka",
     "liveAudio": "Živý zvuk",
     "settingsMenu": "Nabídka nastavení",
-    "switchToDarkTheme": "Přepnout na tmavý motiv",
-    "switchToLightTheme": "Přepnout na světlý motiv",
+    "theme": {
+      "label": "Motiv",
+      "light": "Světlý",
+      "dark": "Tmavý",
+      "system": "Systém"
+    },
     "github": "GitHub",
     "detections": "Detekce",
     "search": "Hledat",

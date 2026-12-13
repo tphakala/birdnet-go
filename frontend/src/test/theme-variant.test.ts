@@ -350,6 +350,90 @@ describe('theme resolution: pre-paint script and store', () => {
     expect(attributes()).toEqual(['light', 'light']);
   });
 
+  it.each([
+    ['light', 'light'],
+    ['dark', 'dark'],
+    [null, 'system'],
+    ['garbage', 'system'],
+    ['throws', 'system'],
+  ] as const)('with %s stored, the mode is %s', async (stored, want) => {
+    setStorage(stored);
+    stubMatchMedia('dark');
+    const { theme, themeMode } = await freshStore();
+    expect(get(themeMode)).toBe(want);
+    theme.initialize()?.();
+    expect(get(theme.mode)).toBe(want);
+  });
+
+  it('System clears the stored choice and follows the OS live again', async () => {
+    setStorage('light');
+    const setOs = controllableOs('light');
+    const { theme } = await freshStore();
+    theme.initialize();
+
+    // A fixed choice ignores the OS
+    setOs('dark');
+    expect(get(theme)).toBe('light');
+
+    theme.setMode('system');
+    expect(get(theme.mode)).toBe('system');
+    expect(localStorage.getItem('theme')).toBeNull();
+    expect(get(theme)).toBe('dark');
+    expect(attributes()).toEqual(['dark', 'dark']);
+
+    setOs('light');
+    expect(get(theme)).toBe('light');
+    expect(attributes()).toEqual(['light', 'light']);
+    expect(localStorage.getItem('theme')).toBeNull();
+
+    // A reload keeps following the OS
+    const reloaded = (await freshStore()).theme;
+    reloaded.initialize();
+    expect(get(reloaded.mode)).toBe('system');
+    setOs('dark');
+    expect(get(reloaded)).toBe('dark');
+  });
+
+  it('setMode with a fixed theme stores it and sets the mode', async () => {
+    setStorage(null);
+    const setOs = controllableOs('dark');
+    const { theme } = await freshStore();
+    theme.initialize();
+
+    theme.setMode('light');
+    expect(get(theme.mode)).toBe('light');
+    expect(get(theme)).toBe('light');
+    expect(localStorage.getItem('theme')).toBe('light');
+    setOs('light');
+    setOs('dark');
+    expect(get(theme)).toBe('light');
+
+    // toggle and set are fixed choices too
+    theme.toggle();
+    expect(get(theme.mode)).toBe('dark');
+    theme.setMode('system');
+    theme.set('light');
+    expect(get(theme.mode)).toBe('light');
+  });
+
+  it('keeps System chosen while storage is blocked through OS changes and a second mount', async () => {
+    setStorage('throws');
+    const setOs = controllableOs('light');
+    const { theme } = await freshStore();
+    theme.initialize();
+    theme.set('light');
+
+    theme.setMode('system');
+    setOs('dark');
+    expect(get(theme)).toBe('dark');
+
+    theme.initialize();
+    expect(get(theme.mode)).toBe('system');
+    setOs('light');
+    expect(get(theme)).toBe('light');
+    expect(attributes()).toEqual(['light', 'light']);
+  });
+
   it('ignores a stored value that is not a theme and does not rewrite it', async () => {
     setStorage('garbage');
     const setOs = controllableOs('dark');

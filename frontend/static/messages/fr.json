@@ -225,8 +225,12 @@
     "dashboard": "Tableau de bord",
     "liveAudio": "Audio en direct",
     "settingsMenu": "Menu des paramètres",
-    "switchToDarkTheme": "Passer au thème sombre",
-    "switchToLightTheme": "Passer au thème clair",
+    "theme": {
+      "label": "Thème",
+      "light": "Clair",
+      "dark": "Sombre",
+      "system": "Système"
+    },
     "github": "GitHub",
     "detections": "Détections",
     "search": "Recherche",

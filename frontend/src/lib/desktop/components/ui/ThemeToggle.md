@@ -59,11 +59,12 @@ theme.subscribe(currentTheme => {
 2. **Theme Application**:
    - Sets `data-theme` attribute on document root
    - Sets `data-theme-controller` for compatibility
-   - Saves the theme to localStorage only from `theme.set()` and `theme.toggle()`, never on load or when the system theme changes
+   - Saves the theme to localStorage only from `theme.set()`, `theme.toggle()` and `theme.setMode()`, never on load or when the system theme changes
+   - `theme.setMode('system')` removes the saved theme, so the page follows the system theme again; `themeMode` holds the picked mode (`light`, `dark` or `system`)
 
 3. **System Theme Monitoring**:
    - Listens for system theme changes
-   - Only applies while no theme is stored and none was picked with `theme.set()` or `theme.toggle()`
+   - Applies in System mode: while no theme is stored, or after `theme.setMode('system')`
 
 ## Integration with Existing System
 

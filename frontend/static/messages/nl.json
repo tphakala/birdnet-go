@@ -225,8 +225,12 @@
     "dashboard": "Overzicht",
     "liveAudio": "Live audio",
     "settingsMenu": "Instellingenmenu",
-    "switchToDarkTheme": "Overschakelen naar donker thema",
-    "switchToLightTheme": "Overschakelen naar licht thema",
+    "theme": {
+      "label": "Thema",
+      "light": "Licht",
+      "dark": "Donker",
+      "system": "Systeem"
+    },
     "github": "GitHub",
     "detections": "Herkend",
     "search": "Zoeken",
