@@ -101,8 +101,10 @@ vi.mock('$lib/utils/logger', () => ({
   setSentryCaptureError: vi.fn(),
 }));
 
-// Mock transition utilities - transitions don't run in jsdom, use instant duration
-const instantTransition = () => ({ duration: 0, css: () => '' });
+// Mock transition utilities - transitions don't run in jsdom, use instant duration.
+// No css: Svelte then finishes the transition at once without calling
+// Element.animate, which jsdom does not have.
+const instantTransition = () => ({ duration: 0 });
 vi.mock('$lib/utils/transitions', () => ({
   dropdown: instantTransition,
   flyout: instantTransition,
