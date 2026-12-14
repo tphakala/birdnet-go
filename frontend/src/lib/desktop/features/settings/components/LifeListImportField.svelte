@@ -140,7 +140,7 @@
   <!-- Header -->
   <div class="flex items-center gap-2 px-4 py-3 border-b border-[var(--border-100)]">
     <div class="p-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]">
-      <Upload class="w-4 h-4 text-[var(--color-success)]" />
+      <Upload class="w-4 h-4 text-[var(--text-success)]" />
     </div>
     <h3 class="text-xs font-semibold uppercase tracking-wider text-muted">
       {t('settings.species.lifeList.title')}
@@ -164,7 +164,7 @@
       {#if importSummary.rejected.length > 0}
         <button
           type="button"
-          class="mt-1 text-xs text-[var(--color-warning)] underline cursor-pointer"
+          class="mt-1 text-xs text-[var(--text-warning)] underline cursor-pointer"
           aria-expanded={showRejectedRows}
           onclick={() => (showRejectedRows = !showRejectedRows)}
         >
@@ -178,7 +178,7 @@
           <ul class="mt-2 space-y-1 text-xs text-muted max-h-40 overflow-y-auto">
             {#each importSummary.rejected as rejection (rejection.rowNumber)}
               <li class="flex items-start gap-1.5">
-                <TriangleAlert class="w-3 h-3 shrink-0 mt-0.5 text-[var(--color-warning)]" />
+                <TriangleAlert class="w-3 h-3 shrink-0 mt-0.5 text-[var(--text-warning)]" />
                 <span>
                   {t('settings.species.lifeList.rejectedRow', { row: rejection.rowNumber })}: {rejection.reason}
                 </span>
@@ -189,7 +189,7 @@
             href={EBIRD_TAXONOMY_HELP_URL}
             target="_blank"
             rel="noopener noreferrer"
-            class="mt-2 inline-block text-xs text-[var(--color-info)] hover:underline"
+            class="mt-2 inline-block text-xs text-[var(--text-info)] hover:underline"
           >
             {t('settings.species.lifeList.learnAboutTaxonomy')}
           </a>
@@ -232,7 +232,7 @@
       {#if speciesCount > 0}
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg bg-[color-mix(in_srgb,var(--color-error)_10%,transparent)] text-[var(--color-error)] border border-[color-mix(in_srgb,var(--color-error)_20%,transparent)] transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer hover:bg-[color-mix(in_srgb,var(--color-error)_20%,transparent)]"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg bg-[color-mix(in_srgb,var(--color-error)_10%,transparent)] text-[var(--text-error)] border border-[color-mix(in_srgb,var(--color-error)_20%,transparent)] transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer hover:bg-[color-mix(in_srgb,var(--color-error)_20%,transparent)]"
           {disabled}
           onclick={() => (confirmClearOpen = true)}
         >
@@ -255,7 +255,7 @@
         href={EBIRD_LIFE_LIST_EXPORT_URL}
         target="_blank"
         rel="noopener noreferrer"
-        class="inline-flex items-center gap-0.5 text-[var(--color-info)] hover:underline"
+        class="inline-flex items-center gap-0.5 text-[var(--text-info)] hover:underline"
       >
         {t('settings.species.lifeList.getFromEbird')}
         <ExternalLink class="size-3" aria-hidden="true" />
