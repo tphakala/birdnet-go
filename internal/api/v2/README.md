@@ -665,14 +665,15 @@ Returns an empty `sources` array when no sources are configured. The `type` fiel
 
 ### HLS Streaming (`audio/audio_hls.go`)
 
-| Method | Route                                       | Handler            | Auth               | Description                   |
-| ------ | ------------------------------------------- | ------------------ | ------------------ | ----------------------------- |
-| POST   | `/streams/hls/:sourceID/start`              | `StartHLSStream`   | ✅                 | Start HLS stream for source   |
-| POST   | `/streams/hls/:sourceID/stop`               | `StopHLSStream`    | ✅                 | Stop HLS stream               |
-| POST   | `/streams/hls/heartbeat`                    | `HLSHeartbeat`     | ✅ publicLiveAudio | Keep HLS stream alive         |
-| GET    | `/streams/hls/status`                       | `GetHLSStatus`     | ✅ publicLiveAudio | Get status of all HLS streams |
-| GET    | `/streams/hls/t/:streamToken/playlist.m3u8` | `ServeHLSPlaylist` | 🔑 token           | Get HLS playlist via token    |
-| GET    | `/streams/hls/t/:streamToken/*`             | `ServeHLSContent`  | 🔑 token           | Serve HLS segments via token  |
+| Method | Route                                       | Handler            | Auth               | Description                                                                                 |
+| ------ | ------------------------------------------- | ------------------ | ------------------ | ------------------------------------------------------------------------------------------- |
+| POST   | `/streams/hls/:sourceID/start`              | `StartHLSStream`   | ✅                 | Start HLS stream for source                                                                 |
+| POST   | `/streams/hls/:sourceID/stop`               | `StopHLSStream`    | ✅                 | Stop HLS stream                                                                             |
+| POST   | `/streams/hls/heartbeat`                    | `HLSHeartbeat`     | ✅ publicLiveAudio | Keep HLS stream alive                                                                       |
+| GET    | `/streams/hls/spectrum`                     | HLS spectrum SSE   | ✅ publicLiveAudio | Subscribe to one active stream generation with `token` and `generation` from `spectrum_url` |
+| GET    | `/streams/hls/status`                       | `GetHLSStatus`     | ✅ publicLiveAudio | Get status of all HLS streams                                                               |
+| GET    | `/streams/hls/t/:streamToken/playlist.m3u8` | `ServeHLSPlaylist` | 🔑 token           | Get HLS playlist via token                                                                  |
+| GET    | `/streams/hls/t/:streamToken/*`             | `ServeHLSContent`  | 🔑 token           | Serve HLS segments via token                                                                |
 
 **Token-Based Authentication:**
 
@@ -691,10 +692,27 @@ HLS playlist and segment routes use token-based authentication instead of standa
   "source": "rtsp%3A%2F%2Fcamera.local%3A554%2Fstream",
   "stream_token": "<stream_token>",
   "playlist_url": "/api/v2/streams/hls/t/<stream_token>/playlist.m3u8",
+  "spectrum_url": "/api/v2/streams/hls/spectrum?generation=<generation>&token=<stream_token>",
   "active_clients": 1,
   "playlist_ready": true
 }
 ```
+
+**Live spectrum fallback**
+
+The start response can include `spectrum_url`. Follow that URL verbatim through the application's
+base path. The connection is valid only while the token and generation identify the same active
+HLS stream. The route shares the live-audio access policy, including the Public Live Audio
+setting in Private Mode. Treat the URL like the HLS playlist URL and redact its token in proxy logs.
+
+The SSE stream begins with `spectrum-meta` containing `sampleRate`, `fftSize` and
+`columnIntervalMs`. Each `spectrum` event contains `pdtMs` (Unix milliseconds at the column
+center), `epoch` (the timeline discontinuity counter), and `bins` (base64-encoded magnitude
+bytes). The 512 bins run from DC up to, but excluding, Nyquist. Each byte maps linearly
+from 0 at −100 dB to 255 at −30 dB. The client uses this 70 dB span for display gain.
+Render only intervals covered by received columns. A missing interval represents a gap.
+Subscribers share one producer per stream generation and delivery is bounded. Reconnection
+starts a fresh subscription without replay.
 
 **Heartbeat Request:**
 

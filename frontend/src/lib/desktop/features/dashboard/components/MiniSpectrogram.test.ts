@@ -22,11 +22,25 @@ const mocks = vi.hoisted(() => ({
   tryLoadHls: vi.fn(),
   canPlayHls: vi.fn(),
   fetchWithCSRF: vi.fn(),
+  spectrumStart: vi.fn(),
+  spectrumClose: vi.fn(),
 }));
 
 vi.mock('$lib/desktop/components/ui/hls-loader', () => ({
   tryLoadHls: mocks.tryLoadHls,
   canPlayHls: mocks.canPlayHls,
+}));
+
+vi.mock('$lib/utils/liveSpectrum', () => ({
+  LiveSpectrum: class {
+    fftSize = 1024;
+    sampleRate = 48000;
+    close = mocks.spectrumClose;
+    observe = () => null;
+    constructor(url: string, media: HTMLMediaElement) {
+      mocks.spectrumStart(url, media);
+    }
+  },
 }));
 
 vi.mock('$lib/utils/api', () => ({
@@ -158,6 +172,25 @@ describe('MiniSpectrogram HLS player availability', () => {
 
     await waitFor(() => expect(controller.play).toHaveBeenCalledTimes(1));
     expect(controller.element.getAttribute('src')).toBe('/playlist.m3u8');
+  });
+
+  it('binds the spectrum fallback to the selected stream and closes it on unmount', async () => {
+    const controller = installFakeMediaElement();
+    media = controller;
+    mocks.tryLoadHls.mockResolvedValue(null);
+    mocks.canPlayHls.mockReturnValue(true);
+    mocks.fetchWithCSRF.mockResolvedValue({
+      stream_token: 'token',
+      playlist_url: '/playlist.m3u8',
+      spectrum_url: '/spectrum',
+    });
+    render(MiniSpectrogram);
+    await fireEvent.click(screen.getByRole('button', { name: PLAY_LABEL }));
+    await waitFor(() =>
+      expect(mocks.spectrumStart).toHaveBeenCalledWith('/spectrum', controller.element)
+    );
+    cleanup();
+    expect(mocks.spectrumClose).toHaveBeenCalledOnce();
   });
 
   it('does not start a server stream when unmounted while HLS.js loads', async () => {
