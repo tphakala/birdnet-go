@@ -147,3 +147,62 @@ describe('DetectionsList sort indicator and page size', () => {
     expect(trigger).toHaveTextContent(/^\s*10\s*$/);
   });
 });
+
+describe('DetectionsList results summary footer', () => {
+  it('shows the results summary footer when all results fit on one page without rendering pagination nav', () => {
+    const props = baseProps();
+    const singlePageData: DetectionsListData = {
+      ...dataWithRow,
+      numResults: 50,
+      itemsPerPage: 50,
+      totalResults: 31,
+      totalPages: 1,
+      showingFrom: 1,
+      showingTo: 31,
+    };
+
+    const { container } = render(DetectionsList, {
+      props: { ...props, data: singlePageData, numResults: 50 },
+    });
+
+    const visibleSummary = container.querySelector('.border-t');
+    expect(visibleSummary).not.toBeNull();
+    expect(visibleSummary).toHaveTextContent('detections.pagination.showing');
+    expect(
+      screen.queryByRole('navigation', { name: 'dataDisplay.pagination.ariaLabel' })
+    ).toBeNull();
+  });
+
+  it('hides the results summary footer when there are no results', () => {
+    const props = baseProps();
+    const { container } = render(DetectionsList, {
+      props: { ...props, data: emptyData },
+    });
+
+    expect(container.querySelector('.border-t')).toBeNull();
+  });
+
+  it('shows both the results summary and pagination nav when results span multiple pages', () => {
+    const props = baseProps();
+    const multiPageData: DetectionsListData = {
+      ...dataWithRow,
+      numResults: 25,
+      itemsPerPage: 25,
+      totalResults: 31,
+      totalPages: 2,
+      showingFrom: 1,
+      showingTo: 25,
+    };
+
+    const { container } = render(DetectionsList, {
+      props: { ...props, data: multiPageData },
+    });
+
+    const visibleSummary = container.querySelector('.border-t');
+    expect(visibleSummary).not.toBeNull();
+    expect(visibleSummary).toHaveTextContent('detections.pagination.showing');
+    expect(
+      screen.getByRole('navigation', { name: 'dataDisplay.pagination.ariaLabel' })
+    ).toBeInTheDocument();
+  });
+});

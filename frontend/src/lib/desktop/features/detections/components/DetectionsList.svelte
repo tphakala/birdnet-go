@@ -689,7 +689,7 @@
   </div>
 
   <!-- Pagination Controls -->
-  {#if data && data.totalResults > data.itemsPerPage}
+  {#if data && data.totalResults > 0}
     <div class="border-t border-[var(--color-base-200)]">
       <div class="flex flex-col sm:flex-row justify-between items-center p-4 gap-4">
         <div class="text-sm text-[var(--color-base-content)] opacity-70 order-2 sm:order-1">
@@ -699,14 +699,16 @@
             total: data.totalResults,
           })}
         </div>
-        <div class="order-1 sm:order-2">
-          <Pagination
-            currentPage={data.currentPage}
-            totalPages={data.totalPages}
-            onPageChange={handlePageChange}
-            showPageInfo={false}
-          />
-        </div>
+        {#if data.totalResults > data.itemsPerPage}
+          <div class="order-1 sm:order-2">
+            <Pagination
+              currentPage={data.currentPage}
+              totalPages={data.totalPages}
+              onPageChange={handlePageChange}
+              showPageInfo={false}
+            />
+          </div>
+        {/if}
       </div>
     </div>
   {/if}
