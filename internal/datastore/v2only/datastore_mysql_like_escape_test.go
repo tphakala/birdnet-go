@@ -3,24 +3,20 @@
 package v2only
 
 import (
-	"context"
-	"database/sql"
-	"net"
 	"strconv"
 	"testing"
 	"time"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	v2 "github.com/tphakala/birdnet-go/internal/datastore/v2"
 	"github.com/tphakala/birdnet-go/internal/logger"
-	"github.com/tphakala/birdnet-go/internal/testutil/containers"
 )
 
-// setupMySQLDatastore starts a MySQL testcontainer and builds a fully-wired
-// v2only Datastore against it. It returns the datastore (timezone forced to UTC
-// for deterministic date bucketing) and registers container/datastore cleanup.
+// setupMySQLDatastore builds a fully-wired v2only Datastore on a fresh database
+// of the shared MySQL server (see sharedMySQL). It returns the datastore
+// (timezone forced to UTC for deterministic date bucketing) and registers
+// datastore and database cleanup.
 func setupMySQLDatastore(t *testing.T) *Datastore {
 	t.Helper()
 	return setupMySQLDatastoreWith(t, mysqlDatastoreOptions{})
@@ -29,7 +25,8 @@ func setupMySQLDatastore(t *testing.T) *Datastore {
 // mysqlDatastoreOptions tunes setupMySQLDatastoreWith.
 type mysqlDatastoreOptions struct {
 	// serverZone sets the server's global time_zone (for example "+05:45")
-	// before the connection pool opens. Empty keeps the server default.
+	// before the connection pool opens and restores it when the test ends. It
+	// makes the test non-parallel. Empty keeps the server default.
 	serverZone string
 	// useV2Prefix creates the schema with the v2_ table prefix, as on a MySQL
 	// install migrated from the legacy schema.
@@ -39,43 +36,19 @@ type mysqlDatastoreOptions struct {
 // setupMySQLDatastoreWith is setupMySQLDatastore with the options applied.
 func setupMySQLDatastoreWith(t *testing.T, opts mysqlDatastoreOptions) *Datastore {
 	t.Helper()
-	containers.SkipIfContainerRuntimeUnavailable(t)
-
-	ctx := t.Context()
-
-	cfg := &containers.MySQLConfig{
-		Database:     "birdnet_like_escape",
-		RootPassword: "test",
-		Username:     "testuser",
-		Password:     "testpass",
-		ImageTag:     "8.4",
-	}
-	container, err := containers.NewMySQLContainer(ctx, cfg)
-	require.NoError(t, err, "failed to start MySQL container")
-	t.Cleanup(func() {
-		// context.Background(), not t.Context(): the test context is canceled
-		// just before cleanups run, so reusing it would abort termination.
-		if err := container.Terminate(context.Background()); err != nil { //nolint:gocritic // cleanup must outlive the test context
-			t.Logf("failed to terminate MySQL container: %v", err)
-		}
-	})
-
-	host, err := container.GetHost(ctx)
-	require.NoError(t, err)
-	port, err := container.GetPort(ctx)
-	require.NoError(t, err)
+	host, port, database := newSharedMySQLDatabase(t)
 
 	if opts.serverZone != "" {
-		setMySQLGlobalTimeZone(t, host, port, cfg.Password, opts.serverZone)
+		setSharedMySQLGlobalTimeZone(t, opts.serverZone)
 	}
 
 	testLogger := logger.NewConsoleLogger("v2only_mysql_test", logger.LogLevelDebug)
 	manager, err := v2.NewMySQLManager(&v2.MySQLConfig{
 		Host:     host,
 		Port:     strconv.Itoa(port),
-		Username: cfg.Username,
-		Password: cfg.Password,
-		Database: cfg.Database,
+		Username: sharedMySQLUser,
+		Password: sharedMySQLPassword,
+		Database: database,
 		Logger:   testLogger,
 
 		UseV2Prefix: opts.useV2Prefix,
@@ -93,29 +66,6 @@ func setupMySQLDatastoreWith(t *testing.T, opts mysqlDatastoreOptions) *Datastor
 	// the test host's local zone.
 	ds.timezone = time.UTC
 	return ds
-}
-
-// setMySQLGlobalTimeZone sets the server's global time_zone as root. The
-// testcontainers MySQL module sets the root password to MYSQL_PASSWORD, so the
-// password is the test user's, not MySQLConfig.RootPassword. It must run before
-// the pool opens: sessions that already exist keep the zone they started with.
-// Each test has its own container, so the setting does not leak to other tests.
-func setMySQLGlobalTimeZone(t *testing.T, host string, port int, rootPassword, zone string) {
-	t.Helper()
-	dsn := (&mysqldriver.Config{
-		User:   "root",
-		Passwd: rootPassword,
-		Net:    "tcp",
-		Addr:   net.JoinHostPort(host, strconv.Itoa(port)),
-		// MariaDB's root account uses mysql_native_password, which the driver
-		// only offers when asked.
-		AllowNativePasswords: true,
-	}).FormatDSN()
-	db, err := sql.Open("mysql", dsn)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	_, err = db.ExecContext(t.Context(), "SET GLOBAL time_zone = ?", zone)
-	require.NoError(t, err, "failed to set the server time zone")
 }
 
 // TestV2OnlyDatastore_GetSpeciesLastDetectionDateBefore_MySQL reproduces the MySQL

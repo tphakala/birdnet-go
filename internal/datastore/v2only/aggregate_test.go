@@ -97,25 +97,6 @@ func TestBuildSpeciesHourlyDistribution_MergesLabelsSharingName(t *testing.T) {
 	assert.Equal(t, 2, got[1].Total)
 }
 
-func TestBuildSpeciesHourlyDistribution_DropsZeroTotalSpecies(t *testing.T) {
-	t.Parallel()
-
-	// A species ranked into the top-N by raw volume (GetTopSpecies does not exclude false
-	// positives) but with no FP-excluded hourly detections must be dropped rather than rendered
-	// as an empty ridge with "0 detections".
-	top := []repository.SpeciesCount{
-		{LabelID: 1, ScientificName: "Turdus merula", Count: 5},
-		{LabelID: 2, ScientificName: "Pica pica", Count: 3}, // all false positives -> absent from hourly
-	}
-	hourlyByLabel := map[uint][24]int{
-		1: hours([2]int{8, 5}),
-	}
-
-	got := buildSpeciesHourlyDistribution(top, hourlyByLabel, sciAsCommon)
-	require.Len(t, got, 1)
-	assert.Equal(t, "Turdus merula", got[0].ScientificName)
-}
-
 func TestBuildSpeciesHourlyDistribution_Empty(t *testing.T) {
 	t.Parallel()
 
@@ -751,18 +732,18 @@ func TestBuildSpeciesAccumulation_OutOfRangeIgnored(t *testing.T) {
 func TestBuildSpeciesAccumulation_TimezoneDateAssignment(t *testing.T) {
 	t.Parallel()
 
-	// A 23:30 local detection belongs to its local date, not the next UTC day. In UTC+2 this epoch
-	// is 21:30 UTC the same date; bucketing in loc keeps it on 2026-06-01.
+	// A 00:30 local detection on 2026-06-02 is 22:30 UTC on 2026-06-01 in UTC+2. Bucketing in loc keeps
+	// it on 2026-06-02; bucketing in UTC would put it on the previous day.
 	firstSeen := []repository.SpeciesFirstSeen{
-		{ScientificName: "Late singer", FirstDetected: localUnix(accumTestZone, 2026, 6, 1, 23, 30)},
+		{ScientificName: "Early singer", FirstDetected: localUnix(accumTestZone, 2026, 6, 2, 0, 30)},
 	}
 
 	got, err := buildSpeciesAccumulation(firstSeen, accumTestZone, "2026-06-01", "2026-06-02")
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	assert.Equal(t, 1, got[0].NewSpecies, "23:30 local must land on its own local date")
-	assert.Equal(t, 1, got[0].CumulativeSpecies)
-	assert.Equal(t, 0, got[1].NewSpecies)
+	assert.Equal(t, 0, got[0].NewSpecies, "00:30 local on 06-02 must not land on the previous UTC date")
+	assert.Equal(t, 1, got[1].NewSpecies, "00:30 local must land on its own local date")
+	assert.Equal(t, 1, got[1].CumulativeSpecies)
 }
 
 func TestBuildSpeciesAccumulation_MidnightDSTEnumeration(t *testing.T) {

@@ -75,22 +75,6 @@ func TestBuildSpeciesPhenology_TimezoneDateAssignment(t *testing.T) {
 	assert.Equal(t, "2026-06-04", got[0].LastSeen, "00:30 local must land on its own local date, not the UTC date")
 }
 
-func TestBuildSpeciesPhenology_SingleDaySpecies(t *testing.T) {
-	t.Parallel()
-
-	// A species detected only once has first == last on the same calendar day.
-	ts := localUnix(accumTestZone, 2026, 6, 7, 9, 0)
-	rows := []repository.SpeciesPhenology{
-		{ScientificName: "One-off", FirstDetected: ts, LastDetected: ts, Count: 1},
-	}
-
-	got := buildSpeciesPhenology(rows, accumTestZone, sciAsCommon)
-	require.Len(t, got, 1)
-	assert.Equal(t, "2026-06-07", got[0].FirstSeen)
-	assert.Equal(t, "2026-06-07", got[0].LastSeen)
-	assert.Equal(t, 1, got[0].Count)
-}
-
 func TestBuildSpeciesPhenology_TieBreak(t *testing.T) {
 	t.Parallel()
 

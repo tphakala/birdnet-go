@@ -155,6 +155,12 @@
       "confirmAction": "Confirm Action",
       "confirmMessage": "Are you sure you want to perform this action?"
     },
+    "unsavedChanges": {
+      "title": "Leave this page?",
+      "message": "You have unsaved changes. If you leave, they will be lost.",
+      "leave": "Leave page",
+      "stay": "Stay"
+    },
     "review": {
       "modalTitle": "Review Detection: {species}",
       "status": {
@@ -493,6 +499,12 @@
         "loadFailedTitle": "Acoustic model failed to load",
         "loadFailedMessage": "An enabled acoustic model failed to load, so audio is captured but not analyzed. Check the model on the System > AI Models page."
       },
+      "geomodel": {
+        "notInstalledTitle": "Geomodel not installed",
+        "notInstalledMessage": "BirdNET Geomodel v3.0 is needed to filter detections by location for: {models}. Install BirdNET Geomodel v3.0 from the model gallery in Settings > Analysis > Models.",
+        "loadFailedTitle": "Geomodel failed to load",
+        "loadFailedMessage": "BirdNET Geomodel v3.0 could not be loaded, so location filtering is off for: {models}. Check the application log, then install or reinstall BirdNET Geomodel v3.0 from the model gallery in Settings > Analysis > Models."
+      },
       "modelOptimize": {
         "title": "{count, plural, one {# model has a better build for this system} other {# models have better builds for this system}}",
         "message": "A build better matched to this system's hardware or location is available for: {models}. Open Settings > Analysis > Models and choose Optimize to switch."
@@ -500,6 +512,10 @@
       "modelSuperseded": {
         "title": "{count, plural, one {An installed model has a newer release} other {# installed models have newer releases}}",
         "message": "An installed model is a preview version, and its final release is now available: {models}. Open Settings > Analysis > Models, install the final release and remove the preview."
+      },
+      "modelUpdate": {
+        "title": "{count, plural, one {An installed model has a newer build} other {# installed models have newer builds}}",
+        "message": "A newer build replaces the installed one for: {models}. The installed build keeps working until you switch. Open Settings > Analysis > Models and choose Update."
       },
       "alert": {
         "firedTitle": "{rule_name}",
@@ -537,6 +553,22 @@
         "notPersistentMessage": "These paths are on storage that is deleted when the container is recreated, for example on an image update: {paths}. Map a volume or a host directory to them in your container configuration.",
         "anonymousVolumeTitle": "Data is stored in an anonymous container volume",
         "anonymousVolumeMessage": "These paths are in anonymous volumes that the container runtime created because no volume was mapped: {paths}. A container started fresh, for example with docker run after an image update, gets new empty volumes, so the data seems lost. Map a named volume or a host directory to them."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "OpenVINO GPU failed",
+        "stoppedMessage": "The OpenVINO GPU stopped working, so BirdNET-Go stopped using it until the next restart. Models set to run on the GPU detect nothing until then. Restart BirdNET-Go to use the GPU again, or set the OpenVINO device to CPU in Settings > Analysis > Inference.",
+        "movedTitle": "OpenVINO GPU failed, models moved to the CPU",
+        "movedMessage": "The OpenVINO GPU stopped working, so BirdNET-Go stopped using it until the next restart and moved the models that ran on it to the CPU. Detection continues. Restart BirdNET-Go to use the GPU again.",
+        "movedPartialMessage": "The OpenVINO GPU stopped working, so BirdNET-Go stopped using it until the next restart. These models could not be moved to the CPU and detect nothing until then: {models}. Any other models that ran on the GPU now run on the CPU. Restart BirdNET-Go to use the GPU again."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# model is not loaded} other {# models are not loaded}}",
+        "notBuiltMessage": "These models are set to run on OpenVINO, but this build of BirdNET-Go has no OpenVINO support, so they are not loaded: {models}. Set the inference backend and the OpenVINO device to Auto in Settings > Analysis > Inference.",
+        "deviceMissingMessage": "These models are set to run on the OpenVINO device {device}, which cannot be used on this system, so they are not loaded: {models}. Choose another OpenVINO device, or set the backend and the OpenVINO device to Auto, in Settings > Analysis > Inference.",
+        "noDeviceMessage": "The inference backend is set to OpenVINO, but this system has no OpenVINO device that can run these models, so they are not loaded: {models}. Set the backend to Auto or ONNX Runtime in Settings > Analysis > Inference.",
+        "modelUnsupportedMessage": "These models are set to run on OpenVINO, but their model files cannot run on OpenVINO, so they are not loaded: {models}. Install their OpenVINO variant from the model gallery in Settings > Analysis > Models, or set the backend and the OpenVINO device to Auto in Settings > Analysis > Inference.",
+        "loadFailedMessage": "OpenVINO could not load these models on {device}, so they are not loaded: {models}. The application log names the OpenVINO error. Choose another OpenVINO device, or set the backend and the OpenVINO device to Auto, in Settings > Analysis > Inference.",
+        "deviceCheckFailedMessage": "These models are set to run on OpenVINO, but the check for OpenVINO devices failed or did not finish in time, so they are not loaded: {models}. The application log names the error. Restart BirdNET-Go to check again, or set the backend and the OpenVINO device to Auto in Settings > Analysis > Inference."
       }
     },
     "loading": "Loading notifications..."
@@ -901,7 +933,7 @@
         "changed": "Species changed to {species}",
         "changeFailed": "The species could not be changed. Please try again.",
         "conflict": "The species cannot be changed now: the detection is kept (locked), or the legacy database format is in use.",
-        "notKnownHere": "{species} has never been detected or predicted at this station, so it cannot be chosen yet.",
+        "unknownSpecies": "{species} is no longer on the species list, so it cannot be chosen. Close this dialog and try again.",
         "predictionsTitle": "Other predictions",
         "noPredictions": "The model stored no other predictions for this recording.",
         "allSpecies": "All species",
@@ -2035,7 +2067,9 @@
       "lastSuccessNever": "None since the model loaded",
       "modelFailingHelp": "{reason} Try another build of this model in Settings > Analysis > Models, or check the backend and precision shown above.",
       "modelFailingReasonNonFinite": "Every recent analysis failed because the model returned invalid (NaN or infinite) scores, so it detects nothing.",
-      "modelFailingReasonError": "Every recent analysis failed because inference returned an error, so it detects nothing."
+      "modelFailingReasonError": "Every recent analysis failed because inference returned an error, so it detects nothing.",
+      "modelFailingGPUFault": "Every recent analysis failed because the OpenVINO GPU failed. GPU inference is stopped until BirdNET-Go restarts. To fix it, set the OpenVINO device to CPU in the inference settings, or restart BirdNET-Go to try the GPU again.",
+      "deviceFailed": "{device} (failed)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -2493,7 +2527,6 @@
       "loadFailed": "Failed to load settings",
       "saveFailed": "Failed to save settings",
       "changedElsewhere": "Settings were changed elsewhere. Review them and save again.",
-      "databaseStatsFailed": "Failed to load database statistics",
       "csvDownloadFailed": "Failed to download CSV"
     },
     "card": {
@@ -2700,26 +2733,15 @@
               "helpText": "MySQL database name"
             }
           },
-          "stats": {
-            "title": "Database Statistics",
-            "description": "Runtime information about your database",
-            "loading": "Loading database statistics...",
-            "retry": "Retry",
-            "refresh": "Refresh",
-            "noData": "No database statistics available.",
-            "type": "Type",
-            "status": "Status",
-            "size": "Size",
-            "totalDetections": "Total Detections",
-            "location": "Location",
-            "connected": "Connected",
-            "disconnected": "Disconnected"
-          },
           "errors": {
             "backupStartFailed": "Failed to start backup",
             "backupStatusFailed": "Failed to get backup status",
             "backupFailed": "Backup failed",
             "backupDownloadFailed": "Failed to download backup"
+          },
+          "statsMoved": {
+            "text": "Database statistics have moved to the System section.",
+            "link": "Open System > Database"
           }
         },
         "interface": {
@@ -3738,12 +3760,7 @@
           "atLeastOneModel": "At least one model must be selected"
         },
         "captureTitle": "Capture",
-        "levelTitle": "Input level",
-        "captureApplyHint": "Capture restarts when you apply.",
-        "applyCapture": "Apply and restart capture",
-        "applying": "Applying...",
-        "adding": "Adding...",
-        "captureApplyFailed": "Capture was not changed. Apply again or cancel."
+        "levelTitle": "Input level"
       },
       "audioCapture": {
         "title": "Sound Card Configuration",
@@ -3761,7 +3778,8 @@
         "deviceSelected": "Sound card selected and ready for capture",
         "availableDevices": "Available Audio Devices",
         "active": "Active",
-        "streamsConfigured": "{count} stream(s) configured"
+        "streamsConfigured": "{count} stream(s) configured",
+        "description": "Sound cards BirdNET-Go listens to. A device or sample rate change restarts capture on that source when you save."
       },
       "quietHours": {
         "title": "Quiet Hours",
@@ -3785,7 +3803,8 @@
       },
       "rtspStreams": {
         "title": "Audio Stream Configuration",
-        "noStreamsConfigured": "No streams configured"
+        "noStreamsConfigured": "No streams configured",
+        "description": "Configure network audio streams for remote audio capture. Supports RTSP, HTTP, HLS, RTMP, and UDP protocols. A connection change reconnects the stream when you save."
       },
       "streams": {
         "streamLabel": "Stream",
@@ -3908,12 +3927,7 @@
           "message": "Stereo stream detected. Downmixing multiple channels can reduce detection accuracy due to phase differences between channels. Select a specific channel (left/right) or use the channel detector for best results.",
           "short": "Stereo downmix active. Detection accuracy may be reduced. Select a specific channel under Connection."
         },
-        "autoSaveHelp": "Changes are saved as you make them. Connection changes reconnect the stream, so they wait until you press Apply.",
         "connectionTitle": "Connection",
-        "connectionApplyHint": "The stream reconnects when you apply.",
-        "connectionApplyFailed": "The connection was not changed. Apply again or cancel.",
-        "applyConnection": "Apply and reconnect",
-        "testBeforeApply": "Test the new URL before you apply it.",
         "statsLine": "Total: {total} · Rate: {rate} · Last: {last}",
         "ago": {
           "seconds": "{count}s ago",
@@ -4088,7 +4102,7 @@
         "maxAgeLabel": "Maximum Age",
         "maxAgeHelp": "Delete audio clips older than this duration. Format: number followed by unit (h=hours, d=days, w=weeks, m=months). Examples: '7d' for 7 days, '4w' for 4 weeks.",
         "maxUsageLabel": "Maximum Disk Usage",
-        "maxUsageHelp": "Delete oldest clips when the audio directory uses more than this percentage of available disk space.",
+        "maxUsageHelp": "Delete the oldest clips when usage of the disk that stores them reaches this percentage. All files on the disk count, not only clips.",
         "minClipsLabel": "Minimum Clips per Species",
         "minClipsHelp": "Always keep at least this many clips for each bird species, regardless of age or disk usage. Helps preserve rare recordings.",
         "keepSpectrograms": "Keep Spectrogram Images",
@@ -4154,8 +4168,13 @@
         "listFailed": "The model list could not be loaded.",
         "warningBadge": "Check classifiers"
       },
-      "sources": {
-        "autoSaveHelp": "Changes are saved as you make them. Device and sample rate changes restart capture, so they wait until you press Apply."
+      "validation": {
+        "soundCards": "Fix the sound cards on the {tab} tab before saving: {names}",
+        "unnamedSource": "source {position} (no name)",
+        "needsAttention": "Needs attention",
+        "streams": "Fix the streams on the {tab} tab before saving: {names}",
+        "streamsUntested": "Test the new stream URL on the {tab} tab before saving: {names}",
+        "unnamedStream": "stream {position} (no name)"
       }
     },
     "security": {
@@ -5122,8 +5141,8 @@
       "audioPlayback": {
         "title": "Audio Playback",
         "description": "Default settings for playing bird recordings.",
-        "defaultGain": "Default Volume Boost",
-        "defaultGainHelpText": "Initial gain applied when playing recordings. Bird sounds are often quiet, so a boost of 6-12 dB is recommended.",
+        "defaultGain": "Default Gain",
+        "defaultGainHelpText": "Gain every clip starts with. Bird sounds are often quiet, so 6 to 12 dB is a good start; a negative value makes clips quieter.",
         "defaultGainUnit": "dB",
         "denoiseLabel": "Denoise clips when played",
         "denoiseHelpText": "Plays and downloads a denoised copy of every clip. Stored clips stay unchanged. Downloads become WAV files and are larger. The audio settings of a clip can pick another strength or turn denoising off.",
@@ -5132,7 +5151,11 @@
         "denoiseStrengthDisabledHelp": "Turn on playback denoising above to choose a strength.",
         "denoiseExportPrecedence": "Not applied while Denoise Saved Clips is on (Audio settings, Processing tab). Those clips are already denoised.",
         "denoiseRedenoiseNote": "Clips saved while Denoise Saved Clips was on are denoised again when played. Choose Off in the audio settings of a clip to hear it as saved.",
-        "denoiseLossyNote": "Denoising works best on FLAC or WAV clips. Below {minBitrate} kbps, codec artefacts limit how clean the result gets."
+        "denoiseLossyNote": "Denoising works best on FLAC or WAV clips. Below {minBitrate} kbps, codec artefacts limit how clean the result gets.",
+        "highPassLabel": "Default High-Pass Filter",
+        "highPassHelpText": "Removes sound below this frequency while a clip plays, such as wind and traffic rumble. It is applied in the browser, so stored, downloaded and exported clips are not filtered.",
+        "highPassUnit": "Hz",
+        "highPassOff": "Off"
       }
     },
     "restartRequired": "Some changes require a server restart to take effect. Please restart BirdNET-Go."
@@ -5147,6 +5170,8 @@
     "passwordPlaceholder": "Enter your password",
     "enterPassword": "Enter your password",
     "continue": "Continue",
+    "rememberBrowser": "Remember this browser",
+    "rememberBrowserHelp": "Stay signed in on this browser. Leave unticked on a shared computer.",
     "or": "or",
     "loginWithGoogle": "Login with Google",
     "loginWithGithub": "Login with GitHub",
@@ -5443,6 +5468,18 @@
         "generationFailedStatus": "Generation failed with status {status}",
         "spectrogramFailed": "Failed to generate spectrogram"
       },
+      "defaults": {
+        "open": "Playback defaults",
+        "title": "Playback defaults",
+        "description": "Every clip starts with these values. They are saved on this station and apply to everyone who uses it.",
+        "useCurrent": "Use current values",
+        "useCurrentHelp": "Copies the gain, denoise and high-pass filter this player is set to into the fields below. Nothing is saved until you choose Save Changes.",
+        "useCurrentHelpNoDenoise": "Copies the gain and high-pass filter this player is set to into the fields below. Nothing is saved until you choose Save Changes.",
+        "copied": "Current values copied. Choose Save Changes to keep them.",
+        "saved": "Playback defaults saved",
+        "saveFailed": "The playback defaults were not saved. Nothing was changed.",
+        "unavailable": "Settings could not be loaded, so the defaults cannot be changed here."
+      },
       "clipExtraction": {
         "selectRange": "Click and drag to select a range",
         "playSelection": "Play selected range",
@@ -5688,6 +5725,7 @@
       "reloadPage": "Reload page"
     },
     "skip": "Skip",
+    "notNow": "Not now",
     "back": "Back",
     "next": "Next",
     "done": "Done",
@@ -5806,6 +5844,33 @@
         "citizenPoint3": "Use AI detections as a starting point for your own observations",
         "outro": "This approach ensures data quality for scientific research while maximizing your learning and enjoyment of birds.",
         "acknowledge": "I understand"
+      },
+      "enableOnSources": {
+        "title": "Enable on audio sources",
+        "intro": "{name} is installed. Choose the audio sources that should analyze with it.",
+        "saveHint": "Your choice is saved when you select Done. Not now closes this without saving.",
+        "allSources": "All audio sources",
+        "soundCardsHeading": "Sound cards",
+        "streamsHeading": "Streams",
+        "alreadyOn": "Already analyzes with {name}.",
+        "followsDefaultsRuns": "Follows the default models, which include {name}.",
+        "followsDefaultsAdd": "Follows the default models. Turning this on keeps them and adds {name}.",
+        "followsDefaultsUnknown": "Follows the default models, which could not be read. Turn {name} on for this source in the audio settings.",
+        "batStreamWarning": "Bat models need a stream with a lossless codec (PCM) and a sample rate of at least 96 kHz; BSG-BAT needs at least 192 kHz. A typical camera stream is not ultrasonic, so test the stream in the audio settings before relying on it.",
+        "allRunning": "Every audio source already analyzes with {name}. There is nothing to change.",
+        "notListed": "{name} is not in the list of enabled models, so it cannot be turned on for an audio source here.",
+        "notLoadedPending": "{name} is still loading, so it cannot be turned on for an audio source yet. Once it has loaded, turn it on in the audio source settings.",
+        "notLoadedFailed": "{name} failed to load, so it cannot be turned on for an audio source.",
+        "noSources": "No audio source is configured yet. Add a sound card or a stream in the audio settings, then turn on {name} there.",
+        "openAudioSettings": "Open audio settings",
+        "enabledToast": "{name} turned on for {count, plural, one {# audio source} other {# audio sources}}"
+      }
+    },
+    "modelNextSteps": {
+      "title": "Next steps for {name}",
+      "errors": {
+        "saveFailed": "Could not save. Check the connection and try again, or choose Not now and turn the model on for your sources later in Settings > Audio.",
+        "saveRejected": "The change was not accepted. Try again, or choose Not now and turn the model on for your sources later in Settings > Audio."
       }
     }
   },
@@ -5959,6 +6024,10 @@
         "precisionHelp": "Precision (FP32, FP16, INT8) trades accuracy for size and speed: FP32 is most accurate, INT8 is smallest and fastest. Recommended is the best match for your detected hardware; Default is the model's standard build."
       },
       "actionInProgress": "Wait for the current model install, reinstall, or remove to finish",
+      "installSuccess": "Installed {name}",
+      "cancelling": "Cancelling...",
+      "cancelled": "Download of {name} cancelled.",
+      "installedEnableOnSources": "{name} is installed. To use it, turn it on for your sources in Settings > Audio.",
       "removeSuccess": "Removed {name}",
       "reasons": {
         "backendRecommended": "Runs on {backend}, the recommended backend for your hardware",
@@ -6005,7 +6074,8 @@
         "verifying": "Verifying...",
         "loading": "Loading...",
         "complete": "Installed successfully",
-        "failed": "Failed"
+        "failed": "Failed",
+        "cancelled": "Cancelled"
       },
       "license": {
         "title": "License Agreement",
@@ -6019,7 +6089,9 @@
         "commercialUseAllowed": "Commercial use allowed",
         "nonCommercialOnly": "Non-commercial use only",
         "nonCommercialWarning": "This model is licensed for non-commercial use only. By installing, you agree to comply with the license terms.",
-        "acceptAndInstall": "Accept & Install"
+        "acceptAndInstall": "Accept & Install",
+        "continue": "Continue",
+        "agreementNext": "This model has terms you need to agree to. They are shown on the next step."
       },
       "removeDialog": {
         "title": "Remove {name}?",
@@ -6031,12 +6103,15 @@
         "removeFailed": "Failed to remove model",
         "removeHasDependents": "{name} is needed by {models}. Remove those models first.",
         "operationInProgress": "A model install, reinstall, or remove is already in progress ({name}). Try again when it finishes.",
+        "cancelUnavailable": "The download of {name} can no longer be cancelled.",
         "actionFailed": "There was a problem with {name}",
         "downloadSourceHint": "If huggingface.co is blocked or slow on your network, set a mirror in the Download Source section below.",
         "goToDownloadSource": "Go to Download Source",
         "dismiss": "Dismiss",
         "details": "Details",
-        "removeRetryHint": "To try again, use the Remove button on the model's card."
+        "removeRetryHint": "To try again, use the Remove button on the model's card.",
+        "agreementRequired": "{name} needs your agreement to its terms before it can be installed.",
+        "documentUnavailable": "The document text could not be loaded and verified. Check that BirdNET-Go can reach the model download source, then try again."
       },
       "regionLabel": "Region",
       "speciesLabel": "Species",
@@ -6044,10 +6119,10 @@
       "reinstalling": "Reinstalling...",
       "reinstallComplete": "Files verified successfully",
       "geomodelBadge": "Includes BirdNET v3.0 geomodel",
+      "newBadge": "New",
       "preview": {
         "badge": "Preview",
         "buildLabel": "{version} · {build}",
-        "cardNotice": "Developer preview, not the final release. This is an early build for testing; results may change before the stable version.",
         "dialogNotice": "You are installing a developer preview ({build}). Fine for trying it out, but not recommended as your only classifier yet."
       },
       "experimental": {
@@ -6058,6 +6133,19 @@
       "superseded": {
         "cardNotice": "Superseded by {name}. Use the newer model instead.",
         "dialogNotice": "This model has been superseded by {name}. Consider installing {name} instead."
+      },
+      "update": {
+        "cardNotice": "A newer build ({to}) replaces the installed {from} build.",
+        "cardNoticeBuild": "Build {to} of version {version} replaces the installed build {from}.",
+        "action": "Update",
+        "applying": "Updating..."
+      },
+      "buildNotes": {
+        "heading": "What's new in build {build} of version {version}",
+        "released": "Released {date}",
+        "buildLabel": "Build number",
+        "buildValue": "{build}, released {date}",
+        "disclosure": "What's new in this build"
       },
       "entryIncompatible": "This model is not available on this system.",
       "regionGlobal": "Global",
@@ -6086,6 +6174,28 @@
         "applyFailed": "Failed to apply",
         "upToDate": "All your models are already optimized for this hardware.",
         "licenseNote": "Swapping stays within the same model, so its license does not change."
+      },
+      "documents": {
+        "heading": "Documents",
+        "kinds": {
+          "license": "License",
+          "acceptable_use": "Acceptable use policy"
+        },
+        "genericKind": "Model terms",
+        "source": "From {repo}",
+        "textRegion": "{document} text",
+        "loading": "Loading document text",
+        "view": "View {document}",
+        "hide": "Hide {document}"
+      },
+      "agreement": {
+        "title": "Review and agree",
+        "intro": "Before {name} can be installed, read and agree to the terms below.",
+        "agree": "I have read and agree to: {document}",
+        "agreeAndContinue": "Agree and continue",
+        "tickEach": "Tick the box under each document to continue.",
+        "waitForText": "You can agree once every document has loaded.",
+        "unavailableBlocked": "A document could not be loaded, so you cannot agree to it yet. Use Retry to load it again."
       }
     },
     "bat": {
@@ -6099,7 +6209,7 @@
       "title": "BirdNET v3.0 Detection"
     },
     "birdnetplus": {
-      "title": "BirdNET+ V3.0 Detection"
+      "title": "BirdNET+ v3.0 Detection"
     },
     "thresholds": {
       "title": "Detection thresholds",
@@ -6140,16 +6250,28 @@
       },
       "device": {
         "label": "OpenVINO device",
-        "helpText": "Used for models that run on OpenVINO.",
+        "helpText": "Used for models that run on OpenVINO. With a device other than Auto, a model that cannot run there is not loaded.",
+        "helpTextMultipleGpus": "Used for models that run on OpenVINO. This device has more than one GPU, so pick the one the models run on. With a device other than Auto, a model that cannot run there is not loaded.",
+        "notDetectedHint": "The selected GPU is not detected. Models set to OpenVINO do not load until another device is chosen.",
         "options": {
           "auto": "Auto",
           "cpu": "CPU",
-          "gpu": "GPU"
+          "gpu": "GPU",
+          "gpuDefault": "OpenVINO default: {name}",
+          "gpuNamed": "{name} ({type})",
+          "notDetected": "{id} (not detected)",
+          "failed": "{label} (failed)"
+        },
+        "gpuTypes": {
+          "integrated": "integrated",
+          "discrete": "discrete"
         }
       },
       "reloadNote": "Changing the backend or device reloads the models, so detection pauses for a few seconds.",
       "backendsLoading": "Checking which runtimes this device supports.",
       "backendsUnavailable": "Could not read which runtimes this device supports. The backend and device can be changed once it loads.",
+      "gpuFailed": "The OpenVINO GPU failed in this run, so BirdNET-Go stopped using it until the next restart. Set the OpenVINO device to CPU below, or restart BirdNET-Go to try the GPU again.",
+      "gpuFailedMoved": "The OpenVINO GPU failed in this run, so BirdNET-Go stopped using it until the next restart. The models that ran on it are moved to the CPU, and a notification names any model that could not be moved. Restart BirdNET-Go to use the GPU again.",
       "running": {
         "title": "Running now",
         "description": "The runtime and precision each enabled classifier runs with.",
@@ -6342,6 +6464,52 @@
       "patternNone": "None",
       "patternTransient": "Transient",
       "patternSustained": "Sustained"
+    }
+  },
+  "shortcuts": {
+    "menuItem": "Keyboard shortcuts",
+    "modal": {
+      "title": "Keyboard shortcuts",
+      "enable": "Enable keyboard shortcuts",
+      "enableHelp": "Turn this off if single-key shortcuts get in the way of a screen reader, voice control or an assistive keyboard.",
+      "offNote": "Keyboard shortcuts are off. The keys below do nothing until you turn them on.",
+      "or": "or"
+    },
+    "scopes": {
+      "global": "All pages"
+    },
+    "groups": {
+      "navigation": "Navigation",
+      "review": "Review",
+      "audio": "Audio",
+      "general": "General"
+    },
+    "keys": {
+      "shift": "Shift",
+      "space": "Space",
+      "arrowLeft": "Left arrow",
+      "arrowRight": "Right arrow",
+      "comma": "Comma",
+      "period": "Period",
+      "questionMark": "Question mark",
+      "combination": "{first} plus {second}"
+    },
+    "withKey": "{label} ({keys})",
+    "detectionDetail": {
+      "olderSpecies": "Older detection of the same species",
+      "newerSpecies": "Newer detection of the same species",
+      "correct": "Mark as correct",
+      "falsePositive": "Mark as false positive",
+      "wrongSpecies": "Change the species",
+      "keep": "Keep or release this recording",
+      "playPause": "Play or pause",
+      "seekBack": "Back one second",
+      "seekForward": "Forward one second",
+      "focusReview": "Go to the review buttons",
+      "backToList": "Back to detections"
+    },
+    "global": {
+      "help": "Show or hide keyboard shortcuts"
     }
   }
 }

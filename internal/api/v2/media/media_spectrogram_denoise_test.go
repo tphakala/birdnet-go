@@ -56,6 +56,7 @@ func newSpecDenoiseEnv(t *testing.T, modelType string, rate int, freq float64, o
 	clearBinaryEnvironment(t, controller.Settings.Load())
 	controller.isClientAuthenticated = signedIn
 	writeToneFLAC(t, fixturePath(dir, specDenoiseClip), rate, specDenoiseSeconds, freq)
+	ageFile(t, fixturePath(dir, specDenoiseClip)) // settled: the stored render skips the stability wait
 	mockDS := mocks.NewMockInterface(t)
 	mockDS.On("GetNoteClipPath", specDenoiseID).Return(specDenoiseClip, nil).Maybe()
 	mockDS.On("GetNoteModelType", specDenoiseID).Return(modelType, nil).Maybe()

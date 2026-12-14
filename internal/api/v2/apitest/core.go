@@ -162,6 +162,10 @@ func NewCore(t *testing.T, opts ...CoreOption) *apicore.Core {
 	core, err := apicore.NewCore(cfg.echo, cfg.ds, cfg.settings, cfg.birdImageCache,
 		cfg.sunCalc, cfg.metrics, cfg.privateModeExempt)
 	require.NoError(t, err, "apitest: building apicore.Core")
+	// A context creates its Done channel on first use, and a channel created in a
+	// synctest bubble is fatal to use outside it. Create it here: a handler goroutine
+	// started before the bubble may reach its first Done call after the test does.
+	core.Context().Done()
 
 	// Register the v2 route group the same way the facade does so domain handler
 	// tests can call h.RegisterRoutes(core.Group). apicore.NewCore deliberately

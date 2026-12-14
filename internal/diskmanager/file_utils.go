@@ -325,7 +325,6 @@ func GetAudioFilesContext(ctx context.Context, baseDir string, allowedExts []str
 			Component("diskmanager").
 			Category(errors.CategoryFileIO).
 			Context("operation", "walk_directory").
-			Context("base_dir", baseDir).
 			Build()
 		return nil, descriptiveErr
 	}
@@ -348,7 +347,6 @@ func GetAudioFilesContext(ctx context.Context, baseDir string, allowedExts []str
 			descriptiveErr := errors.Newf("diskmanager: failed to parse any audio files: %w", state.firstParseError).
 				Component("diskmanager").
 				Category(errors.CategoryFileParsing).
-				Context("base_dir", baseDir).
 				Context("parse_errors_count", state.parseErrorCount).
 				Build()
 			return nil, descriptiveErr

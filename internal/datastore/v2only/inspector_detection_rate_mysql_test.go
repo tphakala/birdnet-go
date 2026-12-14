@@ -3,14 +3,13 @@
 package v2only
 
 import (
-	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
 // mysqlTestServerZone is a fixed, non-whole-hour offset so the old
-// FROM_UNIXTIME buckets differ from the UTC ones in both the hour and the day.
+// FROM_UNIXTIME buckets differ from the UTC ones in the hour label.
 const mysqlTestServerZone = "+05:45"
 
 // TestV2OnlyDatastore_DetectionRateLabelsUTC_MySQL runs the detection rate label
@@ -41,13 +40,4 @@ func TestV2OnlyDatastore_DetectionRateLabelsUTC_MySQL(t *testing.T) {
 			assertDetectionRateLabelsUTC(t, ds)
 		})
 	}
-}
-
-// TestV2OnlyDatastore_DetectionRateDaily_MySQL_HugeDaysFails pins that a day
-// count whose window in seconds does not fit in 64 bits is an error, not a
-// wrapped cutoff that silently returns no rows.
-func TestV2OnlyDatastore_DetectionRateDaily_MySQL_HugeDaysFails(t *testing.T) {
-	ds := setupMySQLDatastore(t)
-	_, err := ds.GetDetectionRateDaily(math.MaxInt)
-	require.Error(t, err)
 }

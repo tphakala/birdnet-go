@@ -59,6 +59,9 @@ type RelatedDataMigrator struct {
 	// predictionsBatch is the number of legacy results read per batch.
 	predictionsBatch int
 
+	// interrupted ends the passes early when it reports true; nil never does.
+	interrupted func() bool
+
 	// Cached lookup table IDs for label creation
 	defaultModelID     uint  // Model ID to use for migrated labels
 	speciesLabelTypeID uint  // "species" label type ID

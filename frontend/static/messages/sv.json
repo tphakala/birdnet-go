@@ -155,6 +155,12 @@
       "confirmAction": "Bekräfta åtgärd",
       "confirmMessage": "Är du säker på att du vill utföra denna åtgärd?"
     },
+    "unsavedChanges": {
+      "title": "Lämna den här sidan?",
+      "message": "Du har osparade ändringar. Om du lämnar sidan går de förlorade.",
+      "leave": "Lämna sidan",
+      "stay": "Stanna"
+    },
     "review": {
       "modalTitle": "Granska detektion: {species}",
       "status": {
@@ -493,6 +499,12 @@
         "loadFailedTitle": "Akustisk modell kunde inte läsas in",
         "loadFailedMessage": "En aktiverad akustisk modell kunde inte läsas in, så ljud spelas in men analyseras inte. Kontrollera modellen på sidan System > AI-modeller."
       },
+      "geomodel": {
+        "notInstalledTitle": "Geomodel är inte installerad",
+        "notInstalledMessage": "BirdNET Geomodel v3.0 behövs för att filtrera detekteringar efter plats för: {models}. Installera BirdNET Geomodel v3.0 från modellgalleriet i Inställningar > Analys > Modeller.",
+        "loadFailedTitle": "Geomodel kunde inte läsas in",
+        "loadFailedMessage": "BirdNET Geomodel v3.0 kunde inte läsas in, så filtrering efter plats är avstängd för: {models}. Kontrollera programloggen och installera eller installera om BirdNET Geomodel v3.0 från modellgalleriet i Inställningar > Analys > Modeller."
+      },
       "modelOptimize": {
         "title": "{count, plural, one {# modell har en bättre version för det här systemet} other {# modeller har bättre versioner för det här systemet}}",
         "message": "En version som passar bättre för systemets hårdvara eller plats finns tillgänglig för: {models}. Öppna Inställningar > Analys > Modeller och välj Optimera för att byta."
@@ -500,6 +512,10 @@
       "modelSuperseded": {
         "title": "{count, plural, one {En installerad modell har en nyare utgåva} other {# installerade modeller har nyare utgåvor}}",
         "message": "En installerad modell är en förhandsversion, och dess slutliga utgåva finns nu tillgänglig: {models}. Öppna Inställningar > Analys > Modeller, installera den slutliga utgåvan och ta bort förhandsversionen."
+      },
+      "modelUpdate": {
+        "title": "{count, plural, one {En installerad modell har en nyare version} other {# installerade modeller har nyare versioner}}",
+        "message": "En nyare version ersätter den installerade för: {models}. Den installerade versionen fungerar tills du byter. Öppna Inställningar > Analys > Modeller och välj Uppdatera."
       },
       "alert": {
         "firedTitle": "{rule_name}",
@@ -537,6 +553,22 @@
         "notPersistentMessage": "Dessa sökvägar ligger på lagring som raderas när containern återskapas, till exempel vid en uppdatering av avbilden: {paths}. Koppla en volym eller en värdkatalog till dem i din containerkonfiguration.",
         "anonymousVolumeTitle": "Data lagras i en anonym containervolym",
         "anonymousVolumeMessage": "Dessa sökvägar ligger i anonyma volymer som containerns körmiljö skapade eftersom ingen volym var kopplad: {paths}. En container som startas om från början, till exempel med docker run efter en uppdatering av avbilden, får nya tomma volymer, så data ser ut att ha försvunnit. Koppla en namngiven volym eller en värdkatalog till dem."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "OpenVINO-GPU:n har fallerat",
+        "stoppedMessage": "OpenVINO-GPU:n slutade fungera, så BirdNET-Go har slutat använda den till nästa omstart. Modeller som är inställda på att köras på GPU:n upptäcker ingenting tills dess. Starta om BirdNET-Go för att använda GPU:n igen, eller ställ in OpenVINO-enheten på CPU under Inställningar > Analys > Inferens.",
+        "movedTitle": "OpenVINO-GPU:n har fallerat, modeller flyttade till CPU:n",
+        "movedMessage": "OpenVINO-GPU:n slutade fungera, så BirdNET-Go har slutat använda den till nästa omstart och flyttat modellerna som körde på den till CPU:n. Detekteringen fortsätter. Starta om BirdNET-Go för att använda GPU:n igen.",
+        "movedPartialMessage": "OpenVINO-GPU:n slutade fungera, så BirdNET-Go har slutat använda den till nästa omstart. Dessa modeller kunde inte flyttas till CPU:n och upptäcker ingenting tills dess: {models}. Övriga modeller som körde på GPU:n körs nu på CPU:n. Starta om BirdNET-Go för att använda GPU:n igen."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# modell är inte laddad} other {# modeller är inte laddade}}",
+        "notBuiltMessage": "Dessa modeller är inställda på att köras på OpenVINO, men den här versionen av BirdNET-Go saknar stöd för OpenVINO, så de är inte laddade: {models}. Ställ in inferens-backend och OpenVINO-enheten på Automatiskt under Inställningar > Analys > Inferens.",
+        "deviceMissingMessage": "Dessa modeller är inställda på att köras på OpenVINO-enheten {device}, som inte kan användas på det här systemet, så de är inte laddade: {models}. Välj en annan OpenVINO-enhet, eller ställ in backend och OpenVINO-enheten på Automatiskt, under Inställningar > Analys > Inferens.",
+        "noDeviceMessage": "Inferens-backend är inställd på OpenVINO, men det här systemet har ingen OpenVINO-enhet som kan köra dessa modeller, så de är inte laddade: {models}. Ställ in backend på Automatiskt eller ONNX Runtime under Inställningar > Analys > Inferens.",
+        "modelUnsupportedMessage": "Dessa modeller är inställda på att köras på OpenVINO, men deras modellfiler kan inte köras på OpenVINO, så de är inte laddade: {models}. Installera deras OpenVINO-variant från modellgalleriet under Inställningar > Analys > Modeller, eller ställ in backend och OpenVINO-enheten på Automatiskt under Inställningar > Analys > Inferens.",
+        "loadFailedMessage": "OpenVINO kunde inte ladda dessa modeller på {device}, så de är inte laddade: {models}. Programloggen anger OpenVINO-felet. Välj en annan OpenVINO-enhet, eller ställ in backend och OpenVINO-enheten på Automatiskt, under Inställningar > Analys > Inferens.",
+        "deviceCheckFailedMessage": "Dessa modeller är inställda på att köras på OpenVINO, men kontrollen av OpenVINO-enheter misslyckades eller hann inte bli klar i tid, så de är inte laddade: {models}. Programloggen anger felet. Starta om BirdNET-Go för att kontrollera igen, eller ställ in backend och OpenVINO-enheten på Automatiskt under Inställningar > Analys > Inferens."
       }
     },
     "loading": "Laddar aviseringar..."
@@ -901,7 +933,7 @@
         "changed": "Art ändrad till {species}",
         "changeFailed": "Det gick inte att byta art. Försök igen.",
         "conflict": "Arten kan inte ändras nu: detekteringen är sparad (låst), eller så används det gamla databasformatet.",
-        "notKnownHere": "{species} har aldrig detekterats eller förutspåtts vid denna station och kan därför inte väljas ännu.",
+        "unknownSpecies": "{species} finns inte längre i artlistan och kan därför inte väljas. Stäng dialogrutan och försök igen.",
         "predictionsTitle": "Andra förutsägelser",
         "noPredictions": "Modellen sparade inga andra förutsägelser för den här inspelningen.",
         "allSpecies": "Alla arter",
@@ -2035,7 +2067,9 @@
       "lastSuccessNever": "Ingen sedan modellen lästes in",
       "modelFailingHelp": "{reason} Prova en annan version av den här modellen under Inställningar > Analys > Modeller, eller kontrollera den backend och precision som visas ovan.",
       "modelFailingReasonNonFinite": "Alla senaste analyser misslyckades eftersom modellen returnerade ogiltiga poäng (NaN eller oändliga), så den upptäcker ingenting.",
-      "modelFailingReasonError": "Alla senaste analyser misslyckades eftersom inferensen returnerade ett fel, så modellen upptäcker ingenting."
+      "modelFailingReasonError": "Alla senaste analyser misslyckades eftersom inferensen returnerade ett fel, så modellen upptäcker ingenting.",
+      "modelFailingGPUFault": "Alla senaste analyser misslyckades eftersom OpenVINO-GPU:n fallerade. Inferens på GPU:n är stoppad tills BirdNET-Go startas om. Åtgärda det genom att ställa in OpenVINO-enheten på CPU i inferensinställningarna, eller starta om BirdNET-Go för att försöka med GPU:n igen.",
+      "deviceFailed": "{device} (fallerade)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -2493,7 +2527,6 @@
       "loadFailed": "Kunde inte ladda inställningar",
       "saveFailed": "Kunde inte spara inställningar",
       "changedElsewhere": "Inställningarna ändrades på annat håll. Granska dem och spara igen.",
-      "databaseStatsFailed": "Kunde inte ladda databasstatistik",
       "csvDownloadFailed": "Kunde inte ladda ner CSV"
     },
     "card": {
@@ -2700,26 +2733,15 @@
               "helpText": "MySQL-databasnamn"
             }
           },
-          "stats": {
-            "title": "Databasstatistik",
-            "description": "Körningsinformation om din databas",
-            "loading": "Laddar databasstatistik...",
-            "retry": "Försök igen",
-            "refresh": "Uppdatera",
-            "noData": "Ingen databasstatistik tillgänglig.",
-            "type": "Typ",
-            "status": "Status",
-            "size": "Storlek",
-            "totalDetections": "Totalt antal detektioner",
-            "location": "Plats",
-            "connected": "Ansluten",
-            "disconnected": "Frånkopplad"
-          },
           "errors": {
             "backupStartFailed": "Kunde inte starta säkerhetskopiering",
             "backupStatusFailed": "Kunde inte hämta status för säkerhetskopiering",
             "backupFailed": "Säkerhetskopieringen misslyckades",
             "backupDownloadFailed": "Kunde inte ladda ner säkerhetskopia"
+          },
+          "statsMoved": {
+            "text": "Databasstatistiken har flyttats till sektionen System.",
+            "link": "Öppna System > Databas"
           }
         },
         "interface": {
@@ -3738,12 +3760,7 @@
           "atLeastOneModel": "Minst en modell måste väljas"
         },
         "captureTitle": "Inspelning",
-        "levelTitle": "Ingångsnivå",
-        "captureApplyHint": "Inspelningen startas om när du verkställer.",
-        "applyCapture": "Verkställ och starta om inspelningen",
-        "applying": "Verkställer...",
-        "adding": "Lägger till...",
-        "captureApplyFailed": "Inspelningen ändrades inte. Verkställ igen eller avbryt."
+        "levelTitle": "Ingångsnivå"
       },
       "audioCapture": {
         "title": "Ljudkortskonfiguration",
@@ -3761,7 +3778,8 @@
         "deviceSelected": "Ljudkort valt och redo för inspelning",
         "availableDevices": "Tillgängliga ljudenheter",
         "active": "Aktiv",
-        "streamsConfigured": "{count} ström(mar) konfigurerade"
+        "streamsConfigured": "{count} ström(mar) konfigurerade",
+        "description": "Ljudkort som BirdNET-Go lyssnar på. En ändring av enhet eller samplingsfrekvens startar om inspelningen på den källan när du sparar."
       },
       "quietHours": {
         "title": "Tysta timmar",
@@ -3785,7 +3803,8 @@
       },
       "rtspStreams": {
         "title": "Konfiguration av ljudströmmar",
-        "noStreamsConfigured": "Inga strömmar konfigurerade"
+        "noStreamsConfigured": "Inga strömmar konfigurerade",
+        "description": "Konfigurera nätverksljudströmmar för fjärrinspelning av ljud. Stöder RTSP, HTTP, HLS, RTMP och UDP-protokoll. En ändring av anslutningen ansluter strömmen igen när du sparar."
       },
       "streams": {
         "streamLabel": "Ström",
@@ -3908,12 +3927,7 @@
           "message": "Stereoström detekterad. Nedmixning av flera kanaler kan minska detektionsnoggrannheten på grund av fasskillnader mellan kanaler. Välj en specifik kanal (vänster/höger) eller använd kanaldetektorn för bästa resultat.",
           "short": "Stereo nedmix aktiv. Detektionsnoggrannheten kan vara nedsatt. Välj en specifik kanal under Anslutning."
         },
-        "autoSaveHelp": "Ändringar sparas direkt. Ändringar av anslutningen ansluter strömmen på nytt och väntar därför tills du klickar på Verkställ.",
         "connectionTitle": "Anslutning",
-        "connectionApplyHint": "Strömmen ansluts på nytt när du verkställer.",
-        "connectionApplyFailed": "Anslutningen ändrades inte. Verkställ igen eller avbryt.",
-        "applyConnection": "Verkställ och anslut på nytt",
-        "testBeforeApply": "Testa den nya URL:en innan du verkställer den.",
         "statsLine": "Totalt: {total} · Hastighet: {rate} · Senast: {last}",
         "ago": {
           "seconds": "{count} s sedan",
@@ -4088,7 +4102,7 @@
         "maxAgeLabel": "Maximal ålder",
         "maxAgeHelp": "Ta bort ljudklipp äldre än denna varaktighet. Format: nummer följt av enhet (h=timmar, d=dagar, w=veckor, m=månader). Exempel: '7d' för 7 dagar, '4w' för 4 veckor.",
         "maxUsageLabel": "Maximal diskanvändning",
-        "maxUsageHelp": "Ta bort äldsta klipp när ljudkatalogen använder mer än denna procentandel av tillgängligt diskutrymme.",
+        "maxUsageHelp": "Ta bort de äldsta klippen när användningen av disken de är lagrade på når denna procentandel. Alla filer på disken räknas, inte bara klipp.",
         "minClipsLabel": "Minsta antal klipp per art",
         "minClipsHelp": "Behåll alltid minst så här många klipp för varje fågelart, oavsett ålder eller diskanvändning. Hjälper till att bevara sällsynta inspelningar.",
         "keepSpectrograms": "Behåll spektrogrambilder",
@@ -4154,8 +4168,13 @@
         "listFailed": "Modellistan kunde inte läsas in.",
         "warningBadge": "Kontrollera klassificerare"
       },
-      "sources": {
-        "autoSaveHelp": "Ändringar sparas direkt. Ändringar av enhet och samplingsfrekvens startar om inspelningen och väntar därför tills du klickar på Verkställ."
+      "validation": {
+        "soundCards": "Åtgärda ljudkorten på fliken {tab} innan du sparar: {names}",
+        "unnamedSource": "källa {position} (utan namn)",
+        "needsAttention": "Kräver uppmärksamhet",
+        "streams": "Åtgärda strömmarna på fliken {tab} innan du sparar: {names}",
+        "streamsUntested": "Testa den nya ström-URL:en på fliken {tab} innan du sparar: {names}",
+        "unnamedStream": "ström {position} (utan namn)"
       }
     },
     "security": {
@@ -5122,8 +5141,8 @@
       "audioPlayback": {
         "title": "Ljuduppspelning",
         "description": "Standardinställningar för uppspelning av fågelinspelningar.",
-        "defaultGain": "Standard volymförstärkning",
-        "defaultGainHelpText": "Initial förstärkning vid uppspelning av inspelningar. Fågelljud är ofta svaga, så en förstärkning på 6-12 dB rekommenderas.",
+        "defaultGain": "Standardförstärkning",
+        "defaultGainHelpText": "Förstärkningen som varje klipp startar med. Fågelljud är ofta svaga, så 6 till 12 dB är en bra start; ett negativt värde gör klipp svagare.",
         "defaultGainUnit": "dB",
         "denoiseLabel": "Brusreducera klipp vid uppspelning",
         "denoiseHelpText": "Spelar upp och laddar ner en brusreducerad kopia av varje klipp. Sparade klipp förblir oförändrade. Nedladdningar blir WAV-filer och är större. Ett klipps ljudinställningar kan välja en annan styrka eller stänga av brusreducering.",
@@ -5132,7 +5151,11 @@
         "denoiseStrengthDisabledHelp": "Slå på brusreducering vid uppspelning ovan för att välja en styrka.",
         "denoiseExportPrecedence": "Tillämpas inte medan „Brusreducering av sparade klipp” är på (Ljudinställningar, fliken Bearbetning). Dessa klipp är redan brusreducerade.",
         "denoiseRedenoiseNote": "Klipp som sparades medan „Brusreducering av sparade klipp” var på brusreduceras igen vid uppspelning. Välj Av i ett klipps ljudinställningar för att höra det som det sparades.",
-        "denoiseLossyNote": "Brusreducering fungerar bäst på FLAC- eller WAV-klipp. Under {minBitrate} kbps begränsar kodekartefakter hur rent resultatet blir."
+        "denoiseLossyNote": "Brusreducering fungerar bäst på FLAC- eller WAV-klipp. Under {minBitrate} kbps begränsar kodekartefakter hur rent resultatet blir.",
+        "highPassLabel": "Standard högpassfilter",
+        "highPassHelpText": "Tar bort ljud under denna frekvens medan ett klipp spelas upp, till exempel vind och trafikbrus. Det tillämpas i webbläsaren, så lagrade, nedladdade och exporterade klipp filtreras inte.",
+        "highPassUnit": "Hz",
+        "highPassOff": "Av"
       }
     },
     "restartRequired": "Vissa ändringar kräver en omstart av servern för att träda i kraft. Starta om BirdNET-Go."
@@ -5147,6 +5170,8 @@
     "passwordPlaceholder": "Ange ditt lösenord",
     "enterPassword": "Ange ditt lösenord",
     "continue": "Fortsätt",
+    "rememberBrowser": "Kom ihåg den här webbläsaren",
+    "rememberBrowserHelp": "Förbli inloggad i den här webbläsaren. Lämna okryssad på en delad dator.",
     "or": "eller",
     "loginWithGoogle": "Logga in med Google",
     "loginWithGithub": "Logga in med GitHub",
@@ -5443,6 +5468,18 @@
         "generationFailedStatus": "Generering misslyckades med status {status}",
         "spectrogramFailed": "Kunde inte generera spektrogram"
       },
+      "defaults": {
+        "open": "Standardvärden för uppspelning",
+        "title": "Standardvärden för uppspelning",
+        "description": "Varje klipp startar med dessa värden. De sparas på denna station och gäller för alla som använder den.",
+        "useCurrent": "Använd aktuella värden",
+        "useCurrentHelp": "Kopierar förstärkningen, brusreduceringen och högpassfiltret som den här spelaren är inställd på till fälten nedan. Inget sparas förrän du väljer Spara ändringar.",
+        "useCurrentHelpNoDenoise": "Kopierar förstärkningen och högpassfiltret som den här spelaren är inställd på till fälten nedan. Inget sparas förrän du väljer Spara ändringar.",
+        "copied": "Aktuella värden kopierade. Välj Spara ändringar för att behålla dem.",
+        "saved": "Standardvärden för uppspelning sparade",
+        "saveFailed": "Standardvärdena för uppspelning sparades inte. Inget ändrades.",
+        "unavailable": "Inställningarna kunde inte läsas in, så standardvärdena kan inte ändras här."
+      },
       "clipExtraction": {
         "selectRange": "Klicka och dra för att markera ett intervall",
         "playSelection": "Spela markerat intervall",
@@ -5688,6 +5725,7 @@
       "reloadPage": "Ladda om sidan"
     },
     "skip": "Hoppa över",
+    "notNow": "Inte nu",
     "back": "Tillbaka",
     "next": "Nästa",
     "done": "Klar",
@@ -5806,6 +5844,33 @@
         "citizenPoint3": "Använd AI-detekteringar som utgångspunkt för dina egna observationer",
         "outro": "Detta tillvägagångssätt säkerställer datakvalitet för vetenskaplig forskning samtidigt som det maximerar ditt lärande och din glädje av fåglar.",
         "acknowledge": "Jag förstår"
+      },
+      "enableOnSources": {
+        "title": "Aktivera för ljudkällor",
+        "intro": "{name} är installerad. Välj de ljudkällor som ska analyseras med den.",
+        "saveHint": "Ditt val sparas när du väljer Klar. Inte nu stänger detta utan att spara.",
+        "allSources": "Alla ljudkällor",
+        "soundCardsHeading": "Ljudkort",
+        "streamsHeading": "Strömmar",
+        "alreadyOn": "Analyserar redan med {name}.",
+        "followsDefaultsRuns": "Använder standardmodellerna, som omfattar {name}.",
+        "followsDefaultsAdd": "Använder standardmodellerna. När du aktiverar detta behålls de och {name} läggs till.",
+        "followsDefaultsUnknown": "Följer standardmodellerna, som inte kunde läsas. Slå på {name} för den här källan i ljudinställningarna.",
+        "batStreamWarning": "Fladdermusmodeller behöver en ström med en förlustfri codec (PCM) och en samplingsfrekvens på minst 96 kHz; BSG-BAT behöver minst 192 kHz. En vanlig kameraström är inte ultraljud, så testa strömmen i ljudinställningarna innan du förlitar dig på den.",
+        "allRunning": "Alla ljudkällor analyserar redan med {name}. Det finns inget att ändra.",
+        "notListed": "{name} finns inte i listan över aktiverade modeller, så den kan inte aktiveras för en ljudkälla här.",
+        "notLoadedPending": "{name} läses fortfarande in, så den kan inte aktiveras för en ljudkälla ännu. När den har lästs in aktiverar du den i inställningarna för ljudkällor.",
+        "notLoadedFailed": "{name} kunde inte läsas in, så den kan inte aktiveras för en ljudkälla.",
+        "noSources": "Ingen ljudkälla är konfigurerad ännu. Lägg till ett ljudkort eller en ström i ljudinställningarna och aktivera {name} där.",
+        "openAudioSettings": "Öppna ljudinställningar",
+        "enabledToast": "{name} aktiverad för {count, plural, one {# ljudkälla} other {# ljudkällor}}"
+      }
+    },
+    "modelNextSteps": {
+      "title": "Nästa steg för {name}",
+      "errors": {
+        "saveFailed": "Det gick inte att spara. Kontrollera anslutningen och försök igen, eller välj Inte nu och aktivera modellen för dina källor senare under Inställningar > Ljud.",
+        "saveRejected": "Ändringen godtogs inte. Försök igen, eller välj Inte nu och aktivera modellen för dina källor senare under Inställningar > Ljud."
       }
     }
   },
@@ -5959,6 +6024,10 @@
         "precisionHelp": "Precision (FP32, FP16, INT8) trades accuracy for size and speed: FP32 is most accurate, INT8 is smallest and fastest. Recommended is the best match for your detected hardware; Default is the model's standard build."
       },
       "actionInProgress": "Vänta tills den pågående installationen, ominstallationen eller borttagningen av modellen är klar",
+      "installSuccess": "{name} har installerats",
+      "cancelling": "Avbryter...",
+      "cancelled": "Nedladdningen av {name} avbröts.",
+      "installedEnableOnSources": "{name} är installerad. Aktivera den för dina källor under Inställningar > Ljud för att använda den.",
       "removeSuccess": "Removed {name}",
       "reasons": {
         "backendRecommended": "Körs på {backend}, den rekommenderade backend-motorn för din hårdvara",
@@ -6005,7 +6074,8 @@
         "verifying": "Verifierar...",
         "loading": "Laddar...",
         "complete": "Installerad",
-        "failed": "Misslyckades"
+        "failed": "Misslyckades",
+        "cancelled": "Avbruten"
       },
       "license": {
         "title": "Licensavtal",
@@ -6019,7 +6089,9 @@
         "commercialUseAllowed": "Kommersiellt bruk tillåtet",
         "nonCommercialOnly": "Endast icke-kommersiellt bruk",
         "nonCommercialWarning": "Denna modell är licensierad enbart för icke-kommersiellt bruk. Genom att installera godkänner du att följa licensvillkoren.",
-        "acceptAndInstall": "Acceptera och installera"
+        "acceptAndInstall": "Acceptera och installera",
+        "continue": "Fortsätt",
+        "agreementNext": "Den här modellen har villkor som du måste godkänna. De visas i nästa steg."
       },
       "removeDialog": {
         "title": "Ta bort {name}?",
@@ -6031,12 +6103,15 @@
         "removeFailed": "Kunde inte ta bort modell",
         "removeHasDependents": "{name} används av {models}. Ta bort de modellerna först.",
         "operationInProgress": "En installation, ominstallation eller borttagning av en modell pågår redan ({name}). Försök igen när den är klar.",
+        "cancelUnavailable": "Nedladdningen av {name} kan inte längre avbrytas.",
         "actionFailed": "Det uppstod ett problem med {name}",
         "downloadSourceHint": "Om huggingface.co är blockerat eller långsamt på ditt nätverk kan du ange en spegelsajt i avsnittet Nedladdningskälla nedan.",
         "goToDownloadSource": "Gå till Nedladdningskälla",
         "dismiss": "Avfärda",
         "details": "Details",
-        "removeRetryHint": "To try again, use the Remove button on the model's card."
+        "removeRetryHint": "To try again, use the Remove button on the model's card.",
+        "agreementRequired": "{name} kräver att du godkänner villkoren innan den kan installeras.",
+        "documentUnavailable": "Dokumentets text kunde inte läsas in och verifieras. Kontrollera att BirdNET-Go når nedladdningskällan för modeller och försök igen."
       },
       "regionLabel": "Region",
       "speciesLabel": "Arter",
@@ -6044,10 +6119,10 @@
       "reinstalling": "Installerar om...",
       "reinstallComplete": "Filer verifierade",
       "geomodelBadge": "Inkluderar BirdNET v3.0 geomodell",
+      "newBadge": "Ny",
       "preview": {
         "badge": "Förhandsvisning",
         "buildLabel": "{version} · {build}",
-        "cardNotice": "Förhandsvisning för utvecklare, inte den slutgiltiga versionen. Detta är ett tidigt bygge för testning; resultaten kan ändras före den stabila versionen.",
         "dialogNotice": "Du installerar en förhandsvisning för utvecklare ({build}). Fungerar bra för att prova på, men rekommenderas inte som din enda klassificerare ännu."
       },
       "experimental": {
@@ -6058,6 +6133,19 @@
       "superseded": {
         "cardNotice": "Ersatt av {name}. Använd den nyare modellen i stället.",
         "dialogNotice": "Den här modellen har ersatts av {name}. Överväg att installera {name} i stället."
+      },
+      "update": {
+        "cardNotice": "En nyare version ({to}) ersätter den installerade versionen {from}.",
+        "cardNoticeBuild": "Bygge {to} av version {version} ersätter det installerade bygget {from}.",
+        "action": "Uppdatera",
+        "applying": "Uppdaterar..."
+      },
+      "buildNotes": {
+        "heading": "Nytt i bygge {build} av version {version}",
+        "released": "Publicerat {date}",
+        "buildLabel": "Byggnummer",
+        "buildValue": "{build}, publicerat {date}",
+        "disclosure": "Nytt i det här bygget"
       },
       "entryIncompatible": "Den här modellen är inte tillgänglig på detta system.",
       "regionGlobal": "Global",
@@ -6086,6 +6174,28 @@
         "applyFailed": "Kunde inte tillämpa",
         "upToDate": "Alla dina modeller är redan optimerade för denna hårdvara.",
         "licenseNote": "Bytet sker inom samma modell, så dess licens ändras inte."
+      },
+      "documents": {
+        "heading": "Dokument",
+        "kinds": {
+          "license": "Licens",
+          "acceptable_use": "Policy för godtagbar användning"
+        },
+        "genericKind": "Modellvillkor",
+        "source": "Från {repo}",
+        "textRegion": "Text: {document}",
+        "loading": "Läser in dokumentets text",
+        "view": "Visa: {document}",
+        "hide": "Dölj: {document}"
+      },
+      "agreement": {
+        "title": "Läs och godkänn",
+        "intro": "Innan {name} kan installeras måste du läsa och godkänna villkoren nedan.",
+        "agree": "Jag har läst och godkänner: {document}",
+        "agreeAndContinue": "Godkänn och fortsätt",
+        "tickEach": "Markera rutan under varje dokument för att fortsätta.",
+        "waitForText": "Du kan godkänna när alla dokument har lästs in.",
+        "unavailableBlocked": "Ett dokument kunde inte läsas in, så du kan inte godkänna det ännu. Använd Försök igen för att läsa in det igen."
       }
     },
     "bat": {
@@ -6099,7 +6209,7 @@
       "title": "BirdNET v3.0 Detection"
     },
     "birdnetplus": {
-      "title": "BirdNET+ V3.0-detektering"
+      "title": "BirdNET+ v3.0-detektering"
     },
     "thresholds": {
       "title": "Detektionströsklar",
@@ -6140,16 +6250,28 @@
       },
       "device": {
         "label": "OpenVINO-enhet",
-        "helpText": "Används för modeller som körs på OpenVINO.",
+        "helpText": "Används för modeller som körs på OpenVINO. Med en annan enhet än Automatiskt laddas inte en modell som inte kan köras där.",
+        "helpTextMultipleGpus": "Används för modeller som körs på OpenVINO. Den här enheten har mer än en GPU, så välj den som modellerna ska köras på. Med en annan enhet än Automatiskt laddas inte en modell som inte kan köras där.",
+        "notDetectedHint": "Den valda GPU:n hittades inte. Modeller som är inställda på OpenVINO laddas inte förrän en annan enhet väljs.",
         "options": {
           "auto": "Automatiskt",
           "cpu": "CPU",
-          "gpu": "GPU"
+          "gpu": "GPU",
+          "gpuDefault": "OpenVINO-standard: {name}",
+          "gpuNamed": "{name} ({type})",
+          "notDetected": "{id} (hittades inte)",
+          "failed": "{label} (fallerade)"
+        },
+        "gpuTypes": {
+          "integrated": "integrerad",
+          "discrete": "dedikerad"
         }
       },
       "reloadNote": "Byte av backend eller enhet laddar om modellerna, så detekteringen pausar i några sekunder.",
       "backendsLoading": "Kontrollerar vilka körtider den här enheten stöder.",
       "backendsUnavailable": "Kunde inte läsa vilka körtider den här enheten stöder. Backend och enhet kan ändras när den har lästs in.",
+      "gpuFailed": "OpenVINO-GPU:n fallerade i den här körningen, så BirdNET-Go har slutat använda den till nästa omstart. Ställ in OpenVINO-enheten på CPU nedan, eller starta om BirdNET-Go för att försöka med GPU:n igen.",
+      "gpuFailedMoved": "OpenVINO-GPU:n fallerade under den här körningen, så BirdNET-Go har slutat använda den till nästa omstart. Modellerna som körde på den flyttas till CPU:n, och en avisering namnger varje modell som inte kunde flyttas. Starta om BirdNET-Go för att använda GPU:n igen.",
       "running": {
         "title": "Körs nu",
         "description": "Körtiden och precisionen som varje aktiverad klassificerare körs med.",
@@ -6342,6 +6464,52 @@
       "patternNone": "Inget",
       "patternTransient": "Övergående",
       "patternSustained": "Ihållande"
+    }
+  },
+  "shortcuts": {
+    "menuItem": "Kortkommandon",
+    "modal": {
+      "title": "Kortkommandon",
+      "enable": "Aktivera kortkommandon",
+      "enableHelp": "Stäng av detta om kortkommandon med en enda tangent stör en skärmläsare, röststyrning eller ett hjälpmedelstangentbord.",
+      "offNote": "Kortkommandon är avstängda. Tangenterna nedan gör ingenting förrän du aktiverar dem.",
+      "or": "eller"
+    },
+    "scopes": {
+      "global": "Alla sidor"
+    },
+    "groups": {
+      "navigation": "Navigering",
+      "review": "Granskning",
+      "audio": "Ljud",
+      "general": "Allmänt"
+    },
+    "keys": {
+      "shift": "Skift",
+      "space": "Blanksteg",
+      "arrowLeft": "Vänsterpil",
+      "arrowRight": "Högerpil",
+      "comma": "Komma",
+      "period": "Punkt",
+      "questionMark": "Frågetecken",
+      "combination": "{first} plus {second}"
+    },
+    "withKey": "{label} ({keys})",
+    "detectionDetail": {
+      "olderSpecies": "Äldre detektering av samma art",
+      "newerSpecies": "Nyare detektering av samma art",
+      "correct": "Markera som korrekt",
+      "falsePositive": "Markera som falskt positiv",
+      "wrongSpecies": "Ändra art",
+      "keep": "Behåll eller frigör denna inspelning",
+      "playPause": "Spela upp eller pausa",
+      "seekBack": "En sekund bakåt",
+      "seekForward": "En sekund framåt",
+      "focusReview": "Gå till granskningsknapparna",
+      "backToList": "Tillbaka till detekteringar"
+    },
+    "global": {
+      "help": "Visa eller dölj kortkommandon"
     }
   }
 }

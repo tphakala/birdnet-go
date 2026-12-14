@@ -25,37 +25,10 @@ func TestGenerateClipNameWithDuration(t *testing.T) {
 		},
 	}
 
-	tests := []struct {
-		name           string
-		scientificName string
-		confidence     float32
-		durationSecs   int
-		wantContains   []string
-	}{
-		{
-			name:           "normal 15s clip",
-			scientificName: "Parus major",
-			confidence:     0.72,
-			durationSecs:   15,
-			wantContains:   []string{"parus_major", "72p", "15s", ".wav"},
-		},
-		{
-			name:           "extended 312s clip",
-			scientificName: "Strix uralensis",
-			confidence:     0.85,
-			durationSecs:   312,
-			wantContains:   []string{"strix_uralensis", "85p", "312s", ".wav"},
-		},
-	}
+	clipName := p.generateClipNameWithDuration(p.Settings, "Strix uralensis", 0.85, 312, time.Now())
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			clipName := p.generateClipNameWithDuration(p.Settings, tt.scientificName, tt.confidence, tt.durationSecs, time.Now())
-			for _, want := range tt.wantContains {
-				assert.Contains(t, clipName, want)
-			}
-		})
+	for _, want := range []string{"strix_uralensis", "85p", "312s", ".wav"} {
+		assert.Contains(t, clipName, want)
 	}
 }
 

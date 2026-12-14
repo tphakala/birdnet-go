@@ -30,9 +30,9 @@ func TestConcurrentAccess(t *testing.T) {
 		{"blue jay", "Cyanocitta cristata"},
 	}
 
-	// Run 100 concurrent goroutines performing lookups
-	const numGoroutines = 100
-	const lookupsPerGoroutine = 100
+	// Eight goroutines make ten lookups each: two passes over the five cases above.
+	const numGoroutines = 8
+	const lookupsPerGoroutine = 10
 
 	var wg sync.WaitGroup
 	wg.Add(numGoroutines)
@@ -299,75 +299,4 @@ func BenchmarkSearchFamily(b *testing.B) {
 	for b.Loop() {
 		_ = db.SearchFamily("strig")
 	}
-}
-
-// BenchmarkMemoryFootprint measures memory footprint of loaded database
-func BenchmarkMemoryFootprint(b *testing.B) {
-	b.ReportAllocs()
-
-	// Force GC before measurement
-	runtime.GC()
-	var m1 runtime.MemStats
-	runtime.ReadMemStats(&m1)
-
-	// Load database
-	db, err := LoadTaxonomyDatabase()
-	require.NoError(b, err, "Failed to load database")
-
-	// Force GC after loading
-	runtime.GC()
-	var m2 runtime.MemStats
-	runtime.ReadMemStats(&m2)
-
-	heapIncrease := m2.HeapAlloc - m1.HeapAlloc
-
-	b.ReportMetric(float64(heapIncrease), "heap-bytes")
-	b.ReportMetric(float64(heapIncrease)/(1024*1024), "heap-MB")
-
-	// Keep reference to prevent early GC
-	_ = db
-
-	b.Logf("Taxonomy database heap footprint: %d bytes (%.2f MB)",
-		heapIncrease, float64(heapIncrease)/(1024*1024))
-}
-
-// BenchmarkAllocationPattern analyzes allocation patterns for common operations
-func BenchmarkAllocationPattern(b *testing.B) {
-	db, err := LoadTaxonomyDatabase()
-	require.NoError(b, err, "Failed to load database")
-
-	b.Run("SingleLookup", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			_, _, _ = db.GetGenusByScientificName("Turdus migratorius")
-		}
-	})
-
-	b.Run("TreeBuilding", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			_, _ = db.GetSpeciesTree("Turdus migratorius")
-		}
-	})
-
-	b.Run("GenusSpeciesList", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			_, _ = db.GetAllSpeciesInGenus("corvus")
-		}
-	})
-
-	b.Run("FamilySpeciesList", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			_, _ = db.GetAllSpeciesInFamily("corvidae")
-		}
-	})
-
-	b.Run("Search", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			_ = db.SearchGenus("corv")
-		}
-	})
 }

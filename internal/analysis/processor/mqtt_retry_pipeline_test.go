@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -88,75 +89,83 @@ func enqueueDetectionActions(t *testing.T, p *Processor, settings *conf.Settings
 // testRetryConfigOverride (a package global) can alter.
 func TestDefaultActions_MQTTPublishRetriedThroughQueue(t *testing.T) {
 	t.Run("database_sse_mqtt", func(t *testing.T) {
-		p, mockDs, mqttClient, sseCalls, settings := newMQTTPipelineProcessor(t, true)
-		enqueueDetectionActions(t, p, settings)
+		synctest.Test(t, func(t *testing.T) {
+			p, mockDs, mqttClient, sseCalls, settings := newMQTTPipelineProcessor(t, true)
+			enqueueDetectionActions(t, p, settings)
 
-		require.Eventually(t, func() bool {
-			return len(mqttClient.GetPublishedMessages()) == 1
-		}, pipelineWaitTimeout, pipelineWaitTick, "MQTT publish should succeed on the retry")
+			require.Eventually(t, func() bool {
+				return len(mqttClient.GetPublishedMessages()) == 1
+			}, pipelineWaitTimeout, pipelineWaitTick, "MQTT publish should succeed on the retry")
 
-		saved := mockDs.GetSavedNotes()
-		require.Len(t, saved, 1, "exactly one database row per detection")
-		assert.Equal(t, 2, mqttClient.GetPublishCalls(), "one failed attempt and one retry")
-		assert.EqualValues(t, 1, sseCalls.Load(), "exactly one SSE broadcast")
+			saved := mockDs.GetSavedNotes()
+			require.Len(t, saved, 1, "exactly one database row per detection")
+			assert.Equal(t, 2, mqttClient.GetPublishCalls(), "one failed attempt and one retry")
+			assert.EqualValues(t, 1, sseCalls.Load(), "exactly one SSE broadcast")
 
-		msg := mqttClient.GetPublishedMessages()[0]
-		assert.Equal(t, testMQTTTopic, msg.topic)
-		assert.NotEqual(t, uint(0), saved[0].ID)
-		assert.Contains(t, msg.payload, fmt.Sprintf(`"detectionId":%d`, saved[0].ID))
+			msg := mqttClient.GetPublishedMessages()[0]
+			assert.Equal(t, testMQTTTopic, msg.topic)
+			assert.NotEqual(t, uint(0), saved[0].ID)
+			assert.Contains(t, msg.payload, fmt.Sprintf(`"detectionId":%d`, saved[0].ID))
+		})
 	})
 
 	t.Run("sse_mqtt_without_database", func(t *testing.T) {
-		p, mockDs, mqttClient, sseCalls, settings := newMQTTPipelineProcessor(t, false)
-		enqueueDetectionActions(t, p, settings)
+		synctest.Test(t, func(t *testing.T) {
+			p, mockDs, mqttClient, sseCalls, settings := newMQTTPipelineProcessor(t, false)
+			enqueueDetectionActions(t, p, settings)
 
-		require.Eventually(t, func() bool {
-			return len(mqttClient.GetPublishedMessages()) == 1
-		}, pipelineWaitTimeout, pipelineWaitTick, "MQTT publish should succeed on the retry")
+			require.Eventually(t, func() bool {
+				return len(mqttClient.GetPublishedMessages()) == 1
+			}, pipelineWaitTimeout, pipelineWaitTick, "MQTT publish should succeed on the retry")
 
-		assert.Empty(t, mockDs.GetSavedNotes())
-		assert.Equal(t, 2, mqttClient.GetPublishCalls())
-		assert.EqualValues(t, 1, sseCalls.Load())
-		assert.Contains(t, mqttClient.GetPublishedMessages()[0].payload, `"detectionId":0`)
+			assert.Empty(t, mockDs.GetSavedNotes())
+			assert.Equal(t, 2, mqttClient.GetPublishCalls())
+			assert.EqualValues(t, 1, sseCalls.Load())
+			assert.Contains(t, mqttClient.GetPublishedMessages()[0].payload, `"detectionId":0`)
+		})
 	})
 
 	t.Run("database_unreachable_then_recovers", func(t *testing.T) {
-		p, mockDs, mqttClient, sseCalls, settings := newMQTTPipelineProcessor(t, true)
-		mqttClient.FailNextPublishes(0, nil)
-		const outageSaves = 2
-		mockDs.FailNextSaves(outageSaves, fmt.Errorf("get/create model: %w",
-			&net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}))
-		enqueueDetectionActions(t, p, settings)
+		synctest.Test(t, func(t *testing.T) {
+			p, mockDs, mqttClient, sseCalls, settings := newMQTTPipelineProcessor(t, true)
+			mqttClient.FailNextPublishes(0, nil)
+			const outageSaves = 2
+			mockDs.FailNextSaves(outageSaves, fmt.Errorf("get/create model: %w",
+				&net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}))
+			enqueueDetectionActions(t, p, settings)
 
-		// The save lands on the third attempt (1 s and 2 s backoff), then MQTT
-		// and SSE run once.
-		require.Eventually(t, func() bool {
-			return len(mqttClient.GetPublishedMessages()) == 1
-		}, pipelineWaitTimeout, pipelineWaitTick, "MQTT publish should follow the save that lands")
+			// The save lands on the third attempt (1 s and 2 s backoff), then MQTT
+			// and SSE run once.
+			require.Eventually(t, func() bool {
+				return len(mqttClient.GetPublishedMessages()) == 1
+			}, pipelineWaitTimeout, pipelineWaitTick, "MQTT publish should follow the save that lands")
 
-		assert.Equal(t, outageSaves+1, mockDs.GetSaveCalls(), "two refused saves and the one that lands")
-		saved := mockDs.GetSavedNotes()
-		require.Len(t, saved, 1, "exactly one database row per detection")
-		assert.Equal(t, 1, mqttClient.GetPublishCalls(), "exactly one MQTT publish")
-		assert.EqualValues(t, 1, sseCalls.Load(), "exactly one SSE broadcast")
-		assert.Contains(t, mqttClient.GetPublishedMessages()[0].payload, fmt.Sprintf(`"detectionId":%d`, saved[0].ID))
-		assert.Equal(t, outageSaves, p.JobQueue.GetStats().RetryAttempts, "composite retried once per refused save")
+			assert.Equal(t, outageSaves+1, mockDs.GetSaveCalls(), "two refused saves and the one that lands")
+			saved := mockDs.GetSavedNotes()
+			require.Len(t, saved, 1, "exactly one database row per detection")
+			assert.Equal(t, 1, mqttClient.GetPublishCalls(), "exactly one MQTT publish")
+			assert.EqualValues(t, 1, sseCalls.Load(), "exactly one SSE broadcast")
+			assert.Contains(t, mqttClient.GetPublishedMessages()[0].payload, fmt.Sprintf(`"detectionId":%d`, saved[0].ID))
+			assert.Equal(t, outageSaves, p.JobQueue.GetStats().RetryAttempts, "composite retried once per refused save")
+		})
 	})
 
 	t.Run("database_save_fails", func(t *testing.T) {
-		p, mockDs, mqttClient, _, settings := newMQTTPipelineProcessor(t, true)
-		mockDs.SetSaveError(fmt.Errorf("disk full"))
-		enqueueDetectionActions(t, p, settings)
+		synctest.Test(t, func(t *testing.T) {
+			p, mockDs, mqttClient, _, settings := newMQTTPipelineProcessor(t, true)
+			mockDs.SetSaveError(fmt.Errorf("disk full"))
+			enqueueDetectionActions(t, p, settings)
 
-		// The composite is a single-attempt job; wait until it has failed.
-		require.Eventually(t, func() bool {
-			return p.JobQueue.GetStats().FailedJobs == 1
-		}, pipelineWaitTimeout, pipelineWaitTick, "the composite job should fail")
+			// The composite is a single-attempt job; wait until it has failed.
+			require.Eventually(t, func() bool {
+				return p.JobQueue.GetStats().FailedJobs == 1
+			}, pipelineWaitTimeout, pipelineWaitTick, "the composite job should fail")
 
-		// The enqueue step runs inside the composite, so an MQTT job enqueued
-		// despite the failed save would already be counted here.
-		assert.Equal(t, 1, p.JobQueue.GetStats().TotalJobs, "only the composite job may be enqueued")
-		assert.Zero(t, mqttClient.GetPublishCalls(), "no publish for a detection whose save failed")
+			// The enqueue step runs inside the composite, so an MQTT job enqueued
+			// despite the failed save would already be counted here.
+			assert.Equal(t, 1, p.JobQueue.GetStats().TotalJobs, "only the composite job may be enqueued")
+			assert.Zero(t, mqttClient.GetPublishCalls(), "no publish for a detection whose save failed")
+		})
 	})
 }
 

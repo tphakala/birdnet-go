@@ -764,10 +764,14 @@ func bootParamsFromStartup(settings *conf.Settings, st datastoreV2.StartupState)
 	return p
 }
 
-// Stop gracefully shuts down the database connections with WAL checkpoints.
-// It stops the migration state monitor and the migration worker (waiting for it,
-// bounded, so a final drain that finishes in time completes first), closes the v2 database, then closes
-// the primary datastore.
+// Stop gracefully shuts down the database connections with WAL checkpoints. It stops
+// the migration state monitor and the migration worker (waiting for it, bounded, so a
+// final drain that finishes in time completes first), closes the v2 database, then
+// closes the primary datastore. When the worker is still running after its wait, the
+// primary datastore stays open until the process exits, since the worker may read it;
+// the v2 database is closed all the same, so nothing the worker starts after that
+// reaches it; a v2 transaction already open may still run its statements and commit.
+// Calling Stop again closes the primary datastore once the worker has exited.
 func (d *DatabaseService) Stop(ctx context.Context) error {
 	log := GetLogger()
 
@@ -782,18 +786,20 @@ func (d *DatabaseService) Stop(ctx context.Context) error {
 		d.legacyMonitor = nil
 	}
 
-	// Stop the migration worker and wait for it before closing databases. On a
-	// timeout the databases are closed anyway, as the shutdown budget is fixed.
-	if err := importsapi.StopMigrationWorker(ctx); err != nil {
-		log.Warn("migration worker did not stop before database close", logger.Error(err))
-	}
+	// Stop the migration worker and wait for it before closing databases.
+	workerErr := importsapi.StopMigrationWorker(ctx)
 
 	// Close v2 database (only in migration mode, not v2-only).
 	if !d.v2OnlyMode {
 		d.closeV2Database(log)
 	}
 
-	// Close primary datastore.
+	// Close primary datastore, unless the worker may still read it.
+	if workerErr != nil {
+		log.Warn("migration worker is still running, leaving the legacy database open until the process exits",
+			logger.Error(workerErr))
+		return nil
+	}
 	d.closeDataStore(log)
 
 	return nil

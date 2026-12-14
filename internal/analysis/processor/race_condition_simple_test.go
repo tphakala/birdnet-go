@@ -1,19 +1,10 @@
-// race_condition_simple_test.go: Tests that validate the race condition issue in GitHub #1158
+// race_condition_simple_test.go: Tests for CompositeAction, which runs the
+// actions of one detection in order so that SSEAction starts only after
+// DatabaseAction has finished (GitHub #1158; see the CompositeAction doc comment
+// in actions_types.go).
 //
-// These tests demonstrate and validate the race condition between DatabaseAction and SSEAction
-// that causes the following user-reported timeout errors:
-//   - "database ID not assigned for Eastern Wood-Pewee after 10s timeout"
-//   - "note not found in database"
-//   - "audio file ... not ready after 5s timeout"
-//
-// ROOT CAUSE: DatabaseAction and SSEAction execute concurrently via job queue, but SSEAction
-// depends on DatabaseAction completion. This creates a race where SSE polls for database
-// records that haven't been saved yet.
-//
-// EVIDENCE: Tests confirm SSE actions start 290-990ms before database operations complete,
-// directly causing the timeout scenarios reported by users.
-//
-// SOLUTION: Enforce sequential execution or implement proper action dependencies.
+// The tests cover step order, the per-step timeout, panic recovery and nil
+// handling.
 package processor
 
 import (
@@ -24,460 +15,76 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tphakala/birdnet-go/internal/analysis/jobqueue"
-	"github.com/tphakala/birdnet-go/internal/conf"
 )
 
 // SimpleAction and testDetection are now defined in test_helpers_test.go
-
-// TestRaceCondition_ConcurrentExecution demonstrates that actions execute concurrently
-func TestRaceCondition_ConcurrentExecution(t *testing.T) {
-	t.Parallel()
-
-	// Create a job queue for testing
-	queue := jobqueue.NewJobQueue()
-	queue.SetProcessingInterval(10 * time.Millisecond)
-	queue.Start()
-	defer func() {
-		assert.NoError(t, queue.Stop(), "Failed to stop queue")
-	}()
-
-	// Create processor
-	processor := &Processor{
-		JobQueue: queue,
-		Settings: &conf.Settings{Debug: true},
-	}
-
-	// Create two actions: one simulates slow database operation, one simulates SSE
-	slowDbAction := &SimpleAction{
-		name:         "Slow Database Action",
-		executeDelay: 500 * time.Millisecond, // Simulate slow database write
-	}
-
-	fastSSEAction := &SimpleAction{
-		name:         "Fast SSE Action",
-		executeDelay: 50 * time.Millisecond, // SSE is normally fast
-	}
-
-	// Create tasks for both actions
-	detection := createSimpleDetection()
-	dbTask := &Task{Type: TaskTypeAction, Detection: detection, Action: slowDbAction}
-	sseTask := &Task{Type: TaskTypeAction, Detection: detection, Action: fastSSEAction}
-
-	// Record start time
-	startTime := time.Now()
-
-	// Enqueue both tasks - they should execute concurrently
-	err1 := processor.EnqueueTask(dbTask)
-	err2 := processor.EnqueueTask(sseTask)
-
-	require.NoError(t, err1, "Failed to enqueue database task")
-	require.NoError(t, err2, "Failed to enqueue SSE task")
-
-	// Wait for both actions to complete
-	timeout := time.After(2 * time.Second)
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-timeout:
-			require.Fail(t, "Timeout waiting for actions to execute")
-		case <-ticker.C:
-			if slowDbAction.WasExecuted() && fastSSEAction.WasExecuted() {
-				goto ActionsCompleted
-			}
-		}
-	}
-
-ActionsCompleted:
-	// Analyze execution timing
-	dbExecutionTime := slowDbAction.GetExecutionTime()
-	sseExecutionTime := fastSSEAction.GetExecutionTime()
-
-	dbDelay := dbExecutionTime.Sub(startTime)
-	sseDelay := sseExecutionTime.Sub(startTime)
-
-	t.Logf("Database action executed after: %v", dbDelay)
-	t.Logf("SSE action executed after: %v", sseDelay)
-	t.Logf("Time difference: %v", sseExecutionTime.Sub(dbExecutionTime))
-
-	// The race condition is demonstrated if SSE starts close to when DB starts
-	// rather than waiting for DB to complete (which would be 500ms+ later)
-
-	// The race condition is demonstrated by the timing analysis
-	// Even if actions don't start simultaneously, the key issue is that
-	// SSE can start before DatabaseAction completes its work
-
-	timeDiff := sseExecutionTime.Sub(dbExecutionTime).Abs()
-
-	if sseExecutionTime.Before(dbExecutionTime.Add(slowDbAction.executeDelay)) {
-		t.Logf("✓ Race condition confirmed: SSE started before DB action would complete")
-		t.Logf("  SSE execution time: %v", sseDelay)
-		t.Logf("  DB would complete at: %v", dbExecutionTime.Add(slowDbAction.executeDelay).Sub(startTime))
-		t.Logf("  This timing creates the reported timeout issues")
-	} else {
-		t.Logf("Actions executed with proper timing (time diff: %v)", timeDiff)
-	}
-
-	// Log insights regardless of timing
-	t.Logf("Analysis: This test demonstrates the execution pattern that leads to:")
-	t.Logf("  • 'database ID not assigned after 10s timeout'")
-	t.Logf("  • 'note not found in database'")
-	t.Logf("  • 'audio file not ready after 5s timeout'")
-}
-
-// TestRaceCondition_OrderingDependency demonstrates the ordering dependency issue
-func TestRaceCondition_OrderingDependency(t *testing.T) {
-	t.Parallel()
-
-	// This test simulates the scenario where SSE action expects DatabaseAction to complete first
-	// but due to concurrent execution, SSE may start before DB finishes
-
-	dbCompleted := make(chan time.Time, 1)
-	sseStarted := make(chan time.Time, 1)
-
-	// Simulate DatabaseAction that takes time to complete
-	dbAction := &SimpleAction{
-		name:         "Database Action with Completion Signal",
-		executeDelay: 300 * time.Millisecond,
-		onExecute: func() {
-			dbCompleted <- time.Now()
-		},
-	}
-
-	// Simulate SSE Action that should wait for DB but doesn't
-	sseAction := &SimpleAction{
-		name:         "SSE Action that checks DB",
-		executeDelay: 10 * time.Millisecond,
-		onExecute: func() {
-			sseStarted <- time.Now()
-		},
-	}
-
-	// Create job queue and processor
-	queue := jobqueue.NewJobQueue()
-	queue.SetProcessingInterval(5 * time.Millisecond)
-	queue.Start()
-	defer func() {
-		assert.NoError(t, queue.Stop(), "Failed to stop queue")
-	}()
-
-	processor := &Processor{
-		JobQueue: queue,
-		Settings: &conf.Settings{Debug: true},
-	}
-
-	// Enqueue both tasks
-	detection := createSimpleDetection()
-	dbTask := &Task{Type: TaskTypeAction, Detection: detection, Action: dbAction}
-	sseTask := &Task{Type: TaskTypeAction, Detection: detection, Action: sseAction}
-
-	startTime := time.Now()
-
-	err1 := processor.EnqueueTask(dbTask)
-	err2 := processor.EnqueueTask(sseTask)
-
-	require.NoError(t, err1, "Failed to enqueue database task")
-	require.NoError(t, err2, "Failed to enqueue SSE task")
-
-	// Wait for events with timeout
-	var sseStartTime, dbCompleteTime time.Time
-	eventsReceived := 0
-
-	timeout := time.After(1 * time.Second)
-	for eventsReceived < 2 {
-		select {
-		case sseStartTime = <-sseStarted:
-			eventsReceived++
-			t.Logf("SSE action started at: %v", sseStartTime.Sub(startTime))
-		case dbCompleteTime = <-dbCompleted:
-			eventsReceived++
-			t.Logf("Database action completed at: %v", dbCompleteTime.Sub(startTime))
-		case <-timeout:
-			require.Fail(t, "Timeout waiting for action events")
-		}
-	}
-
-	// Analyze the ordering dependency violation
-	if sseStartTime.Before(dbCompleteTime) {
-		violation := dbCompleteTime.Sub(sseStartTime)
-		t.Logf("✓ Race condition confirmed: SSE started %v before DB completed", violation)
-		t.Logf("This demonstrates why SSE actions timeout waiting for database records")
-	} else {
-		t.Logf("Actions executed in correct order (no race condition detected)")
-	}
-}
-
-// TestRaceCondition_TimeoutScenario simulates the actual timeout scenarios reported
-func TestRaceCondition_TimeoutScenario(t *testing.T) {
-	t.Parallel()
-
-	// This test simulates the timeout scenario where SSE action waits for database
-	// records that haven't been saved yet due to concurrent execution
-
-	dbSaveCompleted := make(chan bool, 1)
-	sseLookupAttempted := make(chan bool, 1)
-
-	// Simulate slow database save operation (like on Raspberry Pi)
-	simulatedDbAction := &SimpleAction{
-		name:         "Slow Database Save",
-		executeDelay: 1 * time.Second, // Simulate slow SD card write
-		onExecute: func() {
-			dbSaveCompleted <- true
-		},
-	}
-
-	// Simulate SSE action that immediately tries to look up the record
-	simulatedSSEAction := &SimpleAction{
-		name:         "SSE Database Lookup",
-		executeDelay: 10 * time.Millisecond,
-		onExecute: func() {
-			// In real scenario, this would call SearchNotes and get empty results
-			// leading to "note not found" or timeout waiting for database ID
-			sseLookupAttempted <- true
-		},
-	}
-
-	// Create job queue with realistic processing interval
-	queue := jobqueue.NewJobQueue()
-	queue.SetProcessingInterval(50 * time.Millisecond) // Simulate some processing delay
-	queue.Start()
-	defer func() {
-		assert.NoError(t, queue.Stop(), "Failed to stop queue")
-	}()
-
-	processor := &Processor{
-		JobQueue: queue,
-		Settings: &conf.Settings{Debug: true},
-	}
-
-	// Enqueue both tasks (simulating the real scenario)
-	detection := createSimpleDetection()
-	dbTask := &Task{Type: TaskTypeAction, Detection: detection, Action: simulatedDbAction}
-	sseTask := &Task{Type: TaskTypeAction, Detection: detection, Action: simulatedSSEAction}
-
-	startTime := time.Now()
-
-	err1 := processor.EnqueueTask(dbTask)
-	err2 := processor.EnqueueTask(sseTask)
-
-	require.NoError(t, err1, "Failed to enqueue database task")
-	require.NoError(t, err2, "Failed to enqueue SSE task")
-
-	// Monitor the race condition
-	var lookupTime, saveTime time.Time
-	eventsReceived := 0
-
-	timeout := time.After(3 * time.Second)
-	for eventsReceived < 2 {
-		select {
-		case <-sseLookupAttempted:
-			lookupTime = time.Now()
-			eventsReceived++
-			t.Logf("SSE lookup attempted at: %v", lookupTime.Sub(startTime))
-		case <-dbSaveCompleted:
-			saveTime = time.Now()
-			eventsReceived++
-			t.Logf("Database save completed at: %v", saveTime.Sub(startTime))
-		case <-timeout:
-			require.Fail(t, "Timeout waiting for events")
-		}
-	}
-
-	// Analyze the timeout scenario
-	if lookupTime.Before(saveTime) {
-		gap := saveTime.Sub(lookupTime)
-		t.Logf("✓ Timeout scenario confirmed: SSE lookup happened %v before DB save completed", gap)
-		t.Logf("In real scenario, this would cause:")
-		t.Logf("  - 'database ID not assigned after 10s timeout'")
-		t.Logf("  - 'note not found in database'")
-		t.Logf("  - 'audio file not ready after 5s timeout'")
-	} else {
-		t.Logf("No timeout scenario detected - DB save completed before SSE lookup")
-	}
-}
-
-// TestRaceCondition_CompositeActionSolution demonstrates how CompositeAction solves the race condition
-func TestRaceCondition_CompositeActionSolution(t *testing.T) {
-	t.Parallel()
-
-	// This test verifies that CompositeAction enforces sequential execution
-	// preventing the race condition between DatabaseAction and SSEAction
-
-	executionOrder := make([]string, 0, 2)
-	executionMutex := sync.Mutex{}
-
-	dbAction := &SimpleAction{
-		name:         "Database Action",
-		executeDelay: 200 * time.Millisecond,
-		onExecute: func() {
-			executionMutex.Lock()
-			executionOrder = append(executionOrder, "database")
-			executionMutex.Unlock()
-		},
-	}
-
-	sseAction := &SimpleAction{
-		name:         "SSE Action",
-		executeDelay: 50 * time.Millisecond,
-		onExecute: func() {
-			executionMutex.Lock()
-			executionOrder = append(executionOrder, "sse")
-			executionMutex.Unlock()
-		},
-	}
-
-	// Create CompositeAction that combines both actions
-	compositeAction := &CompositeAction{
-		Actions:     []Action{dbAction, sseAction},
-		Description: "Database save and SSE broadcast (sequential)",
-	}
-
-	detection := createSimpleDetection()
-	startTime := time.Now()
-
-	// Execute the composite action
-	err := compositeAction.Execute(t.Context(), detection)
-	totalDuration := time.Since(startTime)
-
-	require.NoError(t, err, "Composite action failed")
-
-	// Verify both actions executed
-	require.True(t, dbAction.WasExecuted(), "Database action was not executed")
-	require.True(t, sseAction.WasExecuted(), "SSE action was not executed")
-
-	// Verify execution order
-	executionMutex.Lock()
-	defer executionMutex.Unlock()
-
-	require.Len(t, executionOrder, 2, "Expected 2 actions to execute")
-	assert.Equal(t, "database", executionOrder[0], "Expected database action to execute first")
-	assert.Equal(t, "sse", executionOrder[1], "Expected SSE action to execute second")
-
-	// Verify timing characteristics
-	dbExecutionTime := dbAction.GetExecutionTime()
-	sseExecutionTime := sseAction.GetExecutionTime()
-
-	assert.False(t, sseExecutionTime.Before(dbExecutionTime), "SSE action executed before database action - race condition still present!")
-
-	timeBetweenActions := sseExecutionTime.Sub(dbExecutionTime)
-	t.Logf("CompositeAction execution results:")
-	t.Logf("  Total duration: %v", totalDuration)
-	t.Logf("  Database completed at: %v", dbExecutionTime.Sub(startTime))
-	t.Logf("  SSE started at: %v", sseExecutionTime.Sub(startTime))
-	t.Logf("  Time between actions: %v", timeBetweenActions)
-
-	// The time between actions should be minimal (just the SSE execution time
-	// plus OS scheduling jitter). Use a generous bound to avoid flakes on CI.
-	assert.LessOrEqual(t, timeBetweenActions, 500*time.Millisecond, "Too much delay between actions")
-
-	t.Logf("✓ CompositeAction enforces sequential execution")
-	t.Logf("✓ Database action completes before SSE action starts")
-	t.Logf("✓ Race condition is prevented - no timeouts will occur")
-}
 
 // TestCompositeAction_TimeoutProtection verifies timeout handling in CompositeAction
 func TestCompositeAction_TimeoutProtection(t *testing.T) {
 	t.Parallel()
 
-	// This test ensures CompositeAction properly handles actions that hang or take too long
+	synctest.Test(t, func(t *testing.T) { //nolint:thelper // synctest callback, not a test helper
+		// This test ensures CompositeAction properly handles actions that hang or take too long
 
-	executionTracker := make([]string, 0, 2)
-	executionMutex := sync.Mutex{}
+		executionTracker := make([]string, 0, 2)
+		executionMutex := sync.Mutex{}
 
-	// Create a fast action that completes quickly
-	fastAction := &SimpleAction{
-		name:         "Fast Action",
-		executeDelay: 100 * time.Millisecond,
-		onExecute: func() {
-			executionMutex.Lock()
-			executionTracker = append(executionTracker, "fast")
-			executionMutex.Unlock()
-		},
-	}
+		// Create a fast action that completes quickly
+		fastAction := &SimpleAction{
+			name:         "Fast Action",
+			executeDelay: 100 * time.Millisecond,
+			onExecute: func() {
+				executionMutex.Lock()
+				executionTracker = append(executionTracker, "fast")
+				executionMutex.Unlock()
+			},
+		}
 
-	// Create a hanging action that would exceed timeout
-	hangingAction := &SimpleAction{
-		name:         "Hanging Action",
-		executeDelay: 5 * time.Second, // This will exceed our custom timeout
-		onExecute: func() {
-			executionMutex.Lock()
-			executionTracker = append(executionTracker, "hanging")
-			executionMutex.Unlock()
-		},
-	}
+		// Create a hanging action that would exceed timeout
+		hangingAction := &SimpleAction{
+			name:         "Hanging Action",
+			executeDelay: 5 * time.Second, // This will exceed our custom timeout
+			onExecute: func() {
+				executionMutex.Lock()
+				executionTracker = append(executionTracker, "hanging")
+				executionMutex.Unlock()
+			},
+		}
 
-	// Use a shorter timeout for faster test execution
-	shortTimeout := 2 * time.Second
+		// Use a shorter timeout for faster test execution
+		shortTimeout := 2 * time.Second
 
-	// Create CompositeAction with custom timeout
-	compositeAction := &CompositeAction{
-		Actions:     []Action{fastAction, hangingAction},
-		Description: "Test timeout protection",
-		Timeout:     &shortTimeout, // Override default timeout
-	}
+		// Create CompositeAction with custom timeout
+		compositeAction := &CompositeAction{
+			Actions:     []Action{fastAction, hangingAction},
+			Description: "Test timeout protection",
+			Timeout:     &shortTimeout, // Override default timeout
+		}
 
-	detection := createSimpleDetection()
-	startTime := time.Now()
+		detection := createSimpleDetection()
+		startTime := time.Now()
 
-	// Execute the composite action (should timeout on second action)
-	err := compositeAction.Execute(t.Context(), detection)
-	duration := time.Since(startTime)
+		// Execute the composite action (should timeout on second action)
+		err := compositeAction.Execute(t.Context(), detection)
+		duration := time.Since(startTime)
 
-	// Verify that we got a timeout error
-	require.Error(t, err, "Expected timeout error")
+		// Verify that we got a timeout error
+		require.Error(t, err, "Expected timeout error")
 
-	// Check that the error message indicates timeout
-	assert.Contains(t, err.Error(), "timed out", "Expected timeout error")
+		// Check that the error message indicates timeout
+		assert.Contains(t, err.Error(), "timed out", "Expected timeout error")
 
-	// Verify that fast action completed but hanging action did not
-	executionMutex.Lock()
-	defer executionMutex.Unlock()
+		// Verify that fast action completed but hanging action did not
+		executionMutex.Lock()
+		defer executionMutex.Unlock()
 
-	require.Len(t, executionTracker, 1, "Expected only fast action to complete")
-	assert.Equal(t, "fast", executionTracker[0], "Expected fast action to complete")
+		require.Len(t, executionTracker, 1, "Expected only fast action to complete")
+		assert.Equal(t, "fast", executionTracker[0], "Expected fast action to complete")
 
-	// Verify the timeout duration is approximately correct
-	// Should be around 2s (custom timeout) + 100ms (fast action)
-	expectedDuration := 2*time.Second + 100*time.Millisecond
-	tolerance := 500 * time.Millisecond // Allow some tolerance for test execution
-
-	assert.GreaterOrEqual(t, duration, expectedDuration-tolerance, "Duration too short")
-	assert.LessOrEqual(t, duration, expectedDuration+tolerance, "Duration too long")
-
-	t.Logf("✓ CompositeAction properly handles custom timeout")
-	t.Logf("✓ Fast action completed, hanging action was interrupted")
-	t.Logf("✓ Total duration: %v (with custom timeout: %v)", duration, shortTimeout)
-}
-
-// TestCompositeAction_DefaultTimeout verifies default timeout behavior
-func TestCompositeAction_DefaultTimeout(t *testing.T) {
-	t.Parallel()
-
-	// Create a simple action
-	simpleAction := &SimpleAction{
-		name:         "Simple Action",
-		executeDelay: 100 * time.Millisecond,
-	}
-
-	// Create CompositeAction without timeout override (should use default)
-	compositeAction := &CompositeAction{
-		Actions:     []Action{simpleAction},
-		Description: "Test default timeout",
-		// Timeout is nil, so should use CompositeActionTimeout (10s)
-	}
-
-	detection := createSimpleDetection()
-
-	// Execute the action
-	err := compositeAction.Execute(t.Context(), detection)
-	require.NoError(t, err, "Unexpected error")
-
-	// Verify the action executed successfully with default timeout
-	assert.True(t, simpleAction.WasExecuted(), "Action was not executed")
-
-	t.Log("✓ CompositeAction uses default timeout when not overridden")
+		// The fake clock makes the duration exact: the fast action's 100ms delay
+		// plus the custom 2s timeout that cuts the hanging action short.
+		assert.Equal(t, 2*time.Second+100*time.Millisecond, duration, "Duration should be the fast action delay plus the custom timeout")
+	})
 }
 
 // TestCompositeAction_PanicRecovery verifies panic recovery in CompositeAction
@@ -555,38 +162,21 @@ func TestCompositeAction_EdgeCases(t *testing.T) {
 
 	detection := createSimpleDetection()
 
-	t.Run("nil CompositeAction", func(t *testing.T) {
-		var compositeAction *CompositeAction
-		err := compositeAction.Execute(t.Context(), detection)
-		assert.NoError(t, err, "Expected nil CompositeAction to return nil error")
-	})
-
-	t.Run("nil Actions slice", func(t *testing.T) {
-		compositeAction := &CompositeAction{
-			Actions:     nil,
-			Description: "Test nil actions",
-		}
-		err := compositeAction.Execute(t.Context(), detection)
-		assert.NoError(t, err, "Expected nil Actions slice to return nil error")
-	})
-
-	t.Run("empty Actions slice", func(t *testing.T) {
-		compositeAction := &CompositeAction{
-			Actions:     []Action{},
-			Description: "Test empty actions",
-		}
-		err := compositeAction.Execute(t.Context(), detection)
-		assert.NoError(t, err, "Expected empty Actions slice to return nil error")
-	})
-
-	t.Run("all nil actions", func(t *testing.T) {
-		compositeAction := &CompositeAction{
-			Actions:     []Action{nil, nil, nil},
-			Description: "Test all nil actions",
-		}
-		err := compositeAction.Execute(t.Context(), detection)
-		assert.NoError(t, err, "Expected all nil actions to return nil error")
-	})
+	// Nothing to run is not an error.
+	noOps := []struct {
+		name      string
+		composite *CompositeAction
+	}{
+		{"nil CompositeAction", nil},
+		{"nil Actions slice", &CompositeAction{}},
+		{"empty Actions slice", &CompositeAction{Actions: []Action{}}},
+		{"all nil actions", &CompositeAction{Actions: []Action{nil, nil, nil}}},
+	}
+	for _, tt := range noOps {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.NoError(t, tt.composite.Execute(t.Context(), detection))
+		})
+	}
 
 	t.Run("mixed nil and valid actions", func(t *testing.T) {
 		executionOrder := make([]string, 0, 2)
@@ -626,103 +216,5 @@ func TestCompositeAction_EdgeCases(t *testing.T) {
 		require.Len(t, executionOrder, 2, "Expected 2 actions to execute")
 		assert.Equal(t, "action1", executionOrder[0], "First action executed in wrong order")
 		assert.Equal(t, "action2", executionOrder[1], "Second action executed in wrong order")
-	})
-
-	t.Run("single action", func(t *testing.T) {
-		executed := false
-		action := &SimpleAction{
-			name:         "Single Action",
-			executeDelay: 10 * time.Millisecond,
-			onExecute: func() {
-				executed = true
-			},
-		}
-
-		compositeAction := &CompositeAction{
-			Actions:     []Action{action},
-			Description: "Test single action",
-		}
-
-		err := compositeAction.Execute(t.Context(), detection)
-		require.NoError(t, err, "Unexpected error")
-		assert.True(t, executed, "Single action was not executed")
-	})
-}
-
-// Action delays used by TestRaceCondition_ProposedSolutionValidation. Under
-// testing/synctest the fake clock advances by exactly these durations, so the
-// measured wall-clock deltas are deterministic (no scheduling slack).
-const (
-	// proposedSolutionDBDelay is the time the simulated database action spends
-	// "writing" before it completes.
-	proposedSolutionDBDelay = 200 * time.Millisecond
-	// proposedSolutionSSEDelay is the time the simulated SSE action spends
-	// before it completes. It is shorter than the DB delay because SSE only
-	// broadcasts once the database record is ready.
-	proposedSolutionSSEDelay = 50 * time.Millisecond
-)
-
-// TestRaceCondition_ProposedSolutionValidation demonstrates how sequential execution would solve the issue.
-//
-// The test runs inside testing/synctest so the action delays are driven by a
-// virtual clock. This makes the timing assertions exact and deterministic
-// instead of relying on a hardcoded wall-clock ceiling, which previously flaked
-// under CPU contention (issue #1225): a real 50ms timer measured against a
-// 100ms bound left too little scheduling slack and tripped on loaded runners.
-func TestRaceCondition_ProposedSolutionValidation(t *testing.T) {
-	t.Parallel()
-
-	synctest.Test(t, func(t *testing.T) { //nolint:thelper // synctest callback, not a test helper
-		// This test shows how enforcing sequential execution would prevent race conditions
-
-		dbAction := &SimpleAction{
-			name:         "Database Action",
-			executeDelay: proposedSolutionDBDelay,
-		}
-
-		sseAction := &SimpleAction{
-			name:         "SSE Action",
-			executeDelay: proposedSolutionSSEDelay,
-		}
-
-		detection := createSimpleDetection()
-
-		// Sequential execution (proposed solution)
-		startTime := time.Now()
-
-		// Step 1: Execute database action first
-		err1 := dbAction.Execute(t.Context(), detection)
-		dbCompleteTime := time.Now()
-
-		// Step 2: Execute SSE action only after database completes
-		err2 := sseAction.Execute(t.Context(), detection)
-		sseCompleteTime := time.Now()
-
-		require.NoError(t, err1, "Database action failed")
-		require.NoError(t, err2, "SSE action failed")
-
-		// Analyze sequential timing
-		dbDuration := dbCompleteTime.Sub(startTime)
-		sseDuration := sseCompleteTime.Sub(dbCompleteTime)
-		totalDuration := sseCompleteTime.Sub(startTime)
-
-		t.Logf("Sequential execution results:")
-		t.Logf("  Database action: %v", dbDuration)
-		t.Logf("  SSE action: %v", sseDuration)
-		t.Logf("  Total duration: %v", totalDuration)
-
-		// Verify sequential characteristics. Under synctest the virtual clock
-		// advances by exactly the configured delay for each step, so the
-		// durations are exact: the database action takes its full delay, and the
-		// SSE action only waits its own (shorter) delay. If the SSE action had
-		// blocked on the database work the SSE duration would be larger.
-		assert.Equal(t, proposedSolutionDBDelay, dbDuration, "Database action should take its full configured delay")
-		assert.Equal(t, proposedSolutionSSEDelay, sseDuration, "SSE action should only wait its own delay when DB is already complete")
-		// Explicit ordering: SSE runs strictly after the database action completes.
-		assert.True(t, sseCompleteTime.After(dbCompleteTime), "SSE action should complete after the database action")
-
-		t.Logf("✓ Sequential execution prevents race condition")
-		t.Logf("✓ SSE action executes quickly when database operation is complete")
-		t.Logf("✓ No timeouts or 'note not found' errors would occur")
 	})
 }

@@ -155,6 +155,12 @@
       "confirmAction": "Potvrdit akci",
       "confirmMessage": "Opravdu chcete tuto akci provést?"
     },
+    "unsavedChanges": {
+      "title": "Opustit tuto stránku?",
+      "message": "Máte neuložené změny. Pokud stránku opustíte, budou ztraceny.",
+      "leave": "Opustit stránku",
+      "stay": "Zůstat"
+    },
     "review": {
       "modalTitle": "Kontrola detekce: {species}",
       "status": {
@@ -493,6 +499,12 @@
         "loadFailedTitle": "Akustický model se nepodařilo načíst",
         "loadFailedMessage": "Povolený akustický model se nepodařilo načíst, takže zvuk je zachycován, ale není analyzován. Zkontrolujte model na stránce Systém > Modely AI."
       },
+      "geomodel": {
+        "notInstalledTitle": "Geomodel není nainstalován",
+        "notInstalledMessage": "BirdNET Geomodel v3.0 je potřeba k filtrování detekcí podle polohy pro: {models}. Nainstalujte BirdNET Geomodel v3.0 z galerie modelů v Nastavení > Analýza > Modely.",
+        "loadFailedTitle": "Geomodel se nepodařilo načíst",
+        "loadFailedMessage": "BirdNET Geomodel v3.0 se nepodařilo načíst, proto je filtrování podle polohy vypnuto pro: {models}. Zkontrolujte log aplikace a poté nainstalujte nebo přeinstalujte BirdNET Geomodel v3.0 z galerie modelů v Nastavení > Analýza > Modely."
+      },
       "modelOptimize": {
         "title": "{count, plural, one {# model má lepší sestavení pro tento systém} few {# modely mají lepší sestavení pro tento systém} many {# modelů má lepší sestavení pro tento systém} other {# modelů má lepší sestavení pro tento systém}}",
         "message": "Sestavení lépe odpovídající hardwaru nebo poloze tohoto systému je k dispozici pro: {models}. Otevřete Nastavení > Analýza > Modely a zvolte Optimalizovat."
@@ -500,6 +512,10 @@
       "modelSuperseded": {
         "title": "{count, plural, one {Nainstalovaný model má novější verzi} few {# nainstalované modely mají novější verze} many {# nainstalovaného modelu má novější verze} other {# nainstalovaných modelů má novější verze}}",
         "message": "Nainstalovaný model je náhledová verze a jeho finální vydání je nyní k dispozici: {models}. Otevřete Nastavení > Analýza > Modely, nainstalujte finální vydání a odeberte náhledovou verzi."
+      },
+      "modelUpdate": {
+        "title": "{count, plural, one {Nainstalovaný model má novější sestavení} few {# nainstalované modely mají novější sestavení} many {# nainstalovaného modelu má novější sestavení} other {# nainstalovaných modelů má novější sestavení}}",
+        "message": "Pro tyto modely je k dispozici novější sestavení, které nahrazuje nainstalované: {models}. Nainstalované sestavení funguje beze změny, dokud nepřepnete. Otevřete Nastavení > Analýza > Modely a zvolte Aktualizovat."
       },
       "alert": {
         "firedTitle": "{rule_name}",
@@ -537,6 +553,22 @@
         "notPersistentMessage": "Tyto cesty jsou na úložišti, které se při opětovném vytvoření kontejneru smaže, například při aktualizaci image: {paths}. Namapujte na ně svazek nebo adresář hostitele v konfiguraci kontejneru.",
         "anonymousVolumeTitle": "Data jsou uložena v anonymním svazku kontejneru",
         "anonymousVolumeMessage": "Tyto cesty jsou v anonymních svazcích, které běhové prostředí kontejneru vytvořilo, protože nebyl namapován žádný svazek: {paths}. Kontejner spuštěný znovu, například příkazem docker run po aktualizaci image, dostane nové prázdné svazky, takže data vypadají ztracená. Namapujte na ně pojmenovaný svazek nebo adresář hostitele."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "GPU OpenVINO selhala",
+        "stoppedMessage": "GPU OpenVINO přestala fungovat, proto ji BirdNET-Go přestal používat až do dalšího restartu. Modely nastavené na běh na GPU do té doby nic nedetekují. Restartujte BirdNET-Go, abyste GPU mohli znovu používat, nebo nastavte zařízení OpenVINO na CPU v Nastavení > Analýza > Inference.",
+        "movedTitle": "GPU OpenVINO selhala, modely přesunuty na CPU",
+        "movedMessage": "GPU OpenVINO přestala fungovat, proto ji BirdNET-Go přestal používat až do dalšího restartu a modely, které na ní běžely, přesunul na CPU. Detekce pokračuje. Restartujte BirdNET-Go, abyste GPU mohli znovu používat.",
+        "movedPartialMessage": "GPU OpenVINO přestala fungovat, proto ji BirdNET-Go přestal používat až do dalšího restartu. Tyto modely se nepodařilo přesunout na CPU a do té doby nic nedetekují: {models}. Ostatní modely, které běžely na GPU, nyní běží na CPU. Restartujte BirdNET-Go, abyste GPU mohli znovu používat."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# model není načten} few {# modely nejsou načteny} many {# modelů není načteno} other {# modelů není načteno}}",
+        "notBuiltMessage": "Tyto modely jsou nastaveny na běh v OpenVINO, ale toto sestavení BirdNET-Go nemá podporu OpenVINO, proto nejsou načteny: {models}. Nastavte inferenční backend a zařízení OpenVINO na Automaticky v Nastavení > Analýza > Inference.",
+        "deviceMissingMessage": "Tyto modely jsou nastaveny na běh na zařízení OpenVINO {device}, které na tomto systému nelze použít, proto nejsou načteny: {models}. Vyberte jiné zařízení OpenVINO, nebo nastavte backend a zařízení OpenVINO na Automaticky, v Nastavení > Analýza > Inference.",
+        "noDeviceMessage": "Inferenční backend je nastaven na OpenVINO, ale tento systém nemá žádné zařízení OpenVINO, které by tyto modely mohlo spustit, proto nejsou načteny: {models}. Nastavte backend na Automaticky nebo ONNX Runtime v Nastavení > Analýza > Inference.",
+        "modelUnsupportedMessage": "Tyto modely jsou nastaveny na běh v OpenVINO, ale jejich soubory modelů v OpenVINO běžet nemohou, proto nejsou načteny: {models}. Nainstalujte jejich variantu pro OpenVINO z galerie modelů v Nastavení > Analýza > Modely, nebo nastavte backend a zařízení OpenVINO na Automaticky v Nastavení > Analýza > Inference.",
+        "loadFailedMessage": "OpenVINO nemohlo načíst tyto modely na zařízení {device}, proto nejsou načteny: {models}. Chybu OpenVINO uvádí protokol aplikace. Vyberte jiné zařízení OpenVINO, nebo nastavte backend a zařízení OpenVINO na Automaticky, v Nastavení > Analýza > Inference.",
+        "deviceCheckFailedMessage": "Tyto modely jsou nastaveny na běh v OpenVINO, ale kontrola zařízení OpenVINO selhala nebo nebyla dokončena včas, proto nejsou načteny: {models}. Chybu uvádí protokol aplikace. Restartujte BirdNET-Go, aby se kontrola zopakovala, nebo nastavte backend a zařízení OpenVINO na Automaticky v Nastavení > Analýza > Inference."
       }
     },
     "loading": "Načítání oznámení…"
@@ -901,7 +933,7 @@
         "changed": "Druh změněn na {species}",
         "changeFailed": "Druh se nepodařilo změnit. Zkuste to prosím znovu.",
         "conflict": "Druh nyní nelze změnit: detekce je ponechána (uzamčena), nebo se používá starý formát databáze.",
-        "notKnownHere": "Druh {species} nebyl na této stanici nikdy detekován ani předpovězen, takže jej zatím nelze vybrat.",
+        "unknownSpecies": "Druh {species} už není na seznamu druhů, takže jej nelze vybrat. Zavřete toto okno a zkuste to znovu.",
         "predictionsTitle": "Další předpovědi",
         "noPredictions": "Model pro tuto nahrávku neuložil žádné další předpovědi.",
         "allSpecies": "Všechny druhy",
@@ -2035,7 +2067,9 @@
       "lastSuccessNever": "Od načtení modelu žádný",
       "modelFailingHelp": "{reason} Zkuste jiné sestavení tohoto modelu v Nastavení > Analýza > Modely nebo zkontrolujte backend a přesnost uvedené výše.",
       "modelFailingReasonNonFinite": "Všechny nedávné analýzy selhaly, protože model vrátil neplatné skóre (NaN nebo nekonečné), takže nic nedetekuje.",
-      "modelFailingReasonError": "Všechny nedávné analýzy selhaly, protože inference vrátila chybu, takže model nic nedetekuje."
+      "modelFailingReasonError": "Všechny nedávné analýzy selhaly, protože inference vrátila chybu, takže model nic nedetekuje.",
+      "modelFailingGPUFault": "Všechny nedávné analýzy selhaly, protože selhala GPU OpenVINO. Inference na GPU je zastavena do restartu BirdNET-Go. Chcete-li to opravit, nastavte zařízení OpenVINO na CPU v nastavení inference, nebo restartujte BirdNET-Go a zkuste GPU znovu.",
+      "deviceFailed": "{device} (selhalo)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -2493,7 +2527,6 @@
       "loadFailed": "Nepodařilo se načíst nastavení",
       "saveFailed": "Nepodařilo se uložit nastavení",
       "changedElsewhere": "Nastavení bylo změněno jinde. Zkontrolujte je a uložte znovu.",
-      "databaseStatsFailed": "Nepodařilo se načíst statistiky databáze",
       "csvDownloadFailed": "Nepodařilo se stáhnout CSV"
     },
     "card": {
@@ -2700,26 +2733,15 @@
               "helpText": "Název databáze MySQL"
             }
           },
-          "stats": {
-            "title": "Statistiky databáze",
-            "description": "Informace o vaší databázi za běhu",
-            "loading": "Načítají se statistiky databáze...",
-            "retry": "Zkusit znovu",
-            "refresh": "Obnovit",
-            "noData": "Nejsou k dispozici žádné statistiky databáze.",
-            "type": "Typ",
-            "status": "Stav",
-            "size": "Velikost",
-            "totalDetections": "Detekcí celkem",
-            "location": "Umístění",
-            "connected": "Připojeno",
-            "disconnected": "Odpojeno"
-          },
           "errors": {
             "backupStartFailed": "Nepodařilo se spustit zálohování",
             "backupStatusFailed": "Nepodařilo se získat stav zálohování",
             "backupFailed": "Zálohování selhalo",
             "backupDownloadFailed": "Nepodařilo se stáhnout zálohu"
+          },
+          "statsMoved": {
+            "text": "Statistiky databáze byly přesunuty do sekce Systém.",
+            "link": "Otevřít Systém > Databáze"
           }
         },
         "interface": {
@@ -3738,12 +3760,7 @@
           "atLeastOneModel": "Musí být vybrán alespoň jeden model"
         },
         "captureTitle": "Záznam",
-        "levelTitle": "Vstupní úroveň",
-        "captureApplyHint": "Záznam se po použití restartuje.",
-        "applyCapture": "Použít a restartovat záznam",
-        "applying": "Používání...",
-        "adding": "Přidávání...",
-        "captureApplyFailed": "Záznam nebyl změněn. Použijte znovu nebo zrušte."
+        "levelTitle": "Vstupní úroveň"
       },
       "audioCapture": {
         "title": "Konfigurace zvukové karty",
@@ -3761,7 +3778,8 @@
         "deviceSelected": "Zvuková karta vybrána a připravena k záznamu",
         "availableDevices": "Dostupná zvuková zařízení",
         "active": "Aktivní",
-        "streamsConfigured": "Nakonfigurováno {count} streamů"
+        "streamsConfigured": "Nakonfigurováno {count} streamů",
+        "description": "Zvukové karty, které BirdNET-Go poslouchá. Změna zařízení nebo vzorkovací frekvence restartuje záznam na tomto zdroji při uložení."
       },
       "quietHours": {
         "title": "Tiché hodiny",
@@ -3785,7 +3803,8 @@
       },
       "rtspStreams": {
         "title": "Konfigurace zvukových streamů",
-        "noStreamsConfigured": "Žádné nakonfigurované streamy"
+        "noStreamsConfigured": "Žádné nakonfigurované streamy",
+        "description": "Nakonfigurujte síťové zvukové streamy pro vzdálený záznam zvuku. Podporuje protokoly RTSP, HTTP, HLS, RTMP a UDP. Změna připojení znovu připojí stream při uložení."
       },
       "streams": {
         "streamLabel": "Stream",
@@ -3908,12 +3927,7 @@
           "message": "Detekován stereo stream. Smíchání více kanálů může snížit přesnost detekce kvůli fázovým rozdílům mezi kanály. Pro nejlepší výsledky vyberte konkrétní kanál (levý/pravý) nebo použijte detektor kanálů.",
           "short": "Aktivní stereo downmix. Přesnost detekce může být snížena. Vyberte konkrétní kanál v části Připojení."
         },
-        "autoSaveHelp": "Změny se ukládají okamžitě. Změny připojení znovu připojí stream, proto čekají, dokud nekliknete na Použít.",
         "connectionTitle": "Připojení",
-        "connectionApplyHint": "Stream se po použití znovu připojí.",
-        "connectionApplyFailed": "Připojení nebylo změněno. Použijte znovu nebo zrušte.",
-        "applyConnection": "Použít a znovu připojit",
-        "testBeforeApply": "Před použitím novou URL otestujte.",
         "statsLine": "Celkem: {total} · Rychlost: {rate} · Naposledy: {last}",
         "ago": {
           "seconds": "před {count} s",
@@ -4088,7 +4102,7 @@
         "maxAgeLabel": "Maximální stáří",
         "maxAgeHelp": "Smazat zvukové klipy starší než toto trvání. Formát: číslo následované jednotkou (h=hodiny, d=dny, w=týdny, m=měsíce). Příklady: '7d' pro 7 dní, '4w' pro 4 týdny.",
         "maxUsageLabel": "Maximální využití disku",
-        "maxUsageHelp": "Smazat nejstarší klipy, když adresář se zvukem využívá více než toto procento dostupného místa na disku.",
+        "maxUsageHelp": "Smazat nejstarší klipy, když využití disku, na kterém jsou uloženy, dosáhne tohoto procenta. Počítají se všechny soubory na disku, nejen klipy.",
         "minClipsLabel": "Minimální počet klipů na druh",
         "minClipsHelp": "Vždy ponechat alespoň tento počet klipů pro každý druh ptáka bez ohledu na stáří nebo využití disku. Pomáhá zachovat vzácné nahrávky.",
         "keepSpectrograms": "Ponechat obrázky spektrogramů",
@@ -4154,8 +4168,13 @@
         "listFailed": "Seznam modelů se nepodařilo načíst.",
         "warningBadge": "Zkontrolujte klasifikátory"
       },
-      "sources": {
-        "autoSaveHelp": "Změny se ukládají okamžitě. Změny zařízení a vzorkovací frekvence restartují záznam, proto čekají, dokud nekliknete na Použít."
+      "validation": {
+        "soundCards": "Před uložením opravte zvukové karty na kartě {tab}: {names}",
+        "unnamedSource": "zdroj {position} (bez názvu)",
+        "needsAttention": "Vyžaduje pozornost",
+        "streams": "Před uložením opravte streamy na kartě {tab}: {names}",
+        "streamsUntested": "Před uložením otestujte novou URL streamu na kartě {tab}: {names}",
+        "unnamedStream": "stream {position} (bez názvu)"
       }
     },
     "security": {
@@ -5122,8 +5141,8 @@
       "audioPlayback": {
         "title": "Přehrávání zvuku",
         "description": "Výchozí nastavení pro přehrávání nahrávek ptáků.",
-        "defaultGain": "Výchozí zesílení hlasitosti",
-        "defaultGainHelpText": "Počáteční zesílení při přehrávání nahrávek. Zvuky ptáků jsou často tiché, proto se doporučuje zesílení 6-12 dB.",
+        "defaultGain": "Výchozí zesílení",
+        "defaultGainHelpText": "Zesílení, se kterým každý klip začíná. Zvuky ptáků jsou často tiché, proto je dobrým začátkem 6 až 12 dB; záporná hodnota klipy ztiší.",
         "defaultGainUnit": "dB",
         "denoiseLabel": "Odšumit klipy při přehrávání",
         "denoiseHelpText": "Přehrává a stahuje odšuměnou kopii každého klipu. Uložené klipy zůstávají beze změny. Stažené soubory jsou ve formátu WAV a jsou větší. V nastavení zvuku klipu lze zvolit jinou sílu nebo odšumění vypnout.",
@@ -5132,7 +5151,11 @@
         "denoiseStrengthDisabledHelp": "Pro volbu síly zapněte výše odšumění při přehrávání.",
         "denoiseExportPrecedence": "Nepoužije se, dokud je zapnuto „Odšumění uložených klipů“ (Nastavení zvuku, karta Zpracování). Tyto klipy jsou již odšuměné.",
         "denoiseRedenoiseNote": "Klipy uložené při zapnutém „Odšumění uložených klipů“ se při přehrávání odšumí znovu. Chcete-li slyšet klip tak, jak byl uložen, zvolte v jeho nastavení zvuku Vypnuto.",
-        "denoiseLossyNote": "Odšumění funguje nejlépe u klipů FLAC nebo WAV. Pod {minBitrate} kb/s omezují čistotu výsledku artefakty kodeku."
+        "denoiseLossyNote": "Odšumění funguje nejlépe u klipů FLAC nebo WAV. Pod {minBitrate} kb/s omezují čistotu výsledku artefakty kodeku.",
+        "highPassLabel": "Výchozí horní propust",
+        "highPassHelpText": "Odstraní zvuk pod touto frekvencí při přehrávání klipu, například šum větru a dopravy. Použije se v prohlížeči, takže uložené, stažené a exportované klipy se nefiltrují.",
+        "highPassUnit": "Hz",
+        "highPassOff": "Vypnuto"
       }
     },
     "restartRequired": "Některé změny vyžadují restart serveru. Restartujte prosím BirdNET-Go."
@@ -5147,6 +5170,8 @@
     "passwordPlaceholder": "Zadejte své heslo",
     "enterPassword": "Zadejte své heslo",
     "continue": "Pokračovat",
+    "rememberBrowser": "Zapamatovat si tento prohlížeč",
+    "rememberBrowserHelp": "Zůstat přihlášen v tomto prohlížeči. Na sdíleném počítači nechte nezaškrtnuté.",
     "or": "nebo",
     "loginWithGoogle": "Přihlásit se přes Google",
     "loginWithGithub": "Přihlásit se přes GitHub",
@@ -5443,6 +5468,18 @@
         "generationFailedStatus": "Generování selhalo se stavem {status}",
         "spectrogramFailed": "Spektrogram se nepodařilo vygenerovat"
       },
+      "defaults": {
+        "open": "Výchozí nastavení přehrávání",
+        "title": "Výchozí nastavení přehrávání",
+        "description": "Každý klip začíná s těmito hodnotami. Ukládají se na této stanici a platí pro každého, kdo ji používá.",
+        "useCurrent": "Použít aktuální hodnoty",
+        "useCurrentHelp": "Zkopíruje zesílení, odšumění a horní propust, na které je tento přehrávač nastaven, do polí níže. Nic se neuloží, dokud nezvolíte Uložit změny.",
+        "useCurrentHelpNoDenoise": "Zkopíruje zesílení a horní propust, na které je tento přehrávač nastaven, do polí níže. Nic se neuloží, dokud nezvolíte Uložit změny.",
+        "copied": "Aktuální hodnoty zkopírovány. Pro jejich uchování zvolte Uložit změny.",
+        "saved": "Výchozí nastavení přehrávání uloženo",
+        "saveFailed": "Výchozí nastavení přehrávání nebylo uloženo. Nic se nezměnilo.",
+        "unavailable": "Nastavení se nepodařilo načíst, proto zde nelze výchozí hodnoty změnit."
+      },
       "clipExtraction": {
         "selectRange": "Klikněte a tažením vyberte rozsah",
         "playSelection": "Přehrát vybraný rozsah",
@@ -5688,6 +5725,7 @@
       "reloadPage": "Obnovit stránku"
     },
     "skip": "Přeskočit",
+    "notNow": "Teď ne",
     "back": "Zpět",
     "next": "Další",
     "done": "Hotovo",
@@ -5806,6 +5844,33 @@
         "citizenPoint3": "AI detekce použijte jako výchozí bod pro vaše vlastní pozorování",
         "outro": "Tento přístup zajišťuje kvalitu dat pro vědecký výzkum a zároveň maximalizuje vaše poznávání a radost z ptactva.",
         "acknowledge": "Rozumím"
+      },
+      "enableOnSources": {
+        "title": "Zapnout na zvukových zdrojích",
+        "intro": "Model {name} je nainstalován. Vyberte zvukové zdroje, které jím mají analyzovat zvuk.",
+        "saveHint": "Volba se uloží, když vyberete Hotovo. Teď ne toto okno zavře bez uložení.",
+        "allSources": "Všechny zvukové zdroje",
+        "soundCardsHeading": "Zvukové karty",
+        "streamsHeading": "Streamy",
+        "alreadyOn": "Již analyzuje modelem {name}.",
+        "followsDefaultsRuns": "Používá výchozí modely, mezi které patří {name}.",
+        "followsDefaultsAdd": "Používá výchozí modely. Zapnutím se zachovají a přidá se {name}.",
+        "followsDefaultsUnknown": "Používá výchozí modely, které se nepodařilo načíst. Zapněte {name} pro tento zdroj v nastavení zvuku.",
+        "batStreamWarning": "Modely netopýrů potřebují stream s bezztrátovým kodekem (PCM) a vzorkovací frekvencí alespoň 96 kHz; BSG-BAT potřebuje alespoň 192 kHz. Běžný stream z kamery není ultrazvukový, proto stream před použitím otestujte v nastavení zvuku.",
+        "allRunning": "Všechny zvukové zdroje již analyzují modelem {name}. Není co měnit.",
+        "notListed": "Model {name} není v seznamu povolených modelů, proto ho zde nelze zapnout pro zvukový zdroj.",
+        "notLoadedPending": "Model {name} se stále načítá, proto ho zatím nelze zapnout pro zvukový zdroj. Po načtení ho zapněte v nastavení zvukových zdrojů.",
+        "notLoadedFailed": "Model {name} se nepodařilo načíst, proto ho nelze zapnout pro zvukový zdroj.",
+        "noSources": "Zatím není nastaven žádný zvukový zdroj. Přidejte zvukovou kartu nebo stream v nastavení zvuku a tam zapněte {name}.",
+        "openAudioSettings": "Otevřít nastavení zvuku",
+        "enabledToast": "Model {name} zapnut pro {count, plural, one {# zvukový zdroj} few {# zvukové zdroje} many {# zvukových zdrojů} other {# zvukových zdrojů}}"
+      }
+    },
+    "modelNextSteps": {
+      "title": "Další kroky pro {name}",
+      "errors": {
+        "saveFailed": "Uložení se nezdařilo. Zkontrolujte připojení a zkuste to znovu, nebo zvolte Teď ne a zapněte model pro své zdroje později v Nastavení > Zvuk.",
+        "saveRejected": "Změna nebyla přijata. Zkuste to znovu, nebo zvolte Teď ne a zapněte model pro své zdroje později v Nastavení > Zvuk."
       }
     }
   },
@@ -5959,6 +6024,10 @@
         "precisionHelp": "Precision (FP32, FP16, INT8) trades accuracy for size and speed: FP32 is most accurate, INT8 is smallest and fastest. Recommended is the best match for your detected hardware; Default is the model's standard build."
       },
       "actionInProgress": "Počkejte na dokončení probíhající instalace, přeinstalace nebo odstranění modelu",
+      "installSuccess": "Model {name} byl nainstalován",
+      "cancelling": "Rušení...",
+      "cancelled": "Stahování modelu {name} bylo zrušeno.",
+      "installedEnableOnSources": "Model {name} je nainstalován. Chcete-li ho používat, zapněte ho pro své zdroje v Nastavení > Zvuk.",
       "removeSuccess": "Removed {name}",
       "reasons": {
         "backendRecommended": "Běží na {backend}, doporučeném backendu pro váš hardware",
@@ -6005,7 +6074,8 @@
         "verifying": "Ověřování…",
         "loading": "Načítání…",
         "complete": "Úspěšně nainstalováno",
-        "failed": "Selhalo"
+        "failed": "Selhalo",
+        "cancelled": "Zrušeno"
       },
       "license": {
         "title": "Licenční smlouva",
@@ -6019,7 +6089,9 @@
         "commercialUseAllowed": "Komerční použití povoleno",
         "nonCommercialOnly": "Pouze nekomerční použití",
         "nonCommercialWarning": "Tento model je licencován pouze pro nekomerční použití. Instalací souhlasíte s podmínkami licence.",
-        "acceptAndInstall": "Přijmout a nainstalovat"
+        "acceptAndInstall": "Přijmout a nainstalovat",
+        "continue": "Pokračovat",
+        "agreementNext": "Tento model má podmínky, se kterými musíte souhlasit. Zobrazí se v dalším kroku."
       },
       "removeDialog": {
         "title": "Odstranit {name}?",
@@ -6031,12 +6103,15 @@
         "removeFailed": "Nepodařilo se odstranit model",
         "removeHasDependents": "{name} je vyžadován modely {models}. Nejprve tyto modely odeberte.",
         "operationInProgress": "Již probíhá instalace, přeinstalace nebo odstranění modelu ({name}). Zkuste to znovu po jejím dokončení.",
+        "cancelUnavailable": "Stahování modelu {name} už nelze zrušit.",
         "actionFailed": "Došlo k problému s {name}",
         "downloadSourceHint": "Pokud je huggingface.co ve vaší síti blokováno nebo pomalé, nastavte zrcadlový server v sekci Zdroj stahování níže.",
         "goToDownloadSource": "Přejít na Zdroj stahování",
         "dismiss": "Zavřít",
         "details": "Details",
-        "removeRetryHint": "To try again, use the Remove button on the model's card."
+        "removeRetryHint": "To try again, use the Remove button on the model's card.",
+        "agreementRequired": "{name} vyžaduje váš souhlas s podmínkami, než jej bude možné nainstalovat.",
+        "documentUnavailable": "Text dokumentu se nepodařilo načíst a ověřit. Zkontrolujte, zda BirdNET-Go dosáhne na zdroj stahování modelů, a zkuste to znovu."
       },
       "regionLabel": "Oblast",
       "speciesLabel": "Druhy",
@@ -6044,10 +6119,10 @@
       "reinstalling": "Přeinstalování…",
       "reinstallComplete": "Soubory úspěšně ověřeny",
       "geomodelBadge": "Obsahuje BirdNET v3.0 geomodel",
+      "newBadge": "Nový",
       "preview": {
         "badge": "Náhled",
         "buildLabel": "{version} · {build}",
-        "cardNotice": "Vývojářský náhled, nejedná se o finální verzi. Jde o rané sestavení pro testování; výsledky se mohou před stabilní verzí změnit.",
         "dialogNotice": "Instalujete vývojářský náhled ({build}). Hodí se k vyzkoušení, ale zatím se nedoporučuje jako váš jediný klasifikátor."
       },
       "experimental": {
@@ -6058,6 +6133,19 @@
       "superseded": {
         "cardNotice": "Nahrazeno modelem {name}. Používejte místo něj novější model.",
         "dialogNotice": "Tento model byl nahrazen modelem {name}. Zvažte instalaci modelu {name}."
+      },
+      "update": {
+        "cardNotice": "Novější sestavení ({to}) nahrazuje nainstalované sestavení {from}.",
+        "cardNoticeBuild": "Sestavení {to} verze {version} nahrazuje nainstalované sestavení {from}.",
+        "action": "Aktualizovat",
+        "applying": "Aktualizace..."
+      },
+      "buildNotes": {
+        "heading": "Novinky v sestavení {build} verze {version}",
+        "released": "Vydáno {date}",
+        "buildLabel": "Číslo sestavení",
+        "buildValue": "{build}, vydáno {date}",
+        "disclosure": "Novinky v tomto sestavení"
       },
       "entryIncompatible": "Tento model není v tomto systému k dispozici.",
       "regionGlobal": "Globální",
@@ -6086,6 +6174,28 @@
         "applyFailed": "Použití se nezdařilo",
         "upToDate": "Všechny vaše modely jsou již pro tento hardware optimalizovány.",
         "licenseNote": "Záměna probíhá v rámci stejného modelu, takže se jeho licence nemění."
+      },
+      "documents": {
+        "heading": "Dokumenty",
+        "kinds": {
+          "license": "Licence",
+          "acceptable_use": "Zásady přijatelného použití"
+        },
+        "genericKind": "Podmínky modelu",
+        "source": "Z {repo}",
+        "textRegion": "Text: {document}",
+        "loading": "Načítání textu dokumentu",
+        "view": "Zobrazit: {document}",
+        "hide": "Skrýt: {document}"
+      },
+      "agreement": {
+        "title": "Přečtěte si a odsouhlaste",
+        "intro": "Před instalací modelu {name} si přečtěte níže uvedené podmínky a vyjádřete s nimi souhlas.",
+        "agree": "Přečetl(a) jsem a souhlasím: {document}",
+        "agreeAndContinue": "Souhlasit a pokračovat",
+        "tickEach": "Pokračujte zaškrtnutím políčka pod každým dokumentem.",
+        "waitForText": "Souhlas můžete vyjádřit, až se načtou všechny dokumenty.",
+        "unavailableBlocked": "Dokument se nepodařilo načíst, proto s ním zatím nemůžete souhlasit. Načtěte jej znovu tlačítkem Zkusit znovu."
       }
     },
     "bat": {
@@ -6099,7 +6209,7 @@
       "title": "BirdNET v3.0 Detection"
     },
     "birdnetplus": {
-      "title": "Detekce BirdNET+ V3.0"
+      "title": "Detekce BirdNET+ v3.0"
     },
     "thresholds": {
       "title": "Prahy detekce",
@@ -6140,16 +6250,28 @@
       },
       "device": {
         "label": "Zařízení OpenVINO",
-        "helpText": "Používá se pro modely běžící na OpenVINO.",
+        "helpText": "Používá se pro modely běžící na OpenVINO. U jiného zařízení než Automaticky se model, který na něm nemůže běžet, nenačte.",
+        "helpTextMultipleGpus": "Používá se pro modely běžící na OpenVINO. Toto zařízení má více než jednu GPU, vyberte tu, na které mají modely běžet. U jiného zařízení než Automaticky se model, který na něm nemůže běžet, nenačte.",
+        "notDetectedHint": "Vybraná GPU nebyla nalezena. Modely nastavené na OpenVINO se nenačtou, dokud nevyberete jiné zařízení.",
         "options": {
           "auto": "Automaticky",
           "cpu": "CPU",
-          "gpu": "GPU"
+          "gpu": "GPU",
+          "gpuDefault": "Výchozí OpenVINO: {name}",
+          "gpuNamed": "{name} ({type})",
+          "notDetected": "{id} (nenalezeno)",
+          "failed": "{label} (selhalo)"
+        },
+        "gpuTypes": {
+          "integrated": "integrovaná",
+          "discrete": "dedikovaná"
         }
       },
       "reloadNote": "Změna backendu nebo zařízení znovu načte modely, takže se detekce na několik sekund pozastaví.",
       "backendsLoading": "Zjišťuje se, která běhová prostředí toto zařízení podporuje.",
       "backendsUnavailable": "Nepodařilo se zjistit, která běhová prostředí toto zařízení podporuje. Backend a zařízení lze změnit po jejich načtení.",
+      "gpuFailed": "GPU OpenVINO v tomto běhu selhala, proto ji BirdNET-Go přestal používat až do dalšího restartu. Nastavte níže zařízení OpenVINO na CPU, nebo restartujte BirdNET-Go a zkuste GPU znovu.",
+      "gpuFailedMoved": "GPU OpenVINO v tomto běhu selhala, proto ji BirdNET-Go přestal používat až do dalšího restartu. Modely, které na ní běžely, se přesouvají na CPU a oznámení uvede každý model, který se přesunout nepodařilo. Restartujte BirdNET-Go, abyste GPU mohli znovu používat.",
       "running": {
         "title": "Aktuálně spuštěno",
         "description": "Běhové prostředí a přesnost, se kterými běží každý povolený klasifikátor.",
@@ -6342,6 +6464,52 @@
       "patternNone": "Žádný",
       "patternTransient": "Přechodný",
       "patternSustained": "Trvalý"
+    }
+  },
+  "shortcuts": {
+    "menuItem": "Klávesové zkratky",
+    "modal": {
+      "title": "Klávesové zkratky",
+      "enable": "Povolit klávesové zkratky",
+      "enableHelp": "Vypněte, pokud vám zkratky na jedné klávese překážejí při práci se čtečkou obrazovky, hlasovým ovládáním nebo asistivní klávesnicí.",
+      "offNote": "Klávesové zkratky jsou vypnuté. Níže uvedené klávesy nic nedělají, dokud je nezapnete.",
+      "or": "nebo"
+    },
+    "scopes": {
+      "global": "Všechny stránky"
+    },
+    "groups": {
+      "navigation": "Navigace",
+      "review": "Kontrola",
+      "audio": "Zvuk",
+      "general": "Obecné"
+    },
+    "keys": {
+      "shift": "Shift",
+      "space": "Mezerník",
+      "arrowLeft": "Šipka vlevo",
+      "arrowRight": "Šipka vpravo",
+      "comma": "Čárka",
+      "period": "Tečka",
+      "questionMark": "Otazník",
+      "combination": "{first} plus {second}"
+    },
+    "withKey": "{label} ({keys})",
+    "detectionDetail": {
+      "olderSpecies": "Starší detekce stejného druhu",
+      "newerSpecies": "Novější detekce stejného druhu",
+      "correct": "Označit jako správné",
+      "falsePositive": "Označit jako falešně pozitivní",
+      "wrongSpecies": "Změnit druh",
+      "keep": "Ponechat nebo uvolnit tuto nahrávku",
+      "playPause": "Přehrát nebo pozastavit",
+      "seekBack": "O jednu sekundu zpět",
+      "seekForward": "O jednu sekundu vpřed",
+      "focusReview": "Přejít na tlačítka kontroly",
+      "backToList": "Zpět na detekce"
+    },
+    "global": {
+      "help": "Zobrazit nebo skrýt klávesové zkratky"
     }
   }
 }

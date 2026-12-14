@@ -57,7 +57,7 @@ BirdNET-Go follows **Privacy by Design** principles:
 **BirdWeather Integration** (disabled by default):
 
 - **Purpose**: Share bird detections with the citizen science platform
-- **Data sent**: 3-second audio clips, species data, randomized location coordinates
+- **Data sent**: short audio clips (up to 5 seconds), species data, randomized location coordinates
 - **Requires**: User account registration and station ID configuration
 - **Privacy protection**: Location randomized within user-defined accuracy radius
 
@@ -132,7 +132,7 @@ Builds older than about six months (183 days after their build date) do not send
 
 **Note**: The following applies to telemetry data collection. Optional integrations like BirdWeather may transmit some of this data when explicitly configured by users.
 
-- **Personal audio recordings** (except 3-second clips for BirdWeather when configured)
+- **Personal audio recordings** (except short audio clips (up to 5 seconds) for BirdWeather when configured)
 - **Continuous bird detection results** (except when shared via configured integrations)
 - **Actual RTSP URLs, IP addresses, or hostnames** (anonymized in telemetry)
 - **Usernames, passwords, or authentication credentials**
@@ -204,7 +204,7 @@ BirdNET-Go uses a **unique System ID** for correlating error reports:
 
 - **Service**: BirdWeather citizen science platform
 - **Purpose**: Community bird detection sharing
-- **Data**: 3-second audio clips, species data, randomized coordinates
+- **Data**: short audio clips (up to 5 seconds), species data, randomized coordinates
 - **User control**: Requires explicit registration and configuration
 
 **MQTT Brokers** (when configured):

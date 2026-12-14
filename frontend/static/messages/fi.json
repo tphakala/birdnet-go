@@ -155,6 +155,12 @@
       "confirmAction": "Vahvista toiminto",
       "confirmMessage": "Haluatko varmasti suorittaa tämän toiminnon?"
     },
+    "unsavedChanges": {
+      "title": "Poistutaanko sivulta?",
+      "message": "Sinulla on tallentamattomia muutoksia. Jos poistut, ne menetetään.",
+      "leave": "Poistu sivulta",
+      "stay": "Pysy sivulla"
+    },
     "review": {
       "modalTitle": "Tarkista havainto: {species}",
       "status": {
@@ -493,6 +499,12 @@
         "loadFailedTitle": "Akustisen mallin lataus epäonnistui",
         "loadFailedMessage": "Käytössä olevan akustisen mallin lataus epäonnistui, joten ääntä tallennetaan, mutta sitä ei analysoida. Tarkista malli sivulla Järjestelmä > Tekoälymallit."
       },
+      "geomodel": {
+        "notInstalledTitle": "Geomodel ei ole asennettu",
+        "notInstalledMessage": "BirdNET Geomodel v3.0 -malli tarvitaan havaintojen suodattamiseen sijainnin mukaan seuraaville: {models}. Asenna BirdNET Geomodel v3.0 malligalleriasta kohdassa Asetukset > Analyysi > Mallit.",
+        "loadFailedTitle": "Geomodelia ei voitu ladata",
+        "loadFailedMessage": "BirdNET Geomodel v3.0 -mallia ei voitu ladata, joten sijaintisuodatus on pois päältä seuraaville: {models}. Tarkista sovelluksen loki sekä asenna tai asenna uudelleen BirdNET Geomodel v3.0 malligalleriasta kohdassa Asetukset > Analyysi > Mallit."
+      },
       "modelOptimize": {
         "title": "{count, plural, one {# mallille on saatavilla parempi versio tälle järjestelmälle} other {# mallille on saatavilla parempia versioita tälle järjestelmälle}}",
         "message": "Tämän järjestelmän laitteistoon tai sijaintiin paremmin sopiva versio on saatavilla seuraaville malleille: {models}. Avaa Asetukset > Analyysi > Mallit ja vaihda valitsemalla Optimoi."
@@ -500,6 +512,10 @@
       "modelSuperseded": {
         "title": "{count, plural, one {Asennetulla mallilla on uudempi julkaisu} other {# asennetulla mallilla on uudempi julkaisu}}",
         "message": "Asennettu malli on esiversio, ja sen lopullinen julkaisu on nyt saatavilla: {models}. Avaa Asetukset > Analyysi > Mallit, asenna lopullinen julkaisu ja poista esiversio."
+      },
+      "modelUpdate": {
+        "title": "{count, plural, one {Asennetulle mallille on saatavilla uudempi versio} other {# asennetulle mallille on saatavilla uudempia versioita}}",
+        "message": "Uudempi versio korvaa asennetun seuraaville malleille: {models}. Asennettu versio toimii, kunnes vaihdat. Avaa Asetukset > Analyysi > Mallit ja valitse Päivitä."
       },
       "alert": {
         "firedTitle": "{rule_name}",
@@ -537,6 +553,22 @@
         "notPersistentMessage": "Nämä polut ovat tallennustilassa, joka poistetaan, kun kontti luodaan uudelleen, esimerkiksi image-päivityksen yhteydessä: {paths}. Yhdistä niihin taltio tai isäntäkoneen hakemisto konttisi asetuksissa.",
         "anonymousVolumeTitle": "Tiedot tallennetaan nimettömälle konttitaltiolle",
         "anonymousVolumeMessage": "Nämä polut ovat nimettömillä taltioilla, jotka konttiympäristö loi, koska taltiota ei ollut yhdistetty: {paths}. Uudelleen käynnistetty kontti, esimerkiksi docker run -komennolla image-päivityksen jälkeen, saa uudet tyhjät taltiot, joten tiedot näyttävät kadonneen. Yhdistä niihin nimetty taltio tai isäntäkoneen hakemisto."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "OpenVINO-GPU epäonnistui",
+        "stoppedMessage": "OpenVINO-GPU lakkasi toimimasta, joten BirdNET-Go lopetti sen käytön seuraavaan uudelleenkäynnistykseen asti. GPU:lla ajettaviksi asetetut mallit eivät tunnista mitään siihen asti. Käynnistä BirdNET-Go uudelleen käyttääksesi GPU:ta uudelleen tai aseta OpenVINO-laitteeksi CPU kohdassa Asetukset > Analyysi > Inferenssi.",
+        "movedTitle": "OpenVINO-GPU epäonnistui, mallit siirrettiin CPU:lle",
+        "movedMessage": "OpenVINO-GPU lakkasi toimimasta, joten BirdNET-Go lopetti sen käytön seuraavaan uudelleenkäynnistykseen asti ja siirsi sillä ajetut mallit CPU:lle. Tunnistus jatkuu. Käynnistä BirdNET-Go uudelleen käyttääksesi GPU:ta uudelleen.",
+        "movedPartialMessage": "OpenVINO-GPU lakkasi toimimasta, joten BirdNET-Go lopetti sen käytön seuraavaan uudelleenkäynnistykseen asti. Näitä malleja ei voitu siirtää CPU:lle, eivätkä ne tunnista mitään siihen asti: {models}. Muut GPU:lla ajetut mallit toimivat nyt CPU:lla. Käynnistä BirdNET-Go uudelleen käyttääksesi GPU:ta uudelleen."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# mallia ei ole ladattu} other {# mallia ei ole ladattu}}",
+        "notBuiltMessage": "Nämä mallit on asetettu suoritettavaksi OpenVINO:ssa, mutta tässä BirdNET-Go-versiossa ei ole OpenVINO-tukea, joten niitä ei ladata: {models}. Aseta inferenssin taustajärjestelmäksi ja OpenVINO-laitteeksi Automaattinen kohdassa Asetukset > Analyysi > Inferenssi.",
+        "deviceMissingMessage": "Nämä mallit on asetettu suoritettavaksi OpenVINO-laitteella {device}, jota ei voi käyttää tässä järjestelmässä, joten niitä ei ladata: {models}. Valitse toinen OpenVINO-laite tai aseta taustajärjestelmäksi ja OpenVINO-laitteeksi Automaattinen kohdassa Asetukset > Analyysi > Inferenssi.",
+        "noDeviceMessage": "Inferenssin taustajärjestelmäksi on asetettu OpenVINO, mutta tässä järjestelmässä ei ole OpenVINO-laitetta, joka voisi suorittaa nämä mallit, joten niitä ei ladata: {models}. Aseta taustajärjestelmäksi Automaattinen tai ONNX Runtime kohdassa Asetukset > Analyysi > Inferenssi.",
+        "modelUnsupportedMessage": "Nämä mallit on asetettu suoritettavaksi OpenVINO:ssa, mutta niiden mallitiedostot eivät toimi OpenVINO:ssa, joten niitä ei ladata: {models}. Asenna niiden OpenVINO-versio malligalleriasta kohdassa Asetukset > Analyysi > Mallit tai aseta taustajärjestelmäksi ja OpenVINO-laitteeksi Automaattinen kohdassa Asetukset > Analyysi > Inferenssi.",
+        "loadFailedMessage": "OpenVINO ei voinut ladata näitä malleja laitteelle {device}, joten niitä ei ladata: {models}. Sovelluksen loki kertoo OpenVINO:n virheen. Valitse toinen OpenVINO-laite tai aseta taustajärjestelmäksi ja OpenVINO-laitteeksi Automaattinen kohdassa Asetukset > Analyysi > Inferenssi.",
+        "deviceCheckFailedMessage": "Nämä mallit on asetettu suoritettavaksi OpenVINO:ssa, mutta OpenVINO-laitteiden tarkistus epäonnistui tai ei valmistunut ajoissa, joten niitä ei ladata: {models}. Sovelluksen loki kertoo virheen. Käynnistä BirdNET-Go uudelleen, jotta laitteet tarkistetaan uudestaan, tai aseta taustajärjestelmäksi ja OpenVINO-laitteeksi Automaattinen kohdassa Asetukset > Analyysi > Inferenssi."
       }
     },
     "loading": "Ladataan ilmoituksia..."
@@ -901,7 +933,7 @@
         "changed": "Lajiksi vaihdettu {species}",
         "changeFailed": "Lajia ei voitu vaihtaa. Yritä uudelleen.",
         "conflict": "Lajia ei voi nyt vaihtaa: havainto on säilytetty (lukittu) tai käytössä on vanha tietokantamuoto.",
-        "notKnownHere": "Lajia {species} ei ole koskaan havaittu tai ennustettu tällä asemalla, joten sitä ei voi vielä valita.",
+        "unknownSpecies": "Laji {species} ei ole enää lajiluettelossa, joten sitä ei voi valita. Sulje tämä ikkuna ja yritä uudelleen.",
         "predictionsTitle": "Muut ennusteet",
         "noPredictions": "Malli ei tallentanut muita ennusteita tälle tallenteelle.",
         "allSpecies": "Kaikki lajit",
@@ -2035,7 +2067,9 @@
       "lastSuccessNever": "Ei yhtään mallin latauksen jälkeen",
       "modelFailingHelp": "{reason} Kokeile tämän mallin toista versiota kohdassa Asetukset > Analyysi > Mallit tai tarkista yllä näkyvä taustajärjestelmä ja tarkkuus.",
       "modelFailingReasonNonFinite": "Kaikki viimeaikaiset analyysit epäonnistuivat, koska malli palautti virheellisiä pisteitä (NaN tai äärettömiä), joten se ei tunnista mitään.",
-      "modelFailingReasonError": "Kaikki viimeaikaiset analyysit epäonnistuivat, koska päättely palautti virheen, joten malli ei tunnista mitään."
+      "modelFailingReasonError": "Kaikki viimeaikaiset analyysit epäonnistuivat, koska päättely palautti virheen, joten malli ei tunnista mitään.",
+      "modelFailingGPUFault": "Kaikki viimeaikaiset analyysit epäonnistuivat, koska OpenVINO-GPU epäonnistui. GPU:n päättely on pysäytetty, kunnes BirdNET-Go käynnistetään uudelleen. Korjaa ongelma vaihtamalla päättelyasetuksissa OpenVINO-laitteeksi CPU tai käynnistä BirdNET-Go uudelleen kokeillaksesi GPU:ta uudestaan.",
+      "deviceFailed": "{device} (epäonnistui)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -2493,7 +2527,6 @@
       "loadFailed": "Asetusten lataaminen epäonnistui",
       "saveFailed": "Asetusten tallentaminen epäonnistui",
       "changedElsewhere": "Asetuksia muutettiin muualla. Tarkista ne ja tallenna uudelleen.",
-      "databaseStatsFailed": "Tietokantatilastojen lataaminen epäonnistui",
       "csvDownloadFailed": "CSV-tiedoston lataaminen epäonnistui"
     },
     "card": {
@@ -2700,26 +2733,15 @@
               "helpText": "MySQL-tietokannan nimi"
             }
           },
-          "stats": {
-            "title": "Tietokantatilastot",
-            "description": "Ajonaikaiset tiedot tietokannastasi",
-            "loading": "Ladataan tietokantatilastoja...",
-            "retry": "Yritä uudelleen",
-            "refresh": "Päivitä",
-            "noData": "Tietokantatilastoja ei saatavilla.",
-            "type": "Tyyppi",
-            "status": "Tila",
-            "size": "Koko",
-            "totalDetections": "Havaintoja yhteensä",
-            "location": "Sijainti",
-            "connected": "Yhdistetty",
-            "disconnected": "Ei yhteyttä"
-          },
           "errors": {
             "backupStartFailed": "Varmuuskopioinnin käynnistäminen epäonnistui",
             "backupStatusFailed": "Varmuuskopioinnin tilan hakeminen epäonnistui",
             "backupFailed": "Varmuuskopiointi epäonnistui",
             "backupDownloadFailed": "Varmuuskopion lataaminen epäonnistui"
+          },
+          "statsMoved": {
+            "text": "Tietokantatilastot on siirretty Järjestelmä-osioon.",
+            "link": "Avaa Järjestelmä > Tietokanta"
           }
         },
         "interface": {
@@ -3738,12 +3760,7 @@
           "atLeastOneModel": "Vähintään yksi malli on valittava"
         },
         "captureTitle": "Tallennus",
-        "levelTitle": "Tulotaso",
-        "captureApplyHint": "Tallennus käynnistyy uudelleen, kun otat muutokset käyttöön.",
-        "applyCapture": "Ota käyttöön ja käynnistä tallennus uudelleen",
-        "applying": "Otetaan käyttöön...",
-        "adding": "Lisätään...",
-        "captureApplyFailed": "Tallennusta ei muutettu. Ota käyttöön uudelleen tai peruuta."
+        "levelTitle": "Tulotaso"
       },
       "audioCapture": {
         "title": "Äänen tallennus",
@@ -3761,7 +3778,8 @@
         "deviceSelected": "Äänikortti valittu ja valmis tallennukseen",
         "availableDevices": "Saatavilla olevat äänilaitteet",
         "active": "Aktiivinen",
-        "streamsConfigured": "{count} striimi(ä) määritetty"
+        "streamsConfigured": "{count} striimi(ä) määritetty",
+        "description": "Äänikortit, joita BirdNET-Go kuuntelee. Laitteen tai näytteenottotaajuuden muutos käynnistää kyseisen lähteen tallennuksen uudelleen, kun tallennat."
       },
       "quietHours": {
         "title": "Hiljaiset tunnit",
@@ -3785,7 +3803,8 @@
       },
       "rtspStreams": {
         "title": "Äänistriimien määritys",
-        "noStreamsConfigured": "Striimejä ei ole määritetty"
+        "noStreamsConfigured": "Striimejä ei ole määritetty",
+        "description": "Määritä verkkoäänistriimejä etäänen tallennukseen. Tukee RTSP-, HTTP-, HLS-, RTMP- ja UDP-protokollia. Yhteyden muutos yhdistää striimin uudelleen, kun tallennat."
       },
       "streams": {
         "streamLabel": "Lähetys",
@@ -3908,12 +3927,7 @@
           "message": "Stereovirta havaittu. Useiden kanavien sekoittaminen voi heikentää tunnistustarkkuutta kanavien välisten vaihe-erojen vuoksi. Valitse tietty kanava (vasen/oikea) tai käytä kanavatunnistinta parhaiden tulosten saavuttamiseksi.",
           "short": "Stereon downmix käytössä. Tunnistustarkkuus voi olla heikentynyt. Valitse tietty kanava Yhteys-kohdasta."
         },
-        "autoSaveHelp": "Muutokset tallennetaan heti. Yhteyden muutokset yhdistävät striimin uudelleen, joten ne odottavat, kunnes valitset Ota käyttöön.",
         "connectionTitle": "Yhteys",
-        "connectionApplyHint": "Striimi yhdistetään uudelleen, kun otat muutokset käyttöön.",
-        "connectionApplyFailed": "Yhteyttä ei muutettu. Ota käyttöön uudelleen tai peruuta.",
-        "applyConnection": "Ota käyttöön ja yhdistä uudelleen",
-        "testBeforeApply": "Testaa uusi URL ennen kuin otat sen käyttöön.",
         "statsLine": "Yhteensä: {total} · Nopeus: {rate} · Viimeksi: {last}",
         "ago": {
           "seconds": "{count} s sitten",
@@ -4088,7 +4102,7 @@
         "maxAgeLabel": "Enimmäisikä",
         "maxAgeHelp": "Poista tätä vanhemmat äänileikkeet. Muoto: numero ja yksikkö (h=tunnit, d=päivät, w=viikot, m=kuukaudet). Esimerkkejä: '7d' 7 päivälle, '4w' 4 viikolle.",
         "maxUsageLabel": "Levyn enimmäiskäyttö",
-        "maxUsageHelp": "Poista vanhimmat leikkeet, kun äänihakemisto käyttää enemmän kuin tämän prosenttiosuuden käytettävissä olevasta levytilasta.",
+        "maxUsageHelp": "Poista vanhimmat leikkeet, kun leikkeet sisältävän levyn käyttö saavuttaa tämän prosenttiosuuden. Kaikki levyn tiedostot lasketaan mukaan, ei vain leikkeitä.",
         "minClipsLabel": "Vähimmäisleikkeet lajia kohden",
         "minClipsHelp": "Säilytä aina vähintään tämä määrä leikkeitä jokaiselle lintulajille iästä tai levyn käytöstä riippumatta. Auttaa säilyttämään harvinaisia tallenteita.",
         "keepSpectrograms": "Säilytä spektrogrammikuvat",
@@ -4154,8 +4168,13 @@
         "listFailed": "Malliluetteloa ei voitu ladata.",
         "warningBadge": "Tarkista luokittimet"
       },
-      "sources": {
-        "autoSaveHelp": "Muutokset tallennetaan heti. Laitteen ja näytteenottotaajuuden muutokset käynnistävät tallennuksen uudelleen, joten ne odottavat, kunnes valitset Ota käyttöön."
+      "validation": {
+        "soundCards": "Korjaa välilehden {tab} äänikortit ennen tallennusta: {names}",
+        "unnamedSource": "lähde {position} (ei nimeä)",
+        "needsAttention": "Vaatii huomiota",
+        "streams": "Korjaa välilehden {tab} striimit ennen tallennusta: {names}",
+        "streamsUntested": "Testaa välilehden {tab} uusi striimin URL-osoite ennen tallennusta: {names}",
+        "unnamedStream": "striimi {position} (ei nimeä)"
       }
     },
     "security": {
@@ -5122,8 +5141,8 @@
       "audioPlayback": {
         "title": "Äänentoisto",
         "description": "Oletusasetukset lintuäänitteiden toistoon.",
-        "defaultGain": "Oletusäänenvahvistus",
-        "defaultGainHelpText": "Alkuvahvistus äänitteiden toistossa. Lintujen äänet ovat usein hiljaisia, joten 6-12 dB:n vahvistus on suositeltavaa.",
+        "defaultGain": "Oletusvahvistus",
+        "defaultGainHelpText": "Vahvistus, jolla jokainen leike alkaa. Lintujen äänet ovat usein hiljaisia, joten 6-12 dB on hyvä lähtökohta; negatiivinen arvo hiljentää leikkeitä.",
         "defaultGainUnit": "dB",
         "denoiseLabel": "Poista kohinaa leikkeistä toistettaessa",
         "denoiseHelpText": "Toistaa ja lataa jokaisesta leikkeestä kohinasta puhdistetun kopion. Tallennetut leikkeet pysyvät muuttumattomina. Lataukset ovat WAV-tiedostoja ja suurempia. Leikkeen ääniasetuksista voi valita toisen voimakkuuden tai kytkeä kohinanpoiston pois.",
@@ -5132,7 +5151,11 @@
         "denoiseStrengthDisabledHelp": "Ota toiston kohinanpoisto käyttöön yllä valitaksesi voimakkuuden.",
         "denoiseExportPrecedence": "Ei käytössä, kun „Tallennettujen leikkeiden kohinanpoisto“ on päällä (Ääniasetukset, Käsittely-välilehti). Nämä leikkeet on jo puhdistettu kohinasta.",
         "denoiseRedenoiseNote": "Leikkeet, jotka tallennettiin „Tallennettujen leikkeiden kohinanpoiston“ ollessa päällä, puhdistetaan kohinasta uudelleen toistettaessa. Valitse leikkeen ääniasetuksista Pois kuullaksesi sen tallennettuna.",
-        "denoiseLossyNote": "Kohinanpoisto toimii parhaiten FLAC- tai WAV-leikkeillä. Alle {minBitrate} kbps bitinopeuksilla koodekin artefaktit rajoittavat tuloksen puhtautta."
+        "denoiseLossyNote": "Kohinanpoisto toimii parhaiten FLAC- tai WAV-leikkeillä. Alle {minBitrate} kbps bitinopeuksilla koodekin artefaktit rajoittavat tuloksen puhtautta.",
+        "highPassLabel": "Oletusylipäästösuodatin",
+        "highPassHelpText": "Poistaa tätä taajuutta matalamman äänen leikkeen toiston aikana, esimerkiksi tuulen ja liikenteen jyrinän. Sitä sovelletaan selaimessa, joten tallennettuja, ladattuja ja viedyjä leikkeitä ei suodateta.",
+        "highPassUnit": "Hz",
+        "highPassOff": "Pois"
       }
     },
     "restartRequired": "Jotkin muutokset vaativat palvelimen uudelleenkäynnistyksen astuakseen voimaan. Käynnistä BirdNET-Go uudelleen."
@@ -5147,6 +5170,8 @@
     "passwordPlaceholder": "Syötä salasanasi",
     "enterPassword": "Syötä salasana",
     "continue": "Jatka",
+    "rememberBrowser": "Muista tämä selain",
+    "rememberBrowserHelp": "Pysy kirjautuneena tässä selaimessa. Jätä valitsematta jaetulla tietokoneella.",
     "or": "tai",
     "loginWithGoogle": "Kirjaudu Googlella",
     "loginWithGithub": "Kirjaudu GitHubilla",
@@ -5443,6 +5468,18 @@
         "generationFailedStatus": "Luonti epäonnistui tilakoodilla {status}",
         "spectrogramFailed": "Spektrogrammin luonti epäonnistui"
       },
+      "defaults": {
+        "open": "Toiston oletukset",
+        "title": "Toiston oletukset",
+        "description": "Jokainen leike alkaa näillä arvoilla. Ne tallennetaan tälle asemalle ja koskevat kaikkia sen käyttäjiä.",
+        "useCurrent": "Käytä nykyisiä arvoja",
+        "useCurrentHelp": "Kopioi tämän soittimen nykyisen vahvistuksen, kohinanpoiston ja ylipäästösuodattimen alla oleviin kenttiin. Mitään ei tallenneta ennen kuin valitset Tallenna muutokset.",
+        "useCurrentHelpNoDenoise": "Kopioi tämän soittimen nykyisen vahvistuksen ja ylipäästösuodattimen alla oleviin kenttiin. Mitään ei tallenneta ennen kuin valitset Tallenna muutokset.",
+        "copied": "Nykyiset arvot kopioitu. Säilytä ne valitsemalla Tallenna muutokset.",
+        "saved": "Toiston oletukset tallennettu",
+        "saveFailed": "Toiston oletuksia ei tallennettu. Mitään ei muutettu.",
+        "unavailable": "Asetuksia ei voitu ladata, joten oletuksia ei voi muuttaa tässä."
+      },
       "clipExtraction": {
         "selectRange": "Napsauta ja vedä valitaksesi alueen",
         "playSelection": "Toista valittu alue",
@@ -5688,6 +5725,7 @@
       "reloadPage": "Lataa sivu uudelleen"
     },
     "skip": "Ohita",
+    "notNow": "Ei nyt",
     "back": "Takaisin",
     "next": "Seuraava",
     "done": "Valmis",
@@ -5806,6 +5844,33 @@
         "citizenPoint3": "Käytä tekoälyhavaintoja omien havaintojesi lähtökohtana",
         "outro": "Tämä lähestymistapa varmistaa tiedon laadun tieteelliseen tutkimukseen ja maksimoi lintuharrastuksesi oppimisen ja nautinnon.",
         "acknowledge": "Ymmärrän"
+      },
+      "enableOnSources": {
+        "title": "Ota käyttöön äänilähteissä",
+        "intro": "{name} on asennettu. Valitse äänilähteet, joiden ääni analysoidaan sillä.",
+        "saveHint": "Valintasi tallennetaan, kun valitset Valmis. Ei nyt sulkee tämän tallentamatta.",
+        "allSources": "Kaikki äänilähteet",
+        "soundCardsHeading": "Äänikortit",
+        "streamsHeading": "Streamit",
+        "alreadyOn": "Analysoi jo mallilla {name}.",
+        "followsDefaultsRuns": "Käyttää oletusmalleja, joihin {name} kuuluu.",
+        "followsDefaultsAdd": "Käyttää oletusmalleja. Kun tämä otetaan käyttöön, ne säilyvät ja {name} lisätään.",
+        "followsDefaultsUnknown": "Käyttää oletusmalleja, joita ei voitu lukea. Ota {name} käyttöön tälle lähteelle ääniasetuksissa.",
+        "batStreamWarning": "Lepakkomallit tarvitsevat streamin, jossa on häviötön koodekki (PCM) ja vähintään 96 kHz:n näytteenottotaajuus; BSG-BAT tarvitsee vähintään 192 kHz. Tavallinen kameran stream ei sisällä ultraääntä, joten testaa stream ääniasetuksissa ennen kuin luotat siihen.",
+        "allRunning": "Kaikki äänilähteet analysoivat jo mallilla {name}. Muutettavaa ei ole.",
+        "notListed": "{name} ei ole käytössä olevien mallien luettelossa, joten sitä ei voi ottaa tässä käyttöön äänilähteelle.",
+        "notLoadedPending": "{name} latautuu vielä, joten sitä ei voi vielä ottaa käyttöön äänilähteelle. Kun se on latautunut, ota se käyttöön äänilähteiden asetuksissa.",
+        "notLoadedFailed": "{name} ei latautunut, joten sitä ei voi ottaa käyttöön äänilähteelle.",
+        "noSources": "Äänilähdettä ei ole vielä määritetty. Lisää äänikortti tai stream ääniasetuksissa ja ota {name} käyttöön siellä.",
+        "openAudioSettings": "Avaa ääniasetukset",
+        "enabledToast": "{name} otettu käyttöön {count, plural, one {# äänilähteessä} other {# äänilähteessä}}"
+      }
+    },
+    "modelNextSteps": {
+      "title": "Seuraavat vaiheet: {name}",
+      "errors": {
+        "saveFailed": "Tallennus epäonnistui. Tarkista yhteys ja yritä uudelleen, tai valitse Ei nyt ja ota malli käyttöön lähteillesi myöhemmin kohdassa Asetukset > Ääni.",
+        "saveRejected": "Muutosta ei hyväksytty. Yritä uudelleen, tai valitse Ei nyt ja ota malli käyttöön lähteillesi myöhemmin kohdassa Asetukset > Ääni."
       }
     }
   },
@@ -5959,6 +6024,10 @@
         "precisionHelp": "Precision (FP32, FP16, INT8) trades accuracy for size and speed: FP32 is most accurate, INT8 is smallest and fastest. Recommended is the best match for your detected hardware; Default is the model's standard build."
       },
       "actionInProgress": "Odota, että nykyisen mallin asennus, uudelleenasennus tai poisto valmistuu",
+      "installSuccess": "{name} asennettu",
+      "cancelling": "Perutaan...",
+      "cancelled": "Mallin {name} lataus peruttiin.",
+      "installedEnableOnSources": "{name} on asennettu. Ota se käyttöön lähteillesi kohdassa Asetukset > Ääni, niin voit käyttää sitä.",
       "removeSuccess": "Removed {name}",
       "reasons": {
         "backendRecommended": "Käyttää taustajärjestelmää {backend}, joka on suositeltu laitteistollesi",
@@ -6005,7 +6074,8 @@
         "verifying": "Tarkistetaan...",
         "loading": "Ladataan...",
         "complete": "Asennettu onnistuneesti",
-        "failed": "Epäonnistui"
+        "failed": "Epäonnistui",
+        "cancelled": "Peruttu"
       },
       "license": {
         "title": "Lisenssisopimus",
@@ -6019,7 +6089,9 @@
         "commercialUseAllowed": "Kaupallinen käyttö sallittu",
         "nonCommercialOnly": "Vain ei-kaupallinen käyttö",
         "nonCommercialWarning": "Tämä malli on lisensoitu vain ei-kaupalliseen käyttöön. Asentamalla hyväksyt lisenssiehdot.",
-        "acceptAndInstall": "Hyväksy ja asenna"
+        "acceptAndInstall": "Hyväksy ja asenna",
+        "continue": "Jatka",
+        "agreementNext": "Tällä mallilla on ehtoja, jotka sinun on hyväksyttävä. Ne näytetään seuraavassa vaiheessa."
       },
       "removeDialog": {
         "title": "Poista {name}?",
@@ -6031,12 +6103,15 @@
         "removeFailed": "Mallin poistaminen epäonnistui",
         "removeHasDependents": "Seuraavat mallit tarvitsevat mallia {name}: {models}. Poista ne ensin.",
         "operationInProgress": "Mallin asennus, uudelleenasennus tai poisto on jo käynnissä ({name}). Yritä uudelleen, kun se on valmis.",
+        "cancelUnavailable": "Mallin {name} latausta ei voi enää perua.",
         "actionFailed": "Kohteen {name} kanssa ilmeni ongelma",
         "downloadSourceHint": "Jos huggingface.co on estetty tai hidas verkossasi, aseta peilipalvelin alla olevaan Latauslähde-osioon.",
         "goToDownloadSource": "Siirry Latauslähteeseen",
         "dismiss": "Sulje",
         "details": "Details",
-        "removeRetryHint": "To try again, use the Remove button on the model's card."
+        "removeRetryHint": "To try again, use the Remove button on the model's card.",
+        "agreementRequired": "{name} voidaan asentaa vasta, kun olet hyväksynyt sen ehdot.",
+        "documentUnavailable": "Asiakirjan tekstiä ei voitu ladata ja tarkistaa. Varmista, että BirdNET-Go saa yhteyden mallien latauslähteeseen, ja yritä uudelleen."
       },
       "regionLabel": "Alue",
       "speciesLabel": "Lajit",
@@ -6044,10 +6119,10 @@
       "reinstalling": "Asennetaan uudelleen...",
       "reinstallComplete": "Tiedostot tarkistettu onnistuneesti",
       "geomodelBadge": "Sisältää BirdNET v3.0 -geomallin",
+      "newBadge": "Uusi",
       "preview": {
         "badge": "Esiversio",
         "buildLabel": "{version} · {build}",
-        "cardNotice": "Kehittäjien esiversio, ei lopullinen julkaisu. Tämä on varhainen versio testausta varten; tulokset voivat muuttua ennen vakaata versiota.",
         "dialogNotice": "Olet asentamassa kehittäjien esiversiota ({build}). Se soveltuu kokeiluun, mutta sitä ei vielä suositella ainoaksi luokittelijaksi."
       },
       "experimental": {
@@ -6058,6 +6133,19 @@
       "superseded": {
         "cardNotice": "Korvattu mallilla {name}. Käytä sen sijaan uudempaa mallia.",
         "dialogNotice": "Tämän mallin on korvannut {name}. Harkitse mallin {name} asentamista sen sijaan."
+      },
+      "update": {
+        "cardNotice": "Uudempi versio ({to}) korvaa asennetun version {from}.",
+        "cardNoticeBuild": "Version {version} koontiversio {to} korvaa asennetun koontiversion {from}.",
+        "action": "Päivitä",
+        "applying": "Päivitetään..."
+      },
+      "buildNotes": {
+        "heading": "Uutta version {version} koontiversiossa {build}",
+        "released": "Julkaistu {date}",
+        "buildLabel": "Koontiversion numero",
+        "buildValue": "{build}, julkaistu {date}",
+        "disclosure": "Uutta tässä koontiversiossa"
       },
       "entryIncompatible": "Tämä malli ei ole saatavilla tässä järjestelmässä.",
       "regionGlobal": "Globaali",
@@ -6086,6 +6174,28 @@
         "applyFailed": "Käyttö epäonnistui",
         "upToDate": "Kaikki mallisi on jo optimoitu tälle laitteistolle.",
         "licenseNote": "Vaihto tapahtuu saman mallin sisällä, joten sen lisenssi ei muutu."
+      },
+      "documents": {
+        "heading": "Asiakirjat",
+        "kinds": {
+          "license": "Lisenssi",
+          "acceptable_use": "Hyväksyttävän käytön käytäntö"
+        },
+        "genericKind": "Mallin ehdot",
+        "source": "Lähde: {repo}",
+        "textRegion": "Teksti: {document}",
+        "loading": "Ladataan asiakirjan tekstiä",
+        "view": "Näytä: {document}",
+        "hide": "Piilota: {document}"
+      },
+      "agreement": {
+        "title": "Lue ja hyväksy",
+        "intro": "Ennen kuin {name} voidaan asentaa, lue alla olevat ehdot ja hyväksy ne.",
+        "agree": "Olen lukenut ja hyväksyn: {document}",
+        "agreeAndContinue": "Hyväksy ja jatka",
+        "tickEach": "Jatka valitsemalla kunkin asiakirjan alla oleva valintaruutu.",
+        "waitForText": "Voit hyväksyä, kun kaikki asiakirjat on ladattu.",
+        "unavailableBlocked": "Asiakirjaa ei voitu ladata, joten et voi vielä hyväksyä sitä. Lataa se uudelleen valitsemalla Yritä uudelleen."
       }
     },
     "bat": {
@@ -6099,7 +6209,7 @@
       "title": "BirdNET v3.0 Detection"
     },
     "birdnetplus": {
-      "title": "BirdNET+ V3.0 -tunnistus"
+      "title": "BirdNET+ v3.0 -tunnistus"
     },
     "thresholds": {
       "title": "Tunnistuskynnykset",
@@ -6140,16 +6250,28 @@
       },
       "device": {
         "label": "OpenVINO-laite",
-        "helpText": "Käytetään malleille, jotka suoritetaan OpenVINO:ssa.",
+        "helpText": "Käytetään malleille, jotka suoritetaan OpenVINO:ssa. Muulla laitteella kuin Automaattinen mallia, joka ei voi toimia siinä, ei ladata.",
+        "helpTextMultipleGpus": "Käytetään malleille, jotka suoritetaan OpenVINO:ssa. Tässä laitteessa on useampi kuin yksi GPU, joten valitse se, jolla mallit suoritetaan. Muulla laitteella kuin Automaattinen mallia, joka ei voi toimia siinä, ei ladata.",
+        "notDetectedHint": "Valittua GPU:ta ei löydy. OpenVINO:lle asetettuja malleja ei ladata, ennen kuin valitaan toinen laite.",
         "options": {
           "auto": "Automaattinen",
           "cpu": "CPU",
-          "gpu": "GPU"
+          "gpu": "GPU",
+          "gpuDefault": "OpenVINOn oletus: {name}",
+          "gpuNamed": "{name} ({type})",
+          "notDetected": "{id} (ei löydy)",
+          "failed": "{label} (epäonnistui)"
+        },
+        "gpuTypes": {
+          "integrated": "integroitu",
+          "discrete": "erillinen"
         }
       },
       "reloadNote": "Taustajärjestelmän tai laitteen vaihtaminen lataa mallit uudelleen, joten tunnistus keskeytyy muutamaksi sekunniksi.",
       "backendsLoading": "Tarkistetaan, mitä suoritusympäristöjä tämä laite tukee.",
       "backendsUnavailable": "Ei voitu lukea, mitä suoritusympäristöjä tämä laite tukee. Taustajärjestelmä ja laite voidaan vaihtaa latauksen jälkeen.",
+      "gpuFailed": "OpenVINO-GPU epäonnistui tässä ajossa, joten BirdNET-Go lopetti sen käytön seuraavaan uudelleenkäynnistykseen asti. Vaihda alla OpenVINO-laitteeksi CPU tai käynnistä BirdNET-Go uudelleen kokeillaksesi GPU:ta uudestaan.",
+      "gpuFailedMoved": "OpenVINO-GPU epäonnistui tämän ajon aikana, joten BirdNET-Go lopetti sen käytön seuraavaan uudelleenkäynnistykseen asti. Sillä ajetut mallit siirretään CPU:lle, ja jos jotain mallia ei voitu siirtää, ilmoitus nimeää sen. Käynnistä BirdNET-Go uudelleen käyttääksesi GPU:ta uudelleen.",
       "running": {
         "title": "Nyt käynnissä",
         "description": "Suoritusympäristö ja tarkkuus, joilla kukin käytössä oleva luokittelija toimii.",
@@ -6342,6 +6464,52 @@
       "patternNone": "Ei mitään",
       "patternTransient": "Ohimenevä",
       "patternSustained": "Jatkuva"
+    }
+  },
+  "shortcuts": {
+    "menuItem": "Pikanäppäimet",
+    "modal": {
+      "title": "Pikanäppäimet",
+      "enable": "Ota pikanäppäimet käyttöön",
+      "enableHelp": "Poista käytöstä, jos yhden näppäimen pikanäppäimet häiritsevät ruudunlukijaa, puheohjausta tai apunäppäimistöä.",
+      "offNote": "Pikanäppäimet ovat pois käytöstä. Alla olevat näppäimet eivät tee mitään, ennen kuin otat ne käyttöön.",
+      "or": "tai"
+    },
+    "scopes": {
+      "global": "Kaikki sivut"
+    },
+    "groups": {
+      "navigation": "Navigointi",
+      "review": "Tarkistus",
+      "audio": "Ääni",
+      "general": "Yleiset"
+    },
+    "keys": {
+      "shift": "Vaihto",
+      "space": "Välilyönti",
+      "arrowLeft": "Vasen nuoli",
+      "arrowRight": "Oikea nuoli",
+      "comma": "Pilkku",
+      "period": "Piste",
+      "questionMark": "Kysymysmerkki",
+      "combination": "{first} plus {second}"
+    },
+    "withKey": "{label} ({keys})",
+    "detectionDetail": {
+      "olderSpecies": "Vanhempi havainto samasta lajista",
+      "newerSpecies": "Uudempi havainto samasta lajista",
+      "correct": "Merkitse oikeaksi",
+      "falsePositive": "Merkitse virheelliseksi havainnoksi",
+      "wrongSpecies": "Vaihda laji",
+      "keep": "Säilytä tai vapauta tämä tallenne",
+      "playPause": "Toista tai keskeytä",
+      "seekBack": "Sekunti taaksepäin",
+      "seekForward": "Sekunti eteenpäin",
+      "focusReview": "Siirry tarkistuspainikkeisiin",
+      "backToList": "Takaisin havaintoihin"
+    },
+    "global": {
+      "help": "Näytä tai piilota pikanäppäimet"
     }
   }
 }

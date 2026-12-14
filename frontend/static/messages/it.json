@@ -155,6 +155,12 @@
       "confirmAction": "Conferma azione",
       "confirmMessage": "Sei sicuro di voler eseguire questa azione?"
     },
+    "unsavedChanges": {
+      "title": "Lasciare questa pagina?",
+      "message": "Hai modifiche non salvate. Se esci, andranno perse.",
+      "leave": "Esci dalla pagina",
+      "stay": "Resta"
+    },
     "review": {
       "modalTitle": "Revisiona rilevamento: {species}",
       "status": {
@@ -493,6 +499,12 @@
         "loadFailedTitle": "Impossibile caricare il modello acustico",
         "loadFailedMessage": "Un modello acustico abilitato non è stato caricato, quindi l'audio viene acquisito ma non analizzato. Controlla il modello nella pagina Sistema > Modelli IA."
       },
+      "geomodel": {
+        "notInstalledTitle": "Geomodel non installato",
+        "notInstalledMessage": "BirdNET Geomodel v3.0 è necessario per filtrare i rilevamenti in base alla posizione per: {models}. Installa BirdNET Geomodel v3.0 dalla galleria modelli in Impostazioni > Analisi > Modelli.",
+        "loadFailedTitle": "Impossibile caricare Geomodel",
+        "loadFailedMessage": "Impossibile caricare BirdNET Geomodel v3.0, quindi il filtro per posizione è disattivato per: {models}. Controlla il log dell'applicazione e installa o reinstalla BirdNET Geomodel v3.0 dalla galleria modelli in Impostazioni > Analisi > Modelli."
+      },
       "modelOptimize": {
         "title": "{count, plural, one {# modello ha una build migliore per questo sistema} other {# modelli hanno build migliori per questo sistema}}",
         "message": "È disponibile una build più adatta all'hardware o alla posizione di questo sistema per: {models}. Apri Impostazioni > Analisi > Modelli e scegli Ottimizza per passare."
@@ -500,6 +512,10 @@
       "modelSuperseded": {
         "title": "{count, plural, one {Un modello installato ha una versione più recente} other {# modelli installati hanno versioni più recenti}}",
         "message": "Un modello installato è una versione di anteprima e la sua versione finale è ora disponibile: {models}. Apri Impostazioni > Analisi > Modelli, installa la versione finale e rimuovi l'anteprima."
+      },
+      "modelUpdate": {
+        "title": "{count, plural, one {Un modello installato ha una build più recente} other {# modelli installati hanno build più recenti}}",
+        "message": "Una build più recente sostituisce quella installata per: {models}. La build installata continua a funzionare finché non passi alla nuova. Apri Impostazioni > Analisi > Modelli e scegli Aggiorna."
       },
       "alert": {
         "firedTitle": "{rule_name}",
@@ -537,6 +553,22 @@
         "notPersistentMessage": "Questi percorsi si trovano su uno spazio di archiviazione che viene eliminato quando il container viene ricreato, ad esempio durante un aggiornamento dell'immagine: {paths}. Associa loro un volume o una directory dell'host nella configurazione del container.",
         "anonymousVolumeTitle": "I dati sono archiviati in un volume anonimo del container",
         "anonymousVolumeMessage": "Questi percorsi si trovano in volumi anonimi creati dal runtime del container perché non era stato associato alcun volume: {paths}. Un container avviato da zero, ad esempio con docker run dopo un aggiornamento dell'immagine, riceve nuovi volumi vuoti, quindi i dati sembrano persi. Associa loro un volume con nome o una directory dell'host."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "GPU OpenVINO non funzionante",
+        "stoppedMessage": "La GPU OpenVINO ha smesso di funzionare, quindi BirdNET-Go ha smesso di usarla fino al prossimo riavvio. I modelli impostati per girare sulla GPU non rilevano nulla fino ad allora. Riavvia BirdNET-Go per usare di nuovo la GPU, oppure imposta il dispositivo OpenVINO su CPU in Impostazioni > Analisi > Inferenza.",
+        "movedTitle": "GPU OpenVINO non funzionante, modelli spostati sulla CPU",
+        "movedMessage": "La GPU OpenVINO ha smesso di funzionare, quindi BirdNET-Go ha smesso di usarla fino al prossimo riavvio e ha spostato sulla CPU i modelli che giravano su di essa. Il rilevamento continua. Riavvia BirdNET-Go per usare di nuovo la GPU.",
+        "movedPartialMessage": "La GPU OpenVINO ha smesso di funzionare, quindi BirdNET-Go ha smesso di usarla fino al prossimo riavvio. Questi modelli non si sono potuti spostare sulla CPU e non rilevano nulla fino ad allora: {models}. Gli altri modelli che giravano sulla GPU ora girano sulla CPU. Riavvia BirdNET-Go per usare di nuovo la GPU."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# modello non è caricato} other {# modelli non sono caricati}}",
+        "notBuiltMessage": "Questi modelli sono impostati per girare su OpenVINO, ma questa versione di BirdNET-Go non ha il supporto OpenVINO, quindi non sono caricati: {models}. Imposta il backend di inferenza e il dispositivo OpenVINO su Automatico in Impostazioni > Analisi > Inferenza.",
+        "deviceMissingMessage": "Questi modelli sono impostati per girare sul dispositivo OpenVINO {device}, che non può essere usato su questo sistema, quindi non sono caricati: {models}. Scegli un altro dispositivo OpenVINO, oppure imposta il backend e il dispositivo OpenVINO su Automatico, in Impostazioni > Analisi > Inferenza.",
+        "noDeviceMessage": "Il backend di inferenza è impostato su OpenVINO, ma questo sistema non ha alcun dispositivo OpenVINO in grado di eseguire questi modelli, quindi non sono caricati: {models}. Imposta il backend su Automatico o ONNX Runtime in Impostazioni > Analisi > Inferenza.",
+        "modelUnsupportedMessage": "Questi modelli sono impostati per girare su OpenVINO, ma i loro file del modello non possono essere eseguiti su OpenVINO, quindi non sono caricati: {models}. Installa la loro variante OpenVINO dalla galleria modelli in Impostazioni > Analisi > Modelli, oppure imposta il backend e il dispositivo OpenVINO su Automatico in Impostazioni > Analisi > Inferenza.",
+        "loadFailedMessage": "OpenVINO non ha potuto caricare questi modelli su {device}, quindi non sono caricati: {models}. Il registro dell'applicazione indica l'errore di OpenVINO. Scegli un altro dispositivo OpenVINO, oppure imposta il backend e il dispositivo OpenVINO su Automatico, in Impostazioni > Analisi > Inferenza.",
+        "deviceCheckFailedMessage": "Questi modelli sono impostati per girare su OpenVINO, ma il controllo dei dispositivi OpenVINO non è riuscito o non è terminato in tempo, quindi non sono caricati: {models}. Il registro dell'applicazione indica l'errore. Riavvia BirdNET-Go per ripetere il controllo, oppure imposta il backend e il dispositivo OpenVINO su Automatico in Impostazioni > Analisi > Inferenza."
       }
     },
     "loading": "Caricamento notifiche..."
@@ -901,7 +933,7 @@
         "changed": "Specie cambiata in {species}",
         "changeFailed": "Impossibile cambiare la specie. Riprova.",
         "conflict": "La specie non può essere cambiata ora: il rilevamento è conservato (bloccato) oppure è in uso il vecchio formato di database.",
-        "notKnownHere": "La specie {species} non è mai stata rilevata né prevista in questa stazione, quindi non può ancora essere selezionata.",
+        "unknownSpecies": "La specie {species} non è più nell'elenco delle specie, quindi non può essere scelta. Chiudi questa finestra e riprova.",
         "predictionsTitle": "Altre previsioni",
         "noPredictions": "Il modello non ha salvato altre previsioni per questa registrazione.",
         "allSpecies": "Tutte le specie",
@@ -2035,7 +2067,9 @@
       "lastSuccessNever": "Nessuno dal caricamento del modello",
       "modelFailingHelp": "{reason} Prova un'altra versione di questo modello in Impostazioni > Analisi > Modelli, oppure controlla il backend e la precisione mostrati sopra.",
       "modelFailingReasonNonFinite": "Tutte le analisi recenti sono fallite perché il modello ha restituito punteggi non validi (NaN o infiniti), quindi non rileva nulla.",
-      "modelFailingReasonError": "Tutte le analisi recenti sono fallite perché l'inferenza ha restituito un errore, quindi il modello non rileva nulla."
+      "modelFailingReasonError": "Tutte le analisi recenti sono fallite perché l'inferenza ha restituito un errore, quindi il modello non rileva nulla.",
+      "modelFailingGPUFault": "Tutte le analisi recenti sono fallite perché la GPU OpenVINO ha avuto un guasto. L'inferenza sulla GPU è fermata finché BirdNET-Go non viene riavviato. Per risolvere, imposta il dispositivo OpenVINO su CPU nelle impostazioni di inferenza, oppure riavvia BirdNET-Go per riprovare la GPU.",
+      "deviceFailed": "{device} (guasta)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -2493,7 +2527,6 @@
       "loadFailed": "Caricamento delle impostazioni non riuscito",
       "saveFailed": "Salvataggio delle impostazioni non riuscito",
       "changedElsewhere": "Le impostazioni sono state modificate altrove. Controllale e salva di nuovo.",
-      "databaseStatsFailed": "Caricamento delle statistiche del database non riuscito",
       "csvDownloadFailed": "Download del CSV non riuscito"
     },
     "card": {
@@ -2700,26 +2733,15 @@
               "helpText": "Nome database MySQL"
             }
           },
-          "stats": {
-            "title": "Statistiche Database",
-            "description": "Informazioni runtime sul tuo database",
-            "loading": "Caricamento statistiche database...",
-            "retry": "Riprova",
-            "refresh": "Aggiorna",
-            "noData": "Nessuna statistica database disponibile.",
-            "type": "Tipo",
-            "status": "Stato",
-            "size": "Dimensione",
-            "totalDetections": "Rilevamenti Totali",
-            "location": "Posizione",
-            "connected": "Connesso",
-            "disconnected": "Disconnesso"
-          },
           "errors": {
             "backupStartFailed": "Avvio del backup non riuscito",
             "backupStatusFailed": "Recupero dello stato del backup non riuscito",
             "backupFailed": "Backup non riuscito",
             "backupDownloadFailed": "Download del backup non riuscito"
+          },
+          "statsMoved": {
+            "text": "Le statistiche del database sono state spostate nella sezione Sistema.",
+            "link": "Apri Sistema > Database"
           }
         },
         "interface": {
@@ -3738,12 +3760,7 @@
           "atLeastOneModel": "È necessario selezionare almeno un modello"
         },
         "captureTitle": "Acquisizione",
-        "levelTitle": "Livello di ingresso",
-        "captureApplyHint": "L'acquisizione si riavvia quando applichi.",
-        "applyCapture": "Applica e riavvia l'acquisizione",
-        "applying": "Applicazione...",
-        "adding": "Aggiunta...",
-        "captureApplyFailed": "L'acquisizione non è stata modificata. Applica di nuovo o annulla."
+        "levelTitle": "Livello di ingresso"
       },
       "audioCapture": {
         "title": "Configurazione Scheda Audio",
@@ -3761,7 +3778,8 @@
         "deviceSelected": "Scheda audio selezionata e pronta per cattura",
         "availableDevices": "Dispositivi Audio Disponibili",
         "active": "Attivo",
-        "streamsConfigured": "{count} flusso/i configurato/i"
+        "streamsConfigured": "{count} flusso/i configurato/i",
+        "description": "Schede audio che BirdNET-Go ascolta. Una modifica del dispositivo o della frequenza di campionamento riavvia l'acquisizione su quella sorgente quando salvi."
       },
       "quietHours": {
         "title": "Ore silenziose",
@@ -3785,7 +3803,8 @@
       },
       "rtspStreams": {
         "title": "Configurazione Flusso Audio",
-        "noStreamsConfigured": "Nessun flusso configurato"
+        "noStreamsConfigured": "Nessun flusso configurato",
+        "description": "Configura flussi audio di rete per cattura audio remota. Supporta protocolli RTSP, HTTP, HLS, RTMP e UDP. Una modifica della connessione riconnette il flusso al salvataggio."
       },
       "streams": {
         "streamLabel": "Flusso",
@@ -3908,12 +3927,7 @@
           "message": "Stream stereo rilevato. Il downmix di più canali può ridurre la precisione del rilevamento a causa delle differenze di fase tra i canali. Seleziona un canale specifico (sinistro/destro) o usa il rilevatore di canali per i migliori risultati.",
           "short": "Downmix stereo attivo. La precisione del rilevamento potrebbe essere ridotta. Seleziona un canale specifico in Connessione."
         },
-        "autoSaveHelp": "Le modifiche vengono salvate subito. Le modifiche alla connessione riconnettono lo stream, quindi attendono che si faccia clic su Applica.",
         "connectionTitle": "Connessione",
-        "connectionApplyHint": "Lo stream si riconnette quando applichi.",
-        "connectionApplyFailed": "La connessione non è stata modificata. Applica di nuovo o annulla.",
-        "applyConnection": "Applica e riconnetti",
-        "testBeforeApply": "Testa il nuovo URL prima di applicarlo.",
         "statsLine": "Totale: {total} · Velocità: {rate} · Ultimo: {last}",
         "ago": {
           "seconds": "{count} s fa",
@@ -4088,7 +4102,7 @@
         "maxAgeLabel": "Età Massima",
         "maxAgeHelp": "Elimina clip audio più vecchie di questa durata. Formato: numero seguito da unità (h=ore, d=giorni, w=settimane, m=mesi). Esempi: '7d' per 7 giorni, '4w' per 4 settimane.",
         "maxUsageLabel": "Utilizzo Disco Massimo",
-        "maxUsageHelp": "Elimina clip più vecchie quando directory audio usa più di questa percentuale di spazio disco disponibile.",
+        "maxUsageHelp": "Elimina le clip più vecchie quando l'utilizzo del disco che le contiene raggiunge questa percentuale. Contano tutti i file sul disco, non solo le clip.",
         "minClipsLabel": "Clip Minime per Specie",
         "minClipsHelp": "Tieni sempre almeno queste clip per ogni specie uccello, indipendentemente da età o utilizzo disco. Aiuta a preservare registrazioni rare.",
         "keepSpectrograms": "Tieni Immagini Spettrogramma",
@@ -4154,8 +4168,13 @@
         "listFailed": "Impossibile caricare l'elenco dei modelli.",
         "warningBadge": "Controlla i classificatori"
       },
-      "sources": {
-        "autoSaveHelp": "Le modifiche vengono salvate subito. Le modifiche a dispositivo e frequenza di campionamento riavviano l'acquisizione, quindi attendono che si faccia clic su Applica."
+      "validation": {
+        "soundCards": "Correggi le schede audio nella scheda {tab} prima di salvare: {names}",
+        "unnamedSource": "sorgente {position} (senza nome)",
+        "needsAttention": "Richiede attenzione",
+        "streams": "Correggi i flussi nella scheda {tab} prima di salvare: {names}",
+        "streamsUntested": "Testa il nuovo URL del flusso nella scheda {tab} prima di salvare: {names}",
+        "unnamedStream": "flusso {position} (senza nome)"
       }
     },
     "security": {
@@ -5122,8 +5141,8 @@
       "audioPlayback": {
         "title": "Riproduzione audio",
         "description": "Impostazioni predefinite per la riproduzione delle registrazioni di uccelli.",
-        "defaultGain": "Amplificazione volume predefinita",
-        "defaultGainHelpText": "Guadagno iniziale applicato durante la riproduzione delle registrazioni. I suoni degli uccelli sono spesso deboli, quindi è consigliato un incremento di 6-12 dB.",
+        "defaultGain": "Guadagno predefinito",
+        "defaultGainHelpText": "Guadagno con cui parte ogni clip. I suoni degli uccelli sono spesso deboli, quindi 6-12 dB è un buon punto di partenza; un valore negativo rende i clip più silenziosi.",
         "defaultGainUnit": "dB",
         "denoiseLabel": "Riduci il rumore delle clip in riproduzione",
         "denoiseHelpText": "Riproduce e scarica una copia senza rumore di ogni clip. Le clip salvate restano invariate. I download diventano file WAV e sono più grandi. Le impostazioni audio di una clip permettono di scegliere un'altra intensità o di disattivare la riduzione del rumore.",
@@ -5132,7 +5151,11 @@
         "denoiseStrengthDisabledHelp": "Attiva sopra la riduzione del rumore in riproduzione per scegliere un'intensità.",
         "denoiseExportPrecedence": "Non applicata finché «Riduzione del rumore delle clip salvate» è attiva (Impostazioni audio, scheda Elaborazione). Queste clip sono già ripulite dal rumore.",
         "denoiseRedenoiseNote": "Le clip salvate mentre «Riduzione del rumore delle clip salvate» era attiva vengono ripulite dal rumore una seconda volta in riproduzione. Scegli Disattivato nelle impostazioni audio di una clip per ascoltarla come è stata salvata.",
-        "denoiseLossyNote": "La riduzione del rumore funziona meglio con clip FLAC o WAV. Sotto {minBitrate} kbps, gli artefatti del codec limitano la pulizia del risultato."
+        "denoiseLossyNote": "La riduzione del rumore funziona meglio con clip FLAC o WAV. Sotto {minBitrate} kbps, gli artefatti del codec limitano la pulizia del risultato.",
+        "highPassLabel": "Filtro passa-alto predefinito",
+        "highPassHelpText": "Rimuove il suono al di sotto di questa frequenza mentre una clip viene riprodotta, come il rombo del vento e del traffico. Viene applicato nel browser, quindi le clip memorizzate, scaricate ed esportate non sono filtrate.",
+        "highPassUnit": "Hz",
+        "highPassOff": "Disattivato"
       }
     },
     "restartRequired": "Alcune modifiche richiedono un riavvio del server per avere effetto. Riavvia BirdNET-Go."
@@ -5147,6 +5170,8 @@
     "passwordPlaceholder": "Inserisci la tua password",
     "enterPassword": "Inserisci la tua password",
     "continue": "Continua",
+    "rememberBrowser": "Ricorda questo browser",
+    "rememberBrowserHelp": "Resta connesso su questo browser. Lascia deselezionato su un computer condiviso.",
     "or": "o",
     "loginWithGoogle": "Accedi con Google",
     "loginWithGithub": "Accedi con GitHub",
@@ -5443,6 +5468,18 @@
         "generationFailedStatus": "Generazione non riuscita con stato {status}",
         "spectrogramFailed": "Generazione dello spettrogramma non riuscita"
       },
+      "defaults": {
+        "open": "Valori di riproduzione predefiniti",
+        "title": "Valori di riproduzione predefiniti",
+        "description": "Ogni clip parte con questi valori. Sono salvati su questa stazione e valgono per chiunque la usi.",
+        "useCurrent": "Usa i valori attuali",
+        "useCurrentHelp": "Copia nei campi sottostanti il guadagno, la riduzione del rumore e il filtro passa-alto impostati su questo lettore. Nulla viene salvato finché non scegli Salva Modifiche.",
+        "useCurrentHelpNoDenoise": "Copia nei campi sottostanti il guadagno e il filtro passa-alto impostati su questo lettore. Nulla viene salvato finché non scegli Salva Modifiche.",
+        "copied": "Valori attuali copiati. Scegli Salva Modifiche per mantenerli.",
+        "saved": "Valori di riproduzione predefiniti salvati",
+        "saveFailed": "I valori di riproduzione predefiniti non sono stati salvati. Non è stato modificato nulla.",
+        "unavailable": "Non è stato possibile caricare le impostazioni, quindi qui non si possono modificare i valori predefiniti."
+      },
       "clipExtraction": {
         "selectRange": "Clicca e trascina per selezionare un intervallo",
         "playSelection": "Riproduci intervallo selezionato",
@@ -5688,6 +5725,7 @@
       "reloadPage": "Ricarica la pagina"
     },
     "skip": "Salta",
+    "notNow": "Non ora",
     "back": "Indietro",
     "next": "Avanti",
     "done": "Fine",
@@ -5806,6 +5844,33 @@
         "citizenPoint3": "Usa i rilevamenti IA come punto di partenza per le tue osservazioni",
         "outro": "Questo approccio garantisce la qualità dei dati per la ricerca scientifica massimizzando il tuo apprendimento e il piacere dell'osservazione degli uccelli.",
         "acknowledge": "Ho capito"
+      },
+      "enableOnSources": {
+        "title": "Attiva sulle sorgenti audio",
+        "intro": "{name} è installato. Scegli le sorgenti audio da analizzare con questo modello.",
+        "saveHint": "La scelta viene salvata quando selezioni Fine. Non ora chiude senza salvare.",
+        "allSources": "Tutte le sorgenti audio",
+        "soundCardsHeading": "Schede audio",
+        "streamsHeading": "Stream",
+        "alreadyOn": "Analizza già con {name}.",
+        "followsDefaultsRuns": "Usa i modelli predefiniti, che includono {name}.",
+        "followsDefaultsAdd": "Usa i modelli predefiniti. Attivandolo vengono mantenuti e si aggiunge {name}.",
+        "followsDefaultsUnknown": "Segue i modelli predefiniti, che non è stato possibile leggere. Attiva {name} per questa sorgente nelle impostazioni audio.",
+        "batStreamWarning": "I modelli per pipistrelli richiedono uno stream con codec senza perdita (PCM) e una frequenza di campionamento di almeno 96 kHz; BSG-BAT richiede almeno 192 kHz. Un normale stream di una telecamera non è ultrasonico, quindi prova lo stream nelle impostazioni audio prima di farci affidamento.",
+        "allRunning": "Tutte le sorgenti audio analizzano già con {name}. Non c’è nulla da cambiare.",
+        "notListed": "{name} non è nell’elenco dei modelli abilitati, quindi qui non può essere attivato per una sorgente audio.",
+        "notLoadedPending": "{name} è ancora in caricamento, quindi non può ancora essere attivato per una sorgente audio. Una volta caricato, attivalo nelle impostazioni delle sorgenti audio.",
+        "notLoadedFailed": "Impossibile caricare {name}, quindi non può essere attivato per una sorgente audio.",
+        "noSources": "Non è ancora configurata alcuna sorgente audio. Aggiungi una scheda audio o uno stream nelle impostazioni audio e attiva {name} lì.",
+        "openAudioSettings": "Apri le impostazioni audio",
+        "enabledToast": "{name} attivato su {count, plural, one {# sorgente audio} other {# sorgenti audio}}"
+      }
+    },
+    "modelNextSteps": {
+      "title": "Prossimi passi per {name}",
+      "errors": {
+        "saveFailed": "Impossibile salvare. Controlla la connessione e riprova, oppure scegli Non ora e attiva il modello per le tue sorgenti più tardi in Impostazioni > Audio.",
+        "saveRejected": "La modifica non è stata accettata. Riprova, oppure scegli Non ora e attiva il modello per le tue sorgenti più tardi in Impostazioni > Audio."
       }
     }
   },
@@ -5959,6 +6024,10 @@
         "precisionHelp": "Precision (FP32, FP16, INT8) trades accuracy for size and speed: FP32 is most accurate, INT8 is smallest and fastest. Recommended is the best match for your detected hardware; Default is the model's standard build."
       },
       "actionInProgress": "Attendi il completamento dell'installazione, reinstallazione o rimozione del modello corrente",
+      "installSuccess": "{name} installato",
+      "cancelling": "Annullamento...",
+      "cancelled": "Download di {name} annullato.",
+      "installedEnableOnSources": "{name} è installato. Per usarlo, attivalo per le tue sorgenti in Impostazioni > Audio.",
       "removeSuccess": "Removed {name}",
       "reasons": {
         "backendRecommended": "Eseguito su {backend}, il backend consigliato per il tuo hardware",
@@ -6005,7 +6074,8 @@
         "verifying": "Verifica in corso...",
         "loading": "Caricamento...",
         "complete": "Installazione completata",
-        "failed": "Non riuscito"
+        "failed": "Non riuscito",
+        "cancelled": "Annullato"
       },
       "license": {
         "title": "Contratto di licenza",
@@ -6019,7 +6089,9 @@
         "commercialUseAllowed": "Uso commerciale consentito",
         "nonCommercialOnly": "Solo uso non commerciale",
         "nonCommercialWarning": "Questo modello è concesso in licenza solo per uso non commerciale. Installandolo, accetti di rispettare i termini della licenza.",
-        "acceptAndInstall": "Accetta e installa"
+        "acceptAndInstall": "Accetta e installa",
+        "continue": "Continua",
+        "agreementNext": "Questo modello ha condizioni che devi accettare. Vengono mostrate nel passaggio successivo."
       },
       "removeDialog": {
         "title": "Rimuovere {name}?",
@@ -6031,12 +6103,15 @@
         "removeFailed": "Impossibile rimuovere il modello",
         "removeHasDependents": "{name} è richiesto da {models}. Rimuovi prima questi modelli.",
         "operationInProgress": "È già in corso un'installazione, reinstallazione o rimozione di un modello ({name}). Riprova al termine.",
+        "cancelUnavailable": "Il download di {name} non può più essere annullato.",
         "actionFailed": "Si è verificato un problema con {name}",
         "downloadSourceHint": "Se huggingface.co è bloccato o lento sulla tua rete, imposta un mirror nella sezione Sorgente di download sottostante.",
         "goToDownloadSource": "Vai a Sorgente di download",
         "dismiss": "Ignora",
         "details": "Details",
-        "removeRetryHint": "To try again, use the Remove button on the model's card."
+        "removeRetryHint": "To try again, use the Remove button on the model's card.",
+        "agreementRequired": "{name} richiede che tu ne accetti le condizioni prima di poter essere installato.",
+        "documentUnavailable": "Impossibile caricare e verificare il testo del documento. Controlla che BirdNET-Go possa raggiungere l'origine di download dei modelli, poi riprova."
       },
       "regionLabel": "Regione",
       "speciesLabel": "Specie",
@@ -6044,10 +6119,10 @@
       "reinstalling": "Reinstallazione...",
       "reinstallComplete": "File verificati con successo",
       "geomodelBadge": "Include il geomodel BirdNET v3.0",
+      "newBadge": "Nuovo",
       "preview": {
         "badge": "Anteprima",
         "buildLabel": "{version} · {build}",
-        "cardNotice": "Anteprima per sviluppatori, non è la versione finale. Questa è una versione preliminare per i test; i risultati potrebbero cambiare prima della versione stabile.",
         "dialogNotice": "Stai installando un'anteprima per sviluppatori ({build}). Va bene per provarla, ma non è ancora consigliata come unico classificatore."
       },
       "experimental": {
@@ -6058,6 +6133,19 @@
       "superseded": {
         "cardNotice": "Sostituito da {name}. Usa invece il modello più recente.",
         "dialogNotice": "Questo modello è stato sostituito da {name}. Valuta di installare {name} al suo posto."
+      },
+      "update": {
+        "cardNotice": "Una build più recente ({to}) sostituisce la build {from} installata.",
+        "cardNoticeBuild": "La build {to} della versione {version} sostituisce la build installata {from}.",
+        "action": "Aggiorna",
+        "applying": "Aggiornamento..."
+      },
+      "buildNotes": {
+        "heading": "Novità della build {build} della versione {version}",
+        "released": "Pubblicata il {date}",
+        "buildLabel": "Numero di build",
+        "buildValue": "{build}, pubblicata il {date}",
+        "disclosure": "Novità di questa build"
       },
       "entryIncompatible": "Questo modello non è disponibile su questo sistema.",
       "regionGlobal": "Globale",
@@ -6086,6 +6174,28 @@
         "applyFailed": "Applicazione non riuscita",
         "upToDate": "Tutti i tuoi modelli sono già ottimizzati per questo hardware.",
         "licenseNote": "La sostituzione rimane all'interno dello stesso modello, quindi la sua licenza non cambia."
+      },
+      "documents": {
+        "heading": "Documenti",
+        "kinds": {
+          "license": "Licenza",
+          "acceptable_use": "Politica di utilizzo accettabile"
+        },
+        "genericKind": "Condizioni del modello",
+        "source": "Da {repo}",
+        "textRegion": "Testo: {document}",
+        "loading": "Caricamento del testo del documento",
+        "view": "Mostra: {document}",
+        "hide": "Nascondi: {document}"
+      },
+      "agreement": {
+        "title": "Leggi e accetta",
+        "intro": "Prima di installare {name}, leggi e accetta le condizioni qui sotto.",
+        "agree": "Ho letto e accetto: {document}",
+        "agreeAndContinue": "Accetta e continua",
+        "tickEach": "Seleziona la casella sotto ogni documento per continuare.",
+        "waitForText": "Potrai accettare quando tutti i documenti saranno caricati.",
+        "unavailableBlocked": "Non è stato possibile caricare un documento, quindi non puoi ancora accettarlo. Usa Riprova per caricarlo di nuovo."
       }
     },
     "bat": {
@@ -6099,7 +6209,7 @@
       "title": "BirdNET v3.0 Detection"
     },
     "birdnetplus": {
-      "title": "Rilevamento BirdNET+ V3.0"
+      "title": "Rilevamento BirdNET+ v3.0"
     },
     "thresholds": {
       "title": "Soglie di rilevamento",
@@ -6140,16 +6250,28 @@
       },
       "device": {
         "label": "Dispositivo OpenVINO",
-        "helpText": "Usato per i modelli eseguiti su OpenVINO.",
+        "helpText": "Usato per i modelli eseguiti su OpenVINO. Con un dispositivo diverso da Automatico, un modello che non può girare su di esso non viene caricato.",
+        "helpTextMultipleGpus": "Usato per i modelli eseguiti su OpenVINO. Questo dispositivo ha più di una GPU: scegli quella su cui eseguire i modelli. Con un dispositivo diverso da Automatico, un modello che non può girare su di esso non viene caricato.",
+        "notDetectedHint": "La GPU selezionata non è stata rilevata. I modelli impostati su OpenVINO non vengono caricati finché non si sceglie un altro dispositivo.",
         "options": {
           "auto": "Automatico",
           "cpu": "CPU",
-          "gpu": "GPU"
+          "gpu": "GPU",
+          "gpuDefault": "Predefinita di OpenVINO: {name}",
+          "gpuNamed": "{name} ({type})",
+          "notDetected": "{id} (non rilevata)",
+          "failed": "{label} (guasta)"
+        },
+        "gpuTypes": {
+          "integrated": "integrata",
+          "discrete": "dedicata"
         }
       },
       "reloadNote": "La modifica del backend o del dispositivo ricarica i modelli, quindi il rilevamento si interrompe per qualche secondo.",
       "backendsLoading": "Verifica dei runtime supportati da questo dispositivo.",
       "backendsUnavailable": "Impossibile leggere quali runtime supporta questo dispositivo. Il backend e il dispositivo possono essere modificati al termine del caricamento.",
+      "gpuFailed": "La GPU OpenVINO ha avuto un guasto in questa esecuzione, quindi BirdNET-Go ha smesso di usarla fino al prossimo riavvio. Imposta il dispositivo OpenVINO su CPU qui sotto, oppure riavvia BirdNET-Go per riprovare la GPU.",
+      "gpuFailedMoved": "La GPU OpenVINO ha smesso di funzionare in questa esecuzione, quindi BirdNET-Go ha smesso di usarla fino al prossimo riavvio. I modelli che giravano su di essa vengono spostati sulla CPU, e una notifica indica ogni modello che non è stato possibile spostare. Riavvia BirdNET-Go per usare di nuovo la GPU.",
       "running": {
         "title": "In esecuzione",
         "description": "Il runtime e la precisione con cui viene eseguito ciascun classificatore abilitato.",
@@ -6342,6 +6464,52 @@
       "patternNone": "Nessuno",
       "patternTransient": "Transitorio",
       "patternSustained": "Persistente"
+    }
+  },
+  "shortcuts": {
+    "menuItem": "Scorciatoie da tastiera",
+    "modal": {
+      "title": "Scorciatoie da tastiera",
+      "enable": "Attiva le scorciatoie da tastiera",
+      "enableHelp": "Disattivale se le scorciatoie a tasto singolo interferiscono con uno screen reader, il controllo vocale o una tastiera assistiva.",
+      "offNote": "Le scorciatoie da tastiera sono disattivate. I tasti qui sotto non fanno nulla finché non le attivi.",
+      "or": "o"
+    },
+    "scopes": {
+      "global": "Tutte le pagine"
+    },
+    "groups": {
+      "navigation": "Navigazione",
+      "review": "Revisione",
+      "audio": "Audio",
+      "general": "Generali"
+    },
+    "keys": {
+      "shift": "Maiusc",
+      "space": "Barra spaziatrice",
+      "arrowLeft": "Freccia sinistra",
+      "arrowRight": "Freccia destra",
+      "comma": "Virgola",
+      "period": "Punto",
+      "questionMark": "Punto interrogativo",
+      "combination": "{first} più {second}"
+    },
+    "withKey": "{label} ({keys})",
+    "detectionDetail": {
+      "olderSpecies": "Rilevamento precedente della stessa specie",
+      "newerSpecies": "Rilevamento successivo della stessa specie",
+      "correct": "Segna come corretto",
+      "falsePositive": "Segna come falso positivo",
+      "wrongSpecies": "Cambia la specie",
+      "keep": "Conserva o rilascia questa registrazione",
+      "playPause": "Riproduci o metti in pausa",
+      "seekBack": "Indietro di un secondo",
+      "seekForward": "Avanti di un secondo",
+      "focusReview": "Vai ai pulsanti di revisione",
+      "backToList": "Torna ai rilevamenti"
+    },
+    "global": {
+      "help": "Mostra o nascondi le scorciatoie da tastiera"
     }
   }
 }

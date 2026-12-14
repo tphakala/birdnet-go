@@ -11,8 +11,9 @@ import (
 )
 
 // allIconCodes lists every standardized icon code so the derivation helpers are
-// exercised exhaustively (a new IconCode constant without a mapping entry shows
-// up here as a missing case).
+// exercised exhaustively. The list is maintained by hand: add a new IconCode
+// constant here too, since it does not show up on its own (both helpers fall
+// back to "" in their default case).
 var allIconCodes = []IconCode{
 	IconClearSky, IconFair, IconPartlyCloudy, IconCloudy, IconRainShowers,
 	IconRain, IconThunderstorm, IconSleet, IconSnow, IconFog, IconUnknown,

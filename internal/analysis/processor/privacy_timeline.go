@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tphakala/birdnet-go/internal/analysis/privacyrollup"
 	"github.com/tphakala/birdnet-go/internal/classifier"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/observability/metrics"
@@ -190,24 +189,16 @@ func (c *chunkAudio) coverage() audioSpan {
 	return span
 }
 
-// recordHumanDetection records a speech hit on source at the capture time of the
-// end of the audio that produced it. The hit time never moves backward: the
-// discard check reads only the latest value, so a later write with an earlier
-// stamp (the label path after the VAD within one chunk, or a 5 s model's chunk
-// after a 3 s model's) would hide an earlier-reaching hit. An equal time keeps
-// the existing entry and its trigger. The hit is recorded without a model or
-// score; callers that know them use recordHumanHitLocked.
-func (p *Processor) recordHumanDetection(source string, at time.Time, trigger string) {
-	p.detectionMutex.Lock()
-	defer p.detectionMutex.Unlock()
-	p.recordHumanHitLocked(source, humanHit{at: at, trigger: trigger, thresholdMilli: privacyrollup.NoThresholdMilli})
-}
-
-// recordHumanHitLocked is recordHumanDetection for a caller that already holds
-// detectionMutex for writing, and that knows the model that scored the hit and
-// its score. The hit joins the per-source attribution list (every counted hit,
-// whichever model produced it, so the discard log can name all contributors)
-// and moves LastHumanDetection forward under the rule of recordHumanDetection.
+// recordHumanHitLocked records a speech hit on source at the capture time of
+// the end of the audio that produced it. The caller holds detectionMutex for
+// writing and knows the model that scored the hit and its score. The hit joins
+// the per-source attribution list (every counted hit, whichever model produced
+// it, so the discard log can name all contributors) and moves
+// LastHumanDetection forward. The hit time never moves backward: the discard
+// check reads only the latest value, so a later write with an earlier stamp
+// (the label path after the VAD within one chunk, or a 5 s model's chunk after
+// a 3 s model's) would hide an earlier-reaching hit. An equal time keeps the
+// existing entry and its trigger.
 func (p *Processor) recordHumanHitLocked(source string, hit humanHit) {
 	p.appendHumanHitLocked(source, hit)
 	if existing, ok := p.LastHumanDetection[source]; ok && !hit.at.After(existing.Time) {

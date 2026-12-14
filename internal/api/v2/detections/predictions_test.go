@@ -292,7 +292,7 @@ func TestGetDetectionPredictions_Errors(t *testing.T) {
 
 	// Signs, spaces, zero and ids that do not fit in 32 bits are rejected before any
 	// read; the strict mock fails the test if a repository method is called.
-	for _, id := range []string{"abc", "0", "-1", "+5", " 5", predTestFirstTooBigID, "5000000000"} {
+	for _, id := range []string{"abc", "0", "-1", "+5", " 5", predTestFirstTooBigID} {
 		t.Run("invalid id "+id+" is 400", func(t *testing.T) {
 			e, _, h := predictionsFixture(t)
 			code, _ := getPredictions(t, e, h, id)

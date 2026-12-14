@@ -2,16 +2,14 @@ package openfauna
 
 import _ "embed"
 
-// The embedded artifacts are a vendored, gzipped copy of the compiled OpenFauna
-// dataset (https://github.com/tphakala/openfauna). They are committed directly and
-// embedded as-is, matching how this project embeds other large data assets. See
-// README.md for the command that regenerates them from an openfauna checkout.
+// The embedded artifacts are a vendored copy of the compiled OpenFauna dataset
+// (https://github.com/tphakala/openfauna), with the large translations file gzipped.
+// They are committed directly and embedded as-is, matching how this project embeds
+// other large data assets. See README.md for the command that regenerates them from
+// an openfauna checkout.
 
 //go:embed data/translations.csv.gz
 var translationsGz []byte
-
-//go:embed data/metadata.jsonl.gz
-var metadataGz []byte
 
 // aliasesJSON is the compiled OpenFauna taxonomic alias map (legacy scientific
 // or newer model label name -> canonical scientific name). It is small, so it is

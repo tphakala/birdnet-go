@@ -73,23 +73,6 @@ func TestOnceByKeyEmitsPerDistinctKey(t *testing.T) {
 		"each distinct key explains itself exactly once; neither silences the other")
 }
 
-// TestNormalizeSkipKeyDistinguishesReasons pins why the targets/bit-depth guard
-// keys on the reason as well as the format and rate. The bit-depth arm is
-// decided by a build constant, but the targets arm is decided by hot-reloadable
-// settings, so a format+rate-only key would let whichever arm fired first
-// silence the other for the rest of the process.
-func TestNormalizeSkipKeyDistinguishesReasons(t *testing.T) {
-	t.Parallel()
-
-	depth := reasonFormatRateKey("unsupported_bit_depth", "mp3", 48000)
-	targets := reasonFormatRateKey("normalization_targets_out_of_native_range", "mp3", 48000)
-
-	assert.NotEqual(t, depth, targets,
-		"two causes at the same format and rate must not share a key")
-	assert.Equal(t, depth, reasonFormatRateKey("unsupported_bit_depth", "mp3", 48000),
-		"the same cause at the same format and rate must share a key")
-}
-
 // TestResampleKeyDistinguishesRatePairs guards the resample flood: resampling a
 // fixed rate pair fails deterministically, so an affected source would emit on
 // every detection forever without a key, and a differently-configured second
@@ -99,8 +82,8 @@ func TestResampleKeyDistinguishesRatePairs(t *testing.T) {
 
 	assert.NotEqual(t, resampleKey(96000, 48000), resampleKey(192000, 48000),
 		"two source rates converting to the same target must not share a key")
-	assert.Equal(t, "96000->48000", resampleKey(96000, 48000),
-		"the key names both ends of the conversion, so it stays readable in a guard dump")
+	assert.NotEqual(t, resampleKey(96000, 48000), resampleKey(96000, 44100),
+		"one source rate converting to two targets must not share a key")
 }
 
 // TestNormalizeSkipLogsOncePerFormat drives the real log site. Normalization is
@@ -136,10 +119,11 @@ func TestNormalizeSkipLogsOncePerFormat(t *testing.T) {
 }
 
 // TestNormalizeSkipReasonsAreNotConflated pins the reason-in-key decision at the
-// log site, which the key-builder unit test above cannot: a pure-function test
-// cannot observe which key the production code actually passes. Both arms run at
-// one format AND one rate, so dropping the reason from the key collapses them
-// onto a single key and the count drops to 1.
+// log site, where the key the production code actually passes is observable. The
+// guard keys on the reason as well as the format and rate (reasonFormatRateKey),
+// so whichever cause fires first cannot silence the other. Both arms run at one
+// format AND one rate, so dropping the reason from the key collapses them onto a
+// single key and the count drops to 1.
 //
 // This also covers the measurement-failure arm, which had no execution at all.
 func TestNormalizeSkipReasonsAreNotConflated(t *testing.T) {

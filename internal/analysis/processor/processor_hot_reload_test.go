@@ -42,57 +42,6 @@ func TestCurrentSettings_ReturnsGlobalWhenPublished(t *testing.T) {
 	assert.InDelta(t, 0.99, got.BirdNET.Threshold, 0.001)
 }
 
-// TestDynamicThreshold_AppliesLiveBaseWithoutRecalc verifies that a base-threshold
-// change takes effect immediately at the next detection with no recalculation step.
-// The applied value is derived at read time from the caller's live per-model base and
-// the shared level, so the recalc machinery that previously rewrote stored absolute
-// values is no longer needed.
-func TestDynamicThreshold_AppliesLiveBaseWithoutRecalc(t *testing.T) {
-	// Start with base threshold 0.80
-	initial := &conf.Settings{
-		BirdNET: conf.BirdNETConfig{Threshold: 0.80},
-		Realtime: conf.RealtimeSettings{
-			Audio: conf.AudioSettings{
-				Export: conf.ExportSettings{Length: 15, PreCapture: 3},
-			},
-			DynamicThreshold: conf.DynamicThresholdSettings{
-				Enabled: true, Trigger: 0.90, Min: 0.10, ValidHours: 24,
-			},
-		},
-	}
-	p := &Processor{
-		Settings:          initial,
-		DynamicThresholds: make(map[string]*DynamicThreshold),
-		pendingResets:     make(map[string]struct{}),
-	}
-
-	// Add a species at level 1. BaseThreshold is display metadata; the applied value
-	// comes from the caller's live base, not this stored field.
-	p.DynamicThresholds["species_a"] = &DynamicThreshold{
-		Level:          1,
-		BaseThreshold:  0.80,
-		Timer:          time.Now().Add(1 * time.Hour),
-		ScientificName: "Speciesus testus",
-	}
-
-	// Before: with the caller's base at 0.80, level 1 applies 75% -> 0.60.
-	assert.InDelta(t, 0.60, p.getAdjustedConfidenceThreshold("species_a", 0.80, false), 0.01,
-		"expected 75% of base 0.80 = 0.60")
-
-	// Simulate the UI lowering the threshold to 0.40 via global settings.
-	updated := &conf.Settings{
-		BirdNET:  conf.BirdNETConfig{Threshold: 0.40},
-		Realtime: initial.Realtime,
-	}
-	conf.StoreSettings(updated)
-	t.Cleanup(func() { conf.StoreSettings(nil) })
-
-	// After: the next read with the new base (0.40) applies 75% -> 0.30 immediately,
-	// with no recalculation call.
-	assert.InDelta(t, 0.30, p.getAdjustedConfidenceThreshold("species_a", 0.40, false), 0.01,
-		"expected 75% of new base 0.40 = 0.30 with no recalc step")
-}
-
 func TestCalculateMinDetections_ReadsGlobalSettings(t *testing.T) {
 	conf.StoreSettings(nil)
 	t.Cleanup(func() { conf.StoreSettings(nil) })

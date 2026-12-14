@@ -27,8 +27,9 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// Shared testcontainer state for all tests in this file.
-// Tests MUST NOT use t.Parallel(); they share one database and mutate schema.
+// Shared testcontainer state for the integration-tagged tests of this package
+// that use the shared database. Those tests MUST NOT use t.Parallel(); they
+// share one database and mutate schema.
 var (
 	coexTestContainer *containers.MySQLContainer
 	coexTestDB        *gorm.DB
@@ -300,10 +301,12 @@ func newTestMySQLManager(t *testing.T, useV2Prefix bool) *MySQLManager {
 // V2 Initialize Coexistence Tests
 // ============================================================================
 
-// TestMySQL_V2Initialize_WithLegacyTables_CreatesV2Prefixed verifies that
-// v2 Initialize with UseV2Prefix=true creates v2_ prefixed tables and
-// does NOT touch legacy tables. This is the primary regression test for #2149.
-func TestMySQL_V2Initialize_WithLegacyTables_CreatesV2Prefixed(t *testing.T) {
+// TestMySQL_V2InitializeAndDelete_WithLegacyTables verifies, on one fixture of
+// legacy tables with data, that v2 Initialize with UseV2Prefix=true creates the
+// v2_ prefixed tables and leaves the legacy tables and their rows untouched
+// (the primary regression test for #2149), and that manager.Delete() then
+// removes only the v2-prefixed tables.
+func TestMySQL_V2InitializeAndDelete_WithLegacyTables(t *testing.T) {
 	dropAllTables(t, coexTestDB, coexTestDBName)
 	seedLegacyTables(t, coexTestDB)
 
@@ -315,10 +318,7 @@ func TestMySQL_V2Initialize_WithLegacyTables_CreatesV2Prefixed(t *testing.T) {
 
 	// Initialize v2 with prefix
 	mgr := newTestMySQLManager(t, true)
-	t.Cleanup(func() {
-		_ = mgr.Delete()
-		_ = mgr.Close()
-	})
+	t.Cleanup(func() { _ = mgr.Close() })
 
 	err := mgr.Initialize()
 	require.NoError(t, err, "v2 Initialize should succeed alongside legacy tables")
@@ -348,23 +348,6 @@ func TestMySQL_V2Initialize_WithLegacyTables_CreatesV2Prefixed(t *testing.T) {
 	// since that would mean UseV2Prefix was ignored)
 	assert.False(t, tableExists(t, coexTestDB, coexTestDBName, "detections"),
 		"bare 'detections' table should NOT exist; UseV2Prefix must be effective")
-}
-
-// TestMySQL_V2Initialize_WithLegacyTables_LegacyDataIntact verifies that
-// legacy table data and schema are completely untouched after v2 initialization.
-func TestMySQL_V2Initialize_WithLegacyTables_LegacyDataIntact(t *testing.T) {
-	dropAllTables(t, coexTestDB, coexTestDBName)
-	seedLegacyTables(t, coexTestDB)
-
-	// Initialize v2 with prefix
-	mgr := newTestMySQLManager(t, true)
-	t.Cleanup(func() {
-		_ = mgr.Delete()
-		_ = mgr.Close()
-	})
-
-	err := mgr.Initialize()
-	require.NoError(t, err)
 
 	// Verify legacy data content (not just counts)
 	var note datastore.Note
@@ -383,26 +366,8 @@ func TestMySQL_V2Initialize_WithLegacyTables_LegacyDataIntact(t *testing.T) {
 	// Verify legacy dynamic_thresholds still has species_name column (not label_id)
 	assert.True(t, coexTestDB.Migrator().HasColumn(&datastore.DynamicThreshold{}, "species_name"),
 		"legacy dynamic_thresholds should still have species_name column")
-}
 
-// TestMySQL_V2Delete_WithLegacyTables_OnlyDeletesV2 verifies that
-// manager.Delete() only removes v2-prefixed tables, leaving legacy tables intact.
-func TestMySQL_V2Delete_WithLegacyTables_OnlyDeletesV2(t *testing.T) {
-	dropAllTables(t, coexTestDB, coexTestDBName)
-	seedLegacyTables(t, coexTestDB)
-
-	legacyNotesCount := getRowCount(t, coexTestDB, "notes")
-
-	// Initialize and then delete v2
-	mgr := newTestMySQLManager(t, true)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	err := mgr.Initialize()
-	require.NoError(t, err)
-
-	// Confirm v2 tables exist before deletion
-	assert.True(t, tableExists(t, coexTestDB, coexTestDBName, "v2_detections"))
-
+	// Delete removes the v2 tables only.
 	err = mgr.Delete()
 	require.NoError(t, err, "Delete should succeed")
 
@@ -922,6 +887,28 @@ func TestMySQL_DropVerifiedEmptyTables_RowInAnyTableDropsNothing(t *testing.T) {
 	}))
 }
 
+const (
+	// testTableLockWaitSeconds is the lock wait of a boot that blocks on a table lock
+	// another session holds for the whole boot: short, so the timeout tests stay fast.
+	testTableLockWaitSeconds = 1
+	// tableLockWaitGuardEnv is only a name for t.Setenv, see setTableLockWaitForTest.
+	tableLockWaitGuardEnv = "BIRDNET_TEST_TABLE_LOCK_WAIT_SECONDS"
+)
+
+// setTableLockWaitForTest sets mixedSchemaLockWaitSeconds for the rest of the test and
+// restores the previous value in t.Cleanup. The variable is package state, so the
+// test must not be parallel: the t.Setenv call exists to enforce that, because it
+// panics when the test or an ancestor calls t.Parallel, and makes a later t.Parallel
+// in the test panic. Cleanups run last in, first out, so a later call in the same
+// test (for example back to the default) is undone before an earlier one.
+func setTableLockWaitForTest(t *testing.T, seconds int) {
+	t.Helper()
+	t.Setenv(tableLockWaitGuardEnv, strconv.Itoa(seconds))
+	previous := mixedSchemaLockWaitSeconds
+	mixedSchemaLockWaitSeconds = seconds
+	t.Cleanup(func() { mixedSchemaLockWaitSeconds = previous })
+}
+
 // TestMySQL_StartupDetection_MixedSchema_DropFailureRefusesAndRetries holds a table
 // lock on one table of the drop set from another session so the reconcile cannot take
 // its write locks. The boot must refuse with the failed step and the error number in the
@@ -991,6 +978,7 @@ func TestMySQL_StartupDetection_MixedSchema_DropFailureRefusesAndRetries(t *test
 
 			// Another session reads the table under a table lock; a write lock must wait for
 			// it. The checks run after the callback so a failed assertion cannot skip the unlock.
+			setTableLockWaitForTest(t, testTableLockWaitSeconds)
 			var state StartupState
 			require.NoError(t, coexTestDB.Connection(func(tx *gorm.DB) error {
 				if err := tx.Exec("LOCK TABLES `" + tt.lockTable + "` READ").Error; err != nil {
@@ -1010,6 +998,9 @@ func TestMySQL_StartupDetection_MixedSchema_DropFailureRefusesAndRetries(t *test
 					"the completed marker stays so the next boot keeps the enhanced database")
 			}
 
+			// The retry does not wait on a lock, so it runs with the production bound
+			// and cannot fail on a short wait under load.
+			setTableLockWaitForTest(t, defaultMixedSchemaLockWaitSeconds)
 			state = checkMySQLMigrationState(settings)
 			require.NoError(t, state.Error)
 			assert.Equal(t, tt.wantDecision, state.Decision, "the next boot retries and succeeds")
@@ -1072,78 +1063,61 @@ func TestMySQL_StartupDetection_FreshV2Only_ReturnsCompleted(t *testing.T) {
 	require.NoError(t, state.Error)
 }
 
-// TestMySQL_HasUnmigratedLegacyRecords_RealCountPath runs the legacy tail check against
-// a real server: the information_schema lookups, the prefixed v2 tables and the tail
-// scan. The legacy notes table holds one row (id 1) and v2_detections is empty, so the
-// watermark decides the answer.
-func TestMySQL_HasUnmigratedLegacyRecords_RealCountPath(t *testing.T) {
-	tests := []struct {
-		name          string
-		lastMigrated  uint
-		wantUnmigrate bool
-	}{
-		{name: "watermark before the legacy row reports a tail", lastMigrated: 0, wantUnmigrate: true},
-		{name: "watermark at the legacy row reports none", lastMigrated: 1, wantUnmigrate: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dropAllTables(t, coexTestDB, coexTestDBName)
-			seedLegacyTables(t, coexTestDB)
-
-			mgr := newTestMySQLManager(t, true)
-			t.Cleanup(func() {
-				_ = mgr.Delete()
-				_ = mgr.Close()
-			})
-			require.NoError(t, mgr.Initialize())
-			require.NoError(t, mgr.DB().Model(&entities.MigrationState{}).
-				Where("id = 1").
-				Updates(map[string]any{"state": entities.MigrationStatusCompleted, "last_migrated_id": tt.lastMigrated}).Error)
-
-			settings := buildTestSettings(coexTestHost, coexTestPort, coexTestDBName, coexTestUser, coexTestPassword)
-			hasUnmigrated, err := HasUnmigratedLegacyRecords(settings, testStartupLogger())
-			require.NoError(t, err)
-			assert.Equal(t, tt.wantUnmigrate, hasUnmigrated)
-		})
-	}
-}
-
-// TestMySQL_HasUnmigratedLegacyRecords_Outcomes pins which server-side faults are
-// unknown and which are a definite "none" against a real server.
+// TestMySQL_HasUnmigratedLegacyRecords_Outcomes runs the legacy tail check against a
+// real server (the information_schema lookups, the prefixed v2 tables and the tail
+// scan) and pins which server-side faults are unknown and which are a definite
+// "none". The legacy notes table holds one row (id 1) and v2_detections is empty, so
+// the watermark decides the answer. The subtests share one fixture and run in
+// order, each starting from the state the previous one left: the second raises
+// the watermark, the row-missing one sets it back to 0 and restores its row, and
+// the next two drop v2_detections and then notes for good. The last subtest needs
+// no fixture.
 func TestMySQL_HasUnmigratedLegacyRecords_Outcomes(t *testing.T) {
 	settings := func() *conf.Settings {
 		return buildTestSettings(coexTestHost, coexTestPort, coexTestDBName, coexTestUser, coexTestPassword)
 	}
-	// completedV2 initializes the prefixed v2 tables with a COMPLETED migration state.
-	completedV2 := func(t *testing.T, withLegacy bool) {
+
+	// The prefixed v2 tables beside the legacy tables, with a COMPLETED migration
+	// state at watermark 0.
+	dropAllTables(t, coexTestDB, coexTestDBName)
+	seedLegacyTables(t, coexTestDB)
+	mgr := newTestMySQLManager(t, true)
+	t.Cleanup(func() {
+		_ = mgr.Delete()
+		_ = mgr.Close()
+	})
+	require.NoError(t, mgr.Initialize())
+	require.NoError(t, mgr.DB().Model(&entities.MigrationState{}).
+		Where("id = 1").
+		Updates(map[string]any{"state": entities.MigrationStatusCompleted, "last_migrated_id": 0}).Error)
+	setWatermark := func(t *testing.T, lastMigrated uint) {
 		t.Helper()
-		dropAllTables(t, coexTestDB, coexTestDBName)
-		if withLegacy {
-			seedLegacyTables(t, coexTestDB)
-		}
-		mgr := newTestMySQLManager(t, true)
-		t.Cleanup(func() {
-			_ = mgr.Delete()
-			_ = mgr.Close()
-		})
-		require.NoError(t, mgr.Initialize())
 		require.NoError(t, mgr.DB().Model(&entities.MigrationState{}).
 			Where("id = 1").
-			Updates(map[string]any{"state": entities.MigrationStatusCompleted, "last_migrated_id": 0}).Error)
+			Update("last_migrated_id", lastMigrated).Error)
 	}
 
-	t.Run("migration state row missing is none", func(t *testing.T) {
-		completedV2(t, true)
-		require.NoError(t, coexTestDB.Exec("DELETE FROM v2_migration_states").Error)
+	t.Run("watermark before the legacy row reports a tail", func(t *testing.T) {
+		hasUnmigrated, err := HasUnmigratedLegacyRecords(settings(), testStartupLogger())
+		require.NoError(t, err)
+		assert.True(t, hasUnmigrated)
+	})
+
+	t.Run("watermark at the legacy row reports none", func(t *testing.T) {
+		setWatermark(t, 1)
 
 		hasUnmigrated, err := HasUnmigratedLegacyRecords(settings(), testStartupLogger())
 		require.NoError(t, err)
 		assert.False(t, hasUnmigrated)
 	})
 
-	t.Run("no legacy notes table is none", func(t *testing.T) {
-		completedV2(t, false)
+	t.Run("migration state row missing is none", func(t *testing.T) {
+		setWatermark(t, 0)
+		var saved entities.MigrationState
+		require.NoError(t, mgr.DB().First(&saved).Error)
+		require.NoError(t, coexTestDB.Exec("DELETE FROM v2_migration_states").Error)
+		// Put the row back for the subtests that follow, even when an assertion fails.
+		t.Cleanup(func() { require.NoError(t, mgr.DB().Create(&saved).Error) })
 
 		hasUnmigrated, err := HasUnmigratedLegacyRecords(settings(), testStartupLogger())
 		require.NoError(t, err)
@@ -1151,13 +1125,22 @@ func TestMySQL_HasUnmigratedLegacyRecords_Outcomes(t *testing.T) {
 	})
 
 	t.Run("a failing tail query is unknown", func(t *testing.T) {
-		completedV2(t, true)
 		require.NoError(t, withForeignKeyChecksOff(coexTestDB, func(tx *gorm.DB) error {
 			return tx.Exec("DROP TABLE v2_detections").Error
 		}))
 
 		hasUnmigrated, err := HasUnmigratedLegacyRecords(settings(), testStartupLogger())
 		require.ErrorIs(t, err, ErrLegacyTailUnverified)
+		assert.False(t, hasUnmigrated)
+	})
+
+	t.Run("no legacy notes table is none", func(t *testing.T) {
+		require.NoError(t, withForeignKeyChecksOff(coexTestDB, func(tx *gorm.DB) error {
+			return tx.Exec("DROP TABLE notes").Error
+		}))
+
+		hasUnmigrated, err := HasUnmigratedLegacyRecords(settings(), testStartupLogger())
+		require.NoError(t, err)
 		assert.False(t, hasUnmigrated)
 	})
 

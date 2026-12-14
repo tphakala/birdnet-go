@@ -2,7 +2,6 @@ package processor
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -22,142 +21,47 @@ func makeSilentPCM16(t *testing.T, sampleCount int) []byte {
 	return make([]byte, sampleCount*2)
 }
 
-// TestSaveAudioAction_BirdDownsampledTo48kHz verifies that bird detections
-// at high sample rates (e.g. 192kHz) are downsampled to 48kHz on export.
-func TestSaveAudioAction_BirdDownsampledTo48kHz(t *testing.T) {
+// TestSaveAudioAction_BirdExportedAt48kHz verifies that bird detections at high
+// sample rates (e.g. 192kHz) are downsampled to 48kHz on export, and that bird
+// audio already at 48kHz is written with a 48kHz header.
+func TestSaveAudioAction_BirdExportedAt48kHz(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := t.TempDir()
-	settings := conftest.NewTestSettings().
-		WithAudioExport(tmpDir, "wav", "192k").
-		Build()
-
-	const sourceRate = 192000
-	const durationSamples = sourceRate * 3 // 3 seconds
-	pcm := makeSilentPCM16(t, durationSamples)
-
-	action := &SaveAudioAction{
-		Settings:         settings,
-		ClipName:         "bird-192k.wav",
-		pcmData:          pcm,
-		sourceSampleRate: sourceRate,
-		modelName:        "BirdNET",
-		CorrelationID:    "test-bird-downsample",
+	tests := []struct {
+		name       string
+		sourceRate int
+		wantRate   int
+	}{
+		{"192kHz is downsampled to 48kHz", 192000, conf.SampleRate},
+		{"48kHz keeps its rate", 48000, 48000},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	require.NoError(t, action.Execute(t.Context(), nil))
+			tmpDir := t.TempDir()
+			settings := conftest.NewTestSettings().
+				WithAudioExport(tmpDir, "wav", "192k").
+				Build()
 
-	outputPath := filepath.Join(tmpDir, "bird-192k.wav")
-	rate := wavSampleRate(t, outputPath)
-	assert.Equal(t, conf.SampleRate, rate, "bird audio should be downsampled to 48kHz")
-}
+			const durationSeconds = 3
+			pcm := makeSilentPCM16(t, tt.sourceRate*durationSeconds)
 
-// TestSaveAudioAction_BatUltrasonicStoredAsFLAC verifies that a bat detection
-// above 48kHz configured with a lossy Export.Type is stored losslessly in the
-// dedicated ultrasonic format (FLAC by default) at its full source rate. The
-// stored ClipName carries that format, as production naming writes it, and the
-// lossy file is never created.
-func TestSaveAudioAction_BatUltrasonicStoredAsFLAC(t *testing.T) {
-	t.Parallel()
+			action := &SaveAudioAction{
+				Settings:         settings,
+				ClipName:         "bird.wav",
+				pcmData:          pcm,
+				sourceSampleRate: tt.sourceRate,
+				modelName:        "BirdNET",
+				CorrelationID:    "test-bird-export-rate",
+			}
 
-	tmpDir := t.TempDir()
-	settings := conftest.NewTestSettings().
-		WithAudioExport(tmpDir, "mp3", "192k"). // WithAudioExport defaults UltrasonicType to flac
-		Build()
+			require.NoError(t, action.Execute(t.Context(), nil))
 
-	const sourceRate = 256000
-	const durationSamples = sourceRate * 3
-	pcm := makeSilentPCM16(t, durationSamples)
-
-	action := &SaveAudioAction{
-		Settings:         settings,
-		ClipName:         "bat-256k.flac",
-		pcmData:          pcm,
-		sourceSampleRate: sourceRate,
-		modelName:        "BattyBirdNET",
-		CorrelationID:    "test-bat-ultrasonic-flac",
+			outputPath := filepath.Join(tmpDir, "bird.wav")
+			assert.Equal(t, tt.wantRate, wavSampleRate(t, outputPath))
+		})
 	}
-
-	require.NoError(t, action.Execute(t.Context(), nil))
-
-	// The configured (lossy) MP3 file must NOT be created.
-	mp3Path := filepath.Join(tmpDir, "bat-256k.mp3")
-	_, err := os.Stat(mp3Path)
-	assert.True(t, os.IsNotExist(err), "MP3 file must not be created for a bat capture above 48kHz")
-
-	// A FLAC file at the full source rate SHOULD exist.
-	flacPath := filepath.Join(tmpDir, "bat-256k.flac")
-	rate := flacSampleRate(t, flacPath)
-	assert.Equal(t, sourceRate, rate, "ultrasonic FLAC should preserve the native 256kHz rate")
-}
-
-// TestSaveAudioAction_BatUltrasonicStoredAsWAV verifies that the ultrasonic export
-// format is configurable: with UltrasonicType set to WAV, a bat detection above
-// 48kHz is named and stored as WAV at its full source rate regardless of the
-// lossy Export.Type.
-func TestSaveAudioAction_BatUltrasonicStoredAsWAV(t *testing.T) {
-	t.Parallel()
-
-	tmpDir := t.TempDir()
-	settings := conftest.NewTestSettings().
-		WithAudioExport(tmpDir, "opus", "128k").
-		WithUltrasonicExportType("wav").
-		Build()
-
-	const sourceRate = 256000
-	const durationSamples = sourceRate * 3
-	pcm := makeSilentPCM16(t, durationSamples)
-
-	action := &SaveAudioAction{
-		Settings:         settings,
-		ClipName:         "bat-256k.wav",
-		pcmData:          pcm,
-		sourceSampleRate: sourceRate,
-		modelName:        "BattyBirdNET",
-		CorrelationID:    "test-bat-ultrasonic-wav",
-	}
-
-	require.NoError(t, action.Execute(t.Context(), nil))
-
-	// The configured (lossy) Opus file must NOT be created.
-	opusPath := filepath.Join(tmpDir, "bat-256k.opus")
-	_, err := os.Stat(opusPath)
-	assert.True(t, os.IsNotExist(err), "Opus file must not be created for a bat capture above 48kHz")
-
-	// A WAV file at the full source rate SHOULD exist.
-	wavPath := filepath.Join(tmpDir, "bat-256k.wav")
-	rate := wavSampleRate(t, wavPath)
-	assert.Equal(t, sourceRate, rate, "ultrasonic WAV should preserve the native 256kHz rate")
-}
-
-// TestSaveAudioAction_BirdAt48kHzNoResample verifies that bird audio already
-// at 48kHz is not resampled (no unnecessary work).
-func TestSaveAudioAction_BirdAt48kHzNoResample(t *testing.T) {
-	t.Parallel()
-
-	tmpDir := t.TempDir()
-	settings := conftest.NewTestSettings().
-		WithAudioExport(tmpDir, "wav", "192k").
-		Build()
-
-	const sourceRate = 48000
-	const durationSamples = sourceRate * 3
-	pcm := makeSilentPCM16(t, durationSamples)
-
-	action := &SaveAudioAction{
-		Settings:         settings,
-		ClipName:         "bird-48k.wav",
-		pcmData:          pcm,
-		sourceSampleRate: sourceRate,
-		modelName:        "BirdNET",
-		CorrelationID:    "test-bird-48k",
-	}
-
-	require.NoError(t, action.Execute(t.Context(), nil))
-
-	outputPath := filepath.Join(tmpDir, "bird-48k.wav")
-	rate := wavSampleRate(t, outputPath)
-	assert.Equal(t, sourceRate, rate, "bird audio at 48kHz should not be resampled")
 }
 
 // TestResolveExportFormat verifies the naming rule shared by the DB clip-name

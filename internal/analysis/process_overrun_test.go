@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -277,4 +278,45 @@ func TestProcessData_SuccessPathLogsNothingAtDebug(t *testing.T) {
 	<-classifier.ResultsQueue
 
 	assert.Empty(t, buf.String(), "the per-window success path must stay silent at Debug")
+}
+
+// TestProcessData_ReportsPredictErrorsExceptClosedModel verifies that ProcessData
+// returns a closed-model error without reporting it and reports other predict errors.
+// Not parallel: error hooks are package state in internal/errors.
+func TestProcessData_ReportsPredictErrorsExceptClosedModel(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		captured []*errors.EnhancedError
+	)
+	errors.AddErrorHook(func(ee *errors.EnhancedError) {
+		mu.Lock()
+		defer mu.Unlock()
+		captured = append(captured, ee)
+	})
+	t.Cleanup(errors.ClearErrorHooks)
+	take := func() []*errors.EnhancedError {
+		mu.Lock()
+		defer mu.Unlock()
+		out := captured
+		captured = nil
+		return out
+	}
+
+	_, err := runProcessData(t, "report-not-loaded-src", timedBackend{err: classifier.ErrModelNotLoaded})
+	require.ErrorIs(t, err, classifier.ErrModelNotLoaded)
+	reports := take()
+	require.Len(t, reports, 1)
+	assert.Equal(t, "analysis", reports[0].GetComponent())
+	assert.Equal(t, string(errors.CategoryAudioAnalysis), reports[0].GetCategory())
+
+	closed := fmt.Errorf("model m1 %w", classifier.ErrModelClosed)
+	const closedSource = "report-closed-src"
+	reg, err := runProcessData(t, closedSource, timedBackend{
+		timing: classifier.PredictTiming{LockWait: overrunTestSlow, Predict: overrunTestFast},
+		err:    closed,
+	})
+	require.ErrorIs(t, err, classifier.ErrModelClosed)
+	assert.Empty(t, take(), "a model closed while the window waited is not a failure to report")
+	assert.InDelta(t, overrunTestSlow.Seconds(), histogramSum(t, reg, "myaudio_audio_inference_lock_wait_seconds", closedSource), 1e-9)
+	assert.InDelta(t, overrunTestFast.Seconds(), histogramSum(t, reg, "myaudio_audio_inference_duration_seconds", closedSource), 1e-9)
 }

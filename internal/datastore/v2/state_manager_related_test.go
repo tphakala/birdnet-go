@@ -169,8 +169,8 @@ func (preRelatedSyncComment) TableName() string { return "detection_comments" }
 
 // TestInitialize_AddsRelatedSyncColumnsToExistingTables upgrades a database
 // whose detection_comments and migration_states tables predate the related sync
-// columns: Initialize must add the columns and the unique index, keep the rows,
-// and still allow several comments without a legacy id.
+// and auxiliary outcome columns: Initialize must add the columns and the unique
+// index, keep the rows, and still allow several comments without a legacy id.
 func TestInitialize_AddsRelatedSyncColumnsToExistingTables(t *testing.T) {
 	mgr, err := NewSQLiteManager(Config{DataDir: t.TempDir()})
 	require.NoError(t, err)
@@ -208,6 +208,14 @@ func TestInitialize_AddsRelatedSyncColumnsToExistingTables(t *testing.T) {
 	require.NoError(t, err)
 	_, ok := state.RelatedSyncCursors()
 	assert.False(t, ok)
+
+	// The same row, written before the auxiliary outcome columns existed, reads
+	// back as completed with an unknown outcome and an empty stored status.
+	assert.Equal(t, entities.MigrationStatusCompleted, state.State)
+	assert.Equal(t, entities.AuxiliaryDataStatusUnknown, state.AuxiliaryDataOutcome())
+	var rawStatus string
+	require.NoError(t, db.Raw("SELECT auxiliary_data_status FROM migration_states WHERE id = 1").Scan(&rawStatus).Error)
+	assert.Empty(t, rawStatus)
 
 	// The unique index allows any number of NULLs and rejects a repeated legacy id.
 	// Inserts here reference no detection, so keep foreign keys off for them too.

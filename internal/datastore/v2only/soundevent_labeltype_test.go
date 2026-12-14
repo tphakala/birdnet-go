@@ -9,7 +9,8 @@ import (
 )
 
 // TestNew_CachesNonBirdLabelTypeIDs verifies that after construction all seven
-// soundevent categories have a non-zero label_type_id in the cached map.
+// soundevent categories have a non-zero label_type_id in the cached map, and that the map
+// holds nothing else.
 func TestNew_CachesNonBirdLabelTypeIDs(t *testing.T) {
 	t.Parallel()
 
@@ -19,21 +20,13 @@ func TestNew_CachesNonBirdLabelTypeIDs(t *testing.T) {
 	cats := soundevent.Categories()
 	require.Len(t, cats, 7, "expected 7 non-bird categories")
 
+	// The map has exactly as many entries as there are categories (no extra, no missing).
+	assert.Len(t, ds.nonBirdLabelTypeIDs, len(cats),
+		"nonBirdLabelTypeIDs should have one entry per category")
+
 	for _, cat := range cats {
 		id, ok := ds.nonBirdLabelTypeIDs[cat]
 		assert.True(t, ok, "nonBirdLabelTypeIDs missing category %q", cat)
 		assert.NotZero(t, id, "nonBirdLabelTypeIDs[%q] must be non-zero", cat)
 	}
-}
-
-// TestNew_NonBirdLabelTypeIDsMapSize ensures the map has exactly as many entries
-// as there are categories (no extra, no missing).
-func TestNew_NonBirdLabelTypeIDsMapSize(t *testing.T) {
-	t.Parallel()
-
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	assert.Len(t, ds.nonBirdLabelTypeIDs, len(soundevent.Categories()),
-		"nonBirdLabelTypeIDs should have one entry per category")
 }

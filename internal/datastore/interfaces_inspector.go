@@ -20,10 +20,6 @@ type DatabaseInspector interface {
 
 	// GetDetectionRate24h returns hourly detection counts for the last 24 hours.
 	GetDetectionRate24h() ([]HourlyCount, error)
-
-	// GetDetectionRateDaily returns daily detection counts for the specified
-	// number of days. Used for the migration view's 30-day sparkline.
-	GetDetectionRateDaily(days int) ([]DailyCount, error)
 }
 
 // EngineDetails holds engine-specific metadata. Exactly one of SQLite or MySQL
@@ -103,11 +99,5 @@ type DBCountersProvider interface {
 // HourlyCount represents the number of detections in a single hour.
 type HourlyCount struct {
 	Hour  string `json:"hour"` // ISO 8601: "2026-02-24T14:00:00Z"
-	Count int64  `json:"count"`
-}
-
-// DailyCount represents the number of detections on a single day.
-type DailyCount struct {
-	Date  string `json:"date"` // "2026-02-24"
 	Count int64  `json:"count"`
 }

@@ -153,41 +153,54 @@ func TestReloadSecondaryModels_ThreadCountChangeForcesRebuild(t *testing.T) {
 		o.models[testSecondaryID].backend, "entry key should advance to the new thread count")
 }
 
-// TestReloadSecondaryModels_NoOpWhenThreadsUnchangedNonZero verifies the skip
-// direction of the thread-aware gate at a NON-ZERO thread count: when the entry
-// was already built with the same backend/device/path AND the same thread count,
-// an unrelated reload_birdnet trigger must NOT rebuild it. The sibling
-// TestReloadSecondaryModels_NoOpWhenTripletUnchanged only exercises the zero-value
-// (threads:0) match; this brackets the new `threads` field at a real value so a
-// regression that made every reload rebuild (e.g. comparing against a zero-value
-// key) is caught.
-func TestReloadSecondaryModels_NoOpWhenThreadsUnchangedNonZero(t *testing.T) {
-	s := conftest.GetTestSettings()
-	s.BirdNET.Backend = "openvino"
-	s.BirdNET.OpenVINODevice = "cpu"
-	s.BirdNET.OpenVINOPath = "/opt/ov"
-	s.BirdNET.Threads = 4
-	conftest.SetTestSettings(s)
-	t.Cleanup(func() { conftest.SetTestSettings(nil) })
+// TestReloadSecondaryModels_NoOpWhenKeyUnchanged verifies the skip direction of
+// the thread-aware gate: when the entry was already built with the same
+// backend/device/path AND the same thread count, an unrelated reload_birdnet
+// trigger must NOT rebuild it. The rows bracket the `threads` field of the key at
+// zero and at a real value, so a regression that made every reload rebuild (e.g.
+// comparing against a zero-value key, or deriving the current key with a fixed
+// threads or device) is caught.
+func TestReloadSecondaryModels_NoOpWhenKeyUnchanged(t *testing.T) {
+	// Not parallel: publishes the process-global test settings snapshot and
+	// registers a builder in the package-global builder map.
+	tests := []struct {
+		name     string
+		ovDevice string
+		threads  int
+	}{
+		{"zero threads", "gpu", 0},
+		{"non-zero threads", "cpu", 4},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := conftest.GetTestSettings()
+			s.BirdNET.Backend = "openvino"
+			s.BirdNET.OpenVINODevice = tt.ovDevice
+			s.BirdNET.OpenVINOPath = "/opt/ov"
+			s.BirdNET.Threads = tt.threads
+			conftest.SetTestSettings(s)
+			t.Cleanup(func() { conftest.SetTestSettings(nil) })
 
-	old := &reloadFakeModel{id: testSecondaryID}
-	o := newTestOrchestrator(t, &mockModelInstance{id: RegistryIDBirdNETV24})
-	// Already built with the exact current key, including threads:4.
-	o.models[testSecondaryID] = &modelEntry{instance: old, backend: secondaryBackendKey{
-		backend: "openvino", ovDevice: "cpu", ovPath: "/opt/ov", threads: 4,
-	}}
+			old := &reloadFakeModel{id: testSecondaryID}
+			o := newTestOrchestrator(t, &mockModelInstance{id: RegistryIDBirdNETV24})
+			// Already built with the exact current key: reload must be a no-op.
+			o.models[testSecondaryID] = &modelEntry{instance: old, backend: secondaryBackendKey{
+				backend: "openvino", ovDevice: tt.ovDevice, ovPath: "/opt/ov", threads: tt.threads,
+			}}
 
-	var built atomic.Int32
-	registerTestSecondaryBuilder(t, testSecondaryID, func(_ *Orchestrator, _ *conf.Settings, _ int) (ModelInstance, error) {
-		built.Add(1)
-		return &reloadFakeModel{id: testSecondaryID}, nil
-	})
+			var built atomic.Int32
+			registerTestSecondaryBuilder(t, testSecondaryID, func(_ *Orchestrator, _ *conf.Settings, _ int) (ModelInstance, error) {
+				built.Add(1)
+				return &reloadFakeModel{id: testSecondaryID}, nil
+			})
 
-	require.NoError(t, o.ReloadSecondaryModels())
+			require.NoError(t, o.ReloadSecondaryModels())
 
-	assert.Equal(t, int32(0), built.Load(), "unchanged threads (and backend/device/path) must NOT rebuild")
-	assert.Same(t, ModelInstance(old), o.models[testSecondaryID].instance, "instance must be left in place")
-	assert.Equal(t, int32(0), old.closes.Load(), "old instance must not be closed")
+			assert.Equal(t, int32(0), built.Load(), "an unchanged backend/device/path/threads key must NOT rebuild")
+			assert.Same(t, ModelInstance(old), o.models[testSecondaryID].instance, "instance must be left in place")
+			assert.Equal(t, int32(0), old.closes.Load(), "old instance must not be closed")
+		})
+	}
 }
 
 // TestReloadSecondaryModels_WarmupHoldsInferenceMu verifies that the hot-reload
@@ -249,27 +262,6 @@ func TestReloadSecondaryModels_WarmupHoldsInferenceMu(t *testing.T) {
 	assert.Same(t, ModelInstance(newInst), o.models[testSecondaryID].instance, "new instance should be swapped in")
 }
 
-func TestReloadSecondaryModels_NoOpWhenTripletUnchanged(t *testing.T) {
-	setGlobalBackend(t, "openvino", "gpu", "/opt/ov")
-
-	old := &reloadFakeModel{id: testSecondaryID}
-	o := newTestOrchestrator(t, &mockModelInstance{id: RegistryIDBirdNETV24})
-	// Already on the current triplet: reload must be a no-op.
-	o.models[testSecondaryID] = &modelEntry{instance: old, backend: secondaryBackendKey{backend: "openvino", ovDevice: "gpu", ovPath: "/opt/ov"}}
-
-	var built atomic.Int32
-	registerTestSecondaryBuilder(t, testSecondaryID, func(_ *Orchestrator, _ *conf.Settings, _ int) (ModelInstance, error) {
-		built.Add(1)
-		return &reloadFakeModel{id: testSecondaryID}, nil
-	})
-
-	require.NoError(t, o.ReloadSecondaryModels())
-
-	assert.Equal(t, int32(0), built.Load(), "builder must not run when triplet is unchanged")
-	assert.Same(t, ModelInstance(old), o.models[testSecondaryID].instance, "instance must be untouched")
-	assert.Equal(t, int32(0), old.closes.Load(), "old instance must not be closed")
-}
-
 func TestReloadSecondaryModels_KeepsOldOnBuildFailure(t *testing.T) {
 	setGlobalBackend(t, "openvino", "gpu", "")
 
@@ -310,15 +302,22 @@ func TestReloadSecondaryModels_SkipsNonOVCapableSecondary(t *testing.T) {
 	assert.Equal(t, int32(0), ortOnly.closes.Load(), "non-OV secondary must not be closed")
 }
 
-// TestBatRegisteredAsOVCapableSecondary pins that the bat model is wired as an
-// OpenVINO-capable secondary, so ReloadSecondaryModels rebuilds it on a backend or
-// device change (only its heavy embedding extractor honors the preference; the bat
-// head stays on ORT). The rebuild/swap/triplet mechanics are covered by the
-// synthetic-ID reload tests above.
-func TestBatRegisteredAsOVCapableSecondary(t *testing.T) {
+// TestBatFamilies_LoaderAndReloadBuilderWired pins that each bat family is
+// registered in modelLoaders and in openvinoCapableSecondaryBuilders: a registry
+// entry without a loader is recognized but never runs, and one without a reload
+// builder keeps its old backend and thread count. It checks registration only;
+// the rebuild, swap and key mechanics are covered by the synthetic-ID reload tests
+// above.
+func TestBatFamilies_LoaderAndReloadBuilderWired(t *testing.T) {
 	t.Parallel()
-	_, ok := openvinoCapableSecondaryBuilders[RegistryIDBat]
-	assert.True(t, ok, "bat must be registered as an OpenVINO-capable secondary")
+
+	for _, id := range []string{RegistryIDBat, RegistryIDBSGBat} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, modelLoaders, id, "must be loadable at startup")
+			assert.Contains(t, openvinoCapableSecondaryBuilders, id, "must be rebuilt by ReloadSecondaryModels")
+		})
+	}
 }
 
 func TestReloadSecondaryModels_OrphanedEntrySkipsSwapAndClosesNew(t *testing.T) {

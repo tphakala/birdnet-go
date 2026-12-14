@@ -155,6 +155,12 @@
       "confirmAction": "Művelet megerősítése",
       "confirmMessage": "Biztosan végre szeretné hajtani ezt a műveletet?"
     },
+    "unsavedChanges": {
+      "title": "Elhagyja ezt az oldalt?",
+      "message": "Mentetlen módosításai vannak. Ha elhagyja az oldalt, elvesznek.",
+      "leave": "Oldal elhagyása",
+      "stay": "Maradás"
+    },
     "review": {
       "modalTitle": "Észlelés áttekintése: {species}",
       "status": {
@@ -493,6 +499,12 @@
         "loadFailedTitle": "Az akusztikai modellt nem sikerült betölteni",
         "loadFailedMessage": "Egy engedélyezett akusztikai modellt nem sikerült betölteni, így a rendszer rögzíti a hangot, de nem elemzi. Ellenőrizze a modellt a Rendszer > AI Modellek oldalon."
       },
+      "geomodel": {
+        "notInstalledTitle": "Geomodel nincs telepítve",
+        "notInstalledMessage": "A BirdNET Geomodel v3.0 szükséges a felismerések hely szerinti szűréséhez a következő modellnél vagy modelleknél: {models}. Telepítse a BirdNET Geomodel v3.0-t a modellgalériából a Beállítások > Elemzés > Modellek oldalon.",
+        "loadFailedTitle": "Geomodel betöltése sikertelen",
+        "loadFailedMessage": "A BirdNET Geomodel v3.0 nem tölthető be, ezért a hely szerinti szűrés ki van kapcsolva a következő modellnél vagy modelleknél: {models}. Ellenőrizze az alkalmazás naplóját, majd telepítse vagy telepítse újra a BirdNET Geomodel v3.0-t a modellgalériából a Beállítások > Elemzés > Modellek oldalon."
+      },
       "modelOptimize": {
         "title": "{count, plural, one {# modellnek van jobb változata ehhez a rendszerhez} other {# modellnek van jobb változata ehhez a rendszerhez}}",
         "message": "A rendszer hardveréhez vagy helyéhez jobban illő változat érhető el a következőkhöz: {models}. Nyissa meg a Beállítások > Elemzés > Modellek oldalt, és váltson az Optimalizálás gombbal."
@@ -500,6 +512,10 @@
       "modelSuperseded": {
         "title": "{count, plural, one {Egy telepített modellnek újabb kiadása van} other {# telepített modellnek újabb kiadása van}}",
         "message": "Egy telepített modell előzetes verzió, és a végleges kiadása már elérhető: {models}. Nyissa meg a Beállítások > Elemzés > Modellek oldalt, telepítse a végleges kiadást, és távolítsa el az előzetes verziót."
+      },
+      "modelUpdate": {
+        "title": "{count, plural, one {Egy telepített modellnek van újabb változata} other {# telepített modellnek van újabb változata}}",
+        "message": "Újabb változat váltja le a telepítettet a következőknél: {models}. A telepített változat addig működik, amíg át nem vált. Nyissa meg a Beállítások > Elemzés > Modellek oldalt, és válassza a Frissítés gombot."
       },
       "alert": {
         "firedTitle": "{rule_name}",
@@ -537,6 +553,22 @@
         "notPersistentMessage": "Ezek az útvonalak olyan tárhelyen vannak, amely törlődik, amikor a tárolót újra létrehozzák, például egy image frissítésekor: {paths}. Rendeljen hozzájuk kötetet vagy gazdagép-könyvtárat a tároló konfigurációjában.",
         "anonymousVolumeTitle": "Az adatok egy névtelen tárolókötetben vannak",
         "anonymousVolumeMessage": "Ezek az útvonalak névtelen kötetekben vannak, amelyeket a tároló futtatókörnyezete hozott létre, mert nem volt kötet hozzárendelve: {paths}. Az újonnan indított tároló, például egy image frissítése utáni docker run után, új, üres köteteket kap, így az adatok elveszettnek tűnnek. Rendeljen hozzájuk nevesített kötetet vagy gazdagép-könyvtárat."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "Az OpenVINO GPU meghibásodott",
+        "stoppedMessage": "Az OpenVINO GPU leállt, ezért a BirdNET-Go a következő újraindításig nem használja. A GPU-n futásra beállított modellek addig semmit sem észlelnek. Indítsa újra a BirdNET-Go-t a GPU ismételt használatához, vagy állítsa az OpenVINO eszközt CPU-ra a Beállítások > Elemzés > Következtetés oldalon.",
+        "movedTitle": "Az OpenVINO GPU meghibásodott, a modellek átkerültek a CPU-ra",
+        "movedMessage": "Az OpenVINO GPU leállt, ezért a BirdNET-Go a következő újraindításig nem használja, és a rajta futó modelleket átvitte a CPU-ra. Az észlelés folytatódik. Indítsa újra a BirdNET-Go-t a GPU ismételt használatához.",
+        "movedPartialMessage": "Az OpenVINO GPU leállt, ezért a BirdNET-Go a következő újraindításig nem használja. Ezeket a modelleket nem sikerült átvinni a CPU-ra, ezért addig semmit sem észlelnek: {models}. A GPU-n futó többi modell most a CPU-n fut. Indítsa újra a BirdNET-Go-t a GPU ismételt használatához."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, one {# modell nincs betöltve} other {# modell nincs betöltve}}",
+        "notBuiltMessage": "Ezek a modellek OpenVINO-n való futásra vannak beállítva, de a BirdNET-Go ebben a buildjében nincs OpenVINO-támogatás, ezért nincsenek betöltve: {models}. Állítsa a következtetési backendet és az OpenVINO eszközt Automatikus értékre a Beállítások > Elemzés > Következtetés oldalon.",
+        "deviceMissingMessage": "Ezek a modellek a(z) {device} OpenVINO eszközön való futásra vannak beállítva, amely ezen a rendszeren nem használható, ezért nincsenek betöltve: {models}. Válasszon másik OpenVINO eszközt, vagy állítsa a backendet és az OpenVINO eszközt Automatikus értékre a Beállítások > Elemzés > Következtetés oldalon.",
+        "noDeviceMessage": "A következtetési backend OpenVINO-ra van állítva, de ezen a rendszeren nincs olyan OpenVINO eszköz, amely futtatni tudná ezeket a modelleket, ezért nincsenek betöltve: {models}. Állítsa a backendet Automatikus vagy ONNX Runtime értékre a Beállítások > Elemzés > Következtetés oldalon.",
+        "modelUnsupportedMessage": "Ezek a modellek OpenVINO-n való futásra vannak beállítva, de a modellfájljaik nem futhatnak OpenVINO-n, ezért nincsenek betöltve: {models}. Telepítse az OpenVINO-változatukat a modellgalériából a Beállítások > Elemzés > Modellek oldalon, vagy állítsa a backendet és az OpenVINO eszközt Automatikus értékre a Beállítások > Elemzés > Következtetés oldalon.",
+        "loadFailedMessage": "Az OpenVINO nem tudta betölteni ezeket a modelleket a(z) {device} eszközön, ezért nincsenek betöltve: {models}. Az alkalmazásnapló megnevezi az OpenVINO hibáját. Válasszon másik OpenVINO eszközt, vagy állítsa a backendet és az OpenVINO eszközt Automatikus értékre a Beállítások > Elemzés > Következtetés oldalon.",
+        "deviceCheckFailedMessage": "Ezek a modellek OpenVINO-n való futásra vannak beállítva, de az OpenVINO eszközök ellenőrzése sikertelen volt vagy nem fejeződött be időben, ezért nincsenek betöltve: {models}. Az alkalmazásnapló megnevezi a hibát. Indítsa újra a BirdNET-Go-t az ellenőrzés megismétléséhez, vagy állítsa a háttérrendszert és az OpenVINO eszközt Automatikus értékre a Beállítások > Elemzés > Következtetés oldalon."
       }
     },
     "loading": "Értesítések betöltése..."
@@ -901,7 +933,7 @@
         "changed": "Faj módosítva erre: {species}",
         "changeFailed": "A faj módosítása sikertelen. Próbálja újra.",
         "conflict": "A faj most nem módosítható: az észlelés meg van tartva (zárolva), vagy a régi adatbázis-formátum van használatban.",
-        "notKnownHere": "A(z) {species} még sosem fordult elő és nem is volt előrejelezve ennél az állomásnál, ezért még nem választható ki.",
+        "unknownSpecies": "A(z) {species} már nincs rajta a fajlistán, ezért nem választható ki. Zárd be ezt a párbeszédablakot, és próbáld újra.",
         "predictionsTitle": "Egyéb előrejelzések",
         "noPredictions": "A modell nem tárolt más előrejelzést ehhez a felvételhez.",
         "allSpecies": "Minden faj",
@@ -2035,7 +2067,9 @@
       "lastSuccessNever": "Nincs a modell betöltése óta",
       "modelFailingHelp": "{reason} Próbálja ki a modell egy másik változatát a Beállítások > Elemzés > Modellek oldalon, vagy ellenőrizze a fent látható háttérrendszert és pontosságot.",
       "modelFailingReasonNonFinite": "Minden legutóbbi elemzés sikertelen volt, mert a modell érvénytelen (NaN vagy végtelen) pontszámokat adott, így semmit sem észlel.",
-      "modelFailingReasonError": "Minden legutóbbi elemzés sikertelen volt, mert a következtetés hibát adott, így a modell semmit sem észlel."
+      "modelFailingReasonError": "Minden legutóbbi elemzés sikertelen volt, mert a következtetés hibát adott, így a modell semmit sem észlel.",
+      "modelFailingGPUFault": "Minden legutóbbi elemzés sikertelen volt, mert az OpenVINO GPU meghibásodott. A GPU-s következtetés a BirdNET-Go újraindításáig le van állítva. A javításhoz állítsa a következtetési beállításokban az OpenVINO eszközt CPU-ra, vagy indítsa újra a BirdNET-Go-t a GPU újbóli kipróbálásához.",
+      "deviceFailed": "{device} (meghibásodott)"
     },
     "metrics": {
       "cpu": "CPU",
@@ -2493,7 +2527,6 @@
       "loadFailed": "A beállítások betöltése sikertelen",
       "saveFailed": "A beállítások mentése sikertelen",
       "changedElsewhere": "A beállításokat máshol módosították. Ellenőrizze őket, és mentse újra.",
-      "databaseStatsFailed": "Az adatbázis statisztikák betöltése sikertelen",
       "csvDownloadFailed": "A CSV letöltése sikertelen"
     },
     "card": {
@@ -2700,26 +2733,15 @@
               "helpText": "MySQL adatbázis név"
             }
           },
-          "stats": {
-            "title": "Adatbázis statisztikák",
-            "description": "Az adatbázis futásidejű információi",
-            "loading": "Adatbázis statisztikák betöltése...",
-            "retry": "Újra",
-            "refresh": "Frissítés",
-            "noData": "Nem érhető el adatbázis statisztika.",
-            "type": "Típus",
-            "status": "Állapot",
-            "size": "Méret",
-            "totalDetections": "Összes észlelés",
-            "location": "Helyszín",
-            "connected": "Csatlakoztatva",
-            "disconnected": "Leválasztva"
-          },
           "errors": {
             "backupStartFailed": "A mentés indítása sikertelen",
             "backupStatusFailed": "A mentés állapotának lekérése sikertelen",
             "backupFailed": "A mentés sikertelen",
             "backupDownloadFailed": "A mentés letöltése sikertelen"
+          },
+          "statsMoved": {
+            "text": "Az adatbázis statisztikái átkerültek a Rendszer részbe.",
+            "link": "Rendszer > Adatbázis megnyitása"
           }
         },
         "interface": {
@@ -3738,12 +3760,7 @@
           "atLeastOneModel": "Legalább egy modellt ki kell választani"
         },
         "captureTitle": "Rögzítés",
-        "levelTitle": "Bemeneti szint",
-        "captureApplyHint": "A rögzítés az alkalmazáskor újraindul.",
-        "applyCapture": "Alkalmazás és a rögzítés újraindítása",
-        "applying": "Alkalmazás...",
-        "adding": "Hozzáadás...",
-        "captureApplyFailed": "A rögzítés nem változott. Alkalmazza újra, vagy szakítsa meg."
+        "levelTitle": "Bemeneti szint"
       },
       "audioCapture": {
         "title": "Hangkártya konfiguráció",
@@ -3761,7 +3778,8 @@
         "deviceSelected": "Hangkártya kiválasztva és készen a rögzítésre",
         "availableDevices": "Elérhető hang eszközök",
         "active": "Aktív",
-        "streamsConfigured": "{count} stream konfigurálva"
+        "streamsConfigured": "{count} stream konfigurálva",
+        "description": "A BirdNET-Go által figyelt hangkártyák. Az eszköz vagy a mintavételezési frekvencia módosítása mentéskor újraindítja az adott forrás rögzítését."
       },
       "quietHours": {
         "title": "Csendes órák",
@@ -3785,7 +3803,8 @@
       },
       "rtspStreams": {
         "title": "Hang stream konfiguráció",
-        "noStreamsConfigured": "Nincs stream konfigurálva"
+        "noStreamsConfigured": "Nincs stream konfigurálva",
+        "description": "Hálózati hang streamek konfigurálása távoli hang rögzítéshez. Támogatja az RTSP, HTTP, HLS, RTMP és UDP protokollokat. A kapcsolat módosítása mentéskor újracsatlakoztatja a streamet."
       },
       "streams": {
         "streamLabel": "Adatfolyam",
@@ -3908,12 +3927,7 @@
           "message": "Sztereó stream észlelve. A több csatorna keverése csökkentheti az érzékelési pontosságot a csatornák közötti fáziskülönbségek miatt. Válasszon konkrét csatornát (bal/jobb) vagy használja a csatornaészlelőt a legjobb eredményekhez.",
           "short": "Sztereó downmix aktív. Az érzékelési pontosság csökkent lehet. Válasszon konkrét csatornát a Kapcsolat részben."
         },
-        "autoSaveHelp": "A módosítások azonnal mentésre kerülnek. A kapcsolat módosítása újracsatlakoztatja a streamet, ezért ezek az Alkalmaz gombra kattintásig várnak.",
         "connectionTitle": "Kapcsolat",
-        "connectionApplyHint": "A stream az alkalmazáskor újracsatlakozik.",
-        "connectionApplyFailed": "A kapcsolat nem változott. Alkalmazza újra, vagy szakítsa meg.",
-        "applyConnection": "Alkalmazás és újracsatlakozás",
-        "testBeforeApply": "Az alkalmazás előtt tesztelje az új URL-t.",
         "statsLine": "Összesen: {total} · Sebesség: {rate} · Utoljára: {last}",
         "ago": {
           "seconds": "{count} mp-e",
@@ -4088,7 +4102,7 @@
         "maxAgeLabel": "Maximális kor",
         "maxAgeHelp": "Törölje a megadott korú hangmintákat. Formátum: szám + egység (h=óra, d=nap, w=hét, m=hónap). Példák: '7d' 7 nap, '4w' 4 hét.",
         "maxUsageLabel": "Maximális lemez használat",
-        "maxUsageHelp": "Törölje a legrégibb klipeket, ha a hang könyvtár a rendelkezésre álló lemezterület nagyobb százalékát használja.",
+        "maxUsageHelp": "Törölje a legrégebbi klipeket, ha az azokat tároló lemez használata eléri ezt a százalékot. A lemezen lévő összes fájl számít, nem csak a klipek.",
         "minClipsLabel": "Minimális mintaszám fajonként",
         "minClipsHelp": "Mindig tartson meg legalább ennyi mintát minden madár fajhoz, a kor vagy lemez használattól függetlenül. Segít megőrizni a ritka felvételeket.",
         "keepSpectrograms": "Spektrogram képek megtartása",
@@ -4154,8 +4168,13 @@
         "listFailed": "A modellek listáját nem sikerült betölteni.",
         "warningBadge": "Osztályozók ellenőrzése"
       },
-      "sources": {
-        "autoSaveHelp": "A módosítások azonnal mentésre kerülnek. Az eszköz és a mintavételi frekvencia módosítása újraindítja a rögzítést, ezért ezek az Alkalmaz gombra kattintásig várnak."
+      "validation": {
+        "soundCards": "Mentés előtt javítsa ki a hangkártyákat a(z) {tab} lapon: {names}",
+        "unnamedSource": "{position}. forrás (név nélkül)",
+        "needsAttention": "Figyelmet igényel",
+        "streams": "Mentés előtt javítsa ki a streameket a(z) {tab} lapon: {names}",
+        "streamsUntested": "Mentés előtt tesztelje az új stream URL-jét a(z) {tab} lapon: {names}",
+        "unnamedStream": "{position}. stream (név nélkül)"
       }
     },
     "security": {
@@ -5122,8 +5141,8 @@
       "audioPlayback": {
         "title": "Hang lejátszás",
         "description": "Alapértelmezett beállítások a madár hangfelvételek lejátszásához.",
-        "defaultGain": "Alapértelmezett hangerő növelés",
-        "defaultGainHelpText": "Kezdeti erősítés a felvételek lejátszásakor. A madár hangok gyakran halkak, ezért 6-12 dB erősítés ajánlott.",
+        "defaultGain": "Alapértelmezett erősítés",
+        "defaultGainHelpText": "Az erősítés, amellyel minden klip indul. A madárhangok gyakran halkak, ezért a 6-12 dB jó kiindulópont; a negatív érték halkabbá teszi a klipeket.",
         "defaultGainUnit": "dB",
         "denoiseLabel": "Minták zajszűrése lejátszáskor",
         "denoiseHelpText": "Minden minta zajszűrt másolatát játssza le és tölti le. A mentett minták változatlanok maradnak. A letöltések WAV fájlok lesznek, és nagyobbak. Egy minta hangbeállításaiban másik erősség választható, vagy a zajszűrés kikapcsolható.",
@@ -5132,7 +5151,11 @@
         "denoiseStrengthDisabledHelp": "Az erősség kiválasztásához kapcsolja be fent a lejátszás zajszűrését.",
         "denoiseExportPrecedence": "Nem érvényesül, amíg a „Mentett minták zajszűrése” be van kapcsolva (Hangbeállítások, Feldolgozás lap). Ezek a minták már zajszűrtek.",
         "denoiseRedenoiseNote": "A „Mentett minták zajszűrése” bekapcsolt állapotában mentett minták lejátszáskor újra zajszűrésen esnek át. Válassza a Ki lehetőséget egy minta hangbeállításaiban, hogy úgy hallja, ahogyan mentették.",
-        "denoiseLossyNote": "A zajszűrés FLAC vagy WAV mintákon működik a legjobban. {minBitrate} kbps alatt a kodek műtermékei korlátozzák az eredmény tisztaságát."
+        "denoiseLossyNote": "A zajszűrés FLAC vagy WAV mintákon működik a legjobban. {minBitrate} kbps alatt a kodek műtermékei korlátozzák az eredmény tisztaságát.",
+        "highPassLabel": "Alapértelmezett felül átengedő szűrő",
+        "highPassHelpText": "Egy klip lejátszása közben eltávolítja az ennél alacsonyabb frekvenciájú hangot, például a szél és a forgalom dübörgését. A böngészőben érvényesül, ezért a tárolt, letöltött és exportált klipek nincsenek szűrve.",
+        "highPassUnit": "Hz",
+        "highPassOff": "Ki"
       }
     },
     "restartRequired": "Néhány változtatáshoz szerver újraindítás szükséges. Kérjük, indítsa újra a BirdNET-Go-t."
@@ -5147,6 +5170,8 @@
     "passwordPlaceholder": "Adja meg a jelszavát",
     "enterPassword": "Adja meg a jelszavát",
     "continue": "Folytatás",
+    "rememberBrowser": "Böngésző megjegyzése",
+    "rememberBrowserHelp": "Maradjon bejelentkezve ebben a böngészőben. Megosztott számítógépen hagyja bejelöletlenül.",
     "or": "vagy",
     "loginWithGoogle": "Bejelentkezés Google-lal",
     "loginWithGithub": "Bejelentkezés GitHub-bal",
@@ -5443,6 +5468,18 @@
         "generationFailedStatus": "A generálás sikertelen, állapot: {status}",
         "spectrogramFailed": "A spektrogram generálása sikertelen"
       },
+      "defaults": {
+        "open": "Lejátszási alapértékek",
+        "title": "Lejátszási alapértékek",
+        "description": "Minden minta ezekkel az értékekkel indul. Ezen az állomáson tárolódnak, és mindenkire érvényesek, aki használja.",
+        "useCurrent": "Jelenlegi értékek használata",
+        "useCurrentHelp": "Az alábbi mezőkbe másolja a lejátszó jelenlegi erősítését, zajcsökkentését és felül átengedő szűrőjét. Semmi sem mentődik, amíg a Módosítások mentése gombot nem választja.",
+        "useCurrentHelpNoDenoise": "Az alábbi mezőkbe másolja a lejátszó jelenlegi erősítését és felül átengedő szűrőjét. Semmi sem mentődik, amíg a Módosítások mentése gombot nem választja.",
+        "copied": "Jelenlegi értékek átmásolva. A megtartásukhoz válassza a Módosítások mentése gombot.",
+        "saved": "Lejátszási alapértékek mentve",
+        "saveFailed": "A lejátszási alapértékek nem lettek mentve. Semmi sem változott.",
+        "unavailable": "A beállításokat nem sikerült betölteni, ezért az alapértékek itt nem módosíthatók."
+      },
       "clipExtraction": {
         "selectRange": "Kattintson és húzza a tartomány kijelöléséhez",
         "playSelection": "Kijelölt tartomány lejátszása",
@@ -5688,6 +5725,7 @@
       "reloadPage": "Oldal újratöltése"
     },
     "skip": "Kihagyás",
+    "notNow": "Most nem",
     "back": "Vissza",
     "next": "Tovább",
     "done": "Kész",
@@ -5806,6 +5844,33 @@
         "citizenPoint3": "Az AI észleléseket kiindulópontként használja a saját megfigyeléseihez",
         "outro": "Ez a megközelítés biztosítja az adatok minőségét a tudományos kutatáshoz, miközben maximalizálja a madarakkal kapcsolatos tanulást és élvezetet.",
         "acknowledge": "Megértem"
+      },
+      "enableOnSources": {
+        "title": "Bekapcsolás hangforrásokon",
+        "intro": "A(z) {name} telepítve van. Válassza ki, mely hangforrásokat elemezze.",
+        "saveHint": "A választás a Kész gombra kattintva mentődik. A Most nem mentés nélkül bezárja ezt.",
+        "allSources": "Összes hangforrás",
+        "soundCardsHeading": "Hangkártyák",
+        "streamsHeading": "Streamek",
+        "alreadyOn": "Már elemez a következővel: {name}.",
+        "followsDefaultsRuns": "Az alapértelmezett modelleket használja, amelyek között ott van a(z) {name}.",
+        "followsDefaultsAdd": "Az alapértelmezett modelleket használja. Bekapcsoláskor ezek megmaradnak, és a(z) {name} is hozzáadódik.",
+        "followsDefaultsUnknown": "Az alapértelmezett modelleket követi, amelyeket nem sikerült beolvasni. Kapcsolja be a(z) {name} modellt ehhez a forráshoz a hangbeállításokban.",
+        "batStreamWarning": "A denevérmodellekhez veszteségmentes kodekkel (PCM) és legalább 96 kHz mintavételi frekvenciával rendelkező stream kell; a BSG-BAT legalább 192 kHz-et igényel. Egy átlagos kamerastream nem ultrahangos, ezért tesztelje a streamet a hangbeállításokban, mielőtt számítana rá.",
+        "allRunning": "Minden hangforrás már elemez a következővel: {name}. Nincs mit módosítani.",
+        "notListed": "A(z) {name} nincs az engedélyezett modellek listáján, ezért itt nem kapcsolható be hangforráshoz.",
+        "notLoadedPending": "A(z) {name} még töltődik, ezért még nem kapcsolható be hangforráshoz. Betöltés után kapcsolja be a hangforrások beállításaiban.",
+        "notLoadedFailed": "A(z) {name} betöltése sikertelen, ezért nem kapcsolható be hangforráshoz.",
+        "noSources": "Még nincs beállítva hangforrás. Adjon hozzá hangkártyát vagy streamet a hangbeállításokban, és ott kapcsolja be a(z) {name} modellt.",
+        "openAudioSettings": "Hangbeállítások megnyitása",
+        "enabledToast": "A(z) {name} bekapcsolva {count, plural, one {# hangforráson} other {# hangforráson}}"
+      }
+    },
+    "modelNextSteps": {
+      "title": "Következő lépések: {name}",
+      "errors": {
+        "saveFailed": "A mentés nem sikerült. Ellenőrizze a kapcsolatot, és próbálja újra, vagy válassza a Most nem lehetőséget, és később kapcsolja be a modellt a forrásaihoz a Beállítások > Hang menüben.",
+        "saveRejected": "A módosítást nem fogadta el a rendszer. Próbálja újra, vagy válassza a Most nem lehetőséget, és később kapcsolja be a modellt a forrásaihoz a Beállítások > Hang menüben."
       }
     }
   },
@@ -5959,6 +6024,10 @@
         "precisionHelp": "A pontosság (FP32, FP16, INT8) a méret és a sebesség javára csökkenti a pontosságot: az FP32 a legpontosabb, az INT8 a legkisebb és leggyorsabb. Az Ajánlott a hardveréhez legjobban illő verzió; az Alapértelmezett a modell szabvány build-je."
       },
       "actionInProgress": "Várd meg a modell jelenlegi telepítésének, újratelepítésének vagy eltávolításának befejezését",
+      "installSuccess": "{name} telepítve",
+      "cancelling": "Megszakítás...",
+      "cancelled": "A(z) {name} letöltése megszakítva.",
+      "installedEnableOnSources": "A(z) {name} telepítve van. A használatához kapcsolja be a forrásaihoz a Beállítások > Hang menüben.",
       "removeSuccess": "{name} eltávolítva",
       "reasons": {
         "backendRecommended": "Ezen fut: {backend}, amely a hardveredhez ajánlott backend",
@@ -6005,7 +6074,8 @@
         "verifying": "Ellenőrzés...",
         "loading": "Betöltés...",
         "complete": "Sikeresen telepítve",
-        "failed": "Sikertelen"
+        "failed": "Sikertelen",
+        "cancelled": "Megszakítva"
       },
       "license": {
         "title": "Licencszerződés",
@@ -6019,7 +6089,9 @@
         "commercialUseAllowed": "Kereskedelmi felhasználás engedélyezett",
         "nonCommercialOnly": "Csak nem kereskedelmi célú felhasználás",
         "nonCommercialWarning": "Ez a modell csak nem kereskedelmi felhasználásra licencelt. A telepítéssel elfogadja a licencfeltételeket.",
-        "acceptAndInstall": "Elfogadás és telepítés"
+        "acceptAndInstall": "Elfogadás és telepítés",
+        "continue": "Tovább",
+        "agreementNext": "Ehhez a modellhez feltételek tartoznak, amelyeket el kell fogadnia. A következő lépésben jelennek meg."
       },
       "removeDialog": {
         "title": "{name} eltávolítása?",
@@ -6031,12 +6103,15 @@
         "removeFailed": "Nem sikerült eltávolítani a modellt",
         "removeHasDependents": "{name} szükséges a következő modellekhez: {models}. Először távolítsa el ezeket a modelleket.",
         "operationInProgress": "Már folyamatban van egy modell telepítése, újratelepítése vagy eltávolítása ({name}). Próbáld újra, ha befejeződött.",
+        "cancelUnavailable": "A(z) {name} letöltése már nem szakítható meg.",
         "actionFailed": "Probléma történt a következővel: {name}",
         "downloadSourceHint": "Ha a huggingface.co blokkolva van vagy lassú a hálózatán, állítson be egy tükörszervert az alábbi Letöltési forrás szakaszban.",
         "goToDownloadSource": "Ugrás a Letöltési forráshoz",
         "dismiss": "Bezárás",
         "details": "Részletek",
-        "removeRetryHint": "Az újbóli próbálkozáshoz használja az Eltávolítás gombot a modell kártyáján."
+        "removeRetryHint": "Az újbóli próbálkozáshoz használja az Eltávolítás gombot a modell kártyáján.",
+        "agreementRequired": "{name} csak a feltételeinek elfogadása után telepíthető.",
+        "documentUnavailable": "A dokumentum szövegét nem sikerült betölteni és ellenőrizni. Ellenőrizze, hogy a BirdNET-Go eléri-e a modellek letöltési forrását, majd próbálja újra."
       },
       "regionLabel": "Régió",
       "speciesLabel": "Fajok",
@@ -6044,10 +6119,10 @@
       "reinstalling": "Újratelepítés...",
       "reinstallComplete": "Fájlok sikeresen ellenőrizve",
       "geomodelBadge": "Tartalmazza a BirdNET v3.0 geomodellt",
+      "newBadge": "Új",
       "preview": {
         "badge": "Előzetes",
         "buildLabel": "{version} · {build}",
-        "cardNotice": "Fejlesztői előzetes, nem végleges kiadás. Ez egy korai tesztverzió; az eredmények a stabil verzió előtt még változhatnak.",
         "dialogNotice": "Fejlesztői előzetest ({build}) készülsz telepíteni. Kipróbálásra jó, de egyelőre nem ajánlott egyedüli osztályozóként használni."
       },
       "experimental": {
@@ -6058,6 +6133,19 @@
       "superseded": {
         "cardNotice": "Leváltotta a(z) {name}. Használja helyette az újabb modellt.",
         "dialogNotice": "Ezt a modellt leváltotta a(z) {name}. Fontolja meg a(z) {name} telepítését helyette."
+      },
+      "update": {
+        "cardNotice": "Újabb változat ({to}) váltja le a telepített {from} változatot.",
+        "cardNoticeBuild": "A(z) {version} verzió {to}. buildje leváltja a telepített {from}. buildet.",
+        "action": "Frissítés",
+        "applying": "Frissítés..."
+      },
+      "buildNotes": {
+        "heading": "A(z) {version} verzió {build}. buildjének újdonságai",
+        "released": "Megjelent: {date}",
+        "buildLabel": "Build száma",
+        "buildValue": "{build}, megjelent: {date}",
+        "disclosure": "Újdonságok ebben a buildben"
       },
       "entryIncompatible": "Ez a modell nem érhető el ezen a rendszeren.",
       "regionGlobal": "Globális",
@@ -6086,6 +6174,28 @@
         "applyFailed": "Nem sikerült alkalmazni",
         "upToDate": "Minden modelled optimalizálva van erre a hardverre.",
         "licenseNote": "A csere ugyanazon a modellen belül marad, így a licence nem változik."
+      },
+      "documents": {
+        "heading": "Dokumentumok",
+        "kinds": {
+          "license": "Licenc",
+          "acceptable_use": "Elfogadható használati szabályzat"
+        },
+        "genericKind": "Modellfeltételek",
+        "source": "Forrás: {repo}",
+        "textRegion": "Szöveg: {document}",
+        "loading": "Dokumentum szövegének betöltése",
+        "view": "Megjelenítés: {document}",
+        "hide": "Elrejtés: {document}"
+      },
+      "agreement": {
+        "title": "Olvassa el és fogadja el",
+        "intro": "A(z) {name} telepítése előtt olvassa el és fogadja el az alábbi feltételeket.",
+        "agree": "Elolvastam és elfogadom: {document}",
+        "agreeAndContinue": "Elfogadás és tovább",
+        "tickEach": "A folytatáshoz jelölje be a jelölőnégyzetet minden dokumentum alatt.",
+        "waitForText": "Az elfogadás akkor lehetséges, ha minden dokumentum betöltődött.",
+        "unavailableBlocked": "Egy dokumentumot nem sikerült betölteni, ezért még nem fogadhatja el. Töltse be újra az Újra gombbal."
       }
     },
     "bat": {
@@ -6099,7 +6209,7 @@
       "title": "BirdNET v3.0 észlelés"
     },
     "birdnetplus": {
-      "title": "BirdNET+ V3.0 észlelés"
+      "title": "BirdNET+ v3.0 észlelés"
     },
     "thresholds": {
       "title": "Észlelési küszöbértékek",
@@ -6140,16 +6250,28 @@
       },
       "device": {
         "label": "OpenVINO eszköz",
-        "helpText": "Az OpenVINO-n futó modellekhez használatos.",
+        "helpText": "Az OpenVINO-n futó modellekhez használatos. Az Automatikustól eltérő eszköz esetén az a modell, amely nem futhat rajta, nem töltődik be.",
+        "helpTextMultipleGpus": "Az OpenVINO-n futó modellekhez használatos. Ebben az eszközben több GPU is van, válaszd ki, melyiken fussanak a modellek. Az Automatikustól eltérő eszköz esetén az a modell, amely nem futhat rajta, nem töltődik be.",
+        "notDetectedHint": "A kiválasztott GPU nem észlelhető. Az OpenVINO-ra beállított modellek nem töltődnek be, amíg másik eszközt nem választanak.",
         "options": {
           "auto": "Automatikus",
           "cpu": "CPU",
-          "gpu": "GPU"
+          "gpu": "GPU",
+          "gpuDefault": "OpenVINO alapértelmezés: {name}",
+          "gpuNamed": "{name} ({type})",
+          "notDetected": "{id} (nem észlelhető)",
+          "failed": "{label} (meghibásodott)"
+        },
+        "gpuTypes": {
+          "integrated": "integrált",
+          "discrete": "dedikált"
         }
       },
       "reloadNote": "A háttérrendszer vagy az eszköz módosítása újratölti a modelleket, így az észlelés néhány másodpercre szünetel.",
       "backendsLoading": "Annak ellenőrzése, mely futtatókörnyezeteket támogatja ez az eszköz.",
       "backendsUnavailable": "Nem sikerült kiolvasni, mely futtatókörnyezeteket támogatja ez az eszköz. A háttérrendszer és az eszköz betöltés után módosítható.",
+      "gpuFailed": "Az OpenVINO GPU ebben a futásban meghibásodott, ezért a BirdNET-Go a következő újraindításig nem használja. Állítsa lent az OpenVINO eszközt CPU-ra, vagy indítsa újra a BirdNET-Go-t a GPU újbóli kipróbálásához.",
+      "gpuFailedMoved": "Az OpenVINO GPU ebben a futásban meghibásodott, ezért a BirdNET-Go a következő újraindításig nem használja. A rajta futó modelleket a CPU-ra helyezi át, és egy értesítés megnevezi azt a modellt, amelyet nem sikerült áthelyezni. Indítsa újra a BirdNET-Go-t a GPU ismételt használatához.",
       "running": {
         "title": "Jelenleg futó",
         "description": "Az egyes engedélyezett osztályozók által használt futtatókörnyezet és pontosság.",
@@ -6342,6 +6464,52 @@
       "patternNone": "Nincs",
       "patternTransient": "Átmeneti",
       "patternSustained": "Tartós"
+    }
+  },
+  "shortcuts": {
+    "menuItem": "Billentyűparancsok",
+    "modal": {
+      "title": "Billentyűparancsok",
+      "enable": "Billentyűparancsok engedélyezése",
+      "enableHelp": "Kapcsolja ki, ha az egybillentyűs parancsok zavarják a képernyőolvasót, a hangvezérlést vagy a kisegítő billentyűzetet.",
+      "offNote": "A billentyűparancsok ki vannak kapcsolva. Az alábbi billentyűk nem csinálnak semmit, amíg be nem kapcsolja őket.",
+      "or": "vagy"
+    },
+    "scopes": {
+      "global": "Minden oldal"
+    },
+    "groups": {
+      "navigation": "Navigáció",
+      "review": "Ellenőrzés",
+      "audio": "Hang",
+      "general": "Általános"
+    },
+    "keys": {
+      "shift": "Shift",
+      "space": "Szóköz",
+      "arrowLeft": "Balra nyíl",
+      "arrowRight": "Jobbra nyíl",
+      "comma": "Vessző",
+      "period": "Pont",
+      "questionMark": "Kérdőjel",
+      "combination": "{first} plusz {second}"
+    },
+    "withKey": "{label} ({keys})",
+    "detectionDetail": {
+      "olderSpecies": "Régebbi észlelés ugyanarról a fajról",
+      "newerSpecies": "Újabb észlelés ugyanarról a fajról",
+      "correct": "Megjelölés helyesként",
+      "falsePositive": "Megjelölés hamis pozitívként",
+      "wrongSpecies": "Faj módosítása",
+      "keep": "A felvétel megtartása vagy felszabadítása",
+      "playPause": "Lejátszás vagy szüneteltetés",
+      "seekBack": "Vissza egy másodpercet",
+      "seekForward": "Előre egy másodpercet",
+      "focusReview": "Ugrás az ellenőrző gombokra",
+      "backToList": "Vissza az észlelésekhez"
+    },
+    "global": {
+      "help": "Billentyűparancsok megjelenítése vagy elrejtése"
     }
   }
 }

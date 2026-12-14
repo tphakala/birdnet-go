@@ -155,6 +155,12 @@
       "confirmAction": "Apstiprināt darbību",
       "confirmMessage": "Vai tiešām vēlaties veikt šo darbību?"
     },
+    "unsavedChanges": {
+      "title": "Vai pamest šo lapu?",
+      "message": "Jums ir nesaglabātas izmaiņas. Ja pametīsiet lapu, tās tiks zaudētas.",
+      "leave": "Pamest lapu",
+      "stay": "Palikt"
+    },
     "review": {
       "modalTitle": "Pārskatīt noteikšanu: {species}",
       "status": {
@@ -493,6 +499,12 @@
         "loadFailedTitle": "Neizdevās ielādēt akustisko modeli",
         "loadFailedMessage": "Iespējoto akustisko modeli neizdevās ielādēt, tāpēc audio tiek ierakstīts, bet netiek analizēts. Pārbaudiet modeli lapā Sistēma > MI Modeļi."
       },
+      "geomodel": {
+        "notInstalledTitle": "Geomodel nav instalēts",
+        "notInstalledMessage": "BirdNET Geomodel v3.0 ir nepieciešams atpazīšanas rezultātu filtrēšanai pēc atrašanās vietas attiecībā uz: {models}. Instalējiet BirdNET Geomodel v3.0 no modeļu galerijas sadaļā Iestatījumi > Analīze > Modeļi.",
+        "loadFailedTitle": "Geomodel neizdevās ielādēt",
+        "loadFailedMessage": "BirdNET Geomodel v3.0 neizdevās ielādēt, tāpēc filtrēšana pēc atrašanās vietas ir izslēgta attiecībā uz: {models}. Pārbaudiet lietotnes žurnālu un instalējiet vai pārinstalējiet BirdNET Geomodel v3.0 no modeļu galerijas sadaļā Iestatījumi > Analīze > Modeļi."
+      },
       "modelOptimize": {
         "title": "{count, plural, zero {# modeļiem ir labākas versijas šai sistēmai} one {# modelim ir labāka versija šai sistēmai} other {# modeļiem ir labākas versijas šai sistēmai}}",
         "message": "Šīs sistēmas aparatūrai vai atrašanās vietai labāk piemērota versija ir pieejama šādiem modeļiem: {models}. Atveriet Iestatījumi > Analīze > Modeļi un izvēlieties Optimizēt, lai pārslēgtos."
@@ -500,6 +512,10 @@
       "modelSuperseded": {
         "title": "{count, plural, zero {# instalētajiem modeļiem ir jaunākas versijas} one {Instalētajam modelim ir jaunāka versija} other {# instalētajiem modeļiem ir jaunākas versijas}}",
         "message": "Instalētais modelis ir priekšskatījuma versija, un tā galīgā versija tagad ir pieejama: {models}. Atveriet Iestatījumi > Analīze > Modeļi, instalējiet galīgo versiju un noņemiet priekšskatījuma versiju."
+      },
+      "modelUpdate": {
+        "title": "{count, plural, zero {# instalētiem modeļiem ir jaunākas versijas} one {# instalētam modelim ir jaunāka versija} other {# instalētiem modeļiem ir jaunākas versijas}}",
+        "message": "Jaunāka versija aizstāj instalēto šādiem modeļiem: {models}. Instalētā versija darbojas, līdz pārslēdzaties. Atveriet Iestatījumi > Analīze > Modeļi un izvēlieties Atjaunināt."
       },
       "alert": {
         "firedTitle": "{rule_name}",
@@ -537,6 +553,22 @@
         "notPersistentMessage": "Šie ceļi atrodas krātuvē, kas tiek dzēsta, kad konteiners tiek izveidots no jauna, piemēram, atjauninot attēlu: {paths}. Piesaistiet tiem sējumu vai resursdatora direktoriju sava konteinera konfigurācijā.",
         "anonymousVolumeTitle": "Dati tiek glabāti anonīmā konteinera sējumā",
         "anonymousVolumeMessage": "Šie ceļi atrodas anonīmos sējumos, ko konteinera izpildlaiks izveidoja, jo neviens sējums nebija piesaistīts: {paths}. No jauna startēts konteiners, piemēram, ar docker run pēc attēla atjaunināšanas, saņem jaunus tukšus sējumus, tāpēc dati šķiet zaudēti. Piesaistiet tiem nosauktu sējumu vai resursdatora direktoriju."
+      },
+      "openvinoGpu": {
+        "stoppedTitle": "OpenVINO GPU atteicās",
+        "stoppedMessage": "OpenVINO GPU pārstāja darboties, tāpēc BirdNET-Go to nelieto līdz nākamajai restartēšanai. Modeļi, kas iestatīti darbam uz GPU, līdz tam neko nenosaka. Restartējiet BirdNET-Go, lai atkal izmantotu GPU, vai iestatiet OpenVINO ierīci uz CPU sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "movedTitle": "OpenVINO GPU atteicās, modeļi pārvietoti uz CPU",
+        "movedMessage": "OpenVINO GPU pārstāja darboties, tāpēc BirdNET-Go to nelieto līdz nākamajai restartēšanai un pārvietoja uz CPU modeļus, kas darbojās uz tā. Noteikšana turpinās. Restartējiet BirdNET-Go, lai atkal izmantotu GPU.",
+        "movedPartialMessage": "OpenVINO GPU pārstāja darboties, tāpēc BirdNET-Go to nelieto līdz nākamajai restartēšanai. Šos modeļus neizdevās pārvietot uz CPU, un tie līdz tam neko nenosaka: {models}. Pārējie modeļi, kas darbojās uz GPU, tagad darbojas uz CPU. Restartējiet BirdNET-Go, lai atkal izmantotu GPU."
+      },
+      "openvinoRefused": {
+        "title": "{count, plural, zero {# modeļi nav ielādēti} one {# modelis nav ielādēts} other {# modeļi nav ielādēti}}",
+        "notBuiltMessage": "Šie modeļi ir iestatīti darbam ar OpenVINO, bet šajā BirdNET-Go būvējumā nav OpenVINO atbalsta, tāpēc tie nav ielādēti: {models}. Iestatiet secināšanas aizmuguri un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "deviceMissingMessage": "Šie modeļi ir iestatīti darbam uz OpenVINO ierīces {device}, kuru šajā sistēmā nevar izmantot, tāpēc tie nav ielādēti: {models}. Izvēlieties citu OpenVINO ierīci vai iestatiet aizmuguri un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "noDeviceMessage": "Secināšanas aizmugure ir iestatīta uz OpenVINO, bet šajā sistēmā nav OpenVINO ierīces, kas varētu darbināt šos modeļus, tāpēc tie nav ielādēti: {models}. Iestatiet aizmuguri uz Automātiski vai ONNX Runtime sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "modelUnsupportedMessage": "Šie modeļi ir iestatīti darbam ar OpenVINO, bet to modeļu faili nevar darboties ar OpenVINO, tāpēc tie nav ielādēti: {models}. Instalējiet to OpenVINO variantu no modeļu galerijas sadaļā Iestatījumi > Analīze > Modeļi vai iestatiet aizmuguri un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "loadFailedMessage": "OpenVINO nevarēja ielādēt šos modeļus ierīcē {device}, tāpēc tie nav ielādēti: {models}. Lietotnes žurnālā ir norādīta OpenVINO kļūda. Izvēlieties citu OpenVINO ierīci vai iestatiet aizmuguri un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi.",
+        "deviceCheckFailedMessage": "Šie modeļi ir iestatīti darbam ar OpenVINO, bet OpenVINO ierīču pārbaude neizdevās vai netika pabeigta laikā, tāpēc tie nav ielādēti: {models}. Lietotnes žurnālā ir norādīta kļūda. Restartējiet BirdNET-Go, lai atkārtotu pārbaudi, vai iestatiet aizmugursistēmu un OpenVINO ierīci uz Automātiski sadaļā Iestatījumi > Analīze > Secinājumi."
       }
     },
     "loading": "Ielādē paziņojumus..."
@@ -901,7 +933,7 @@
         "changed": "Suga nomainīta uz {species}",
         "changeFailed": "Neizdevās nomainīt sugu. Lūdzu, mēģiniet vēlreiz.",
         "conflict": "Sugu pašlaik nevar mainīt: noteikšana ir paturēta (bloķēta), vai arī tiek izmantots mantotais datubāzes formāts.",
-        "notKnownHere": "Suga {species} šajā stacijā vēl nekad nav tikusi noteikta vai prognozēta, tāpēc to vēl nevar izvēlēties.",
+        "unknownSpecies": "Suga {species} vairs nav sugu sarakstā, tāpēc to nevar izvēlēties. Aizveriet šo dialoglodziņu un mēģiniet vēlreiz.",
         "predictionsTitle": "Citas prognozes",
         "noPredictions": "Modelis šim ierakstam nav saglabājis citas prognozes.",
         "allSpecies": "Visas sugas",
@@ -2035,7 +2067,9 @@
       "lastSuccessNever": "Nav kopš modeļa ielādes",
       "modelFailingHelp": "{reason} Izmēģiniet citu šī modeļa versiju sadaļā Iestatījumi > Analīze > Modeļi vai pārbaudiet augstāk redzamo aizmugursistēmu un precizitāti.",
       "modelFailingReasonNonFinite": "Visas nesenās analīzes neizdevās, jo modelis atgrieza nederīgus rezultātus (NaN vai bezgalīgus), tāpēc tas neko nenosaka.",
-      "modelFailingReasonError": "Visas nesenās analīzes neizdevās, jo secināšana atgrieza kļūdu, tāpēc modelis neko nenosaka."
+      "modelFailingReasonError": "Visas nesenās analīzes neizdevās, jo secināšana atgrieza kļūdu, tāpēc modelis neko nenosaka.",
+      "modelFailingGPUFault": "Visas nesenās analīzes neizdevās, jo OpenVINO GPU atteicās. Secināšana uz GPU ir apturēta līdz BirdNET-Go restartēšanai. Lai to novērstu, secināšanas iestatījumos iestatiet OpenVINO ierīci uz CPU vai restartējiet BirdNET-Go, lai vēlreiz izmēģinātu GPU.",
+      "deviceFailed": "{device} (atteicās)"
     },
     "metrics": {
       "cpu": "Procesors",
@@ -2493,7 +2527,6 @@
       "loadFailed": "Neizdevās ielādēt iestatījumus",
       "saveFailed": "Neizdevās saglabāt iestatījumus",
       "changedElsewhere": "Iestatījumi tika mainīti citur. Pārskatiet tos un saglabājiet vēlreiz.",
-      "databaseStatsFailed": "Neizdevās ielādēt datubāzes statistiku",
       "csvDownloadFailed": "Neizdevās lejupielādēt CSV"
     },
     "card": {
@@ -2700,26 +2733,15 @@
               "helpText": "MySQL datubāzes nosaukums"
             }
           },
-          "stats": {
-            "title": "Datubāzes statistika",
-            "description": "Izpildlaika informācija par jūsu datubāzi",
-            "loading": "Ielādē datubāzes statistiku...",
-            "retry": "Mēģināt vēlreiz",
-            "refresh": "Atsvaidzināt",
-            "noData": "Datubāzes statistika nav pieejama.",
-            "type": "Tips",
-            "status": "Statuss",
-            "size": "Izmērs",
-            "totalDetections": "Kopējās noteikšanas",
-            "location": "Atrašanās vieta",
-            "connected": "Savienots",
-            "disconnected": "Atvienots"
-          },
           "errors": {
             "backupStartFailed": "Neizdevās sākt dublējumu",
             "backupStatusFailed": "Neizdevās iegūt dublējuma statusu",
             "backupFailed": "Dublēšana neizdevās",
             "backupDownloadFailed": "Neizdevās lejupielādēt dublējumu"
+          },
+          "statsMoved": {
+            "text": "Datubāzes statistika ir pārvietota uz sadaļu Sistēma.",
+            "link": "Atvērt Sistēma > Datubāze"
           }
         },
         "interface": {
@@ -3738,12 +3760,7 @@
           "atLeastOneModel": "Jāizvēlas vismaz viens modelis"
         },
         "captureTitle": "Ierakstīšana",
-        "levelTitle": "Ieejas līmenis",
-        "captureApplyHint": "Ierakstīšana tiks restartēta, kad lietosiet izmaiņas.",
-        "applyCapture": "Lietot un restartēt ierakstīšanu",
-        "applying": "Lieto...",
-        "adding": "Pievieno...",
-        "captureApplyFailed": "Ierakstīšana netika mainīta. Lietojiet vēlreiz vai atceliet."
+        "levelTitle": "Ieejas līmenis"
       },
       "audioCapture": {
         "title": "Skaņas kartes konfigurācija",
@@ -3761,7 +3778,8 @@
         "deviceSelected": "Skaņas karte izvēlēta un gatava uztveršanai",
         "availableDevices": "Pieejamās audio ierīces",
         "active": "Aktīvs",
-        "streamsConfigured": "{count} straume(-es) konfigurēta(-as)"
+        "streamsConfigured": "{count} straume(-es) konfigurēta(-as)",
+        "description": "Skaņas kartes, kuras BirdNET-Go klausās. Ierīces vai diskretizācijas frekvences maiņa saglabājot restartē ierakstīšanu šajā avotā."
       },
       "quietHours": {
         "title": "Klusās stundas",
@@ -3785,7 +3803,8 @@
       },
       "rtspStreams": {
         "title": "Audio straumju konfigurācija",
-        "noStreamsConfigured": "Nav konfigurētu straumju"
+        "noStreamsConfigured": "Nav konfigurētu straumju",
+        "description": "Konfigurēt tīkla audio straumes attālinātai audio uztveršanai. Atbalsta RTSP, HTTP, HLS, RTMP un UDP protokolus. Savienojuma maiņa saglabājot atkārtoti savieno straumi."
       },
       "streams": {
         "streamLabel": "Straume",
@@ -3908,12 +3927,7 @@
           "message": "Konstatēta stereo straume. Vairāku kanālu samazināšana var pazemināt noteikšanas precizitāti fāzu atšķirību dēļ starp kanāliem. Izvēlieties konkrētu kanālu (kreiso/labo) vai izmantojiet kanālu detektoru labākajiem rezultātiem.",
           "short": "Stereo downmix aktīvs. Noteikšanas precizitāte var būt samazināta. Izvēlieties konkrētu kanālu sadaļā Savienojums."
         },
-        "autoSaveHelp": "Izmaiņas tiek saglabātas uzreiz. Savienojuma izmaiņas atkārtoti savieno straumi, tāpēc tās gaida, līdz noklikšķināt uz Lietot.",
         "connectionTitle": "Savienojums",
-        "connectionApplyHint": "Straume tiks atkārtoti savienota, kad lietosiet izmaiņas.",
-        "connectionApplyFailed": "Savienojums netika mainīts. Lietojiet vēlreiz vai atceliet.",
-        "applyConnection": "Lietot un savienot atkārtoti",
-        "testBeforeApply": "Pirms lietošanas pārbaudiet jauno URL.",
         "statsLine": "Kopā: {total} · Ātrums: {rate} · Pēdējie: {last}",
         "ago": {
           "seconds": "pirms {count} s",
@@ -4088,7 +4102,7 @@
         "maxAgeLabel": "Maksimālais vecums",
         "maxAgeHelp": "Dzēst audio klipus, kas vecāki par šo ilgumu. Formāts: skaitlis, kam seko vienība (h=stundas, d=dienas, w=nedēļas, m=mēneši). Piemēri: '7d' - 7 dienas, '4w' - 4 nedēļas.",
         "maxUsageLabel": "Maksimālais diska lietojums",
-        "maxUsageHelp": "Dzēst vecākos klipus, kad audio direktorija izmanto vairāk nekā šo procentuālo daļu no pieejamās diska vietas.",
+        "maxUsageHelp": "Dzēst vecākos klipus, kad tā diska lietojums, kurā tie glabājas, sasniedz šo procentuālo daļu. Tiek ņemti vērā visi diskā esošie faili, ne tikai klipi.",
         "minClipsLabel": "Minimālais klipu skaits pa sugām",
         "minClipsHelp": "Vienmēr saglabāt vismaz šādu klipu skaitu katrai putnu sugai neatkarīgi no vecuma vai diska lietojuma. Palīdz saglabāt retus ierakstus.",
         "keepSpectrograms": "Saglabāt spektrogrammu attēlus",
@@ -4154,8 +4168,13 @@
         "listFailed": "Modeļu sarakstu neizdevās ielādēt.",
         "warningBadge": "Pārbaudiet klasifikatorus"
       },
-      "sources": {
-        "autoSaveHelp": "Izmaiņas tiek saglabātas uzreiz. Ierīces un iztveršanas frekvences izmaiņas restartē ierakstīšanu, tāpēc tās gaida, līdz noklikšķināt uz Lietot."
+      "validation": {
+        "soundCards": "Pirms saglabāšanas izlabojiet skaņas kartes cilnē {tab}: {names}",
+        "unnamedSource": "avots {position} (bez nosaukuma)",
+        "needsAttention": "Nepieciešama uzmanība",
+        "streams": "Pirms saglabāšanas izlabojiet straumes cilnē {tab}: {names}",
+        "streamsUntested": "Pirms saglabāšanas pārbaudiet jauno straumes URL cilnē {tab}: {names}",
+        "unnamedStream": "straume {position} (bez nosaukuma)"
       }
     },
     "security": {
@@ -5122,8 +5141,8 @@
       "audioPlayback": {
         "title": "Audio atskaņošana",
         "description": "Noklusējuma iestatījumi putnu ierakstu atskaņošanai.",
-        "defaultGain": "Noklusējuma skaļuma pastiprināšana",
-        "defaultGainHelpText": "Sākotnējā pastiprināšana, kas tiek piemērota, atskaņojot ierakstus. Putnu skaņas bieži ir klusas, tāpēc ieteicama 6-12 dB pastiprināšana.",
+        "defaultGain": "Noklusējuma pastiprinājums",
+        "defaultGainHelpText": "Pastiprinājums, ar kādu sākas katrs klips. Putnu skaņas bieži ir klusas, tāpēc 6-12 dB ir labs sākums; negatīva vērtība padara klipus klusākus.",
         "defaultGainUnit": "dB",
         "denoiseLabel": "Samazināt klipu troksni atskaņošanas laikā",
         "denoiseHelpText": "Atskaņo un lejupielādē katra klipa kopiju bez trokšņa. Saglabātie klipi paliek nemainīti. Lejupielādes kļūst par WAV failiem un ir lielākas. Klipa audio iestatījumos var izvēlēties citu stiprumu vai izslēgt trokšņu samazināšanu.",
@@ -5132,7 +5151,11 @@
         "denoiseStrengthDisabledHelp": "Lai izvēlētos stiprumu, augstāk ieslēdziet trokšņu samazināšanu atskaņošanas laikā.",
         "denoiseExportPrecedence": "Netiek lietots, kamēr ir ieslēgta „Saglabāto klipu trokšņu samazināšana“ (Audio iestatījumi, cilne Apstrāde). Šie klipi jau ir attīrīti no trokšņa.",
         "denoiseRedenoiseNote": "Klipi, kas saglabāti, kamēr bija ieslēgta „Saglabāto klipu trokšņu samazināšana“, atskaņošanas laikā tiek attīrīti no trokšņa vēlreiz. Klipa audio iestatījumos izvēlieties Izslēgts, lai to dzirdētu tādu, kāds tas saglabāts.",
-        "denoiseLossyNote": "Trokšņu samazināšana vislabāk darbojas ar FLAC vai WAV klipiem. Zem {minBitrate} kbps kodeka artefakti ierobežo rezultāta tīrību."
+        "denoiseLossyNote": "Trokšņu samazināšana vislabāk darbojas ar FLAC vai WAV klipiem. Zem {minBitrate} kbps kodeka artefakti ierobežo rezultāta tīrību.",
+        "highPassLabel": "Noklusējuma augstfrekvences filtrs",
+        "highPassHelpText": "Klipa atskaņošanas laikā noņem skaņu zem šīs frekvences, piemēram, vēja un satiksmes dunoņu. Tas tiek piemērots pārlūkprogrammā, tāpēc saglabātie, lejupielādētie un eksportētie klipi netiek filtrēti.",
+        "highPassUnit": "Hz",
+        "highPassOff": "Izslēgts"
       }
     },
     "restartRequired": "Dažām izmaiņām nepieciešama servera pārstartēšana, lai tās stātos spēkā. Lūdzu, pārstartējiet BirdNET-Go."
@@ -5147,6 +5170,8 @@
     "passwordPlaceholder": "Ievadiet savu paroli",
     "enterPassword": "Ievadiet savu paroli",
     "continue": "Turpināt",
+    "rememberBrowser": "Atcerēties šo pārlūku",
+    "rememberBrowserHelp": "Palikt pieteiktam šajā pārlūkā. Kopīgā datorā atstājiet neatzīmētu.",
     "or": "vai",
     "loginWithGoogle": "Pieteikties ar Google",
     "loginWithGithub": "Pieteikties ar GitHub",
@@ -5443,6 +5468,18 @@
         "generationFailedStatus": "Ģenerēšana neizdevās ar statusu {status}",
         "spectrogramFailed": "Neizdevās ģenerēt spektrogrammu"
       },
+      "defaults": {
+        "open": "Atskaņošanas noklusējumi",
+        "title": "Atskaņošanas noklusējumi",
+        "description": "Katrs klips sākas ar šīm vērtībām. Tās tiek saglabātas šajā stacijā un attiecas uz visiem, kas to izmanto.",
+        "useCurrent": "Izmantot pašreizējās vērtības",
+        "useCurrentHelp": "Iekopē zemāk esošajos laukos šī atskaņotāja pašreizējo pastiprinājumu, trokšņu samazināšanu un augstfrekvences filtru. Nekas netiek saglabāts, kamēr neizvēlaties Saglabāt izmaiņas.",
+        "useCurrentHelpNoDenoise": "Iekopē zemāk esošajos laukos šī atskaņotāja pašreizējo pastiprinājumu un augstfrekvences filtru. Nekas netiek saglabāts, kamēr neizvēlaties Saglabāt izmaiņas.",
+        "copied": "Pašreizējās vērtības nokopētas. Izvēlieties Saglabāt izmaiņas, lai tās paturētu.",
+        "saved": "Atskaņošanas noklusējumi saglabāti",
+        "saveFailed": "Atskaņošanas noklusējumi netika saglabāti. Nekas netika mainīts.",
+        "unavailable": "Iestatījumus neizdevās ielādēt, tāpēc noklusējumus šeit nevar mainīt."
+      },
       "clipExtraction": {
         "selectRange": "Noklikšķiniet un velciet, lai atlasītu diapazonu",
         "playSelection": "Atskaņot atlasīto diapazonu",
@@ -5688,6 +5725,7 @@
       "reloadPage": "Pārlādēt lapu"
     },
     "skip": "Izlaist",
+    "notNow": "Ne tagad",
     "back": "Atpakaļ",
     "next": "Tālāk",
     "done": "Gatavs",
@@ -5806,6 +5844,33 @@
         "citizenPoint3": "Izmantojiet MI noteikšanas kā sākumpunktu saviem novērojumiem",
         "outro": "Šī pieeja nodrošina datu kvalitāti zinātniskiem pētījumiem, vienlaikus maksimāli palielinot jūsu mācīšanos un prieku par putniem.",
         "acknowledge": "Es saprotu"
+      },
+      "enableOnSources": {
+        "title": "Ieslēgt audio avotos",
+        "intro": "{name} ir instalēts. Izvēlieties audio avotus, kurus ar to analizēt.",
+        "saveHint": "Izvēle tiek saglabāta, kad izvēlaties Gatavs. Ne tagad aizver šo, nesaglabājot.",
+        "allSources": "Visi audio avoti",
+        "soundCardsHeading": "Skaņas kartes",
+        "streamsHeading": "Straumes",
+        "alreadyOn": "Jau analizē ar {name}.",
+        "followsDefaultsRuns": "Izmanto noklusējuma modeļus, starp kuriem ir {name}.",
+        "followsDefaultsAdd": "Izmanto noklusējuma modeļus. Ieslēdzot tie tiek saglabāti un tiek pievienots {name}.",
+        "followsDefaultsUnknown": "Izmanto noklusējuma modeļus, kurus neizdevās nolasīt. Ieslēdziet {name} šim avotam audio iestatījumos.",
+        "batStreamWarning": "Sikspārņu modeļiem nepieciešama straume ar bezzudumu kodeku (PCM) un vismaz 96 kHz iztveršanas frekvenci; BSG-BAT nepieciešami vismaz 192 kHz. Parasta kameras straume nav ultraskaņas, tāpēc pirms paļaušanās uz to pārbaudiet straumi audio iestatījumos.",
+        "allRunning": "Visi audio avoti jau analizē ar {name}. Nav ko mainīt.",
+        "notListed": "{name} nav iespējoto modeļu sarakstā, tāpēc šeit to nevar ieslēgt audio avotam.",
+        "notLoadedPending": "{name} vēl tiek ielādēts, tāpēc to vēl nevar ieslēgt audio avotam. Kad tas ir ielādēts, ieslēdziet to audio avotu iestatījumos.",
+        "notLoadedFailed": "{name} neizdevās ielādēt, tāpēc to nevar ieslēgt audio avotam.",
+        "noSources": "Vēl nav konfigurēts neviens audio avots. Pievienojiet skaņas karti vai straumi audio iestatījumos un tur ieslēdziet {name}.",
+        "openAudioSettings": "Atvērt audio iestatījumus",
+        "enabledToast": "{name} ieslēgts {count, plural, zero {# audio avotos} one {# audio avotā} other {# audio avotos}}"
+      }
+    },
+    "modelNextSteps": {
+      "title": "Nākamie soļi: {name}",
+      "errors": {
+        "saveFailed": "Neizdevās saglabāt. Pārbaudiet savienojumu un mēģiniet vēlreiz, vai izvēlieties Ne tagad un vēlāk ieslēdziet modeli saviem avotiem sadaļā Iestatījumi > Audio.",
+        "saveRejected": "Izmaiņas netika pieņemtas. Mēģiniet vēlreiz, vai izvēlieties Ne tagad un vēlāk ieslēdziet modeli saviem avotiem sadaļā Iestatījumi > Audio."
       }
     }
   },
@@ -5959,6 +6024,10 @@
         "precisionHelp": "Precision (FP32, FP16, INT8) trades accuracy for size and speed: FP32 is most accurate, INT8 is smallest and fastest. Recommended is the best match for your detected hardware; Default is the model's standard build."
       },
       "actionInProgress": "Pagaidiet, līdz beidzas pašreizējā modeļa instalēšana, pārinstalēšana vai noņemšana",
+      "installSuccess": "{name} instalēts",
+      "cancelling": "Atceļ...",
+      "cancelled": "{name} lejupielāde atcelta.",
+      "installedEnableOnSources": "{name} ir instalēts. Lai to izmantotu, ieslēdziet to saviem avotiem sadaļā Iestatījumi > Audio.",
       "removeSuccess": "Removed {name}",
       "reasons": {
         "backendRecommended": "Darbojas ar {backend}, kas ir ieteicamā aizmugursistēma jūsu aparatūrai",
@@ -6005,7 +6074,8 @@
         "verifying": "Pārbauda...",
         "loading": "Ielādē...",
         "complete": "Veiksmīgi instalēts",
-        "failed": "Neizdevās"
+        "failed": "Neizdevās",
+        "cancelled": "Atcelts"
       },
       "license": {
         "title": "Licences līgums",
@@ -6019,7 +6089,9 @@
         "commercialUseAllowed": "Komerciāla izmantošana atļauta",
         "nonCommercialOnly": "Tikai nekomerciāla izmantošana",
         "nonCommercialWarning": "Šis modelis ir licencēts tikai nekomerciālai izmantošanai. Instalējot jūs piekrītat licences noteikumiem.",
-        "acceptAndInstall": "Pieņemt un instalēt"
+        "acceptAndInstall": "Pieņemt un instalēt",
+        "continue": "Turpināt",
+        "agreementNext": "Šim modelim ir noteikumi, kuriem jums jāpiekrīt. Tie tiek parādīti nākamajā solī."
       },
       "removeDialog": {
         "title": "Noņemt {name}?",
@@ -6031,12 +6103,15 @@
         "removeFailed": "Neizdevās noņemt modeli",
         "removeHasDependents": "{name} ir nepieciešams modeļiem {models}. Vispirms noņemiet šos modeļus.",
         "operationInProgress": "Jau notiek modeļa instalēšana, pārinstalēšana vai noņemšana ({name}). Mēģiniet vēlreiz, kad tā būs pabeigta.",
+        "cancelUnavailable": "{name} lejupielādi vairs nevar atcelt.",
         "actionFailed": "Radās problēma ar {name}",
         "downloadSourceHint": "Ja jūsu tīklā huggingface.co ir bloķēts vai lēns, iestatiet spoguļvietni zemāk esošajā sadaļā Lejupielādes avots.",
         "goToDownloadSource": "Doties uz Lejupielādes avots",
         "dismiss": "Noraidīt",
         "details": "Details",
-        "removeRetryHint": "To try again, use the Remove button on the model's card."
+        "removeRetryHint": "To try again, use the Remove button on the model's card.",
+        "agreementRequired": "Lai {name} varētu instalēt, jums jāpiekrīt tā noteikumiem.",
+        "documentUnavailable": "Dokumenta tekstu neizdevās ielādēt un pārbaudīt. Pārbaudiet, vai BirdNET-Go var piekļūt modeļu lejupielādes avotam, un mēģiniet vēlreiz."
       },
       "regionLabel": "Reģions",
       "speciesLabel": "Sugas",
@@ -6044,10 +6119,10 @@
       "reinstalling": "Pārinstalē...",
       "reinstallComplete": "Faili veiksmīgi pārbaudīti",
       "geomodelBadge": "Ietver BirdNET v3.0 ģeomodelis",
+      "newBadge": "Jauns",
       "preview": {
         "badge": "Priekšskatījums",
         "buildLabel": "{version} · {build}",
-        "cardNotice": "Izstrādātāja priekšskatījums, nav galīgais laidiens. Šī ir agrīna versija testēšanai; rezultāti var mainīties pirms stabilās versijas.",
         "dialogNotice": "Jūs instalējat izstrādātāja priekšskatījumu ({build}). Piemērots izmēģināšanai, taču vēl nav ieteicams kā jūsu vienīgais klasifikators."
       },
       "experimental": {
@@ -6058,6 +6133,19 @@
       "superseded": {
         "cardNotice": "Aizstāts ar {name}. Izmantojiet tā vietā jaunāko modeli.",
         "dialogNotice": "Šo modeli ir aizstājis {name}. Apsveriet {name} instalēšanu tā vietā."
+      },
+      "update": {
+        "cardNotice": "Jaunāka versija ({to}) aizstāj instalēto versiju {from}.",
+        "cardNoticeBuild": "Versijas {version} būvējums {to} aizstāj instalēto būvējumu {from}.",
+        "action": "Atjaunināt",
+        "applying": "Atjaunina..."
+      },
+      "buildNotes": {
+        "heading": "Jaunumi versijas {version} būvējumā {build}",
+        "released": "Izlaists {date}",
+        "buildLabel": "Būvējuma numurs",
+        "buildValue": "{build}, izlaists {date}",
+        "disclosure": "Jaunumi šajā būvējumā"
       },
       "entryIncompatible": "Šis modelis nav pieejams šajā sistēmā.",
       "regionGlobal": "Globāls",
@@ -6086,6 +6174,28 @@
         "applyFailed": "Neizdevās lietot",
         "upToDate": "Visi jūsu modeļi jau ir optimizēti šai aparatūrai.",
         "licenseNote": "Aizstāšana notiek viena modeļa ietvaros, tāpēc tā licence nemainās."
+      },
+      "documents": {
+        "heading": "Dokumenti",
+        "kinds": {
+          "license": "Licence",
+          "acceptable_use": "Pieņemamas lietošanas politika"
+        },
+        "genericKind": "Modeļa noteikumi",
+        "source": "No {repo}",
+        "textRegion": "Teksts: {document}",
+        "loading": "Ielādē dokumenta tekstu",
+        "view": "Rādīt: {document}",
+        "hide": "Slēpt: {document}"
+      },
+      "agreement": {
+        "title": "Izlasiet un piekrītiet",
+        "intro": "Pirms {name} instalēšanas izlasiet tālāk norādītos noteikumus un piekrītiet tiem.",
+        "agree": "Esmu izlasījis un piekrītu: {document}",
+        "agreeAndContinue": "Piekrist un turpināt",
+        "tickEach": "Lai turpinātu, atzīmējiet izvēles rūtiņu zem katra dokumenta.",
+        "waitForText": "Varēsiet piekrist, kad visi dokumenti būs ielādēti.",
+        "unavailableBlocked": "Dokumentu neizdevās ielādēt, tāpēc vēl nevarat tam piekrist. Izmantojiet Mēģināt vēlreiz, lai to ielādētu atkārtoti."
       }
     },
     "bat": {
@@ -6099,7 +6209,7 @@
       "title": "BirdNET v3.0 Detection"
     },
     "birdnetplus": {
-      "title": "BirdNET+ V3.0 noteikšana"
+      "title": "BirdNET+ v3.0 noteikšana"
     },
     "thresholds": {
       "title": "Noteikšanas sliekšņi",
@@ -6140,16 +6250,28 @@
       },
       "device": {
         "label": "OpenVINO ierīce",
-        "helpText": "Izmanto modeļiem, kas darbojas ar OpenVINO.",
+        "helpText": "Izmanto modeļiem, kas darbojas ar OpenVINO. Ja izvēlēta cita ierīce nekā Automātiski, modelis, kas uz tās nevar darboties, netiek ielādēts.",
+        "helpTextMultipleGpus": "Izmanto modeļiem, kas darbojas ar OpenVINO. Šajā ierīcē ir vairāk nekā viens GPU, tāpēc izvēlieties, uz kura darbināt modeļus. Ja izvēlēta cita ierīce nekā Automātiski, modelis, kas uz tās nevar darboties, netiek ielādēts.",
+        "notDetectedHint": "Izvēlētais GPU nav atrasts. Modeļi, kas iestatīti darbam ar OpenVINO, netiek ielādēti, līdz tiek izvēlēta cita ierīce.",
         "options": {
           "auto": "Automātiski",
           "cpu": "CPU",
-          "gpu": "GPU"
+          "gpu": "GPU",
+          "gpuDefault": "OpenVINO noklusējums: {name}",
+          "gpuNamed": "{name} ({type})",
+          "notDetected": "{id} (nav atrasts)",
+          "failed": "{label} (atteicās)"
+        },
+        "gpuTypes": {
+          "integrated": "integrēts",
+          "discrete": "atsevišķs"
         }
       },
       "reloadNote": "Aizmugursistēmas vai ierīces maiņa pārlādē modeļus, tāpēc noteikšana tiek apturēta uz dažām sekundēm.",
       "backendsLoading": "Pārbauda, kuras izpildvides šī ierīce atbalsta.",
       "backendsUnavailable": "Neizdevās nolasīt, kuras izpildvides šī ierīce atbalsta. Aizmugursistēmu un ierīci var mainīt pēc ielādes.",
+      "gpuFailed": "OpenVINO GPU šajā darbināšanas reizē atteicās, tāpēc BirdNET-Go to nelieto līdz nākamajai restartēšanai. Iestatiet zemāk OpenVINO ierīci uz CPU vai restartējiet BirdNET-Go, lai vēlreiz izmēģinātu GPU.",
+      "gpuFailedMoved": "OpenVINO GPU šajā palaišanā atteicās, tāpēc BirdNET-Go to nelieto līdz nākamajai restartēšanai. Modeļi, kas darbojās uz tā, tiek pārvietoti uz CPU, un paziņojums nosauc katru modeli, ko nevarēja pārvietot. Restartējiet BirdNET-Go, lai atkal izmantotu GPU.",
       "running": {
         "title": "Pašlaik darbojas",
         "description": "Izpildvide un precizitāte, ar kādu darbojas katrs iespējotais klasifikators.",
@@ -6342,6 +6464,52 @@
       "patternNone": "Nav",
       "patternTransient": "Īslaicīgs",
       "patternSustained": "Ilgstošs"
+    }
+  },
+  "shortcuts": {
+    "menuItem": "Īsinājumtaustiņi",
+    "modal": {
+      "title": "Īsinājumtaustiņi",
+      "enable": "Iespējot īsinājumtaustiņus",
+      "enableHelp": "Izslēdziet, ja viena taustiņa īsinājumi traucē ekrāna lasītājam, balss vadībai vai palīgtastatūrai.",
+      "offNote": "Īsinājumtaustiņi ir izslēgti. Tālāk norādītie taustiņi neko nedara, kamēr tos neieslēdzat.",
+      "or": "vai"
+    },
+    "scopes": {
+      "global": "Visas lapas"
+    },
+    "groups": {
+      "navigation": "Navigācija",
+      "review": "Pārskatīšana",
+      "audio": "Audio",
+      "general": "Vispārīgi"
+    },
+    "keys": {
+      "shift": "Shift",
+      "space": "Atstarpes taustiņš",
+      "arrowLeft": "Kreisā bultiņa",
+      "arrowRight": "Labā bultiņa",
+      "comma": "Komats",
+      "period": "Punkts",
+      "questionMark": "Jautājuma zīme",
+      "combination": "{first} plus {second}"
+    },
+    "withKey": "{label} ({keys})",
+    "detectionDetail": {
+      "olderSpecies": "Vecāka tās pašas sugas noteikšana",
+      "newerSpecies": "Jaunāka tās pašas sugas noteikšana",
+      "correct": "Atzīmēt kā pareizu",
+      "falsePositive": "Atzīmēt kā kļūdaini pozitīvu",
+      "wrongSpecies": "Mainīt sugu",
+      "keep": "Paturēt vai atbrīvot šo ierakstu",
+      "playPause": "Atskaņot vai apturēt",
+      "seekBack": "Viena sekunde atpakaļ",
+      "seekForward": "Viena sekunde uz priekšu",
+      "focusReview": "Pāriet uz pārskatīšanas pogām",
+      "backToList": "Atpakaļ uz noteikšanām"
+    },
+    "global": {
+      "help": "Rādīt vai paslēpt īsinājumtaustiņus"
     }
   }
 }

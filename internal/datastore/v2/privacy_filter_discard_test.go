@@ -45,7 +45,7 @@ func exercisePrivacyDiscardRepository(t *testing.T, db *gorm.DB, useV2Prefix, is
 
 	discardTable, hitTable, hourlyTable := "privacy_filter_discards", "privacy_filter_discard_hits", "privacy_filter_hourlies"
 	if useV2Prefix {
-		discardTable, hitTable, hourlyTable = V2TableName(discardTable), V2TableName(hitTable), V2TableName(hourlyTable)
+		discardTable, hitTable, hourlyTable = v2TablePrefix+discardTable, v2TablePrefix+hitTable, v2TablePrefix+hourlyTable
 	}
 	count := func(table string) int64 {
 		var n int64

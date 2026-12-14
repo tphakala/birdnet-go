@@ -7,12 +7,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tphakala/birdnet-go/internal/datastore/v2/entities"
 	"github.com/tphakala/birdnet-go/internal/datastore/v2/repository"
 	"gorm.io/gorm"
 )
 
 // Values of the detection rows these tests seed. The equal-values case in
-// TestMySQL_DetectionUpdate_OutcomeByRowState sends seededConfidence back, so
+// checkDetectionUpdateOutcomeByRowState sends seededConfidence back, so
 // the row and that update cannot drift apart.
 const (
 	seededModelID      = 1
@@ -33,17 +34,33 @@ func seedDetection(t *testing.T, id uint, clipName *string) {
 	}))
 }
 
-// TestMySQL_DetectionUpdate_OutcomeByRowState runs detectionRepository.Update
-// through the production MySQL DSN against every server the suite is pointed
-// at. An UPDATE that leaves the stored values as they are must still count as
-// a match, and the not-found and locked outcomes must stay distinguishable.
-func TestMySQL_DetectionUpdate_OutcomeByRowState(t *testing.T) {
+// TestMySQL_DetectionRepository builds the v2 schema once and runs the detection
+// repository checks against it. Each check seeds detections under its own ids,
+// so the checks do not depend on each other or on their order.
+func TestMySQL_DetectionRepository(t *testing.T) {
 	dropAllTables(t, coexTestDB, coexTestDBName)
 
 	mgr := newTestMySQLManager(t, true)
 	require.NoError(t, mgr.Initialize())
 	t.Cleanup(func() { _ = mgr.Close() })
 
+	t.Run("update outcome by row state", func(t *testing.T) {
+		checkDetectionUpdateOutcomeByRowState(t, mgr)
+	})
+	t.Run("clip sample rate reports only real changes", func(t *testing.T) {
+		checkClipSampleRateReportsOnlyRealChanges(t, mgr)
+	})
+	t.Run("predictions come back in rank order", func(t *testing.T) {
+		checkGetPredictionsOrdersByRank(t, mgr)
+	})
+}
+
+// checkDetectionUpdateOutcomeByRowState runs detectionRepository.Update
+// through the production MySQL DSN against every server the suite is pointed
+// at. An UPDATE that leaves the stored values as they are must still count as
+// a match, and the not-found and locked outcomes must stay distinguishable.
+func checkDetectionUpdateOutcomeByRowState(t *testing.T, mgr *MySQLManager) {
+	t.Helper()
 	repo := repository.NewDetectionRepository(mgr.DB(), nil, true, true)
 
 	// Every case that changes its row owns one, so no case depends on another.
@@ -139,20 +156,15 @@ func TestMySQL_DetectionUpdate_OutcomeByRowState(t *testing.T) {
 	}
 }
 
-// TestMySQL_ClipSampleRate_ReportsOnlyRealChanges pins that, with matched-row
+// checkClipSampleRateReportsOnlyRealChanges pins that, with matched-row
 // counting, FillClipSampleRate still reports true only when it filled a NULL
 // rate, and that RecordClipSampleRate overwrites a stored rate.
-func TestMySQL_ClipSampleRate_ReportsOnlyRealChanges(t *testing.T) {
-	dropAllTables(t, coexTestDB, coexTestDBName)
-
-	mgr := newTestMySQLManager(t, true)
-	require.NoError(t, mgr.Initialize())
-	t.Cleanup(func() { _ = mgr.Close() })
-
+func checkClipSampleRateReportsOnlyRealChanges(t *testing.T, mgr *MySQLManager) {
+	t.Helper()
 	repo := repository.NewDetectionRepository(mgr.DB(), nil, true, true)
 
 	const (
-		detectionID        = uint(1)
+		detectionID        = uint(5)
 		sampleRate         = 48000
 		recordedSampleRate = 44100
 	)
@@ -172,4 +184,42 @@ func TestMySQL_ClipSampleRate_ReportsOnlyRealChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, det.ClipSampleRate)
 	assert.Equal(t, recordedSampleRate, *det.ClipSampleRate)
+}
+
+// checkGetPredictionsOrdersByRank runs GetPredictions through the
+// production MySQL DSN. rank is a reserved word on MySQL, so the ORDER BY
+// column has to be quoted for the statement to parse.
+func checkGetPredictionsOrdersByRank(t *testing.T, mgr *MySQLManager) {
+	t.Helper()
+	const detectionID = uint(6)
+	seedDetection(t, detectionID, nil)
+
+	db := mgr.DB()
+	labelType := entities.LabelType{Name: "get_predictions_species"}
+	require.NoError(t, db.Create(&labelType).Error)
+	model := entities.AIModel{Name: "GetPredictions", Version: "1", ModelType: entities.ModelTypeBird}
+	require.NoError(t, db.Create(&model).Error)
+
+	names := []string{"Turdus merula", "Parus major", "Erithacus rubecula"}
+	labelIDs := make([]uint, len(names))
+	for i, name := range names {
+		label := entities.Label{ScientificName: name, ModelID: model.ID, LabelTypeID: labelType.ID}
+		require.NoError(t, db.Create(&label).Error)
+		labelIDs[i] = label.ID
+	}
+
+	repo := repository.NewDetectionRepository(db, nil, true, true)
+	ctx := t.Context()
+	require.NoError(t, repo.SavePredictionsBatch(ctx, []*entities.DetectionPrediction{
+		{DetectionID: detectionID, LabelID: labelIDs[2], Confidence: 0.2, Rank: 3},
+		{DetectionID: detectionID, LabelID: labelIDs[0], Confidence: 0.6, Rank: 1},
+		{DetectionID: detectionID, LabelID: labelIDs[1], Confidence: 0.4, Rank: 2},
+	}))
+
+	preds, err := repo.GetPredictions(ctx, detectionID)
+	require.NoError(t, err)
+	require.Len(t, preds, len(names))
+	for i, p := range preds {
+		assert.Equal(t, i+1, p.Rank, "prediction %d out of rank order", i)
+	}
 }

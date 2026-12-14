@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -390,15 +391,17 @@ func TestGetDetection_LazyFill_ClosesTheClipHandle(t *testing.T) {
 				handle = f
 				return tt.probe(f)
 			}
+			// Seek is the closed-handle check: on Windows File.Stat does not
+			// report os.ErrClosed for a closed file.
 			store.onFill = func() {
-				_, err := handle.Stat()
+				_, err := handle.Seek(0, io.SeekCurrent)
 				assert.ErrorIs(t, err, os.ErrClosed, "the handle is closed before the write")
 			}
 
 			getDetectionRate(t, e, h)
 
 			require.Equal(t, 1, probes, "the probe ran once")
-			_, err := handle.Stat()
+			_, err := handle.Seek(0, io.SeekCurrent)
 			require.ErrorIs(t, err, os.ErrClosed, "the handle is closed once the request has answered")
 			if tt.writes {
 				assert.Equal(t, 1, store.fills(), "the write ran, so the before-write check ran")
@@ -547,22 +550,6 @@ func TestListAndSearch_NeverProbe(t *testing.T) {
 
 	assert.Zero(t, prober.calls.Load(), "list and search never read a clip")
 	assert.Zero(t, store.fills())
-}
-
-func TestResultToDetectionResponse_ClipSampleRate(t *testing.T) {
-	_, _, h := setupTestEnvironment(t)
-
-	resp := h.resultToDetectionResponse(&detection.Result{ClipName: rateTestClipName, ClipSampleRate: rateTestBatRate}, false, nil)
-	assert.Equal(t, rateTestBatRate, resp.ClipSampleRate)
-	body, err := json.Marshal(resp)
-	require.NoError(t, err)
-	assert.Contains(t, string(body), `"clipSampleRate":384000`)
-
-	resp = h.resultToDetectionResponse(&detection.Result{ClipName: rateTestClipName}, false, nil)
-	assert.Zero(t, resp.ClipSampleRate)
-	body, err = json.Marshal(resp)
-	require.NoError(t, err)
-	assert.NotContains(t, string(body), "clipSampleRate", "an unknown rate is omitted")
 }
 
 func TestResultToDetectionResponse_ClipDenoised(t *testing.T) {

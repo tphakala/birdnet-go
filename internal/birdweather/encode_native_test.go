@@ -3,7 +3,6 @@ package birdweather
 import (
 	"bytes"
 	"encoding/binary"
-	"io"
 	"math"
 	"testing"
 
@@ -12,34 +11,7 @@ import (
 	"github.com/tphakala/birdnet-go/internal/audiocore/loudness"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/go-audio-dsp/loudnorm"
-	goflac "github.com/tphakala/go-flac/pcm"
 )
-
-// sinePCM builds mono 48 kHz 16-bit LE PCM of a 440 Hz sine at the given peak
-// dBFS, as interleaved bytes.
-func sinePCM(samples int, dbfs float64) []byte {
-	amp := math.Pow(10, dbfs/20) * 32767
-	b := make([]byte, samples*2)
-	for i := range samples {
-		v := int16(amp * math.Sin(2*math.Pi*440*float64(i)/float64(conf.SampleRate)))
-		binary.LittleEndian.PutUint16(b[i*2:], uint16(v)) //nolint:gosec // G115: sample within int16 range
-	}
-	return b
-}
-
-// decodeToInt16 decodes a FLAC byte stream back to []int16.
-func decodeToInt16(t *testing.T, flacBytes []byte) []int16 {
-	t.Helper()
-	dec, err := goflac.NewDecoder(bytes.NewReader(flacBytes))
-	require.NoError(t, err)
-	decoded, err := io.ReadAll(dec)
-	require.NoError(t, err)
-	out := make([]int16, len(decoded)/2)
-	for i := range out {
-		out[i] = int16(binary.LittleEndian.Uint16(decoded[i*2:])) //nolint:gosec // G115: PCM bit reinterpretation
-	}
-	return out
-}
 
 // TestEncodeWithNativeFLAC verifies the native upload path produces a valid,
 // loudness-normalized FLAC stream without any FFmpeg dependency.
@@ -50,9 +22,9 @@ func TestEncodeWithNativeFLAC(t *testing.T) {
 
 	// A quiet (-30 dBFS) 1 s sine; normalization should boost it toward -23 LUFS.
 	sampleCount := conf.SampleRate
-	pcm := sinePCM(sampleCount, -30)
+	soundscape := sineSoundscape(conf.SampleRate, sampleCount, -30)
 
-	res, err := client.encodeWithNativeFLAC(pcm, testTimestamp)
+	res, err := client.encodeWithNativeFLAC(soundscape, testTimestamp)
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	require.NotNil(t, res.buffer)
@@ -87,12 +59,12 @@ func TestEncodeWithNativeFLAC_DoesNotMutateInput(t *testing.T) {
 	t.Parallel()
 	client := &BwClient{Settings: &conf.Settings{}}
 
-	pcm := sinePCM(20000, -30) // quiet -> non-zero boost, exercising the gain path
-	orig := bytes.Clone(pcm)
+	soundscape := sineSoundscape(conf.SampleRate, 20000, -30) // quiet -> non-zero boost, exercising the gain path
+	orig := bytes.Clone(soundscape.PCMData)
 
-	_, err := client.encodeWithNativeFLAC(pcm, testTimestamp)
+	_, err := client.encodeWithNativeFLAC(soundscape, testTimestamp)
 	require.NoError(t, err)
-	assert.Equal(t, orig, pcm, "native encode must not mutate the caller's PCM buffer")
+	assert.Equal(t, orig, soundscape.PCMData, "native encode must not mutate the caller's PCM buffer")
 }
 
 // TestEncodeWithNativeFLAC_SubGateStaysUntouched pins that the soundscape policy
@@ -102,13 +74,14 @@ func TestEncodeWithNativeFLAC_SubGateStaysUntouched(t *testing.T) {
 	t.Parallel()
 	client := &BwClient{Settings: &conf.Settings{}}
 
-	pcm := sinePCM(conf.SampleRate, -75) // about -79 LUFS: every block under the gate
+	soundscape := sineSoundscape(conf.SampleRate, conf.SampleRate, -75) // every block under the gate
+	pcm := soundscape.PCMData
 	meas, err := loudnorm.MeasureBytes(pcm, conf.SampleRate, conf.NumChannels)
 	require.NoError(t, err)
 	require.True(t, math.IsInf(meas.IntegratedLUFS, -1), "sanity: clip must be under the absolute gate")
 	require.False(t, math.IsInf(meas.TruePeakDBTP, -1), "sanity: clip must still have a finite true peak")
 
-	res, err := client.encodeWithNativeFLAC(pcm, testTimestamp)
+	res, err := client.encodeWithNativeFLAC(soundscape, testTimestamp)
 	require.NoError(t, err)
 
 	out := decodeToInt16(t, res.buffer.Bytes())
@@ -125,8 +98,7 @@ func TestEncodeWithNativeFLAC_Silence(t *testing.T) {
 	t.Parallel()
 	client := &BwClient{Settings: &conf.Settings{}}
 
-	pcm := make([]byte, conf.SampleRate*2) // all-zero (silent) 1 s clip
-	res, err := client.encodeWithNativeFLAC(pcm, testTimestamp)
+	res, err := client.encodeWithNativeFLAC(testSoundscape(), testTimestamp)
 	require.NoError(t, err)
 	require.NotNil(t, res.buffer)
 
@@ -144,7 +116,7 @@ func TestEncodeWithNativeFLAC_MeasureFailureIsReported(t *testing.T) {
 	t.Parallel()
 	client := &BwClient{Settings: &conf.Settings{}}
 
-	res, err := client.encodeWithNativeFLAC(make([]byte, conf.SampleRate*2+1), testTimestamp)
+	res, err := client.encodeWithNativeFLAC(Soundscape{PCMData: make([]byte, conf.SampleRate*2+1), SampleRate: conf.SampleRate}, testTimestamp)
 	require.Error(t, err)
 	assert.Nil(t, res)
 	require.ErrorIs(t, err, loudnorm.ErrOddByteLength)

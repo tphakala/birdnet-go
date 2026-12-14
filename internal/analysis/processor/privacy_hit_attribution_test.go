@@ -85,18 +85,24 @@ func TestAppendHumanHit_PrunesByAgeAtTheCutoff(t *testing.T) {
 
 func TestAppendHumanHit_CapKeepsTheNewestHits(t *testing.T) {
 	t.Parallel()
-	p := &Processor{}
-	t0 := time.Unix(1000, 0)
-	total := 2 * humanHitMaxPerSource
+	// The list starts at its cap, so each append below has to drop one entry.
+	const overflow = 3
+	stamps := hitStamps(time.Unix(1000, 0), humanHitMaxPerSource+overflow)
+	hit := func(at time.Time) humanHit { return humanHit{at: at, trigger: metrics.TriggerLabel} }
+	full := make([]humanHit, humanHitMaxPerSource)
+	for i := range full {
+		full[i] = hit(stamps[i])
+	}
+	p := &Processor{humanHits: map[string][]humanHit{confirmSource: full}}
 
-	for i := range total {
-		p.appendHumanHitLocked(confirmSource, humanHit{at: t0.Add(time.Duration(i) * time.Millisecond), trigger: metrics.TriggerLabel})
+	for _, at := range stamps[humanHitMaxPerSource:] {
+		p.appendHumanHitLocked(confirmSource, hit(at))
 	}
 
 	got := p.humanHits[confirmSource]
 	require.Len(t, got, humanHitMaxPerSource)
-	assert.True(t, t0.Add(time.Duration(total-humanHitMaxPerSource)*time.Millisecond).Equal(got[0].at), "the oldest entries are the ones dropped")
-	assert.True(t, t0.Add(time.Duration(total-1)*time.Millisecond).Equal(got[len(got)-1].at), "the newest entry is kept")
+	assert.True(t, stamps[overflow].Equal(got[0].at), "the oldest entries are the ones dropped")
+	assert.True(t, stamps[len(stamps)-1].Equal(got[len(got)-1].at), "the newest entry is kept")
 }
 
 func TestAppendHumanHit_RetentionCoversLongestExtendedCapture(t *testing.T) {
@@ -127,15 +133,19 @@ func TestRecordHumanHit_OlderHitStaysInAttributionButDoesNotMoveLastHit(t *testi
 func TestReportHitDecision_NamesModelAndConfirmer(t *testing.T) {
 	infoLog := logtest.CaptureBufferAt(t, slog.LevelInfo)
 	p, settings := confirmProcessor(2.4)
-	t0 := time.Unix(1000, 0)
+	t0 := time.Unix(1000, 0).UTC()
 
 	labelHit(p, settings, confirmSource, attrModelPerch, t0)
-	labelHit(p, settings, confirmSource, attrModelBirdNET, t0.Add(time.Second))
+	labelHit(p, settings, confirmSource, attrModelBirdNET, t0.Add(5*time.Second))
 
 	out := infoLog.String()
-	assert.Contains(t, out, "human detection filtered")
-	assert.Contains(t, out, "model_id="+attrModelPerch, "the held hit is counted under its own model")
-	assert.Contains(t, out, "confirmed_by="+attrModelBirdNET, "the confirming model is named")
+	held := logLineContaining(t, out, "model_id="+attrModelPerch)
+	assert.Contains(t, held, "human detection filtered", "the held hit is counted under its own model")
+	assert.Contains(t, held, "confirmed_by="+attrModelBirdNET, "the confirming model is named")
+	assert.Contains(t, held, "hit_time=1970-01-01T00:16:40", "the held hit is logged with its own stamp")
+	confirming := logLineContaining(t, out, "model_id="+attrModelBirdNET)
+	assert.Contains(t, confirming, "human detection filtered", "the confirming hit is counted under its own model")
+	assert.Contains(t, confirming, "hit_time=1970-01-01T00:16:45", "the confirming hit is logged with its own stamp")
 }
 
 // Not parallel: logtest.CaptureBufferAt replaces the global logger.
@@ -341,20 +351,6 @@ func TestReportHitDecision_CountedLineCarriesModelAndStamp(t *testing.T) {
 	assert.Contains(t, out, "model_id="+attrModelPerch)
 	assert.Contains(t, out, "hit_time=1970-01-01T00:16:40")
 	assert.NotContains(t, out, "confirmed_by", "a hit that needed no confirmation names no confirmer")
-}
-
-// Not parallel: logtest.CaptureBufferAt replaces the global logger.
-func TestReportHitDecision_ConfirmedLineCarriesTheHeldStamp(t *testing.T) {
-	infoLog := logtest.CaptureBufferAt(t, slog.LevelInfo)
-	p, settings := confirmProcessor(2.4)
-	t0 := time.Unix(1000, 0).UTC()
-
-	labelHit(p, settings, confirmSource, attrModelPerch, t0)
-	labelHit(p, settings, confirmSource, attrModelBirdNET, t0.Add(5*time.Second))
-
-	out := infoLog.String()
-	assert.Contains(t, out, "hit_time=1970-01-01T00:16:40", "the held hit is logged with its own stamp")
-	assert.Contains(t, out, "hit_time=1970-01-01T00:16:45", "the confirming hit is logged with its own stamp")
 }
 
 // Not parallel: logtest.CaptureBufferAt replaces the global logger.

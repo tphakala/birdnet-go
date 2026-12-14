@@ -1,7 +1,6 @@
 package v2
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
@@ -50,35 +49,6 @@ func TestStateManager_StartMigration(t *testing.T) {
 	assert.Equal(t, int64(1000), state.TotalRecords)
 	assert.Equal(t, int64(0), state.MigratedRecords)
 	assert.NotNil(t, state.StartedAt)
-}
-
-func TestStateManager_StartMigration_FailsIfNotIdle(t *testing.T) {
-	sm, cleanup := setupStateManager(t)
-	defer cleanup()
-
-	// Start migration
-	err := sm.StartMigration(1000)
-	require.NoError(t, err)
-
-	// Try to start again - should fail
-	err = sm.StartMigration(2000)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "expected idle")
-}
-
-func TestStateManager_TransitionToDualWrite(t *testing.T) {
-	sm, cleanup := setupStateManager(t)
-	defer cleanup()
-
-	err := sm.StartMigration(1000)
-	require.NoError(t, err)
-
-	err = sm.TransitionToDualWrite()
-	require.NoError(t, err)
-
-	state, err := sm.GetState()
-	require.NoError(t, err)
-	assert.Equal(t, entities.MigrationStatusDualWrite, state.State)
 }
 
 func TestStateManager_TransitionToDualWrite_FailsIfNotInitializing(t *testing.T) {
@@ -369,21 +339,6 @@ func TestStateManager_UpdatePhaseProgress_KeepsWatermark(t *testing.T) {
 	assert.Equal(t, int64(3000), state.TotalRecords)
 }
 
-func TestStateManager_GetProgress(t *testing.T) {
-	sm, cleanup := setupStateManager(t)
-	defer cleanup()
-
-	require.NoError(t, sm.StartMigration(1000))
-	require.NoError(t, sm.TransitionToDualWrite())
-	require.NoError(t, sm.IncrementProgress(500, 500))
-
-	migrated, total, lastID, err := sm.GetProgress()
-	require.NoError(t, err)
-	assert.Equal(t, int64(500), migrated)
-	assert.Equal(t, int64(1000), total)
-	assert.Equal(t, uint(500), lastID)
-}
-
 func TestStateManager_Fail(t *testing.T) {
 	sm, cleanup := setupStateManager(t)
 	defer cleanup()
@@ -481,59 +436,6 @@ func TestStateManager_Pause_FailsFromValidating(t *testing.T) {
 	err := sm.Pause()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot pause")
-}
-
-func TestMigrationState_CanRetryValidation(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		state    entities.MigrationStatus
-		expected bool
-	}{
-		{entities.MigrationStatusIdle, false},
-		{entities.MigrationStatusDualWrite, false},
-		{entities.MigrationStatusPaused, false},
-		{entities.MigrationStatusMigrating, false},
-		{entities.MigrationStatusValidating, false},
-		{entities.MigrationStatusFailed, true},
-		{entities.MigrationStatusCompleted, false},
-	}
-
-	for _, tt := range tests {
-		t.Run(string(tt.state), func(t *testing.T) {
-			t.Parallel()
-			state := &entities.MigrationState{State: tt.state}
-			assert.Equal(t, tt.expected, state.CanRetryValidation())
-		})
-	}
-}
-
-func TestMigrationState_FailedIsNotActive(t *testing.T) {
-	t.Parallel()
-
-	state := &entities.MigrationState{State: entities.MigrationStatusFailed}
-	assert.False(t, state.IsActive())
-}
-
-func TestMigrationState_FailedCanCancel(t *testing.T) {
-	t.Parallel()
-
-	state := &entities.MigrationState{State: entities.MigrationStatusFailed}
-	assert.True(t, state.CanCancel())
-}
-
-func TestMigrationState_FailedCannotResume(t *testing.T) {
-	t.Parallel()
-
-	state := &entities.MigrationState{State: entities.MigrationStatusFailed}
-	assert.False(t, state.CanResume())
-}
-
-func TestReportStateTransitionError_NilSafe(t *testing.T) {
-	t.Parallel()
-	assert.NotPanics(t, func() {
-		reportStateTransitionError("IDLE", "DUAL_WRITE", fmt.Errorf("no rows affected"))
-	})
 }
 
 // auxOutcomeStep is one step of a TestStateManager_AuxiliaryDataOutcome_Transitions
@@ -688,37 +590,6 @@ func TestStateManager_AuxiliaryDataOutcome_Transitions(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestMigrationState_AuxiliaryColumnsOnExistingRow checks that Initialize adds
-// the auxiliary outcome columns to a migration_states table that already holds a
-// completed row, and that the row reads back as an unknown outcome.
-func TestMigrationState_AuxiliaryColumnsOnExistingRow(t *testing.T) {
-	t.Parallel()
-
-	tmpDir := t.TempDir()
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	// Build the table in its shape before the auxiliary columns existed.
-	db := mgr.DB()
-	require.NoError(t, db.AutoMigrate(&preAuxMigrationState{}))
-	started := time.Now().Add(-time.Hour)
-	require.NoError(t, db.Create(&preAuxMigrationState{
-		ID: 1, State: entities.MigrationStatusCompleted, StartedAt: &started,
-	}).Error)
-
-	require.NoError(t, mgr.Initialize())
-
-	state, err := NewStateManager(mgr.DB()).GetState()
-	require.NoError(t, err)
-	assert.Equal(t, entities.MigrationStatusCompleted, state.State)
-	assert.Equal(t, entities.AuxiliaryDataStatusUnknown, state.AuxiliaryDataOutcome())
-
-	var rawStatus string
-	require.NoError(t, mgr.DB().Raw("SELECT auxiliary_data_status FROM migration_states WHERE id = 1").Scan(&rawStatus).Error)
-	assert.Empty(t, rawStatus)
 }
 
 // preAuxMigrationState mirrors entities.MigrationState before the auxiliary

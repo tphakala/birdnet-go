@@ -173,7 +173,7 @@ func TestV2OnlyDatastore_HourlyChartsSpeciesFilter(t *testing.T) {
 //
 // A species has one label per AI model, and each detection references the label of the model
 // that made it. On a multi-model station the first label for a name typically belongs to the
-// permanently installed primary model, which may have no streams assigned; resolving the filter
+// built-in BirdNET v2.4 model, which may have no streams assigned; resolving the filter
 // to that single label returned empty results for every species even while the other models
 // were detecting it all day.
 func TestV2OnlyDatastore_SpeciesFilterSpansModels(t *testing.T) {
@@ -189,7 +189,7 @@ func TestV2OnlyDatastore_SpeciesFilterSpansModels(t *testing.T) {
 		endDate   = "2026-03-02"
 	)
 
-	// The default (primary) model gets the label first, and never detects the species.
+	// The default model (BirdNET v2.4, see buildConfigForManager) gets the label first, and never detects the species.
 	_, err := ds.label.GetOrCreate(ctx, species, ds.defaultModelID, ds.speciesLabelTypeID, ds.avesClassID)
 	require.NoError(t, err)
 

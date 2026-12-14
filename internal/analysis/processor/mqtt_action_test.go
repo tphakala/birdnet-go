@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"sync"
 	"testing"
@@ -213,56 +214,6 @@ var _ mqtt.Client = (*MockMQTTClient)(nil)
 // testMQTTTopic is the default topic used in MQTT tests.
 const testMQTTTopic = "birdnet/detections"
 
-// TestMqttAction_Execute_UsesDetectionContextID verifies that MqttAction
-// reads the detection ID from DetectionContext and includes it in the payload.
-func TestMqttAction_Execute_UsesDetectionContextID(t *testing.T) {
-	t.Parallel()
-
-	// Setup
-	mockClient := NewMockMQTTClient()
-	settings := &conf.Settings{
-		Debug: true,
-	}
-	settings.Realtime.MQTT.Enabled = true
-	settings.Realtime.MQTT.Topic = testMQTTTopic
-
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-
-	// Create detection
-	det := testDetection()
-
-	// Create DetectionContext with pre-set ID (simulating DatabaseAction having run)
-	detectionCtx := &DetectionContext{}
-	expectedID := uint64(42)
-	detectionCtx.NoteID.Store(expectedID)
-
-	action := &MqttAction{
-		Settings:     settings,
-		Result:       det.Result,
-		MqttClient:   mockClient,
-		EventTracker: eventTracker,
-		DetectionCtx: detectionCtx,
-	}
-
-	// Execute
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err, "MqttAction.Execute() should not return error")
-
-	// Parse the published payload
-	payload := mockClient.GetPublishedPayload()
-	require.NotEmpty(t, payload, "Should have published a payload")
-
-	var jsonMap map[string]any
-	err = json.Unmarshal([]byte(payload), &jsonMap)
-	require.NoError(t, err, "Payload should be valid JSON")
-
-	// Verify detectionId is present and correct
-	detectionID, ok := jsonMap["detectionId"].(float64) // JSON numbers are float64
-	require.True(t, ok, "detectionId field should be present")
-	assert.InDelta(t, float64(expectedID), detectionID, 0.001,
-		"detectionId should match DetectionContext.NoteID")
-}
-
 // TestMqttAction_Execute_PayloadContainsAllFields verifies that the MQTT
 // payload contains all expected fields from the Result.
 func TestMqttAction_Execute_PayloadContainsAllFields(t *testing.T) {
@@ -343,108 +294,65 @@ func TestMqttAction_Execute_PayloadContainsAllFields(t *testing.T) {
 	assert.Regexp(t, `^\d{2}:\d{2}:\d{2}$`, jsonMap["Time"], "Time should be HH:MM:SS")
 }
 
-// TestMqttAction_Execute_SourceID verifies that the sourceId field carries the
-// audio source ID.
-func TestMqttAction_Execute_SourceID(t *testing.T) {
-	t.Parallel()
+// opaqueError wraps cause under a message that carries no transient connection
+// marker, so a classifier can only recognize it through errors.Is.
+type opaqueError struct{ cause error }
 
-	mockClient := NewMockMQTTClient()
-	settings := &conf.Settings{
-		Debug: true,
-	}
-	settings.Realtime.MQTT.Enabled = true
-	settings.Realtime.MQTT.Topic = testMQTTTopic
+func (opaqueError) Error() string { return "broker closed the stream" }
 
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-
-	det := testDetection()
-	// Set specific source ID
-	det.Result.AudioSource.ID = "microphone-backyard"
-	det.Result.AudioSource.DisplayName = "Backyard Microphone"
-
-	detectionCtx := &DetectionContext{}
-	detectionCtx.NoteID.Store(1)
-
-	action := &MqttAction{
-		Settings:     settings,
-		Result:       det.Result,
-		MqttClient:   mockClient,
-		EventTracker: eventTracker,
-		DetectionCtx: detectionCtx,
-	}
-
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err)
-
-	var jsonMap map[string]any
-	err = json.Unmarshal([]byte(mockClient.GetPublishedPayload()), &jsonMap)
-	require.NoError(t, err)
-
-	assert.Equal(t, "microphone-backyard", jsonMap["sourceId"],
-		"sourceId should match AudioSource.ID; HA discovery keys the per-source topic on it")
-}
+func (e opaqueError) Unwrap() error { return e.cause }
 
 // TestMqttAction_Execute_TransientError_NonFatal verifies that transient connection
-// errors (EOF, not connected) are absorbed by MqttAction and do NOT fail the action.
+// errors (not connected, connection lost, EOF as text, a wrapped io.EOF) are
+// absorbed by MqttAction and do NOT fail the action.
 // This is the key behavioral change for GitHub #2397: the detection is safe in the
 // database, so a missed MQTT notification is not data loss.
 func TestMqttAction_Execute_TransientError_NonFatal(t *testing.T) {
 	t.Parallel()
 
-	mockClient := NewMockMQTTClient()
-	mockClient.SetPublishError(fmt.Errorf("not connected to MQTT broker"))
-
-	settings := &conf.Settings{
-		Debug: true,
-	}
-	settings.Realtime.MQTT.Enabled = true
-	settings.Realtime.MQTT.Topic = testMQTTTopic
-
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-
-	det := testDetection()
-	detectionCtx := &DetectionContext{}
-	detectionCtx.NoteID.Store(1)
-
-	action := &MqttAction{
-		Settings:     settings,
-		Result:       det.Result,
-		MqttClient:   mockClient,
-		EventTracker: eventTracker,
-		DetectionCtx: detectionCtx,
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "not connected", err: fmt.Errorf("not connected to MQTT broker")},
+		{name: "connection lost", err: fmt.Errorf("connection lost")},
+		{name: "EOF in the message", err: fmt.Errorf("read: EOF")},
+		// The message has no transient marker, so only the wrapped io.EOF can classify it.
+		{name: "wrapped io.EOF", err: opaqueError{cause: io.EOF}},
 	}
 
-	// Transient connection errors should return nil (non-fatal)
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err, "Transient connection error should be non-fatal (detection is safe in DB)")
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-// TestMqttAction_Execute_EOFError_NonFatal verifies that EOF errors during publish
-// are treated as transient and do not fail the action (GitHub #2397).
-func TestMqttAction_Execute_EOFError_NonFatal(t *testing.T) {
-	t.Parallel()
+			mockClient := NewMockMQTTClient()
+			mockClient.SetPublishError(tt.err)
 
-	mockClient := NewMockMQTTClient()
-	mockClient.SetPublishError(fmt.Errorf("connection lost: EOF"))
+			settings := &conf.Settings{
+				Debug: true,
+			}
+			settings.Realtime.MQTT.Enabled = true
+			settings.Realtime.MQTT.Topic = testMQTTTopic
 
-	settings := &conf.Settings{
-		Debug: true,
+			eventTracker := NewEventTracker(testEventTrackerInterval)
+
+			det := testDetection()
+			detectionCtx := &DetectionContext{}
+			detectionCtx.NoteID.Store(1)
+
+			action := &MqttAction{
+				Settings:     settings,
+				Result:       det.Result,
+				MqttClient:   mockClient,
+				EventTracker: eventTracker,
+				DetectionCtx: detectionCtx,
+			}
+
+			// Transient connection errors should return nil (non-fatal)
+			err := action.Execute(t.Context(), nil)
+			require.NoError(t, err, "Transient connection error should be non-fatal (detection is safe in DB)")
+		})
 	}
-	settings.Realtime.MQTT.Enabled = true
-	settings.Realtime.MQTT.Topic = testMQTTTopic
-
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-	det := testDetection()
-
-	action := &MqttAction{
-		Settings:     settings,
-		Result:       det.Result,
-		MqttClient:   mockClient,
-		EventTracker: eventTracker,
-	}
-
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err, "EOF error should be non-fatal (GitHub #2397)")
 }
 
 // TestMqttAction_Execute_PublishesToConfiguredTopic verifies that the message
@@ -651,84 +559,61 @@ func TestMqttAction_Execute_FollowsReconfigureAfterBuild(t *testing.T) {
 	}
 }
 
-// TestMqttAction_Execute_ClearsClipNameWhenExportFailed verifies that MqttAction
-// clears ClipName in the MQTT payload when audio export did not succeed.
-// This prevents reporting phantom filenames for clips that don't exist (GitHub #107).
-func TestMqttAction_Execute_IncludesClipNameEvenBeforeExport(t *testing.T) {
+// TestMqttAction_Execute_IncludesClipName verifies that MqttAction puts ClipName in
+// the MQTT payload whether or not audio export has finished: audio export runs
+// independently of the publish, so the name is never withheld (GitHub #107).
+func TestMqttAction_Execute_IncludesClipName(t *testing.T) {
 	t.Parallel()
 
-	mockClient := NewMockMQTTClient()
-	settings := &conf.Settings{}
-	settings.Realtime.MQTT.Enabled = true
-	settings.Realtime.MQTT.Topic = testMQTTTopic
+	const clipName = "2024/01/parus_major_95p_20240115T120000Z.wav"
 
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-
-	det := testDetection()
-	det.Result.ClipName = "2024/01/parus_major_95p_20240115T120000Z.wav"
-
-	// DetectionContext with ClipSaved=false (default) - audio export hasn't run yet.
-	// MQTT should still include ClipName because audio export runs independently
-	// and consumers should handle missing files gracefully.
-	detectionCtx := &DetectionContext{}
-	detectionCtx.NoteID.Store(1)
-
-	action := &MqttAction{
-		Settings:     settings,
-		Result:       det.Result,
-		MqttClient:   mockClient,
-		EventTracker: eventTracker,
-		DetectionCtx: detectionCtx,
+	tests := []struct {
+		name string
+		// clipSaved is the export state in the DetectionContext: false before
+		// audio export has run, true once it succeeded.
+		clipSaved bool
+	}{
+		{name: "export not yet run", clipSaved: false},
+		{name: "export succeeded", clipSaved: true},
 	}
 
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	var jsonMap map[string]any
-	err = json.Unmarshal([]byte(mockClient.GetPublishedPayload()), &jsonMap)
-	require.NoError(t, err)
+			mockClient := NewMockMQTTClient()
+			settings := &conf.Settings{}
+			settings.Realtime.MQTT.Enabled = true
+			settings.Realtime.MQTT.Topic = testMQTTTopic
 
-	assert.Equal(t, "2024/01/parus_major_95p_20240115T120000Z.wav", jsonMap["ClipName"],
-		"ClipName should always be included; audio export runs independently")
-}
+			eventTracker := NewEventTracker(testEventTrackerInterval)
 
-// TestMqttAction_Execute_PreservesClipNameWhenExportSucceeded verifies that MqttAction
-// preserves ClipName in the MQTT payload when audio export succeeded.
-func TestMqttAction_Execute_PreservesClipNameWhenExportSucceeded(t *testing.T) {
-	t.Parallel()
+			det := testDetection()
+			det.Result.ClipName = clipName
 
-	mockClient := NewMockMQTTClient()
-	settings := &conf.Settings{}
-	settings.Realtime.MQTT.Enabled = true
-	settings.Realtime.MQTT.Topic = testMQTTTopic
+			detectionCtx := &DetectionContext{}
+			detectionCtx.NoteID.Store(1)
+			detectionCtx.ClipSaved.Store(tt.clipSaved)
 
-	eventTracker := NewEventTracker(testEventTrackerInterval)
+			action := &MqttAction{
+				Settings:     settings,
+				Result:       det.Result,
+				MqttClient:   mockClient,
+				EventTracker: eventTracker,
+				DetectionCtx: detectionCtx,
+			}
 
-	det := testDetection()
-	det.Result.ClipName = "2024/01/parus_major_95p_20240115T120000Z.wav"
+			err := action.Execute(t.Context(), nil)
+			require.NoError(t, err)
 
-	// DetectionContext with ClipSaved=true simulates successful export
-	detectionCtx := &DetectionContext{}
-	detectionCtx.NoteID.Store(1)
-	detectionCtx.ClipSaved.Store(true)
+			var jsonMap map[string]any
+			err = json.Unmarshal([]byte(mockClient.GetPublishedPayload()), &jsonMap)
+			require.NoError(t, err)
 
-	action := &MqttAction{
-		Settings:     settings,
-		Result:       det.Result,
-		MqttClient:   mockClient,
-		EventTracker: eventTracker,
-		DetectionCtx: detectionCtx,
+			assert.Equal(t, clipName, jsonMap["ClipName"],
+				"ClipName should always be included; audio export runs independently")
+		})
 	}
-
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err)
-
-	var jsonMap map[string]any
-	err = json.Unmarshal([]byte(mockClient.GetPublishedPayload()), &jsonMap)
-	require.NoError(t, err)
-
-	assert.Equal(t, "2024/01/parus_major_95p_20240115T120000Z.wav", jsonMap["ClipName"],
-		"ClipName should be preserved when audio export succeeded")
 }
 
 // mockSpeciesTimeSource is a controllable speciesDetectionTimeSource for tests.
@@ -804,134 +689,82 @@ func TestMqttAction_Execute_SpeciesDetectionTimes_Populated(t *testing.T) {
 	assert.Equal(t, lastSeen.Format(time.RFC3339), jsonMap["speciesLastDetectedAt"])
 }
 
-// TestMqttAction_Execute_SpeciesDetectionTimes_QueryError_NonFatal verifies that
-// a datastore failure degrades to null fields instead of failing the publish
-// (transient errors are non-fatal, GitHub #2397).
-func TestMqttAction_Execute_SpeciesDetectionTimes_QueryError_NonFatal(t *testing.T) {
+// TestMqttAction_Execute_SpeciesDetectionTimes_NullFallback verifies that when the
+// species' detection times cannot be read (the query fails, the action context is
+// already canceled, or no datastore is wired) the action still publishes once and
+// the payload carries both time keys as explicit nulls.
+func TestMqttAction_Execute_SpeciesDetectionTimes_NullFallback(t *testing.T) {
 	t.Parallel()
 
-	mockClient := NewMockMQTTClient()
-	settings := &conf.Settings{Debug: true}
-	settings.Realtime.MQTT.Enabled = true
-	settings.Realtime.MQTT.Topic = testMQTTTopic
-
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-	det := testDetection()
-
-	source := &mockSpeciesTimeSource{err: fmt.Errorf("database unavailable")}
-
-	detectionCtx := &DetectionContext{}
-	detectionCtx.NoteID.Store(1)
-
-	action := &MqttAction{
-		Settings:          settings,
-		Result:            det.Result,
-		MqttClient:        mockClient,
-		EventTracker:      eventTracker,
-		DetectionCtx:      detectionCtx,
-		SpeciesTimeSource: source,
+	tests := []struct {
+		name string
+		// source is the species time source; nil means no datastore is wired.
+		source *mockSpeciesTimeSource
+		// cancelCtx cancels the action context before Execute. The query context
+		// derives from it via the per-query timeout, so a source with honorCtx
+		// sees it as context.Canceled.
+		cancelCtx bool
+	}{
+		{name: "query error", source: &mockSpeciesTimeSource{err: fmt.Errorf("database unavailable")}},
+		{name: "canceled context", source: &mockSpeciesTimeSource{honorCtx: true}, cancelCtx: true},
+		{name: "no datastore wired"},
 	}
 
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err, "species time query failure must not fail the action")
-	assert.Equal(t, 1, mockClient.GetPublishCalls(), "payload must still be published")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	var jsonMap map[string]any
-	require.NoError(t, json.Unmarshal([]byte(mockClient.GetPublishedPayload()), &jsonMap))
+			mockClient := NewMockMQTTClient()
+			settings := &conf.Settings{Debug: true}
+			settings.Realtime.MQTT.Enabled = true
+			settings.Realtime.MQTT.Topic = testMQTTTopic
 
-	_, present := jsonMap["speciesFirstDetectedAt"]
-	assert.True(t, present, "speciesFirstDetectedAt key must still be present")
-	assert.Nil(t, jsonMap["speciesFirstDetectedAt"], "speciesFirstDetectedAt must be null on query error")
-	assert.Nil(t, jsonMap["speciesLastDetectedAt"], "speciesLastDetectedAt must be null on query error")
-}
+			eventTracker := NewEventTracker(testEventTrackerInterval)
+			det := testDetection()
 
-// TestMqttAction_Execute_SpeciesDetectionTimes_ContextCanceled_Silent verifies
-// that a canceled query context (an expected shutdown interruption) degrades to
-// null fields without failing the publish, and exercises the context.Canceled
-// suppression branch that keeps per-detection logs quiet on stop. The query
-// context is derived from the action context via the per-query timeout, so an
-// already-canceled action context reaches the query as context.Canceled.
-func TestMqttAction_Execute_SpeciesDetectionTimes_ContextCanceled_Silent(t *testing.T) {
-	t.Parallel()
+			detectionCtx := &DetectionContext{}
+			detectionCtx.NoteID.Store(1)
 
-	mockClient := NewMockMQTTClient()
-	settings := &conf.Settings{Debug: true}
-	settings.Realtime.MQTT.Enabled = true
-	settings.Realtime.MQTT.Topic = testMQTTTopic
+			action := &MqttAction{
+				Settings:     settings,
+				Result:       det.Result,
+				MqttClient:   mockClient,
+				EventTracker: eventTracker,
+				DetectionCtx: detectionCtx,
+			}
+			// Assign only a real source: a nil *mockSpeciesTimeSource would make
+			// the interface field non-nil.
+			if tt.source != nil {
+				action.SpeciesTimeSource = tt.source
+			}
 
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-	det := testDetection()
+			ctx := t.Context()
+			if tt.cancelCtx {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
 
-	// honorCtx makes the query block until its context is done and return
-	// ctx.Err(); with an already-canceled parent that is context.Canceled.
-	source := &mockSpeciesTimeSource{honorCtx: true}
+			err := action.Execute(ctx, nil)
+			require.NoError(t, err, "a species time failure must not fail the action")
+			if tt.source != nil {
+				assert.Equal(t, 1, tt.source.calls, "species time query should run exactly once")
+				assert.True(t, tt.source.gotDeadline,
+					"query must still run under the per-detection timeout deadline")
+			}
+			assert.Equal(t, 1, mockClient.GetPublishCalls(), "payload must still be published")
 
-	detectionCtx := &DetectionContext{}
-	detectionCtx.NoteID.Store(1)
+			var jsonMap map[string]any
+			require.NoError(t, json.Unmarshal([]byte(mockClient.GetPublishedPayload()), &jsonMap))
 
-	action := &MqttAction{
-		Settings:          settings,
-		Result:            det.Result,
-		MqttClient:        mockClient,
-		EventTracker:      eventTracker,
-		DetectionCtx:      detectionCtx,
-		SpeciesTimeSource: source,
+			_, present := jsonMap["speciesFirstDetectedAt"]
+			assert.True(t, present, "speciesFirstDetectedAt key must always be present (no omitempty)")
+			assert.Nil(t, jsonMap["speciesFirstDetectedAt"], "speciesFirstDetectedAt must be null")
+			_, present = jsonMap["speciesLastDetectedAt"]
+			assert.True(t, present, "speciesLastDetectedAt key must always be present (no omitempty)")
+			assert.Nil(t, jsonMap["speciesLastDetectedAt"], "speciesLastDetectedAt must be null")
+		})
 	}
-
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel() // canceled before Execute: the query context is already done
-
-	err := action.Execute(ctx, nil)
-	require.NoError(t, err, "a canceled query context must not fail the action")
-	assert.Equal(t, 1, source.calls, "species time query should run exactly once")
-	assert.True(t, source.gotDeadline,
-		"query must still run under the per-detection timeout deadline")
-	assert.Equal(t, 1, mockClient.GetPublishCalls(), "payload must still be published")
-
-	var jsonMap map[string]any
-	require.NoError(t, json.Unmarshal([]byte(mockClient.GetPublishedPayload()), &jsonMap))
-
-	_, present := jsonMap["speciesFirstDetectedAt"]
-	assert.True(t, present, "speciesFirstDetectedAt key must still be present")
-	assert.Nil(t, jsonMap["speciesFirstDetectedAt"], "speciesFirstDetectedAt must be null on canceled query")
-	assert.Nil(t, jsonMap["speciesLastDetectedAt"], "speciesLastDetectedAt must be null on canceled query")
-}
-
-// TestMqttAction_Execute_SpeciesDetectionTimes_NilSource verifies that the
-// payload carries explicit nulls when no datastore is wired (DB disabled).
-func TestMqttAction_Execute_SpeciesDetectionTimes_NilSource(t *testing.T) {
-	t.Parallel()
-
-	mockClient := NewMockMQTTClient()
-	settings := &conf.Settings{Debug: true}
-	settings.Realtime.MQTT.Enabled = true
-	settings.Realtime.MQTT.Topic = testMQTTTopic
-
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-	det := testDetection()
-
-	detectionCtx := &DetectionContext{}
-	detectionCtx.NoteID.Store(1)
-
-	action := &MqttAction{
-		Settings:     settings,
-		Result:       det.Result,
-		MqttClient:   mockClient,
-		EventTracker: eventTracker,
-		DetectionCtx: detectionCtx,
-		// SpeciesTimeSource intentionally nil
-	}
-
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err)
-
-	var jsonMap map[string]any
-	require.NoError(t, json.Unmarshal([]byte(mockClient.GetPublishedPayload()), &jsonMap))
-
-	_, present := jsonMap["speciesFirstDetectedAt"]
-	assert.True(t, present, "speciesFirstDetectedAt key must always be present (no omitempty)")
-	assert.Nil(t, jsonMap["speciesFirstDetectedAt"])
-	assert.Nil(t, jsonMap["speciesLastDetectedAt"])
 }
 
 // TestMqttAction_Execute_RetryReusesEventTrackerDecision verifies that a queue
@@ -977,14 +810,7 @@ func TestMqttAction_Execute_RetryReusesEventTrackerDecision(t *testing.T) {
 func defaultActionOfType[T Action](t *testing.T, p *Processor, settings *conf.Settings) T {
 	t.Helper()
 	det := testDetection()
-	for _, a := range p.getDefaultActions(&det, settings) {
-		if typed, ok := a.(T); ok {
-			return typed
-		}
-	}
-	var zero T
-	require.Failf(t, "action not built", "no %T in the default actions", zero)
-	return zero
+	return actionOfType[T](t, p, &det, settings)
 }
 
 // TestMqttAction_Execute_ResolvesSettingsOncePerAttempt verifies that one

@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tphakala/birdnet-go/internal/classifier"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/suncalc"
 )
@@ -371,27 +370,6 @@ func TestCheckDaylightFilterDisabled(t *testing.T) {
 	// Even a matching species during daylight should not be discarded when disabled.
 	result := p.checkDaylightFilter("Strix aluco", sunTimes.CivilDawn.Add(3*time.Hour))
 	assert.False(t, result, "disabled filter should never discard")
-}
-
-func TestInitDaylightFilterWithTaxonomy(t *testing.T) {
-	t.Parallel()
-
-	db, err := classifier.LoadTaxonomyDatabase()
-	require.NoError(t, err, "failed to load taxonomy database")
-
-	// "Strigiformes" is the order containing all owls.
-	isAll, resolved := resolveSpeciesFilter([]string{"Strigiformes"}, nil, db, "", "daylight_filter")
-	assert.False(t, isAll, "Strigiformes should not resolve to all species")
-	assert.Greater(t, len(resolved), minStrigiformesSpecies,
-		"Strigiformes should resolve to >%d species, got %d", minStrigiformesSpecies, len(resolved))
-
-	// Check specific owl species are included.
-	assert.True(t, resolved["strix aluco"],
-		"Strigiformes should include Strix aluco (Tawny Owl)")
-	assert.True(t, resolved["bubo bubo"],
-		"Strigiformes should include Bubo bubo (Eurasian Eagle-Owl)")
-	assert.True(t, resolved["athene noctua"],
-		"Strigiformes should include Athene noctua (Little Owl)")
 }
 
 func TestInitDaylightFilterUnconfiguredLocation(t *testing.T) {

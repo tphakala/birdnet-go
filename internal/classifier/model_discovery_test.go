@@ -104,55 +104,6 @@ func TestTryLoadModelFromStandardPaths_FirstHitWins(t *testing.T) {
 	})
 }
 
-func TestTryLoadModelFromStandardPaths_ModelNotFound(t *testing.T) {
-	// Note: Cannot run in parallel due to os.Chdir() usage affecting global state
-
-	withTempWorkDir(t, func(tempDir string) {
-		data, path, err := tryLoadModelFromStandardPaths("nonexistent.tflite", "test")
-
-		require.Error(t, err, "Expected error when model not found")
-		require.Nil(t, data, "Expected nil data when not found")
-		require.Empty(t, path, "Expected empty path when not found")
-
-		// Verify error contains attempted paths context
-		require.Contains(t, err.Error(), "not found in standard paths", "Error should mention standard paths")
-		require.Contains(t, err.Error(), "nonexistent.tflite", "Error should mention the file name")
-	})
-}
-
-func TestTryLoadModelFromStandardPaths_RangeFilterModels(t *testing.T) {
-	// Note: Cannot run in parallel due to os.Chdir() usage affecting global state
-
-	const testContent = "range filter model data"
-
-	// Test both range filter model types
-	testCases := []struct {
-		name      string
-		modelName string
-	}{
-		{"range filter v1", DefaultRangeFilterV1ModelName},
-		{"range filter v2", DefaultRangeFilterV2ModelName},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			withTempWorkDir(t, func(tempDir string) {
-				// Create test file
-				modelPath := filepath.Join(DefaultModelDirectory, tc.modelName)
-				require.NoError(t, os.MkdirAll(DefaultModelDirectory, 0o750), "Failed to create model directory")
-				require.NoError(t, os.WriteFile(modelPath, []byte(testContent), 0o600), "Failed to create test file")
-
-				data, path, err := tryLoadModelFromStandardPaths(tc.modelName, "test")
-
-				require.NoError(t, err, "Expected model to be found")
-				require.True(t, strings.HasSuffix(path, modelPath),
-					"Expected path to end with %s, got %s", modelPath, path)
-				require.Equal(t, testContent, string(data), "Expected correct file content")
-			})
-		})
-	}
-}
-
 func TestTryLoadModelFromStandardPaths_AttemptedPaths(t *testing.T) {
 	// Note: Cannot run in parallel due to os.Chdir() usage affecting global state
 

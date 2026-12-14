@@ -340,7 +340,7 @@ func postBatch(t *testing.T, e *echo.Echo, handler func(echo.Context) error, bod
 	require.Equal(t, http.StatusOK, rec.Code)
 }
 
-// levelRecorder records the debug and error messages of a handler logger.
+// levelRecorder records the debug, warn and error messages of a handler logger.
 // Everything else goes to the embedded discarding logger, so a call the test
 // does not expect (Module, With, Log) cannot hit a nil interface.
 type levelRecorder struct {
@@ -348,6 +348,7 @@ type levelRecorder struct {
 	mu          sync.Mutex
 	debugs      []string
 	debugFields map[string][]logger.Field
+	warns       []string
 	errs        []string
 }
 
@@ -357,7 +358,12 @@ func newLevelRecorder() *levelRecorder {
 
 func (r *levelRecorder) Trace(string, ...logger.Field) {}
 func (r *levelRecorder) Info(string, ...logger.Field)  {}
-func (r *levelRecorder) Warn(string, ...logger.Field)  {}
+
+func (r *levelRecorder) Warn(msg string, _ ...logger.Field) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.warns = append(r.warns, msg)
+}
 
 func (r *levelRecorder) Debug(msg string, fields ...logger.Field) {
 	r.mu.Lock()
@@ -389,10 +395,13 @@ func (r *levelRecorder) Error(msg string, _ ...logger.Field) {
 }
 
 // TestGetDetections_RequestEnded pins how a list request whose context is done
-// is answered and logged: client disconnect as 499 and deadline as 408, both at
-// debug with nothing at error and no datastore query (the strict mock fails on
-// any unexpected call); a datastore error that only wraps a context error while
-// the request is still live keeps the 500 response and its error log.
+// is answered and logged. A client disconnect is answered 499 and a deadline
+// 408, both logged at debug with nothing at error and no datastore query (the
+// strict mock fails on any unexpected call). The debug line carries the
+// correlation id the client received and the request method, so the response
+// can be traced back to the log. A datastore error that only wraps a context
+// error while the request is still live keeps the 500 response and its error
+// log.
 func TestGetDetections_RequestEnded(t *testing.T) {
 	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	t.Cleanup(cancelExpired)
@@ -432,8 +441,18 @@ func TestGetDetections_RequestEnded(t *testing.T) {
 			assert.Equal(t, tt.wantStatus, resp.Code)
 			assert.Equal(t, 0, h.DetectionCache.Len())
 			if tt.wantDebug {
-				assert.NotEmpty(t, rec.debugs, "logged at debug")
 				assert.Empty(t, rec.errs, "nothing at error")
+
+				var body apicore.ErrorResponse
+				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
+				require.NotEmpty(t, body.CorrelationID)
+				const msg = "Detections request ended before completion"
+				id, ok := rec.debugField(msg, "correlation_id")
+				require.True(t, ok, "the request-ended line logs correlation_id")
+				assert.Equal(t, body.CorrelationID, id)
+				method, ok := rec.debugField(msg, "method")
+				require.True(t, ok, "the request-ended line logs method")
+				assert.Equal(t, http.MethodGet, method)
 			} else {
 				assert.Empty(t, rec.debugs)
 				assert.NotEmpty(t, rec.errs, "a live request keeps its error log")
@@ -494,34 +513,4 @@ func TestGetDetections_LoaderPanicIsLogged(t *testing.T) {
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	assert.Contains(t, rec.errs, "Detection page loader panicked")
-}
-
-// TestGetDetections_RequestEndedLogsCorrelationID pins that the debug line for a
-// request that ended carries the correlation id the client received, so the
-// response can be traced back to the log.
-func TestGetDetections_RequestEndedLogsCorrelationID(t *testing.T) {
-	canceled, cancel := context.WithCancel(t.Context())
-	cancel()
-	e, _, h := setupTestEnvironment(t)
-	rec := newLevelRecorder()
-	h.APILogger = rec
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v2/detections?queryType=search&search=Crow", http.NoBody).WithContext(canceled)
-	resp := httptest.NewRecorder()
-	c := e.NewContext(req, resp)
-	c.SetPath("/api/v2/detections")
-	require.NoError(t, h.GetDetections(c))
-	require.Equal(t, apicore.StatusClientClosedRequest, resp.Code)
-
-	var body apicore.ErrorResponse
-	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
-	require.NotEmpty(t, body.CorrelationID)
-
-	const msg = "Detections request ended before completion"
-	id, ok := rec.debugField(msg, "correlation_id")
-	require.True(t, ok, "the request-ended line logs correlation_id")
-	assert.Equal(t, body.CorrelationID, id)
-	method, ok := rec.debugField(msg, "method")
-	require.True(t, ok, "the request-ended line logs method")
-	assert.Equal(t, http.MethodGet, method)
 }

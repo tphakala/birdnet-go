@@ -372,6 +372,8 @@ func TestMySQL_V2Initialize_ConvertEmptyTables_WriterBlockedUntilConverted(t *te
 func TestMySQL_V2Initialize_ConvertEmptyTables_LockTimeoutSkipsTableAndBootContinues(t *testing.T) {
 	useSchemaDefault(t, charsetTestLatin1DDL)
 	createOldReleaseSchema(t, false)
+	// The first boot waits on the table the holder keeps locked.
+	setTableLockWaitForTest(t, testTableLockWaitSeconds)
 
 	// READ, not WRITE: AutoMigrate must still be able to read the table.
 	sqlDB, err := coexTestDB.DB()
@@ -406,6 +408,8 @@ func TestMySQL_V2Initialize_ConvertEmptyTables_LockTimeoutSkipsTableAndBootConti
 	assert.NotContains(t, report.NonUTF8MB4Tables(), "dynamic_thresholds", "the next table is still handled")
 
 	release()
+	// The second boot waits on no lock, so it keeps the production bound.
+	setTableLockWaitForTest(t, defaultMixedSchemaLockWaitSeconds)
 	mgr2 := newTestMySQLManager(t, false)
 	t.Cleanup(func() { _ = mgr2.Close() })
 	require.NoError(t, mgr2.Initialize())

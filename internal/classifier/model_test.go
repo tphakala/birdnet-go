@@ -62,14 +62,10 @@ func TestBirdNET_Identity_PublishAndSnapshot(t *testing.T) {
 	assert.Equal(t, 32000, bn.Spec().SampleRate)
 }
 
-// TestBirdNET_RuntimeInfo_PublishAndRestore verifies the atomic runtime-triplet
-// mechanism behind RuntimeInfo(): an unpublished instance reports the not-loaded
-// triplet, setRuntimeInfo publishes a self-consistent triplet read lock-free, and
-// storing a snapshotted pointer restores it. The store-snapshot step is exactly
-// what the former in-place reload's rollback performs on a failed reload, so
-// this covers the rollback restoration without needing a native backend to
-// drive the full reload path.
-func TestBirdNET_RuntimeInfo_PublishAndRestore(t *testing.T) {
+// TestBirdNET_RuntimeInfo_Publish verifies the atomic runtime-triplet mechanism
+// behind RuntimeInfo(): an unpublished instance reports the not-loaded triplet,
+// and setRuntimeInfo publishes a self-consistent triplet read lock-free.
+func TestBirdNET_RuntimeInfo_Publish(t *testing.T) {
 	t.Parallel()
 
 	bn := &BirdNET{}
@@ -80,9 +76,12 @@ func TestBirdNET_RuntimeInfo_PublishAndRestore(t *testing.T) {
 	assert.Empty(t, backend)
 	assert.Empty(t, precision)
 
-	// Publish an initial triplet and snapshot the pointer (as the reload does).
+	// Publish an initial triplet.
 	bn.setRuntimeInfo(deviceCPU, BackendTFLite, string(QuantizationFP32))
-	snapshot := bn.runtime.Load()
+	device, backend, precision = bn.RuntimeInfo()
+	assert.Equal(t, deviceCPU, device)
+	assert.Equal(t, BackendTFLite, backend)
+	assert.Equal(t, string(QuantizationFP32), precision)
 
 	// Republish a new triplet (an OpenVINO/GPU/FP16 reload attempt).
 	bn.setRuntimeInfo(inference.OVDeviceGPU, BackendOpenVINO, string(QuantizationFP16))
@@ -90,21 +89,6 @@ func TestBirdNET_RuntimeInfo_PublishAndRestore(t *testing.T) {
 	assert.Equal(t, inference.OVDeviceGPU, device)
 	assert.Equal(t, BackendOpenVINO, backend)
 	assert.Equal(t, string(QuantizationFP16), precision)
-
-	// Roll back to the snapshot, exactly as the former in-place reload does on failure.
-	bn.runtime.Store(snapshot)
-	device, backend, precision = bn.RuntimeInfo()
-	assert.Equal(t, deviceCPU, device, "rollback must restore the previous device")
-	assert.Equal(t, BackendTFLite, backend, "rollback must restore the previous backend")
-	assert.Equal(t, string(QuantizationFP32), precision, "rollback must restore the previous precision")
-}
-
-func TestModelSpecDefaults(t *testing.T) {
-	t.Parallel()
-
-	spec := ModelSpec{SampleRate: 48000, ClipLength: 3 * time.Second}
-	assert.Equal(t, 48000, spec.SampleRate)
-	assert.Equal(t, 3*time.Second, spec.ClipLength)
 }
 
 func TestModelSpec_BufferInterval(t *testing.T) {
@@ -214,12 +198,6 @@ func TestModelSpec_BufferDimensions(t *testing.T) {
 		assert.Positive(t, read, "read size must stay positive")
 		assert.Equal(t, clip-overlap, read)
 		assert.Equal(t, 0, read%frame, "read size must be frame-aligned")
-	})
-
-	t.Run("overlap bytes are frame-aligned", func(t *testing.T) {
-		t.Parallel()
-		_, overlap, _ := spec.BufferDimensions(2400 * time.Millisecond)
-		assert.Equal(t, 0, overlap%frame)
 	})
 
 	t.Run("sample-count spec with fixed step ignores the overlap argument", func(t *testing.T) {

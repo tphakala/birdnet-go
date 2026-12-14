@@ -134,6 +134,10 @@ type Processor struct {
 	preRenderer      PreRendererSubmit  // Spectrogram pre-renderer for background generation
 	preRendererOnce  sync.Once          // Ensures pre-renderer is initialized only once
 	startOnce        sync.Once          // Ensures Start() is called only once
+	// preRendererSFS is the SecureFS root initPreRenderer opened for the
+	// pre-renderer. The processor owns it: PreRenderer.Stop never closes an
+	// injected SecureFS, so stopPreRenderer closes it, once, via Swap.
+	preRendererSFS atomic.Pointer[securefs.SecureFS]
 	// SSE related fields
 	SSEBroadcaster      func(note *datastore.Note, birdImage *imageprovider.BirdImage) error // Function to broadcast detection via SSE
 	sseBroadcasterMutex sync.RWMutex                                                         // Mutex to protect SSE broadcaster access
@@ -274,7 +278,7 @@ func normalDetectionWindow(settings *conf.Settings) time.Duration {
 
 type Detections struct {
 	CorrelationID string                       // Unique detection identifier for log correlation
-	pcmData3s     []byte                       // 3s PCM data containing the detection
+	soundscape    birdweather.Soundscape       // Analysis window of the model that scored the detection, with its sample rate
 	Result        detection.Result             // Detection result containing highest match
 	Results       []detection.AdditionalResult // Additional BirdNET prediction results
 }
@@ -379,7 +383,7 @@ func pendingKeyForDetection(sourceID string, det *Detections) string {
 // when filtering is disabled (level 0). It analyzes current overlap settings
 // and suggests an appropriate filter level that matches the user's configuration.
 func suggestLevelForDisabledFilter(overlap float64) {
-	recommendedLevel, _ := getRecommendedLevelForOverlap(overlap)
+	recommendedLevel := getRecommendedLevelForOverlap(overlap)
 	if recommendedLevel > 0 {
 		GetLogger().Info("False positive filtering is disabled",
 			logger.Int("current_level", 0),
@@ -411,7 +415,7 @@ func suggestLevelForDisabledFilter(overlap float64) {
 func validateOverlapForLevel(level int, overlap, minOverlap float64, minDetections int) {
 	if overlap < minOverlap {
 		// Overlap is too low for this level
-		recommendedForCurrent, _ := getRecommendedLevelForOverlap(overlap)
+		recommendedForCurrent := getRecommendedLevelForOverlap(overlap)
 		GetLogger().Warn("Overlap below recommended minimum for filtering level",
 			logger.Int("level", level),
 			logger.String("level_name", getLevelName(level)),
@@ -1065,7 +1069,7 @@ func (p *Processor) processResults(settings *conf.Settings, item classifier.Resu
 		// species passes the range filter. This is independent of whether the
 		// detection is saved below (saved detections also clear this bar).
 		if result.Confidence > baseThreshold {
-			inRange := passesRangeFilter(item.ModelID, settings, result.Species)
+			inRange := classifier.PassesRangeFilter(item.ModelID, settings, result.Species)
 			p.updateLastDetection(item.ModelID, commonName, scientificName, float64(result.Confidence), feedTime, inRange, feedThrottle)
 		}
 
@@ -1249,33 +1253,6 @@ func (p *Processor) parseAndValidateSpecies(settings *conf.Settings, result data
 	return
 }
 
-// shouldApplyRangeFilter returns true if the given model should have its
-// detections filtered by the geographic range filter. The decision is a registry
-// capability, not a display-name check: BirdNET (any version) and Perch participate
-// (their label spaces are range-filter compatible), while Bat and BSG classify their
-// own label spaces and never participate. An unknown or custom model ID does NOT
-// participate: its label space is arbitrary, and unregistered IDs never reach a live
-// detection anyway (LoadModel rejects them), so this only pins the intended semantics.
-// Perch returns scientific-name labels, and the included-species set stores
-// scientific names for O(1) lookup, so the normal range list applies even when the
-// active range model is the embedded BirdNET geomodel rather than v3.
-func shouldApplyRangeFilter(modelID string, settings *conf.Settings) bool {
-	if settings == nil || !settings.BirdNET.LocationConfigured {
-		return false
-	}
-	return classifier.ParticipatesInRangeFilter(modelID)
-}
-
-// passesRangeFilter reports whether rawLabel survives the range filter for the
-// given model under the given settings snapshot: always true when the filter
-// does not apply (see shouldApplyRangeFilter), otherwise true when the species
-// is on the included list. The Last-heard feed, the primary gate in
-// shouldFilterDetection and the stored alternates all use it, so they agree on
-// one chunk.
-func passesRangeFilter(modelID string, settings *conf.Settings, rawLabel string) bool {
-	return !shouldApplyRangeFilter(modelID, settings) || settings.IsSpeciesIncluded(rawLabel)
-}
-
 // isRangeExemptLabel reports whether rawLabel is a sound-event, human or dog
 // class. Stored alternates of these classes are never range-filtered: they are
 // not geographic species, so an included list built from species ranges says
@@ -1376,7 +1353,7 @@ func (p *Processor) shouldFilterDetection(settings *conf.Settings, result datast
 		return true, confidenceThreshold
 	}
 
-	if !passesRangeFilter(modelID, settings, result.Species) {
+	if !classifier.PassesRangeFilter(modelID, settings, result.Species) {
 		if settings.Debug {
 			GetLogger().Debug("species not on included list",
 				logger.String("species", result.Species),
@@ -1413,7 +1390,7 @@ func isSpeciesExcluded(commonName, scientificName string, excludeList []string) 
 // createDetection creates a detection object with all necessary information.
 // Every finite alternate prediction is carried on the returned Detections, so no
 // pipeline stage sees a trimmed list. Alternates that fail the range filter under
-// the given settings snapshot (see passesRangeFilter; sound-event, human and dog
+// the given settings snapshot (see classifier.PassesRangeFilter; sound-event, human and dog
 // classes are exempt) are tagged OutOfRange. The save step (storedAlternates)
 // drops tagged rows and rows below BirdNET.AlternateMinConfidence; the primary
 // detection and the privacy and dog filters, which read the classifier results,
@@ -1463,7 +1440,7 @@ func (p *Processor) createDetection(settings *conf.Settings, item classifier.Res
 	// and tag alternates that fail the same range rule as the primary, judged
 	// against this chunk's settings snapshot, so the save step can drop them.
 	keep := func(rawLabel string) bool {
-		return passesRangeFilter(item.ModelID, settings, rawLabel) || isRangeExemptLabel(rawLabel)
+		return classifier.PassesRangeFilter(item.ModelID, settings, rawLabel) || isRangeExemptLabel(rawLabel)
 	}
 	additionalResults := convertToAdditionalResults(item.Results, scientificName, keep)
 
@@ -1477,9 +1454,13 @@ func (p *Processor) createDetection(settings *conf.Settings, item classifier.Res
 	// Generate unique correlation ID for detection tracking
 	correlationID := p.generateCorrelationID(commonName, item.StartTime)
 
+	// An unknown model leaves the rate at 0, which the BirdWeather action refuses
+	// to upload.
+	spec, _ := classifier.GetModelSpec(item.ModelID)
+
 	return Detections{
 		CorrelationID: correlationID,
-		pcmData3s:     item.PCMdata,
+		soundscape:    birdweather.Soundscape{PCMData: item.PCMdata, SampleRate: spec.EffectiveSampleRate()},
 		Result:        detectionResult,
 		Results:       additionalResults,
 	}
@@ -2044,30 +2025,24 @@ func (p *Processor) processApprovedDetection(item *PendingDetection, speciesName
 		item.Detection.Result.ModelContributions = resultModelContributions(item.ModelContributions, p.activeModelIDs(item.Source))
 	}
 
-	actionList := p.getActionsForItem(&item.Detection, settings)
-	for _, action := range actionList {
-		task := &Task{Type: TaskTypeAction, Detection: taskDetectionFor(&item.Detection, action), Action: action}
-		if err := p.EnqueueTask(task); err != nil {
-			// Check error message instead of using errors.Is to avoid import cycle
-			if err.Error() == "worker queue is full" {
-				GetLogger().Warn("worker queue is full, dropping task",
-					logger.String("species", speciesName),
-					logger.String("operation", "enqueue_task"),
-					logger.String("error", "queue_full"))
-			} else {
-				sanitizedErr := privacy.WrapError(err)
-				GetLogger().Error("failed to enqueue task",
-					logger.Any("error", sanitizedErr),
-					logger.String("species", speciesName),
-					logger.String("operation", "enqueue_task"))
-			}
-			continue
-		}
-	}
+	p.enqueueActions(&item.Detection, p.getActionsForItem(&item.Detection, settings))
 
 	// Update BirdNET metrics detection counter if enabled
 	if settings.Realtime.Telemetry.Enabled && p.Metrics != nil && p.Metrics.BirdNET != nil {
 		p.Metrics.BirdNET.IncrementDetectionCounter(item.Detection.Result.Species.CommonName)
+	}
+}
+
+// enqueueActions queues one job per action of the detection det. EnqueueTaskCtx
+// logs a refused enqueue (a full or stopped queue, or any other queue error)
+// itself, at the level its cause calls for. An action whose job could not be
+// queued is told that it will never run (notifyJobLost).
+func (p *Processor) enqueueActions(det *Detections, actions []Action) {
+	for _, action := range actions {
+		task := &Task{Type: TaskTypeAction, Detection: taskDetectionFor(det, action), Action: action}
+		if err := p.EnqueueTask(task); err != nil {
+			notifyJobLost(action)
+		}
 	}
 }
 
@@ -2680,7 +2655,7 @@ func (p *Processor) getDefaultActions(det *Detections, settings *conf.Settings) 
 				EventTracker:  p.GetEventTracker(),
 				BwClient:      bwClient,
 				Result:        det.Result, // Domain model (single source of truth)
-				pcmData:       det.pcmData3s,
+				soundscape:    det.soundscape,
 				RetryConfig:   bwRetryConfig,
 				CorrelationID: det.CorrelationID,
 				liveSettings:  p.currentSettings,
@@ -3022,13 +2997,6 @@ func (p *Processor) getDisplayNameForSource(sourceID string) string {
 	return privacy.SanitizeRTSPUrl(sourceID)
 }
 
-// Shutdown gracefully stops all processor components using a default combined timeout.
-func (p *Processor) Shutdown() error {
-	ctx, cancel := context.WithTimeout(context.Background(), DefaultFlushTimeout+30*time.Second)
-	defer cancel()
-	return p.ShutdownWithContext(ctx)
-}
-
 // cancelThresholdLifecycle cancels the threshold persistence and cleanup
 // goroutines. It reads the cancel func under thresholdsMutex; when the mutex is
 // not free at once it waits for it in a goroutine at most until ctx ends, and
@@ -3061,7 +3029,9 @@ func (p *Processor) cancelThresholdLifecycle(ctx context.Context) {
 }
 
 // ShutdownWithContext gracefully stops all processor components, respecting
-// the provided context deadline for all internal waits.
+// the provided context deadline for all internal waits. It also stops the
+// spectrogram pre-renderer and releases the export directory handle opened for
+// it (see stopPreRenderer).
 func (p *Processor) ShutdownWithContext(ctx context.Context) error {
 	// Stop discovery debounce timer to prevent late publishes during shutdown
 	p.discoveryDebounceMu.Lock()
@@ -3113,10 +3083,8 @@ func (p *Processor) ShutdownWithContext(ctx context.Context) error {
 		p.workerCancel()
 	}
 
-	// Stop the spectrogram pre-renderer
-	if p.preRenderer != nil {
-		p.preRenderer.Stop()
-	}
+	// Stop the spectrogram pre-renderer and release its export directory handle
+	p.stopPreRenderer()
 
 	// Release the Silero VAD detector (privacy filter). The gate mutex makes this
 	// block until any in-flight inference completes before the ONNX session is
@@ -3256,8 +3224,27 @@ func generateRandomHex(length int) string {
 	return hex
 }
 
+// stopPreRenderer stops the spectrogram pre-renderer, then closes the SecureFS
+// root initPreRenderer opened for it, which Windows would otherwise keep from
+// renaming or deleting the export directory until exit. Safe to call repeatedly
+// and concurrently. p.preRenderer is not cleared: actions read it without a lock.
+func (p *Processor) stopPreRenderer() {
+	if p.preRenderer != nil {
+		p.preRenderer.Stop()
+	}
+	if sfs := p.preRendererSFS.Swap(nil); sfs != nil {
+		if err := sfs.Close(); err != nil {
+			GetLogger().Warn("Failed to close pre-renderer SecureFS",
+				logger.Error(err),
+				logger.String("operation", "prerenderer_close_securefs"))
+		}
+	}
+}
+
 // initPreRenderer initializes the spectrogram pre-renderer if enabled.
 // This is called during processor initialization if spectrogram pre-rendering is enabled in settings.
+// The processor owns the SecureFS it opens for the pre-renderer and closes it in
+// stopPreRenderer.
 func (p *Processor) initPreRenderer() {
 	p.preRendererOnce.Do(func() {
 		// Validate export path
@@ -3306,6 +3293,7 @@ func (p *Processor) initPreRenderer() {
 		pr.Start()
 
 		p.preRenderer = pr
+		p.preRendererSFS.Store(sfs)
 
 		GetLogger().Info("Spectrogram pre-renderer initialized",
 			logger.String("size", p.Settings.Realtime.Dashboard.Spectrogram.Size),

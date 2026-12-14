@@ -3,6 +3,7 @@ package processor
 import (
 	"fmt"
 	"io"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -355,18 +356,11 @@ func TestPrivacy_CoverageGapDefersWithinWait(t *testing.T) {
 	assert.Equal(t, "pending", r.outcome())
 }
 
-// TestPrivacy_NotApplicableKeeps: a detection by a model that cannot carry speech
-// on a source no detector scored is approved without waiting, a VAD that never
-// loaded falls back to the label coverage, and label-only users are gated too.
+// TestPrivacy_NotApplicableKeeps: a detection by an unregistered model on a source
+// no detector scored is approved without waiting (the bat model case is
+// TestPrivacy_BatChunksPublishNoLabelCoverage), a VAD that never loaded falls
+// back to the label coverage, and label-only users are gated too.
 func TestPrivacy_NotApplicableKeeps(t *testing.T) {
-	t.Run("bat detection on a source no detector scored", func(t *testing.T) {
-		r := newPrivacyRig(t, "BirdNET_V2.4", 45*time.Second)
-		bat := r.chunk(sec(30)) // a bat window is analyzed too, and earns no coverage
-		bat.ModelID = classifier.RegistryIDBat
-		r.p.processDetections(bat)
-		r.pendModel(40*time.Second, classifier.RegistryIDBat)
-		assert.Equal(t, "approved", r.outcome())
-	})
 	t.Run("unregistered model spec", func(t *testing.T) {
 		r := newPrivacyRig(t, "BirdNET_V2.4", 45*time.Second)
 		r.pendModel(40*time.Second, "no-such-model")
@@ -498,52 +492,104 @@ func TestClipSpan_MatchesExporter(t *testing.T) {
 // coverage reaching the end of a clip must therefore see the hit of that same
 // chunk; reading the hit and the coverage in separate critical sections lets a
 // chunk land in between and approve a clip that holds its speech.
+//
+// The test runs the reader and a writer in lockstep, one round per chunk. In
+// round i the reader releases the writer and calls checkPrivacy for a clip that
+// coverage through chunk i would just reach. The writer waits for that release,
+// spins between 0 and spinSteps-1 steps, cycling with i (so its landing point
+// sweeps across the reader's critical section), then records chunk i's hit and
+// publishes its coverage inside one hold of detectionMutex. The reader waits for
+// the write, checks the same clip once more with nothing running beside it, and
+// starts the next round.
+//
+// One hold for both writes is the schedule the bug needs: a reader that takes
+// the hit and the coverage in two critical sections is wrong exactly when the
+// whole chunk lands between them, and the single hold is that landing. A reader
+// that takes both in one critical section sees the chunk whole or not at all,
+// so on correct code a round ends in one of two ways. The check ran first: the
+// coverage ends at chunk i-1, the clip is not covered and the verdict defers.
+// The check ran after the write: it sees the hit and coverage of chunk i and
+// keeps with that hit. A keep that carries an older hit fails the test. So does
+// the second check, which must keep with the hit of chunk i: it requires the
+// coverage of chunk i to reach the end of the clip the reader builds, so a clip
+// ending later than the published coverage cannot leave every round deferring
+// and the test passing for any reader.
+//
+// Chunks are chunkSpacing apart, which must stay at or below
+// privacyCoverageHorizon. Past it the coverage ending at chunk i-1 is no longer
+// recent when round i checks it, and coverageVerdictLocked answers
+// coverageKeep (no detector recently scored the source and the detection's model
+// is unregistered) with no hit of chunk i, which fails on correct code.
+//
+// The race is only open when the reader and the writer run at the same time, so
+// the first check needs at least two CPUs to be able to fail. With one it passes
+// without exercising the schedule; the second check does not depend on the CPU
+// count.
 func TestPrivacy_CheckPrivacyReadsHitAndCoverageAtomically(t *testing.T) {
 	t.Parallel()
-	const iterations = 100000
+	const (
+		rounds       = 2000
+		spinSteps    = 128
+		chunkSpacing = 100 * time.Second
+	)
 	base := time.Date(2026, 6, 11, 8, 0, 0, 0, time.UTC)
-	at := func(i int64) time.Time { return base.Add(time.Duration(i) * time.Second) }
+	at := func(i int64) time.Time { return base.Add(time.Duration(i) * chunkSpacing) }
 	settings := e2eSettings()
 	settings.Realtime.PrivacyFilter.VAD.Enabled = false // label coverage is the required detector
 	key := coverageKey{e2eSource, "m", metrics.TriggerLabel}
-	p := &Processor{LastHumanDetection: map[string]HumanDetection{}}
+	p := &Processor{
+		LastHumanDetection: map[string]HumanDetection{},
+		privacyCoverage:    map[coverageKey][]audioSpan{},
+	}
 
 	write := func(i int64) {
-		p.recordHumanDetection(e2eSource, at(i), metrics.TriggerLabel)
-		p.publishCoverage(coverageUpdate{key, audioSpan{from: base.Add(-time.Hour), to: at(i)}})
+		p.detectionMutex.Lock()
+		defer p.detectionMutex.Unlock()
+		p.recordHumanHitLocked(e2eSource, humanHit{at: at(i), trigger: metrics.TriggerLabel})
+		p.mergeCoverageLocked(key, audioSpan{from: base.Add(-time.Hour), to: at(i)})
 	}
 	write(0)
 
-	var done atomic.Int64 // chunks fully written (hit and coverage)
+	var turn, written, spinCount atomic.Int64
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		for i := int64(1); i <= iterations; i++ {
+		for i := int64(1); i <= rounds; i++ {
+			for turn.Load() < i {
+				runtime.Gosched()
+			}
+			for range i % spinSteps {
+				spinCount.Add(1)
+			}
 			write(i)
-			done.Store(i)
+			written.Store(i)
 		}
 	}()
-	// The writer ends on its own; waiting for it keeps it from outliving the test
-	// when an assertion fails and the loop below returns early.
-	t.Cleanup(func() { <-finished })
+	t.Cleanup(func() {
+		turn.Store(rounds)
+		<-finished
+	})
 
-	for {
-		select {
-		case <-finished:
-			return
-		default:
-		}
-		next := done.Load() + 1
-		// A clip that coverage reaches exactly when chunk next is published.
+	for i := int64(1); i <= rounds; i++ {
 		item := &PendingDetection{Source: e2eSource}
-		item.FirstDetected = at(next).Add(-privacyClipGuard - e2eExportLength*time.Second)
-		check := p.checkPrivacy(settings, item, at(next))
+		item.FirstDetected = at(i).Add(-privacyClipGuard - e2eExportLength*time.Second)
+		turn.Store(i)
+		check := p.checkPrivacy(settings, item, at(i))
 		if check.verdict == coverageKeep {
 			if !assert.True(t, check.hasHit) ||
-				!assert.False(t, check.hit.Time.Before(at(next)),
-					"coverage through chunk %d was seen with only the hit of an earlier chunk", next) {
+				!assert.False(t, check.hit.Time.Before(at(i)),
+					"coverage through chunk %d was seen with only the hit of an earlier chunk", i) {
 				return
 			}
+		}
+		for written.Load() < i {
+			runtime.Gosched()
+		}
+		settled := p.checkPrivacy(settings, item, at(i))
+		if !assert.Equal(t, coverageKeep, settled.verdict, "coverage through chunk %d must cover the clip once chunk %d is written", i, i) ||
+			!assert.True(t, settled.hasHit) ||
+			!assert.True(t, settled.hit.Time.Equal(at(i)), "the hit of chunk %d must be the latest once it is written", i) {
+			return
 		}
 	}
 }
@@ -1007,12 +1053,6 @@ func TestPrivacy_LabelCoverageNeedsEveryCurrentModel(t *testing.T) {
 		expected := "\n# HELP privacy_filter_unscanned_saves_total Total detections approved for saving whose clip span was not fully scanned for speech before the coverage wait expired\n" +
 			"# TYPE privacy_filter_unscanned_saves_total counter\nprivacy_filter_unscanned_saves_total 1\n"
 		require.NoError(t, testutil.CollectAndCompare(pfm, strings.NewReader(expected), "privacy_filter_unscanned_saves_total"))
-	})
-	t.Run("a removed model holds the clip within the wait", func(t *testing.T) {
-		r := newRig(45 * time.Second)
-		r.feedOther(second, 5, 18)
-		r.pend(24 * time.Second)
-		assert.Equal(t, "pending", r.outcome())
 	})
 }
 

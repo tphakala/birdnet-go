@@ -54,7 +54,9 @@ type predictionsPass struct {
 // tables as well. It writes neither the migration phase nor the progress
 // counters. It returns datastoreV2.ErrRelatedSyncNotRecorded when the related
 // data was not copied by this version for the current migration attempt.
-// Phases that fail do not stop the others; the errors are joined.
+// Phases that fail do not stop the others; the errors are joined. In an interrupted
+// final drain (see interruptible) a phase that stops at a check returns
+// errDrainInterrupted.
 func (m *RelatedDataMigrator) SyncTail(ctx context.Context, fullScan bool) (TailSyncResult, error) {
 	var result TailSyncResult
 	if m.legacyStore == nil {
@@ -113,6 +115,33 @@ func (m *RelatedDataMigrator) SyncTail(ctx context.Context, fullScan bool) (Tail
 	return result, errors.Join(errs...)
 }
 
+// interruptible returns a copy of m whose related data passes stop at their next check
+// once interrupted reports true: before and after a legacy read, before a review is
+// compared and before a lock is removed. Worker.InterruptDrain says what they
+// complete.
+func (m *RelatedDataMigrator) interruptible(interrupted func() bool) *RelatedDataMigrator {
+	c := *m
+	c.interrupted = interrupted
+	return &c
+}
+
+// isInterrupted reports whether the pass has to stop (see interruptible).
+func (m *RelatedDataMigrator) isInterrupted() bool {
+	return m.interrupted != nil && m.interrupted()
+}
+
+// checkStop returns the error that ends a pass before its next legacy read: the
+// context is done or the final drain was interrupted.
+func (m *RelatedDataMigrator) checkStop(ctx context.Context, pass string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("context cancelled during %s: %w", pass, err)
+	}
+	if m.isInterrupted() {
+		return errDrainInterrupted
+	}
+	return nil
+}
+
 // logTailSync logs a tail sync pass: Info when it changed something, Debug
 // otherwise. Ids and counts only.
 func (m *RelatedDataMigrator) logTailSync(result *TailSyncResult, fullScan bool) {
@@ -147,7 +176,7 @@ func idSet(ids []uint) map[uint]struct{} {
 
 // classifyNotes splits noteIDs into those present in v2 and those that are
 // expected there but are not yet: a note above the detections watermark, or one
-// on the dirty list (its migration failed and is retried). A note that is in
+// on the dirty list (its migration is retried). A note that is in
 // neither set is an orphan and is skipped for good.
 func (m *RelatedDataMigrator) classifyNotes(ctx context.Context, noteIDs []uint, lastMigratedID uint) (existing, pending map[uint]struct{}, err error) {
 	existingIDs, err := m.detectionRepo.FilterExistingIDs(ctx, noteIDs)
@@ -184,13 +213,16 @@ func (m *RelatedDataMigrator) classifyNotes(ctx context.Context, noteIDs []uint,
 // or cursor error stops the pass without advancing the cursor past unsaved rows.
 func (m *RelatedDataMigrator) syncComments(ctx context.Context, cursor, lastMigratedID uint) (copied, skipped int, blocked bool, err error) {
 	for {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return copied, skipped, blocked, fmt.Errorf("context cancelled during comments sync: %w", ctxErr)
+		if stopErr := m.checkStop(ctx, "comments sync"); stopErr != nil {
+			return copied, skipped, blocked, stopErr
 		}
 
 		batch, fetchErr := m.legacyStore.GetCommentsBatch(cursor, m.batchSize)
 		if fetchErr != nil {
 			return copied, skipped, blocked, fmt.Errorf("failed to fetch comments batch (afterID=%d): %w", cursor, fetchErr)
+		}
+		if m.isInterrupted() {
+			return copied, skipped, blocked, errDrainInterrupted
 		}
 		if len(batch) == 0 {
 			break
@@ -314,13 +346,16 @@ func (m *RelatedDataMigrator) syncPredictions(ctx context.Context, from entities
 	batchCount := 0
 
 	for {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return pass, fmt.Errorf("context cancelled during predictions sync: %w", ctxErr)
+		if stopErr := m.checkStop(ctx, "predictions sync"); stopErr != nil {
+			return pass, stopErr
 		}
 
 		batch, fetchErr := m.legacyStore.GetResultsBatch(lastNoteID, lastResultID, m.predictionsBatch)
 		if fetchErr != nil {
 			return pass, fmt.Errorf("failed to fetch results batch: %w", fetchErr)
+		}
+		if m.isInterrupted() {
+			return pass, errDrainInterrupted
 		}
 		if len(batch) == 0 {
 			break
@@ -378,13 +413,16 @@ func (m *RelatedDataMigrator) syncPredictions(ctx context.Context, from entities
 func (m *RelatedDataMigrator) reconcileReviews(ctx context.Context) (inserted, updated int, err error) {
 	var lastID uint
 	for {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return inserted, updated, fmt.Errorf("context cancelled during reviews reconcile: %w", ctxErr)
+		if stopErr := m.checkStop(ctx, "reviews reconcile"); stopErr != nil {
+			return inserted, updated, stopErr
 		}
 
 		batch, fetchErr := m.legacyStore.GetReviewsBatch(lastID, relatedReconcileBatchSize)
 		if fetchErr != nil {
 			return inserted, updated, fmt.Errorf("failed to fetch reviews batch (afterID=%d): %w", lastID, fetchErr)
+		}
+		if m.isInterrupted() {
+			return inserted, updated, errDrainInterrupted
 		}
 		if len(batch) == 0 {
 			break
@@ -423,6 +461,9 @@ func (m *RelatedDataMigrator) reconcileReviewBatch(ctx context.Context, batch []
 
 	var missing []*datastore.NoteReview
 	for i := range batch {
+		if m.isInterrupted() {
+			return inserted, updated, errDrainInterrupted
+		}
 		r := &batch[i]
 		current, ok := stored[r.NoteID]
 		if !ok {
@@ -507,13 +548,16 @@ func (m *RelatedDataMigrator) lockedIDsUpTo(ctx context.Context, lo, hi uint) ([
 func (m *RelatedDataMigrator) reconcileLocks(ctx context.Context) (inserted, removed int, err error) {
 	var lo uint
 	for {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return inserted, removed, fmt.Errorf("context cancelled during locks reconcile: %w", ctxErr)
+		if stopErr := m.checkStop(ctx, "locks reconcile"); stopErr != nil {
+			return inserted, removed, stopErr
 		}
 
 		batch, fetchErr := m.legacyStore.GetLocksBatch(lo, relatedReconcileBatchSize)
 		if fetchErr != nil {
 			return inserted, removed, fmt.Errorf("failed to fetch locks batch (afterNoteID=%d): %w", lo, fetchErr)
+		}
+		if m.isInterrupted() {
+			return inserted, removed, errDrainInterrupted
 		}
 		last := len(batch) < relatedReconcileBatchSize
 		hi := uint(math.MaxUint)
@@ -587,6 +631,9 @@ func (m *RelatedDataMigrator) reconcileLockRange(ctx context.Context, batch []da
 	for _, id := range slices.Sorted(maps.Keys(v2Set)) {
 		if _, ok := legacySet[id]; ok {
 			continue
+		}
+		if m.isInterrupted() {
+			return inserted, removed, errDrainInterrupted
 		}
 		if unlockErr := m.detectionRepo.Unlock(ctx, id); unlockErr != nil {
 			return inserted, removed, fmt.Errorf("failed to remove lock: %w", unlockErr)

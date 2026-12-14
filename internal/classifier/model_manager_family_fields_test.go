@@ -167,19 +167,6 @@ func TestFamilyFields_NilSettings(t *testing.T) {
 	assert.Nil(t, fs.Locale)
 }
 
-// TestFamilyFields_PrimaryLabelsIsLabelPath makes the design change explicit: the
-// primary's Labels pointer is &s.BirdNET.LabelPath, not nil. The "model only" rule
-// for a variant swap now lives in applyConfigForVariantSwap, and planPathCorrection
-// still never rewrites the primary's label path because resolvePrimaryModelPath only
-// ever resolves a model path (pinned by TestResolvePrimaryModelPath_ResolvesModelOnly).
-func TestFamilyFields_PrimaryLabelsIsLabelPath(t *testing.T) {
-	t.Parallel()
-	s := &conf.Settings{}
-	fs, ok := familyFields(s, RegistryIDBirdNETV24)
-	assert.True(t, ok)
-	assert.Same(t, &s.BirdNET.LabelPath, fs.Labels, "the primary's Labels pointer must be &BirdNET.LabelPath")
-}
-
 // assertSamePtrOrNil asserts got is exactly the expected field address, or nil when
 // the family has no such field.
 func assertSamePtrOrNil[T any](t *testing.T, want, got *T, field string) {

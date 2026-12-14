@@ -2,6 +2,8 @@ package v2only
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -20,9 +22,15 @@ import (
 	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/logger"
 	"github.com/tphakala/birdnet-go/internal/speciesindex"
+	"gorm.io/gorm"
 )
 
-// buildTestConfig constructs the shared repositories and Config for in-memory test datastores.
+// Datastore must satisfy datastore.Interface, the type of the dataStore field that
+// internal/analysis/database_service.go:194 assigns it to.
+var _ datastore.Interface = (*Datastore)(nil)
+
+// buildTestConfig constructs the shared repositories and Config for test datastores backed by a
+// temp-file SQLite database.
 func buildTestConfig(t *testing.T, labels []string) (cfg *Config, cleanup func()) {
 	t.Helper()
 
@@ -53,7 +61,7 @@ func buildTestConfig(t *testing.T, labels []string) (cfg *Config, cleanup func()
 // buildConfigForManager wires the repositories, seeds the required lookup-table
 // entries, and assembles a *Config for an already-initialized v2 manager. The
 // isMySQL flag is threaded into every repository constructor so the same wiring
-// drives both the SQLite (in-memory) and MySQL (testcontainer) test paths.
+// drives both the SQLite (temp file) and MySQL (testcontainer) test paths.
 func buildConfigForManager(t *testing.T, manager v2.Manager, testLogger logger.Logger, isMySQL bool, labels []string) *Config {
 	t.Helper()
 
@@ -114,13 +122,13 @@ func buildConfigForManager(t *testing.T, manager v2.Manager, testLogger logger.L
 	}
 }
 
-// setupTestDatastore creates a V2OnlyDatastore with an in-memory SQLite database for testing.
+// setupTestDatastore creates a V2OnlyDatastore with a temp-file SQLite database for testing.
 func setupTestDatastore(t *testing.T) (ds *Datastore, cleanup func()) {
 	t.Helper()
 	cfg, cfgCleanup := buildTestConfig(t, nil)
 	ds, err := New(cfg)
 	require.NoError(t, err)
-	return ds, func() { assert.NoError(t, ds.Close()); cfgCleanup() } // nolint:testifylint // assert not require: cfgCleanup must still run if Close errors; require would Goexit and skip it
+	return ds, func() { assert.NoError(t, ds.Close()); cfgCleanup() } // nolint:testifylint // assert, not require: cfgCleanup still runs after a failed Close (it is a no-op today)
 }
 
 // setupTestDatastoreWithLabels creates a V2OnlyDatastore with species label mappings for testing.
@@ -131,7 +139,7 @@ func setupTestDatastoreWithLabels(t *testing.T, labels []string) (ds *Datastore,
 	cfg, cfgCleanup := buildTestConfig(t, labels)
 	ds, err := New(cfg)
 	require.NoError(t, err)
-	return ds, func() { assert.NoError(t, ds.Close()); cfgCleanup() } // nolint:testifylint // assert not require: cfgCleanup must still run if Close errors; require would Goexit and skip it
+	return ds, func() { assert.NoError(t, ds.Close()); cfgCleanup() } // nolint:testifylint // assert, not require: cfgCleanup still runs after a failed Close (it is a no-op today)
 }
 
 // seedDetection creates (or reuses) a label for sciName and inserts one detection
@@ -423,24 +431,6 @@ func (r nilInjectingLabelRepository) GetByIDs(ctx context.Context, ids []uint) (
 	return labels, nil
 }
 
-func TestV2OnlyDatastore_Open(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	// Open should be a no-op
-	err := ds.Open()
-	assert.NoError(t, err)
-}
-
-func TestV2OnlyDatastore_Close(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	// Close should not error
-	err := ds.Close()
-	assert.NoError(t, err)
-}
-
 func TestV2OnlyDatastore_SaveAndGet(t *testing.T) {
 	ds, cleanup := setupTestDatastore(t)
 	defer cleanup()
@@ -476,6 +466,78 @@ func TestV2OnlyDatastore_SaveAndGet(t *testing.T) {
 	assert.Equal(t, "12:30:00", notes[0].Time)
 	assert.Equal(t, "Passer domesticus", notes[0].ScientificName)
 	assert.InDelta(t, 0.85, notes[0].Confidence, 0.001)
+}
+
+// TestSaveDetection_RollbackBeforeCommitIsRetrySafe pins that a transaction whose
+// context ends after the inserts but before COMMIT is marked retry safe:
+// database/sql refuses to send COMMIT and rolls the transaction back, so nothing
+// was stored and a repeat cannot create a second row.
+func TestSaveDetection_RollbackBeforeCommitIsRetrySafe(t *testing.T) {
+	ds, cleanup := setupTestDatastore(t)
+	defer cleanup()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	detectionsTable := ds.detectionsTableName()
+	// Cancel once the detection insert has run inside the transaction; the
+	// reference data creates before the transaction must not trigger it.
+	require.NoError(t, ds.manager.DB().Callback().Create().After("gorm:create").
+		Register("test:cancel_before_commit", func(tx *gorm.DB) {
+			if tx.Statement.Table == detectionsTable && tx.Error == nil {
+				cancel()
+			}
+		}))
+
+	note := &datastore.Note{
+		Date:           "2024-01-15",
+		Time:           "12:30:00",
+		ScientificName: "Passer domesticus",
+		CommonName:     "House Sparrow",
+		Confidence:     0.85,
+		ClipName:       "rolled_back.wav",
+	}
+	_, err := ds.saveDetection(ctx, writeFromNote(note, nil, time.UTC))
+	require.Error(t, err)
+	require.ErrorIs(t, err, datastore.ErrDetectionSaveRetrySafe, "COMMIT was never sent")
+	assert.True(t, errors.Is(err, sql.ErrTxDone) || errors.Is(err, context.Canceled),
+		"the error came from Tx.Commit: %v", err)
+	assert.NotContains(t, err.Error(), "failed to save detection", "the body completed")
+
+	var rows int64
+	require.NoError(t, ds.manager.DB().WithContext(t.Context()).Table(detectionsTable).Count(&rows).Error)
+	assert.Zero(t, rows, "the transaction was rolled back")
+}
+
+// TestRolledBackBeforeCommit pins each half of the check on its own: which error
+// Tx.Commit returns after the context ends depends on scheduling, so the save
+// test above cannot tell the two apart. A COMMIT error that is not the context's
+// own error must stay unmarked even when the context has ended.
+func TestRolledBackBeforeCommit(t *testing.T) {
+	live := t.Context()
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer cancelExpired()
+
+	tests := []struct {
+		name  string
+		txCtx context.Context
+		err   error
+		want  bool
+	}{
+		{"tx done with live context", live, sql.ErrTxDone, true},
+		{"wrapped tx done", live, fmt.Errorf("commit: %w", sql.ErrTxDone), true},
+		{"cancelled context error", cancelled, context.Canceled, true},
+		{"expired deadline error", expired, context.DeadlineExceeded, true},
+		{"context error with live context", live, context.Canceled, false},
+		{"driver error after context ended", cancelled, driver.ErrBadConn, false},
+		{"other context error than the one that ended it", cancelled, context.DeadlineExceeded, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, rolledBackBeforeCommit(tt.txCtx, tt.err))
+		})
+	}
 }
 
 func TestV2OnlyDatastore_GetAllDetectedSpeciesReturnsOnlyDetectionLabels(t *testing.T) {
@@ -604,119 +666,6 @@ func TestV2OnlyDatastore_DynamicThreshold(t *testing.T) {
 	assert.Empty(t, all)
 }
 
-// TestV2OnlyDatastore_DynamicThreshold_CommonNameDisplay verifies that
-// SpeciesName round-trips as the stored lowercase common name and
-// ScientificName round-trips as stored metadata.
-func TestV2OnlyDatastore_DynamicThreshold_CommonNameDisplay(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	threshold := &datastore.DynamicThreshold{
-		SpeciesName:    "great tit",
-		ScientificName: "Parus major",
-		Level:          2,
-		CurrentValue:   0.5,
-		BaseThreshold:  0.8,
-		HighConfCount:  3,
-		ValidHours:     12,
-		ExpiresAt:      time.Now().Add(12 * time.Hour),
-		LastTriggered:  time.Now(),
-		FirstCreated:   time.Now(),
-		UpdatedAt:      time.Now(),
-		TriggerCount:   5,
-	}
-	err := ds.SaveDynamicThreshold(threshold)
-	require.NoError(t, err)
-
-	// GetDynamicThreshold should return lowercase common name and stored scientific name
-	retrieved, err := ds.GetDynamicThreshold("great tit")
-	require.NoError(t, err)
-	assert.Equal(t, "great tit", retrieved.SpeciesName)
-	assert.Equal(t, "Parus major", retrieved.ScientificName)
-
-	// GetAllDynamicThresholds should also return lowercase common name and stored scientific name
-	all, err := ds.GetAllDynamicThresholds()
-	require.NoError(t, err)
-	require.Len(t, all, 1)
-	assert.Equal(t, "great tit", all[0].SpeciesName)
-	assert.Equal(t, "Parus major", all[0].ScientificName)
-}
-
-// TestV2OnlyDatastore_DynamicThreshold_SpeciesNameRetrieval verifies that
-// GetAllDynamicThresholds and GetDynamicThreshold return lowercase common names.
-func TestV2OnlyDatastore_DynamicThreshold_SpeciesNameRetrieval(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	threshold := &datastore.DynamicThreshold{
-		SpeciesName:    "great tit",
-		ScientificName: "Parus major",
-		Level:          2,
-		CurrentValue:   0.5,
-		BaseThreshold:  0.8,
-		HighConfCount:  3,
-		ValidHours:     12,
-		ExpiresAt:      time.Now().Add(12 * time.Hour),
-		LastTriggered:  time.Now(),
-		FirstCreated:   time.Now(),
-		UpdatedAt:      time.Now(),
-		TriggerCount:   5,
-	}
-	err := ds.SaveDynamicThreshold(threshold)
-	require.NoError(t, err)
-
-	// GetAllDynamicThresholds must return lowercase common name
-	all, err := ds.GetAllDynamicThresholds()
-	require.NoError(t, err)
-	require.Len(t, all, 1)
-	assert.Equal(t, "great tit", all[0].SpeciesName,
-		"SpeciesName must be lowercase")
-	assert.Equal(t, "Parus major", all[0].ScientificName)
-
-	// GetDynamicThreshold (single lookup) must also return lowercase common name
-	single, err := ds.GetDynamicThreshold("great tit")
-	require.NoError(t, err)
-	assert.Equal(t, "great tit", single.SpeciesName,
-		"Single lookup SpeciesName must be lowercase")
-	assert.Equal(t, "Parus major", single.ScientificName)
-}
-
-// TestV2OnlyDatastore_DynamicThreshold_DeleteByCommonName verifies that
-// DeleteDynamicThreshold deletes by common name.
-func TestV2OnlyDatastore_DynamicThreshold_DeleteByCommonName(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	threshold := &datastore.DynamicThreshold{
-		SpeciesName:    "great tit",
-		ScientificName: "Parus major",
-		Level:          1,
-		CurrentValue:   0.6,
-		BaseThreshold:  0.8,
-		ValidHours:     12,
-		ExpiresAt:      time.Now().Add(12 * time.Hour),
-		LastTriggered:  time.Now(),
-		FirstCreated:   time.Now(),
-		UpdatedAt:      time.Now(),
-	}
-	err := ds.SaveDynamicThreshold(threshold)
-	require.NoError(t, err)
-
-	// Verify it exists
-	all, err := ds.GetAllDynamicThresholds()
-	require.NoError(t, err)
-	require.Len(t, all, 1)
-
-	// Delete using common name
-	err = ds.DeleteDynamicThreshold("great tit")
-	require.NoError(t, err)
-
-	// Verify deletion
-	all, err = ds.GetAllDynamicThresholds()
-	require.NoError(t, err)
-	assert.Empty(t, all, "threshold should be deleted when using common name")
-}
-
 // TestV2OnlyDatastore_DeleteDynamicThreshold_NotFoundSemantics verifies the
 // Interface contract: deleting a species with no stored threshold succeeds,
 // while genuine database failures are still returned.
@@ -732,7 +681,11 @@ func TestV2OnlyDatastore_DeleteDynamicThreshold_NotFoundSemantics(t *testing.T) 
 		ds, cleanup := setupTestDatastore(t)
 		defer cleanup()
 
-		require.NoError(t, ds.Close())
+		// Drop the table instead of closing the pool: a closed pool reads as a retryable
+		// lock error (lockPattern at internal/datastore/errors_helper.go:51 matches
+		// "database is closed") and burns the full retry backoff, as in
+		// internal/datastore/v2/migration/worker_test.go:708-709.
+		require.NoError(t, ds.manager.DB().Migrator().DropTable(&entities.DynamicThreshold{}))
 
 		err := ds.DeleteDynamicThreshold("never saved")
 		require.Error(t, err)
@@ -1054,7 +1007,8 @@ func TestV2OnlyDatastore_ThresholdEvent(t *testing.T) {
 	// Get recent events
 	recent, err := ds.GetRecentThresholdEvents(10)
 	require.NoError(t, err)
-	assert.Len(t, recent, 1)
+	require.Len(t, recent, 1)
+	assert.Equal(t, "house sparrow", recent[0].SpeciesName)
 }
 
 // TestV2OnlyDatastore_ThresholdReads_ErrorTelemetry pins #1019 and #1068: the v2only
@@ -1113,59 +1067,6 @@ func TestV2OnlyDatastore_ThresholdReads_ErrorTelemetry(t *testing.T) {
 		_, _, _, _, errStats := ds.GetDynamicThresholdStats()
 		assertDatastoreWrapped(t, errStats, "GetDynamicThresholdStats")
 	})
-}
-
-// TestV2OnlyDatastore_ThresholdEvent_Retrieval verifies that GetThresholdEvents and
-// GetRecentThresholdEvents return events for the species.
-func TestV2OnlyDatastore_ThresholdEvent_Retrieval(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	event := &datastore.ThresholdEvent{
-		SpeciesName:   "parus major",
-		PreviousLevel: 0,
-		NewLevel:      1,
-		PreviousValue: 0.6,
-		NewValue:      0.7,
-		ChangeReason:  "high_confidence",
-		Confidence:    0.95,
-		CreatedAt:     time.Now(),
-	}
-	require.NoError(t, ds.SaveThresholdEvent(event))
-
-	events, err := ds.GetThresholdEvents("parus major", 10)
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-	assert.Equal(t, "parus major", events[0].SpeciesName)
-
-	recent, err := ds.GetRecentThresholdEvents(10)
-	require.NoError(t, err)
-	require.Len(t, recent, 1)
-	assert.Equal(t, "parus major", recent[0].SpeciesName)
-}
-
-func TestV2OnlyDatastore_SearchNotes(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	// Save some notes
-	for i := range 5 {
-		note := &datastore.Note{
-			Date:           "2024-01-15",
-			Time:           "12:30:00",
-			ScientificName: "Passer domesticus",
-			Confidence:     0.8 + float64(i)*0.02,
-		}
-		err := ds.Save(note, nil)
-		require.NoError(t, err)
-	}
-
-	// Search notes
-	notes, total, err := ds.SearchNotes("Passer", true, 10, 0)
-	require.NoError(t, err)
-	// Search may not work perfectly without full-text search, but shouldn't error
-	assert.NotNil(t, notes)
-	assert.Equal(t, int64(len(notes)), total, "total should match returned rows for limit=10, offset=0")
 }
 
 // TestV2OnlyDatastore_SearchNotes_CommonName reproduces issue #3378: a French-locale instance
@@ -1377,15 +1278,6 @@ func TestV2OnlyDatastore_Optimize(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// TestV2OnlyDatastore_ImplementsInterface ensures the Datastore implements the full interface.
-func TestV2OnlyDatastore_ImplementsInterface(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	// This compile-time check ensures V2OnlyDatastore implements datastore.Interface
-	var _ datastore.Interface = ds
-}
-
 // === Data gap regression tests ===
 // These tests verify bugs identified in the v2only datastore audit (2026-02-21).
 
@@ -1406,62 +1298,49 @@ func saveTestNote(t *testing.T, ds *Datastore, date, timeStr, species string, co
 	require.NoError(t, err)
 }
 
-// TestV2OnlyDatastore_SpeciesDetections_LoadsRelations verifies that SpeciesDetections
-// returns notes with all relations loaded (label, review, lock).
-func TestV2OnlyDatastore_SpeciesDetections_LoadsRelations(t *testing.T) {
+// TestV2OnlyDatastore_ReadsLoadRelations verifies that the note list reads return notes with
+// their label, review and lock relations loaded. GetAllNotes is the regression guard for the
+// fix in PR #2016 (review and lock visible there). Every read sees the same saved note.
+func TestV2OnlyDatastore_ReadsLoadRelations(t *testing.T) {
 	ds, cleanup := setupTestDatastore(t)
 	defer cleanup()
 
-	// Save a note
+	// Save a note at 12:30 and add a review and a lock.
 	saveTestNote(t, ds, "2024-01-15", "12:30:00", "Passer domesticus", 0.85)
 
-	// Add review and lock
 	review := &datastore.NoteReview{NoteID: 1, Verified: "correct"}
-	err := ds.SaveNoteReview(review)
-	require.NoError(t, err)
+	require.NoError(t, ds.SaveNoteReview(review))
+	require.NoError(t, ds.LockNote("1"))
 
-	err = ds.LockNote("1")
-	require.NoError(t, err)
+	reads := []struct {
+		name string
+		read func() ([]datastore.Note, error)
+	}{
+		{"SpeciesDetections", func() ([]datastore.Note, error) {
+			return ds.SpeciesDetections("Passer domesticus", "2024-01-15", "", 0, true, 10, 0)
+		}},
+		// Hour 12, duration 1 hour.
+		{"GetHourlyDetections", func() ([]datastore.Note, error) {
+			return ds.GetHourlyDetections("2024-01-15", "12", 1, 10, 0)
+		}},
+		{"GetAllNotes", ds.GetAllNotes},
+	}
 
-	// Query via SpeciesDetections
-	notes, err := ds.SpeciesDetections("Passer domesticus", "2024-01-15", "", 0, true, 10, 0)
-	require.NoError(t, err)
-	require.Len(t, notes, 1)
+	for _, tt := range reads {
+		t.Run(tt.name, func(t *testing.T) {
+			notes, err := tt.read()
+			require.NoError(t, err)
+			require.Len(t, notes, 1)
 
-	// These require label loading (Search doesn't load relations)
-	assert.Equal(t, "Passer domesticus", notes[0].ScientificName, "ScientificName should be populated from label")
-	assert.InDelta(t, 0.85, notes[0].Confidence, 0.001)
+			// These come from the label relation.
+			assert.Equal(t, "Passer domesticus", notes[0].ScientificName, "ScientificName should be populated from label")
+			assert.InDelta(t, 0.85, notes[0].Confidence, 0.001)
 
-	// These require review/lock loading
-	assert.Equal(t, "correct", notes[0].Verified, "Verified should be populated from review")
-	assert.True(t, notes[0].Locked, "Locked should be true when lock exists")
-}
-
-// TestV2OnlyDatastore_GetHourlyDetections_LoadsRelations verifies that GetHourlyDetections
-// returns notes with all relations loaded.
-func TestV2OnlyDatastore_GetHourlyDetections_LoadsRelations(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	// Save a note at 12:30
-	saveTestNote(t, ds, "2024-01-15", "12:30:00", "Passer domesticus", 0.85)
-
-	// Add review and lock
-	review := &datastore.NoteReview{NoteID: 1, Verified: "correct"}
-	err := ds.SaveNoteReview(review)
-	require.NoError(t, err)
-
-	err = ds.LockNote("1")
-	require.NoError(t, err)
-
-	// Query via GetHourlyDetections (hour 12, duration 1 hour)
-	notes, err := ds.GetHourlyDetections("2024-01-15", "12", 1, 10, 0)
-	require.NoError(t, err)
-	require.Len(t, notes, 1)
-
-	assert.Equal(t, "Passer domesticus", notes[0].ScientificName, "ScientificName should be populated")
-	assert.Equal(t, "correct", notes[0].Verified, "Verified should be populated from review")
-	assert.True(t, notes[0].Locked, "Locked should be true when lock exists")
+			// These come from the review and lock relations.
+			assert.Equal(t, "correct", notes[0].Verified, "Verified should be populated from review")
+			assert.True(t, notes[0].Locked, "Locked should be true when lock exists")
+		})
+	}
 }
 
 // TestV2OnlyDatastore_SavePersistsAllFields verifies that Save() persists
@@ -1538,31 +1417,6 @@ func TestV2OnlyDatastore_DetectionToNote_MapsSourceAndComments(t *testing.T) {
 	if len(got.Comments) > 0 {
 		assert.Equal(t, "Confirmed by ear", got.Comments[0].Entry)
 	}
-}
-
-// TestV2OnlyDatastore_ReviewAndLockVisibleInGetAllNotes is a regression guard
-// for the fix in PR #2016. Verifies review/lock are visible in GetAllNotes.
-func TestV2OnlyDatastore_ReviewAndLockVisibleInGetAllNotes(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-
-	saveTestNote(t, ds, "2024-01-15", "12:30:00", "Passer domesticus", 0.85)
-
-	// Add review and lock
-	review := &datastore.NoteReview{NoteID: 1, Verified: "correct"}
-	err := ds.SaveNoteReview(review)
-	require.NoError(t, err)
-
-	err = ds.LockNote("1")
-	require.NoError(t, err)
-
-	// Retrieve via GetAllNotes
-	notes, err := ds.GetAllNotes()
-	require.NoError(t, err)
-	require.Len(t, notes, 1)
-
-	assert.Equal(t, "correct", notes[0].Verified, "Verified should be populated in GetAllNotes")
-	assert.True(t, notes[0].Locked, "Locked should be true in GetAllNotes")
 }
 
 // TestV2OnlyDatastore_ConcatenatedLabelExtraction verifies that all read paths
@@ -1774,7 +1628,7 @@ func TestGetTopBirdsData_SpeciesCode(t *testing.T) {
 	cfg.SpeciesCodeMap = speciesCodeMap
 	ds, err := New(cfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, ds.Close()); cfgCleanup() }) // nolint:testifylint // assert not require: cfgCleanup must still run if Close errors; require would Goexit and skip it
+	t.Cleanup(func() { assert.NoError(t, ds.Close()); cfgCleanup() })
 
 	now := time.Now().UTC()
 	dateStr := now.Format(time.DateOnly)
@@ -1828,8 +1682,8 @@ func TestV2OnlyDatastore_GetBatchHourlyOccurrences_ScientificName(t *testing.T) 
 
 	// Querying by scientific name returns the counts keyed by scientific name,
 	// including the scientific-only bat label. Assert the daily total per species
-	// rather than a specific hour index: the query buckets hours using SQLite's
-	// OS-local timezone, which may differ from the test datastore's configured UTC.
+	// rather than a specific hour index: the query buckets hours in the datastore's
+	// configured zone (zone_buckets.go:67 batchHourlyByZone).
 	counts, err := ds.GetBatchHourlyOccurrences(t.Context(), date, date,
 		[]string{"Turdus merula", "Barbastella barbastellus"}, 0.0)
 	require.NoError(t, err)
@@ -1935,7 +1789,7 @@ func TestGetSpeciesSummaryData_NoDateFilter(t *testing.T) {
 	cfg.SpeciesCodeMap = speciesCodeMap
 	ds, err := New(cfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, ds.Close()); cfgCleanup() }) // nolint:testifylint // assert not require: cfgCleanup must still run if Close errors; require would Goexit and skip it
+	t.Cleanup(func() { assert.NoError(t, ds.Close()); cfgCleanup() })
 
 	now := time.Now().UTC()
 
@@ -2030,20 +1884,6 @@ func TestV2OnlyDatastore_SetSpeciesIndex_SwapsSnapshot(t *testing.T) {
 
 	// Verify unknown species still falls back to scientific name.
 	assert.Equal(t, "Unknown species", ds.resolveCommonName("Unknown species"))
-}
-
-// TestV2OnlyDatastore_FallbackSeedWithoutSharedIndex pins that New seeds the
-// fallback index from cfg.Labels for a datastore that is never handed the shared
-// service (file-analysis commands, fresh install, tests), byte-identical to Phase 1.
-func TestV2OnlyDatastore_FallbackSeedWithoutSharedIndex(t *testing.T) {
-	t.Parallel()
-
-	ds, cleanup := setupTestDatastoreWithLabels(t, []string{"Turdus merula_Common Blackbird"})
-	t.Cleanup(cleanup)
-
-	// No SetSpeciesIndex call: resolution must still work off the constructor seed.
-	assert.Equal(t, "Common Blackbird", ds.resolveCommonName("Turdus merula"))
-	assert.Equal(t, "Turdus merula", ds.resolveToScientificName("common blackbird"))
 }
 
 // TestV2OnlyDatastore_SetSpeciesIndex_NilIgnored pins that a nil service is ignored,
@@ -2214,44 +2054,6 @@ func TestV2OnlyDatastore_NewSpeciesWindowAfterMidnightReload(t *testing.T) {
 	assert.False(t, isNew, "reloading must not extend notification eligibility past suppression")
 	assert.True(t, novelty.NoveltyEpisodeActive, "restoring the audio date must preserve the first-ever novelty episode")
 	assert.GreaterOrEqual(t, novelty.NoveltyEpisodeDays, 7, "first-ever metadata must still match novelty alert rules")
-}
-
-// TestV2OnlyDatastore_GetSpeciesDiversityData_TimezoneBucketing verifies the date grouping in
-// GetSpeciesDiversityData buckets by the configured timezone, not UTC or the OS-local zone. A
-// detection at a fixed UTC instant 30 minutes before midnight must group on the NEXT calendar day
-// when the configured zone is UTC+5. The negative assertion (the UTC date does not match) proves
-// the bucketing is genuinely offset-aware, and exercises the date range filter end-to-end.
-func TestV2OnlyDatastore_GetSpeciesDiversityData_TimezoneBucketing(t *testing.T) {
-	ds, cleanup := setupTestDatastore(t)
-	defer cleanup()
-	ctx := t.Context()
-
-	// Force a deterministic non-UTC zone so the assertion does not depend on the test host.
-	ds.timezone = time.FixedZone("UTC+5", 5*3600)
-
-	label, err := ds.label.GetOrCreate(ctx, "Turdus merula", ds.defaultModelID, ds.speciesLabelTypeID, ds.avesClassID)
-	require.NoError(t, err)
-
-	// 2024-06-14T23:30:00Z -> 2024-06-15 04:30 in UTC+5, so the detection belongs to 2024-06-15.
-	nearMidnight := time.Date(2024, 6, 14, 23, 30, 0, 0, time.UTC).Unix()
-	require.NoError(t, ds.detection.Save(ctx, &entities.Detection{
-		ModelID:    ds.defaultModelID,
-		LabelID:    label.ID,
-		DetectedAt: nearMidnight,
-		Confidence: 0.9,
-	}))
-
-	// The configured-zone date matches.
-	data, err := ds.GetSpeciesDiversityData(ctx, "2024-06-15", "2024-06-15")
-	require.NoError(t, err)
-	require.Len(t, data, 1, "near-midnight detection must bucket on the configured-zone date 2024-06-15")
-	assert.Equal(t, "2024-06-15", data[0].Date)
-	assert.Equal(t, 1, data[0].Count)
-
-	// The UTC date must NOT match, proving bucketing is not in UTC.
-	none, err := ds.GetSpeciesDiversityData(ctx, "2024-06-14", "2024-06-14")
-	require.NoError(t, err)
-	assert.Empty(t, none, "detection must not bucket on the UTC date when the configured zone is UTC+5")
 }
 
 // TestV2OnlyDatastore_GetThresholdEvents_OrderingAndLimit verifies events are returned

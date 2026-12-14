@@ -294,62 +294,39 @@ func TestValidateNativeSpectrogramInput_MissingFileIsNotReady(t *testing.T) {
 	})
 }
 
-// TestValidateNativeSpectrogramInput_TransitionsAreJudgedOnCurrentBytes pins that
-// nothing about an earlier verdict is remembered: each step is a fresh call on
-// the same path and is judged on the bytes it finds.
+// TestValidateNativeSpectrogramInput_TransitionsAreJudgedOnCurrentBytes pins
+// that nothing about an earlier verdict is remembered: each step is a fresh call
+// on the same path and is judged on the bytes it finds. The corrupt step keeps
+// the valid file's size and mtime, the one change a cache keyed on stat would
+// miss. The tiny, missing and undecodable verdicts on their own are pinned by
+// the tests above.
 func TestValidateNativeSpectrogramInput_TransitionsAreJudgedOnCurrentBytes(t *testing.T) {
-	type step string
-	const (
-		stepTiny    step = "tiny"
-		stepValid   step = "valid"
-		stepCorrupt step = "corrupt-same-size-and-mtime"
-		stepDeleted step = "deleted"
-	)
-	sequences := map[string][]step{
-		"tiny-first":  {stepTiny, stepValid, stepCorrupt, stepValid, stepDeleted},
-		"valid-first": {stepValid, stepCorrupt, stepTiny, stepValid},
-	}
-	for name, seq := range sequences {
-		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "clip.flac")
-			writeToneFLAC(t, path, nativeReadyRate, nativeReadySeconds, fixtureToneHz)
-			validBytes, err := os.ReadFile(path)
-			require.NoError(t, err)
-			info, err := os.Stat(path)
-			require.NoError(t, err)
-			validMtime := info.ModTime()
-			corrupt := make([]byte, len(validBytes))
-			copy(corrupt, "fLaC")
+	path := filepath.Join(t.TempDir(), "clip.flac")
+	writeToneFLAC(t, path, nativeReadyRate, nativeReadySeconds, fixtureToneHz)
+	validBytes, err := os.ReadFile(path)
+	require.NoError(t, err)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	validMtime := info.ModTime()
+	corrupt := make([]byte, len(validBytes))
+	copy(corrupt, "fLaC")
 
-			for _, s := range seq {
-				switch s {
-				case stepTiny:
-					require.NoError(t, os.WriteFile(path, make([]byte, minReadyAudioBytes-1), 0o600))
-				case stepValid:
-					require.NoError(t, os.WriteFile(path, validBytes, 0o600))
-				case stepCorrupt:
-					require.NoError(t, os.WriteFile(path, corrupt, 0o600))
-					require.NoError(t, os.Chtimes(path, validMtime, validMtime))
-				case stepDeleted:
-					require.NoError(t, os.Remove(path))
-				}
+	// Every step leaves the same size and mtime behind, so only the bytes differ.
+	for _, wantCorrupt := range []bool{false, true, false} {
+		content := validBytes
+		if wantCorrupt {
+			content = corrupt
+		}
+		require.NoError(t, os.WriteFile(path, content, 0o600))
+		require.NoError(t, os.Chtimes(path, validMtime, validMtime))
 
-				synctest.Test(t, func(t *testing.T) {
-					_, err := callNative(t.Context(), path)
-					switch s {
-					case stepValid:
-						require.NoErrorf(t, err, "step %s", s)
-					case stepTiny:
-						requireNotReady(t, err)
-						require.ErrorIs(t, err, errAudioFileTooSmall)
-					case stepCorrupt:
-						requireNotReady(t, err)
-						require.ErrorIs(t, err, transcode.ErrUndecodableSource)
-					case stepDeleted:
-						requireNotReady(t, err)
-						require.ErrorIs(t, err, os.ErrNotExist)
-					}
-				})
+		synctest.Test(t, func(t *testing.T) {
+			_, err := callNative(t.Context(), path)
+			if wantCorrupt {
+				requireNotReady(t, err)
+				require.ErrorIs(t, err, transcode.ErrUndecodableSource)
+			} else {
+				require.NoError(t, err)
 			}
 		})
 	}

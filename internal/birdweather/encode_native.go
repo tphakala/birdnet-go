@@ -29,8 +29,8 @@ import (
 // are streamed into the encoder.
 // Both passes run under one encodingTimeout, and a failure in either is logged
 // through logFLACEncodingError, so a timeout or cancel is a WARN either way.
-// pcmData is not modified.
-func (b *BwClient) encodeWithNativeFLAC(pcmData []byte, timestamp string) (*audioEncodingResult, error) {
+// The soundscape's PCM is not modified.
+func (b *BwClient) encodeWithNativeFLAC(soundscape Soundscape, timestamp string) (*audioEncodingResult, error) {
 	log := GetLogger()
 
 	// Bound the whole upload encode, measurement included, so a slow host (e.g. a
@@ -47,8 +47,8 @@ func (b *BwClient) encodeWithNativeFLAC(pcmData []byte, timestamp string) (*audi
 	// to +/-loudnorm.DefaultMaxGainDB, the bound the FFmpeg path used, and has no
 	// gate fallback: silence and sub-gate soundscapes yield GainDB == 0, so quiet
 	// clips stay quiet instead of being boosted into noise.
-	opts := loudness.SoundscapePlanOptions()
-	plan, err := loudnorm.PlanBytes(ctx, pcmData, opts)
+	opts := loudness.SoundscapePlanOptions(soundscape.SampleRate)
+	plan, err := loudnorm.PlanBytes(ctx, soundscape.PCMData, opts)
 	if err != nil {
 		logFLACEncodingError(err)
 		return nil, errors.New(err).
@@ -82,8 +82,8 @@ func (b *BwClient) encodeWithNativeFLAC(pcmData []byte, timestamp string) (*audi
 	// length, so BirdWeather derives the correct soundscape duration without the
 	// temp-file round-trip the encoder needed before.
 	buf, err := flac.EncodePCMToBuffer(ctx, &flac.BufferOptions{
-		PCMData:    pcmData,
-		SampleRate: conf.SampleRate,
+		PCMData:    soundscape.PCMData,
+		SampleRate: soundscape.SampleRate,
 		Channels:   conf.NumChannels,
 		BitDepth:   conf.BitDepth,
 		GainDB:     plan.GainDB,
@@ -128,6 +128,7 @@ func (b *BwClient) encodeWithNativeFLAC(pcmData []byte, timestamp string) (*audi
 		logger.String("encoder", clipenc.NativeFLAC),
 		logger.Float64("gain_db", plan.GainDB),
 		logger.Int("bytes", buf.Len()),
+		logger.Int("sample_rate", soundscape.SampleRate),
 		logger.String("operation", "birdweather_soundscape_encode"))
 	return &audioEncodingResult{buffer: buf, ext: "flac"}, nil
 }

@@ -113,13 +113,14 @@ func sessionFactory(sess vad.SpeechSession, buildErr error, builds *int) func(va
 }
 
 // newTestGate wires a gate to one shared fake session and a streamer factory that
-// yields st for every source (override g.newStreamer for multi-source tests).
+// yields st for every source (override g.newStreamer for multi-source tests). It
+// starts from newVADGate so every test that scores through it also runs on the
+// production stream map, not a copy of it.
 func newTestGate(st vad.Streamer, sess vad.SpeechSession, builds *int) *vadGate {
-	return &vadGate{
-		newSession:  sessionFactory(sess, nil, builds),
-		newStreamer: func() vad.Streamer { return st },
-		streams:     map[vadStreamKey]*sourceStream{},
-	}
+	g := newVADGate()
+	g.newSession = sessionFactory(sess, nil, builds)
+	g.newStreamer = func() vad.Streamer { return st }
+	return g
 }
 
 func TestResolveVADModel(t *testing.T) {
@@ -188,24 +189,38 @@ func TestVADGate_FreshTailSlicing(t *testing.T) {
 	assert.Zero(t, st.resets, "overlapping chunks must not reset the streamer")
 }
 
-// TestVADGate_ContiguousChunksDoNotReset guards the default-overlap case (step ==
-// chunk length, so delta == chunkDur): the whole chunk is fresh but the LSTM
-// state and aggregation window MUST be preserved, or speech straddling a chunk
-// boundary would be split with no context.
+// TestVADGate_ContiguousChunksDoNotReset guards the chunk-boundary case at the
+// default overlap (step == chunk length, so delta == chunkDur) and wall-clock
+// jitter that pushes the audio-end delta past chunkDur: while the delta stays
+// within chunkDur + vadResetGap the whole chunk is fresh and the LSTM state and
+// aggregation window MUST be preserved, or speech straddling a chunk boundary
+// would be split with no context. Only the jittered row fails if the tolerance is
+// dropped (delta > chunkDur).
 func TestVADGate_ContiguousChunksDoNotReset(t *testing.T) {
 	t.Parallel()
-	st := &fakeStreamer{prob: 0.1, flushOK: true}
-	g := newTestGate(st, &fakeSession{}, nil)
-	base := time.Date(2026, 6, 11, 8, 0, 0, 0, time.UTC)
-	pcm := make([]byte, testVADChunkBytes) // 3 s
+	tests := []struct {
+		name  string
+		delta time.Duration
+	}{
+		{name: "exactly one chunk later", delta: 3 * time.Second},
+		{name: "jittered 0.3 s past the chunk, inside the 1 s tolerance", delta: 3300 * time.Millisecond},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			st := &fakeStreamer{prob: 0.1, flushOK: true}
+			g := newTestGate(st, &fakeSession{}, nil)
+			base := time.Date(2026, 6, 11, 8, 0, 0, 0, time.UTC)
+			pcm := make([]byte, testVADChunkBytes) // 3 s
 
-	scoreChunk(t, g, testChunk("s1", pcm, base, testVADRate))
-	// Exactly one chunk later: perfectly contiguous, no overlap and no gap.
-	scoreChunk(t, g, testChunk("s1", pcm, base.Add(3*time.Second), testVADRate))
+			scoreChunk(t, g, testChunk("s1", pcm, base, testVADRate))
+			scoreChunk(t, g, testChunk("s1", pcm, base.Add(tt.delta), testVADRate))
 
-	assert.Equal(t, []int{testVADChunkBytes, testVADChunkBytes}, st.appends,
-		"a contiguous chunk is wholly fresh")
-	assert.Zero(t, st.resets, "a contiguous chunk must NOT reset the streamer state")
+			assert.Equal(t, []int{testVADChunkBytes, testVADChunkBytes}, st.appends,
+				"a chunk at or just past one chunk length is wholly fresh, no dropped sample")
+			assert.Zero(t, st.resets, "a contiguous chunk must NOT reset the streamer state")
+		})
+	}
 }
 
 // TestVADGate_GapResetsStreamer: a gap well beyond one chunk (past the jitter
@@ -224,27 +239,6 @@ func TestVADGate_GapResetsStreamer(t *testing.T) {
 
 	assert.Equal(t, 1, st.resets, "a gap well beyond one chunk must reset the streamer")
 	assert.Equal(t, []int{testVADChunkBytes, testVADChunkBytes}, st.appends)
-}
-
-// TestVADGate_JitterWithinToleranceDoesNotReset guards against wall-clock jitter
-// pushing a contiguous chunk's audio-end delta just past chunkDur: a delta
-// within the vadResetGap tolerance must be treated as a whole fresh chunk with
-// the LSTM state preserved, not a discontinuity (Agent 6 finding).
-func TestVADGate_JitterWithinToleranceDoesNotReset(t *testing.T) {
-	t.Parallel()
-	st := &fakeStreamer{prob: 0.1, flushOK: true}
-	g := newTestGate(st, &fakeSession{}, nil)
-	base := time.Date(2026, 6, 11, 8, 0, 0, 0, time.UTC)
-	pcm := make([]byte, testVADChunkBytes) // 3 s
-
-	scoreChunk(t, g, testChunk("s1", pcm, base, testVADRate))
-	// 3.3 s later: a contiguous overlap=0 boundary jittered 0.3 s past chunkDur,
-	// still inside the 1 s tolerance.
-	scoreChunk(t, g, testChunk("s1", pcm, base.Add(3300*time.Millisecond), testVADRate))
-
-	assert.Zero(t, st.resets, "jitter within tolerance must not reset the streamer")
-	assert.Equal(t, []int{testVADChunkBytes, testVADChunkBytes}, st.appends,
-		"an over-chunk delta clamps to the whole chunk, no dropped sample")
 }
 
 // TestVADGate_SampleRateChangeResets: a source changing sample rate is a
@@ -378,18 +372,29 @@ func TestVADGate_EmptyPathUnloads(t *testing.T) {
 	assert.Empty(t, g.streams)
 }
 
+// TestVADGate_LoadFailureBacksOff runs on the production gate from newVADGate,
+// with only a counter wrapped around its loader. With an empty vad.Config the
+// production loader (vad.NewSession) fails with vad.ErrModelPathRequired before it
+// initialises ONNX Runtime, so the failure and its backoff run without a model.
 func TestVADGate_LoadFailureBacksOff(t *testing.T) {
 	t.Parallel()
 	builds := 0
-	g := &vadGate{
-		newSession:  sessionFactory(nil, errors.NewStd("load failed"), &builds),
-		newStreamer: func() vad.Streamer { return &fakeStreamer{} },
-		streams:     map[vadStreamKey]*sourceStream{},
+	g := newVADGate()
+	load := g.newSession
+	g.newSession = func(cfg vad.Config) (vad.SpeechSession, error) {
+		builds++
+		return load(cfg)
 	}
 	base := time.Date(2026, 6, 11, 8, 0, 0, 0, time.UTC)
 
+	// The production streamer factory hands every stream its own streamer, unlike
+	// the shared fake of newTestGate.
+	first, second := g.newStreamer(), g.newStreamer()
+	require.NotNil(t, first)
+	assert.NotSame(t, first, second, "each stream needs its own streamer")
+
 	_, ran, err := g.score(&vad.Config{}, "k", testChunk("s1", make([]byte, testVADChunkBytes), base, testVADRate))
-	require.Error(t, err)
+	require.ErrorIs(t, err, vad.ErrModelPathRequired)
 	assert.False(t, ran)
 	assert.Equal(t, 1, builds)
 
@@ -530,40 +535,43 @@ func TestRunVADGate_SpeechWritesLastHumanDetection(t *testing.T) {
 	assert.Equal(t, metrics.TriggerVAD, got.Trigger, "VAD path must tag the trigger")
 }
 
-func TestRunVADGate_BelowThresholdDoesNotWrite(t *testing.T) {
+// TestRunVADGate_ThresholdBoundary pins the speech comparison: a probability
+// below the threshold writes no human detection, and one exactly at the threshold
+// writes it (>=, not >). 0.5 is exactly representable in both float32 and
+// float64, so the boundary row is unambiguous.
+func TestRunVADGate_ThresholdBoundary(t *testing.T) {
 	t.Parallel()
-	st := &fakeStreamer{prob: 0.1, flushOK: true} // below threshold
-	p := &Processor{
-		LastHumanDetection: map[string]HumanDetection{},
-		vadGate:            newTestGate(st, &fakeSession{}, nil),
+	tests := []struct {
+		name      string
+		prob      float32
+		threshold float64
+		wantWrite bool
+	}{
+		{name: "below the threshold does not write", prob: 0.1, threshold: 0.35, wantWrite: false},
+		{name: "exactly at the threshold writes", prob: 0.5, threshold: 0.5, wantWrite: true},
 	}
-	base := time.Date(2026, 6, 11, 8, 0, 0, 0, time.UTC)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			st := &fakeStreamer{prob: tt.prob, flushOK: true}
+			p := &Processor{
+				LastHumanDetection: map[string]HumanDetection{},
+				vadGate:            newTestGate(st, &fakeSession{}, nil),
+			}
+			base := time.Date(2026, 6, 11, 8, 0, 0, 0, time.UTC)
 
-	runGate(p, vadSettings(true, 0.35), makeVADItem("BirdNET_V2.4", "src1", base, testVADChunkBytes))
+			runGate(p, vadSettings(true, tt.threshold), makeVADItem("BirdNET_V2.4", "src1", base, testVADChunkBytes))
 
-	_, ok := p.LastHumanDetection["src1"]
-	assert.False(t, ok, "below-threshold speech must not record a human detection")
-	// Prove the "no write" verdict came from the threshold comparison, not an
-	// upstream early-return: a flush must actually have happened.
-	assert.Equal(t, 1, st.flushes, "the chunk must actually have been scored")
-}
-
-func TestRunVADGate_AtThresholdWrites(t *testing.T) {
-	t.Parallel()
-	// 0.5 is exactly representable in both float32 and float64, so the boundary
-	// is unambiguous and this genuinely pins the >= (not >) comparison.
-	st := &fakeStreamer{prob: 0.5, flushOK: true}
-	p := &Processor{
-		LastHumanDetection: map[string]HumanDetection{},
-		vadGate:            newTestGate(st, &fakeSession{}, nil),
+			// The verdict must come from the threshold comparison, not an upstream
+			// early return: a flush must actually have happened on both rows.
+			assert.Equal(t, 1, st.flushes, "the chunk must actually have been scored")
+			got, ok := p.LastHumanDetection["src1"]
+			require.Equal(t, tt.wantWrite, ok, "a human detection is recorded exactly when prob >= threshold")
+			if tt.wantWrite {
+				assert.Equal(t, base, got.Time)
+			}
+		})
 	}
-	base := time.Date(2026, 6, 11, 8, 0, 0, 0, time.UTC)
-
-	runGate(p, vadSettings(true, 0.5), makeVADItem("BirdNET_V2.4", "src1", base, testVADChunkBytes))
-
-	got, ok := p.LastHumanDetection["src1"]
-	require.True(t, ok, "prob == threshold must record a human detection (>= comparison)")
-	assert.Equal(t, base, got.Time)
 }
 
 func TestRunVADGate_DisabledIsInert(t *testing.T) {
@@ -599,15 +607,6 @@ func TestRunVADGate_SkipsBatAndEmptyPCM(t *testing.T) {
 	assert.Empty(t, p.LastHumanDetection)
 	assert.Empty(t, st.appends, "bat and empty-PCM chunks must not be buffered")
 	assert.Zero(t, st.flushes, "bat and empty-PCM chunks must not be scored")
-}
-
-func TestNewVADGate(t *testing.T) {
-	t.Parallel()
-	g := newVADGate()
-	require.NotNil(t, g)
-	assert.NotNil(t, g.streams, "streams must be initialised to avoid a nil-map write panic")
-	assert.NotNil(t, g.newSession, "newSession must default to vad.NewSession")
-	assert.NotNil(t, g.newStreamer, "newStreamer must default to a vad.NewStreamer factory")
 }
 
 func TestClampVADThreshold(t *testing.T) {

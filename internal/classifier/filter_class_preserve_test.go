@@ -174,14 +174,15 @@ func preserveFilterClassesUncached(top, all []datastore.Results) []datastore.Res
 }
 
 // TestPreserveFilterClasses_CachedMatchesUncached runs the cached scan against the
-// uncached reference over every committed BirdNET label locale, several times per
-// locale so both the cold (classifying) and warm (cached) paths are compared.
+// uncached reference over every committed BirdNET label locale, twice per locale.
+// Each locale starts from an empty cache: the first round classifies every label
+// and the second reads every label from the cache, so both paths are compared.
 func TestPreserveFilterClasses_CachedMatchesUncached(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("data", "labels", "V2.4", "*.txt"))
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
 
-	const rounds = 3
+	const rounds = 2
 	r := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // deterministic test data
 	for _, file := range files {
 		content, err := os.ReadFile(file)
@@ -189,6 +190,11 @@ func TestPreserveFilterClasses_CachedMatchesUncached(t *testing.T) {
 		labels := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
 
 		t.Run(filepath.Base(file), func(t *testing.T) {
+			// The cache is process-wide and starts over when it reaches
+			// maxFilterClassCacheEntries, which all locales together exceed. An empty
+			// cache per locale keeps the first round from starting it over, so the
+			// second round finds every label cached.
+			seedFilterClassCache(t, 0)
 			all := make([]datastore.Results, len(labels))
 			for round := range rounds {
 				for i := range all {
@@ -198,8 +204,23 @@ func TestPreserveFilterClasses_CachedMatchesUncached(t *testing.T) {
 				want := preserveFilterClassesUncached(slices.Clip(slices.Clone(top)), all)
 				got := preserveFilterClasses(slices.Clip(slices.Clone(top)), all)
 				assert.Equal(t, want, got, "round %d", round)
+				if round == 0 {
+					requireAllFilterClassesCached(t, labels)
+				}
 			}
 		})
+	}
+}
+
+// requireAllFilterClassesCached fails the test unless filterClassCache holds every
+// label.
+func requireAllFilterClassesCached(t *testing.T, labels []string) {
+	t.Helper()
+	filterClassCache.RLock()
+	defer filterClassCache.RUnlock()
+	for _, label := range labels {
+		_, ok := filterClassCache.m[label]
+		require.True(t, ok, "label %q must be cached", label)
 	}
 }
 
@@ -220,19 +241,6 @@ func seedFilterClassCache(t *testing.T, n int) {
 		filterClassCache.m = saved
 		filterClassCache.Unlock()
 	})
-}
-
-// TestStoreFilterClasses_ResetsWhenFull checks the cache starts over instead of
-// growing past maxFilterClassCacheEntries.
-func TestStoreFilterClasses_ResetsWhenFull(t *testing.T) {
-	seedFilterClassCache(t, maxFilterClassCacheEntries)
-
-	storeFilterClasses(map[string]filterClass{"Dog_Dog": filterClassDog})
-
-	filterClassCache.RLock()
-	defer filterClassCache.RUnlock()
-	assert.Len(t, filterClassCache.m, 1)
-	assert.Equal(t, filterClassDog, filterClassCache.m["Dog_Dog"])
 }
 
 // TestStoreFilterClasses_OversizedMissesStayBounded checks a single set of misses

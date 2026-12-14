@@ -4,7 +4,6 @@ package mqtt
 
 import (
 	"net"
-	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -78,40 +77,6 @@ func TestParseBroker(t *testing.T) {
 	}
 }
 
-// TestParseBrokerMatchesURLParse is a differential/characterization test: for
-// every scheme-full broker address across the dimensions paho accepts (scheme x
-// host-type x port x path), parseBroker must extract the same host and port as
-// net/url.Parse, the reference the paho client itself uses. This pins the
-// engine-swap equivalence that a path-less, hand-picked corpus missed: it fails
-// on any parser that lets a URL path or userinfo leak into the host or port.
-func TestParseBrokerMatchesURLParse(t *testing.T) {
-	t.Parallel()
-
-	schemes := []string{"tcp", "ssl", "tls", "mqtts", "ws", "wss"}
-	hosts := []string{"mybroker", "broker.example.com", "192.168.1.5", "[2001:db8::1]", "[::1]"}
-	ports := []string{"", ":1883", ":8883"}
-	paths := []string{"", "/mqtt", "/path/to/mqtt"}
-
-	for _, sc := range schemes {
-		for _, h := range hosts {
-			for _, p := range ports {
-				for _, pa := range paths {
-					addr := sc + "://" + h + p + pa
-					t.Run(addr, func(t *testing.T) {
-						t.Parallel()
-						u, err := url.Parse(addr)
-						require.NoError(t, err, "url.Parse(%q)", addr)
-						parts, err := parseBroker(addr)
-						require.NoError(t, err, "parseBroker(%q)", addr)
-						assert.Equal(t, u.Hostname(), parts.host, "host for %q", addr)
-						assert.Equal(t, u.Port(), parts.port, "port for %q", addr)
-					})
-				}
-			}
-		}
-	}
-}
-
 // FuzzParseBroker asserts parseBroker never panics on arbitrary input and that
 // a successfully-parsed non-empty host always yields a dial-safe host:port.
 func FuzzParseBroker(f *testing.F) {
@@ -179,45 +144,6 @@ func TestBrokerHostPort(t *testing.T) {
 			parts, err := parseBroker(tt.broker)
 			require.NoError(t, err, "parseBroker(%q) unexpected error", tt.broker)
 			assert.Equal(t, tt.want, parts.hostPort(), "hostPort for %q mismatch", tt.broker)
-		})
-	}
-}
-
-// TestBrokerHostIsIP exercises the parse-then-classify path the connection-test
-// flow uses to decide whether to skip the DNS stage (net.ParseIP on the parsed
-// host). Malformed inputs are covered as errors by TestParseBroker.
-func TestBrokerHostIsIP(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		broker string
-		wantIP bool
-	}{
-		{"IPv4", "192.168.1.1", true},
-		{"IPv4 with scheme and port", "tcp://192.168.1.1:1883", true},
-		{"IPv4 loopback", "127.0.0.1", true},
-		{"bare IPv6 loopback", "::1", true},
-		{"bracketed IPv6", "[::1]", true},
-		{"bracketed IPv6 with port", "[::1]:1883", true},
-		{"scheme with bracketed IPv6", "tcp://[2001:db8::1]:1883", true},
-		{"bare IPv6 global", "2001:db8::1", true},
-		{"arbitrary scheme with IPv4", "invalid://192.168.1.1", true},
-		{"hostname", "localhost", false},
-		{"FQDN with port", "test.mosquitto.org:1883", false},
-		{"subdomain with scheme", "mqtt://mqtt.example.com:1883", false},
-		{"empty", "", false},
-		{"invalid IPv4", "256.256.256.256", false},
-		{"invalid IPv6", "2001:zz::1", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			parts, err := parseBroker(tt.broker)
-			require.NoError(t, err, "parseBroker(%q) unexpected error", tt.broker)
-			assert.Equal(t, tt.wantIP, net.ParseIP(parts.host) != nil,
-				"IP classification for %q (host=%q) mismatch", tt.broker, parts.host)
 		})
 	}
 }

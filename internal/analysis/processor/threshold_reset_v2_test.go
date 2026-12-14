@@ -1,8 +1,6 @@
 package processor
 
 import (
-	"bytes"
-	"log/slog"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,7 +11,7 @@ import (
 	v2 "github.com/tphakala/birdnet-go/internal/datastore/v2"
 	"github.com/tphakala/birdnet-go/internal/datastore/v2/repository"
 	"github.com/tphakala/birdnet-go/internal/datastore/v2only"
-	"github.com/tphakala/birdnet-go/internal/logger"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 )
 
 const (
@@ -54,28 +52,44 @@ func newV2ThresholdTestStore(t *testing.T) *v2only.Datastore {
 	return ds
 }
 
-// captureGlobalLog replaces the global logger with one writing to the returned
-// buffer and restores the previous logger on cleanup. Callers must not run in
-// parallel.
-func captureGlobalLog(t *testing.T) *bytes.Buffer {
+// newResetTestEntry returns the threshold a reset test learns for resetTestSpecies.
+func newResetTestEntry(now time.Time) *DynamicThreshold {
+	return &DynamicThreshold{
+		Level:         resetTestLearnedLevel,
+		BaseThreshold: resetTestBaseValue,
+		Timer:         now.Add(resetTestValidHours * time.Hour),
+		ValidHours:    resetTestValidHours,
+		FirstCreated:  now,
+		LastTriggered: now,
+	}
+}
+
+// relearnAndRequireSurvivesTicks re-learns resetTestSpecies (in memory and as a
+// stored event) and requires its row and its event to survive resetTestRelearnTicks
+// persistence cycles.
+func relearnAndRequireSurvivesTicks(t *testing.T, p *Processor, ds *v2only.Datastore, now time.Time) {
 	t.Helper()
-	var buf bytes.Buffer
-	capture := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
-	cl, err := logger.NewCentralLogger(
-		&logger.LoggingConfig{
-			Console:       &logger.ConsoleOutput{Enabled: false},
-			FileOutput:    &logger.FileOutput{Enabled: false},
-			ModuleOutputs: logger.DisabledModuleOutputs(),
-			DefaultLevel:  "debug",
-		},
-		capture,
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = cl.Close() })
-	prev := logger.Global()
-	logger.SetGlobal(cl)
-	t.Cleanup(func() { logger.SetGlobal(prev) })
-	return &buf
+	p.thresholdsMutex.Lock()
+	p.DynamicThresholds[resetTestSpecies] = newResetTestEntry(now)
+	p.thresholdsMutex.Unlock()
+	require.NoError(t, ds.SaveThresholdEvent(&datastore.ThresholdEvent{
+		SpeciesName:   resetTestSpecies,
+		PreviousLevel: resetTestPreviousLevel,
+		NewLevel:      resetTestLearnedLevel,
+		PreviousValue: resetTestBaseValue,
+		NewValue:      resetTestLearnedValue,
+		ChangeReason:  changeReasonHighConfidence,
+		CreatedAt:     now,
+	}))
+
+	for tick := 1; tick <= resetTestRelearnTicks; tick++ {
+		require.NoError(t, p.persistDynamicThresholds(t.Context()))
+		_, err := ds.GetDynamicThreshold(resetTestSpecies)
+		require.NoError(t, err, "tick %d: re-learned row must exist", tick)
+		events, err := ds.GetThresholdEvents(resetTestSpecies, resetTestEventLimit)
+		require.NoError(t, err)
+		assert.Len(t, events, resetTestExpectedEvents, "tick %d: re-learned events must survive", tick)
+	}
 }
 
 // TestResetDynamicThreshold_V2Store_SuccessfulResetQueuesNothingAndRelearnPersists
@@ -98,25 +112,15 @@ func TestResetDynamicThreshold_V2Store_SuccessfulResetQueuesNothingAndRelearnPer
 			p.Ds = ds
 
 			now := time.Now()
-			newEntry := func() *DynamicThreshold {
-				return &DynamicThreshold{
-					Level:         resetTestLearnedLevel,
-					BaseThreshold: resetTestBaseValue,
-					Timer:         now.Add(resetTestValidHours * time.Hour),
-					ValidHours:    resetTestValidHours,
-					FirstCreated:  now,
-					LastTriggered: now,
-				}
-			}
 
 			if tc.persistedBefore {
-				p.DynamicThresholds[resetTestSpecies] = newEntry()
+				p.DynamicThresholds[resetTestSpecies] = newResetTestEntry(now)
 				require.NoError(t, p.persistDynamicThresholds(t.Context()))
 				_, err := ds.GetDynamicThreshold(resetTestSpecies)
 				require.NoError(t, err, "row must exist before the reset")
 			}
 
-			logBuf := captureGlobalLog(t)
+			logBuf := logtest.CaptureBuffer(t)
 			require.NoError(t, p.ResetDynamicThreshold(resetTestSpecies))
 			require.NoError(t, p.persistDynamicThresholds(t.Context()))
 
@@ -130,27 +134,7 @@ func TestResetDynamicThreshold_V2Store_SuccessfulResetQueuesNothingAndRelearnPer
 			assert.NotContains(t, logBuf.String(), resetTestWarnMarker, "reset and drain must not warn")
 
 			// Re-learn after the drain: the row and its events must persist.
-			p.thresholdsMutex.Lock()
-			p.DynamicThresholds[resetTestSpecies] = newEntry()
-			p.thresholdsMutex.Unlock()
-			require.NoError(t, ds.SaveThresholdEvent(&datastore.ThresholdEvent{
-				SpeciesName:   resetTestSpecies,
-				PreviousLevel: resetTestPreviousLevel,
-				NewLevel:      resetTestLearnedLevel,
-				PreviousValue: resetTestBaseValue,
-				NewValue:      resetTestLearnedValue,
-				ChangeReason:  changeReasonHighConfidence,
-				CreatedAt:     now,
-			}))
-
-			for tick := 1; tick <= resetTestRelearnTicks; tick++ {
-				require.NoError(t, p.persistDynamicThresholds(t.Context()))
-				_, err := ds.GetDynamicThreshold(resetTestSpecies)
-				require.NoError(t, err, "tick %d: re-learned row must exist", tick)
-				events, err := ds.GetThresholdEvents(resetTestSpecies, resetTestEventLimit)
-				require.NoError(t, err)
-				assert.Len(t, events, resetTestExpectedEvents, "tick %d: re-learned events must survive", tick)
-			}
+			relearnAndRequireSurvivesTicks(t, p, ds, now)
 			assert.NotContains(t, logBuf.String(), resetTestWarnMarker, "re-learn ticks must not warn")
 		})
 	}
@@ -189,44 +173,14 @@ func TestResetDynamicThreshold_V2Store_RelearnBeforeNextCycleKeepsRowAndEvents(t
 			p.Ds = ds
 
 			now := time.Now()
-			newEntry := func() *DynamicThreshold {
-				return &DynamicThreshold{
-					Level:         resetTestLearnedLevel,
-					BaseThreshold: resetTestBaseValue,
-					Timer:         now.Add(resetTestValidHours * time.Hour),
-					ValidHours:    resetTestValidHours,
-					FirstCreated:  now,
-					LastTriggered: now,
-				}
-			}
 
-			p.DynamicThresholds[resetTestSpecies] = newEntry()
+			p.DynamicThresholds[resetTestSpecies] = newResetTestEntry(now)
 			require.NoError(t, p.persistDynamicThresholds(t.Context()))
 
 			tc.reset(t, p)
 
 			// Re-learn before the next cycle runs.
-			p.thresholdsMutex.Lock()
-			p.DynamicThresholds[resetTestSpecies] = newEntry()
-			p.thresholdsMutex.Unlock()
-			require.NoError(t, ds.SaveThresholdEvent(&datastore.ThresholdEvent{
-				SpeciesName:   resetTestSpecies,
-				PreviousLevel: resetTestPreviousLevel,
-				NewLevel:      resetTestLearnedLevel,
-				PreviousValue: resetTestBaseValue,
-				NewValue:      resetTestLearnedValue,
-				ChangeReason:  changeReasonHighConfidence,
-				CreatedAt:     now,
-			}))
-
-			for tick := 1; tick <= resetTestRelearnTicks; tick++ {
-				require.NoError(t, p.persistDynamicThresholds(t.Context()))
-				_, err := ds.GetDynamicThreshold(resetTestSpecies)
-				require.NoError(t, err, "tick %d: re-learned row must exist", tick)
-				events, err := ds.GetThresholdEvents(resetTestSpecies, resetTestEventLimit)
-				require.NoError(t, err)
-				assert.Len(t, events, resetTestExpectedEvents, "tick %d: re-learned events must survive", tick)
-			}
+			relearnAndRequireSurvivesTicks(t, p, ds, now)
 		})
 	}
 }

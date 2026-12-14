@@ -4,6 +4,7 @@ import { tick } from 'svelte';
 import userEvent from '@testing-library/user-event';
 import type { CatalogEntry } from '$lib/types/models';
 import type { BackendModel } from '$lib/stores/models.svelte';
+import type { OpenVINOGPU } from '$lib/desktop/features/system/inference.types';
 
 // The Analysis page tabs show an unsaved-change dot when any card badge on the tab would.
 // These tests pin which edits light which tab, using the same accessible description the
@@ -39,6 +40,17 @@ vi.mock('$lib/stores/models.svelte', () => ({
   watchModels: vi.fn(() => () => {}),
 }));
 
+// The topology stream: tests fire the registered listeners to announce a change, as the
+// server does when the GPU fault latch trips.
+const { topologyListeners } = vi.hoisted(() => ({ topologyListeners: new Set<() => void>() }));
+vi.mock('$lib/stores/acousticModels.svelte', async importOriginal => ({
+  ...(await importOriginal<typeof import('$lib/stores/acousticModels.svelte')>()),
+  onTopologyChanged: vi.fn((listener: () => void) => {
+    topologyListeners.add(listener);
+    return () => topologyListeners.delete(listener);
+  }),
+}));
+
 vi.mock('$lib/desktop/features/settings/components/ModelRegionSelector.svelte');
 
 // The mocked store keeps its config as loose sections, so these tests can seed sections the real
@@ -46,6 +58,7 @@ vi.mock('$lib/desktop/features/settings/components/ModelRegionSelector.svelte');
 type SectionMap = Record<string, Record<string, unknown>>;
 interface MockSettingsState {
   isLoading: boolean;
+  dataLoaded: boolean;
   isSaving: boolean;
   error: null;
   originalData: SectionMap;
@@ -73,6 +86,7 @@ const { BASE_BIRDNET, BASE_REALTIME, mockStore, validationErrors } = await vi.ho
   };
   const mockStore = writable<MockSettingsState>({
     isLoading: false,
+    dataLoaded: true,
     isSaving: false,
     error: null,
     originalData: { birdnet: { ...BASE_BIRDNET }, realtime: { ...BASE_REALTIME } },
@@ -161,7 +175,7 @@ const MODEL = {
   birdnetplus: {
     id: 'birdnet_plus_v3.0',
     registryId: 'BirdNET_Plus_V3.0',
-    name: 'BirdNET+ V3.0',
+    name: 'BirdNET+ v3.0',
     category: 'wildlife',
   },
   bat: { id: 'bat', registryId: 'Bat', name: 'Bat Classifier', category: 'bat' },
@@ -266,7 +280,12 @@ function resetPage(tabId = 'detection') {
   vi.mocked(settingsActions.updateSection).mockReset();
   modelsList.current = [];
   validationErrors.set([]);
-  mockStore.update(state => ({ ...state, originalData: savedConfig(), formData: savedConfig() }));
+  mockStore.update(state => ({
+    ...state,
+    dataLoaded: true,
+    originalData: savedConfig(),
+    formData: savedConfig(),
+  }));
   vi.mocked(modelsApi.fetchCatalog).mockResolvedValue({ catalog: [] });
   vi.mocked(modelsApi.fetchModelRegions).mockRejectedValue(new Error('no regions in test'));
   vi.mocked(api.get).mockResolvedValue({});
@@ -373,7 +392,7 @@ describe('AnalysisSettingsPage tab change dots', () => {
         edit: { overrideThreshold: true },
       },
       {
-        name: 'BirdNET+ V3.0',
+        name: 'BirdNET+ v3.0',
         model: MODEL.birdnetplus,
         section: 'birdnetplus',
         saved: { overrideThreshold: true, threshold: 0.5 },
@@ -730,12 +749,30 @@ describe('AnalysisSettingsPage inference runtime', () => {
   const DEVICE_LABEL = 'analysis.inference.device.label';
 
   /** A runtime status as GET /api/v2/system/inference reports it. */
-  function runtimeStatus({ onnx = true, openvino = true, devices = ['CPU'] } = {}) {
+  /** Server time a test status was read at, unless a test sets its own. */
+  const DEFAULT_SNAPSHOT = 1_700_000_000;
+
+  function runtimeStatus({
+    onnx = true,
+    openvino = true,
+    devices = ['CPU'],
+    gpus,
+    gpuFailed,
+    snapshotAtUnix = DEFAULT_SNAPSHOT,
+  }: {
+    onnx?: boolean;
+    openvino?: boolean;
+    devices?: string[];
+    gpus?: OpenVINOGPU[];
+    gpuFailed?: boolean;
+    snapshotAtUnix?: number;
+  } = {}) {
     return {
+      snapshotAtUnix,
       backends: {
         tflite: { available: true },
         onnx: { available: onnx },
-        openvino: { supported: openvino, active: false, devices },
+        openvino: { supported: openvino, active: false, devices, gpus, gpuFailed },
       },
     };
   }
@@ -819,6 +856,185 @@ describe('AnalysisSettingsPage inference runtime', () => {
     const backend = await screen.findByRole('combobox', { name: BACKEND_LABEL });
     await waitFor(() => expect(backend).toBeEnabled());
     expect(screen.queryByText('analysis.inference.backendsUnavailable')).toBeNull();
+  });
+
+  describe('GPU fault', () => {
+    // The default test selection is auto, where the models move to the CPU.
+    const GPU_FAILED_TEXT = 'analysis.inference.gpuFailedMoved';
+    const GPU_FAILED_EXPLICIT_TEXT = 'analysis.inference.gpuFailed';
+    const GPU_HOST = { devices: ['CPU', 'GPU'], gpus: [{ id: 'GPU', name: 'Iris Xe' }] };
+
+    /** Announce a topology change to every registered listener. */
+    function announceTopologyChange() {
+      for (const listener of [...topologyListeners]) listener();
+    }
+
+    /** Lookups the page started, each to be settled by the test. */
+    function mockPendingRuntime() {
+      const pending: Array<(value: unknown) => void> = [];
+      mockRuntime(() => new Promise(resolve => pending.push(resolve)));
+      return pending;
+    }
+
+    it('keeps the fix advice under an explicit device and the moved text under auto', async () => {
+      seedSection('birdnet', { ...BASE_BIRDNET, backend: 'auto', openVinoDevice: 'gpu' });
+      mockRuntime(async () => runtimeStatus({ ...GPU_HOST, gpuFailed: true }));
+      const explicit = render(AnalysisSettingsPage);
+      expect(await screen.findByText(GPU_FAILED_EXPLICIT_TEXT)).toBeInTheDocument();
+      expect(screen.queryByText(GPU_FAILED_TEXT)).toBeNull();
+      explicit.unmount();
+
+      seedSection('birdnet', { ...BASE_BIRDNET, backend: 'auto', openVinoDevice: 'auto' });
+      render(AnalysisSettingsPage);
+      expect(await screen.findByText(GPU_FAILED_TEXT)).toBeInTheDocument();
+      expect(screen.queryByText(GPU_FAILED_EXPLICIT_TEXT)).toBeNull();
+    });
+
+    it('waits for the saved settings before choosing the alert text', async () => {
+      // Before the load the saved copy is empty, which reads as auto.
+      mockStore.update(state => ({ ...state, dataLoaded: false }));
+      mockRuntime(async () => runtimeStatus({ ...GPU_HOST, gpuFailed: true }));
+      render(AnalysisSettingsPage);
+      const backend = await screen.findByRole('combobox', { name: BACKEND_LABEL });
+      await waitFor(() => expect(backend).toBeEnabled());
+      expect(screen.queryByTestId('inference-gpu-failed')).toBeNull();
+
+      seedSection('birdnet', { ...BASE_BIRDNET, backend: 'auto', openVinoDevice: 'gpu' });
+      mockStore.update(state => ({ ...state, dataLoaded: true }));
+      expect(await screen.findByText(GPU_FAILED_EXPLICIT_TEXT)).toBeInTheDocument();
+      expect(screen.queryByText(GPU_FAILED_TEXT)).toBeNull();
+    });
+
+    it('keeps the saved selection text while an unsaved edit picks an explicit device', async () => {
+      mockRuntime(async () => runtimeStatus({ ...GPU_HOST, gpuFailed: true }));
+      render(AnalysisSettingsPage);
+      expect(await screen.findByText(GPU_FAILED_TEXT)).toBeInTheDocument();
+
+      // The server acts on the saved auto selection until a save, so the text must not follow
+      // the form.
+      editSection('birdnet', { backend: 'auto', openVinoDevice: 'gpu' });
+      await tick();
+      expect(screen.getByText(GPU_FAILED_TEXT)).toBeInTheDocument();
+      expect(screen.queryByText(GPU_FAILED_EXPLICIT_TEXT)).toBeNull();
+    });
+
+    it('shows no alert while the GPU works', async () => {
+      mockRuntime(async () => runtimeStatus(GPU_HOST));
+      render(AnalysisSettingsPage);
+      const backend = await screen.findByRole('combobox', { name: BACKEND_LABEL });
+      await waitFor(() => expect(backend).toBeEnabled());
+      expect(screen.queryByText(GPU_FAILED_TEXT)).toBeNull();
+    });
+
+    it('shows the alert and refetches the status when the topology changes after the list loaded', async () => {
+      let failed = false;
+      mockRuntime(async () => runtimeStatus({ ...GPU_HOST, gpuFailed: failed }));
+      render(AnalysisSettingsPage);
+      const backend = await screen.findByRole('combobox', { name: BACKEND_LABEL });
+      await waitFor(() => expect(backend).toBeEnabled());
+      expect(screen.queryByText(GPU_FAILED_TEXT)).toBeNull();
+
+      failed = true;
+      announceTopologyChange();
+
+      expect(await screen.findByText(GPU_FAILED_TEXT)).toBeInTheDocument();
+    });
+
+    it('does not lose a topology change that arrives during the first lookup', async () => {
+      const pending = mockPendingRuntime();
+      render(AnalysisSettingsPage);
+      await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+      const started = pending.length;
+
+      announceTopologyChange();
+      await waitFor(() => expect(pending.length).toBeGreaterThan(started));
+      // The lookups that started before the change answer with the healthy status, the
+      // one the change started answers last with the fault.
+      for (const settle of pending.slice(0, started)) settle(runtimeStatus(GPU_HOST));
+      for (const settle of pending.slice(started)) {
+        settle(runtimeStatus({ ...GPU_HOST, gpuFailed: true }));
+      }
+
+      expect(await screen.findByText(GPU_FAILED_TEXT)).toBeInTheDocument();
+    });
+
+    it('keeps the newer status when a status read earlier answers last', async () => {
+      const pending = mockPendingRuntime();
+      render(AnalysisSettingsPage);
+      await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+      const started = pending.length;
+
+      announceTopologyChange();
+      await waitFor(() => expect(pending.length).toBeGreaterThan(started));
+      for (const settle of pending.slice(started)) {
+        settle(
+          runtimeStatus({ ...GPU_HOST, gpuFailed: true, snapshotAtUnix: DEFAULT_SNAPSHOT + 1 })
+        );
+      }
+      expect(await screen.findByText(GPU_FAILED_TEXT)).toBeInTheDocument();
+      for (const settle of pending.slice(0, started)) settle(runtimeStatus(GPU_HOST));
+      await tick();
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(screen.getByText(GPU_FAILED_TEXT)).toBeInTheDocument();
+    });
+
+    it('shows a fault read later even when its lookup started first and answers last', async () => {
+      const pending = mockPendingRuntime();
+      render(AnalysisSettingsPage);
+      await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+      const started = pending.length;
+
+      announceTopologyChange();
+      await waitFor(() => expect(pending.length).toBeGreaterThan(started));
+      // The newer lookup read the status before the latch tripped and answers first; the
+      // older one read it a second later, after the trip, and answers last.
+      for (const settle of pending.slice(started)) settle(runtimeStatus(GPU_HOST));
+      await tick();
+      expect(screen.queryByText(GPU_FAILED_TEXT)).toBeNull();
+      for (const settle of pending.slice(0, started)) {
+        settle(
+          runtimeStatus({ ...GPU_HOST, gpuFailed: true, snapshotAtUnix: DEFAULT_SNAPSHOT + 1 })
+        );
+      }
+
+      expect(await screen.findByText(GPU_FAILED_TEXT)).toBeInTheDocument();
+    });
+
+    it('keeps a shown fault when a status read in the same second without it answers last', async () => {
+      const pending = mockPendingRuntime();
+      render(AnalysisSettingsPage);
+      await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+      const started = pending.length;
+
+      announceTopologyChange();
+      await waitFor(() => expect(pending.length).toBeGreaterThan(started));
+      for (const settle of pending.slice(0, started)) {
+        settle(runtimeStatus({ ...GPU_HOST, gpuFailed: true }));
+      }
+      expect(await screen.findByText(GPU_FAILED_TEXT)).toBeInTheDocument();
+      for (const settle of pending.slice(started)) settle(runtimeStatus(GPU_HOST));
+      await tick();
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(screen.getByText(GPU_FAILED_TEXT)).toBeInTheDocument();
+    });
+
+    it('clears the alert when a server restart reports a healthy GPU', async () => {
+      let restarted = false;
+      mockRuntime(async () =>
+        restarted
+          ? runtimeStatus({ ...GPU_HOST, snapshotAtUnix: DEFAULT_SNAPSHOT + 60 })
+          : runtimeStatus({ ...GPU_HOST, gpuFailed: true })
+      );
+      render(AnalysisSettingsPage);
+      expect(await screen.findByText(GPU_FAILED_TEXT)).toBeInTheDocument();
+
+      restarted = true;
+      announceTopologyChange();
+
+      await waitFor(() => expect(screen.queryByText(GPU_FAILED_TEXT)).toBeNull());
+    });
   });
 
   it('offers only Auto when the host reports neither ONNX Runtime nor OpenVINO', async () => {
@@ -927,12 +1143,83 @@ describe('AnalysisSettingsPage inference runtime', () => {
     expect(await optionLabels(shown)).toContain('analysis.inference.device.options.gpu');
   });
 
+  it('says models fall back to ONNX Runtime for a selected GPU the host lacks, until another device is picked', async () => {
+    seedSection('birdnet', { ...BASE_BIRDNET, openVinoDevice: 'GPU.5' });
+    mockRuntime(async () =>
+      runtimeStatus({ devices: ['CPU', 'GPU'], gpus: [{ id: 'GPU.0' }, { id: 'GPU.1' }] })
+    );
+    applyUpdatesToForm();
+    render(AnalysisSettingsPage);
+    const device = await screen.findByRole('combobox', { name: DEVICE_LABEL });
+    await waitFor(() => expect(device).toBeEnabled());
+    expect(device).toHaveAccessibleDescription('analysis.inference.device.notDetectedHint');
+
+    await pick(device, 'analysis.inference.device.options.cpu');
+
+    expect(device).toHaveAccessibleDescription('analysis.inference.device.helpTextMultipleGpus');
+    // The saved GPU stays offered, so the way back to it is kept.
+    expect(await optionLabels(device)).toContain('analysis.inference.device.options.notDetected');
+  });
+
+  it('renders the device field for a multi-GPU host, also after leaving the tab and coming back', async () => {
+    // GET /api/v2/system/inference from a host with an integrated and a discrete Intel GPU.
+    const multiGpuStatus = {
+      backends: {
+        tflite: { available: false },
+        onnx: { available: true, initialized: true, version: '1.32.0' },
+        openvino: {
+          supported: true,
+          active: true,
+          devices: ['CPU', 'GPU'],
+          gpus: [
+            { id: 'GPU.0', name: 'Intel(R) UHD Graphics 730 (iGPU)', type: 'integrated' },
+            { id: 'GPU.1', name: 'Intel(R) Arc(TM) A750 Graphics (dGPU)', type: 'discrete' },
+          ],
+        },
+      },
+    };
+    // A render error is logged, not thrown, so any console error fails the test.
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const windowErrors: unknown[] = [];
+    const onError = (event: ErrorEvent) => windowErrors.push(event.error);
+    window.addEventListener('error', onError);
+    try {
+      seedSection('birdnet', { ...BASE_BIRDNET, backend: 'openvino' });
+      mockRuntime(async () => multiGpuStatus);
+      applyUpdatesToForm();
+      render(AnalysisSettingsPage);
+      const device = await screen.findByRole('combobox', { name: DEVICE_LABEL });
+      await waitFor(() => expect(device).toBeEnabled());
+      expect(device).toHaveAccessibleDescription('analysis.inference.device.helpTextMultipleGpus');
+
+      const user = userEvent.setup();
+      await user.click(tab('models'));
+      await user.click(tab('inference'));
+
+      expect(await screen.findByText('analysis.inference.runtime.title')).toBeInTheDocument();
+      const again = await screen.findByRole('combobox', { name: DEVICE_LABEL });
+      await waitFor(() => expect(again).toBeEnabled());
+      // Each GPU option's text is its label followed by its id.
+      const gpuOptions = (await optionLabels(again)).filter(label =>
+        label.startsWith('analysis.inference.device.options.gpuNamed')
+      );
+      expect(gpuOptions).toHaveLength(2);
+      expect(consoleError).not.toHaveBeenCalled();
+      expect(windowErrors).toEqual([]);
+    } finally {
+      window.removeEventListener('error', onError);
+      consoleError.mockRestore();
+    }
+  });
+
   it('offers GPU only when the host has one or it is saved', async () => {
     mockRuntime(async () => runtimeStatus({ devices: ['CPU'] }));
     render(AnalysisSettingsPage);
     const device = await screen.findByRole('combobox', { name: DEVICE_LABEL });
     await waitFor(() => expect(device).toBeEnabled());
-    expect(await optionLabels(device)).not.toContain('analysis.inference.device.options.gpu');
+    const labels = await optionLabels(device);
+    expect(labels).not.toContain('analysis.inference.device.options.gpu');
+    expect(labels).not.toContain('analysis.inference.device.options.notDetected');
 
     resetPage('inference');
     seedSection('birdnet', { ...BASE_BIRDNET, openVinoDevice: 'gpu' });
@@ -940,7 +1227,8 @@ describe('AnalysisSettingsPage inference runtime', () => {
     render(AnalysisSettingsPage);
     const savedGpu = await screen.findByRole('combobox', { name: DEVICE_LABEL });
     await waitFor(() => expect(savedGpu).toBeEnabled());
-    expect(await optionLabels(savedGpu)).toContain('analysis.inference.device.options.gpu');
+    // The probe found no GPU, so the saved GPU stays offered, marked as not detected.
+    expect(await optionLabels(savedGpu)).toContain('analysis.inference.device.options.notDetected');
 
     resetPage('inference');
     mockRuntime(async () => runtimeStatus({ devices: ['CPU', 'GPU.0'] }));

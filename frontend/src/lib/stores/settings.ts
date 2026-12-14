@@ -94,7 +94,7 @@ export interface BirdNetSettings {
   threads: number;
   /** Inference backend preference: 'auto' (default), 'onnx' or 'openvino'. '' and absent mean 'auto'. */
   backend?: string;
-  /** OpenVINO device preference: 'auto' (default), 'cpu' or 'gpu'. '' and absent mean 'auto'. */
+  /** OpenVINO device preference: 'auto' (default), 'cpu', 'gpu' or a concrete 'GPU.<n>'. '' and absent mean 'auto'. */
   openVinoDevice?: string;
   latitude: number;
   longitude: number;
@@ -175,9 +175,9 @@ export interface BSGBatSettings {
   stepFrames?: number;
 }
 
-// Secondary acoustic classifiers (Perch v2, BirdNET v3.0, BirdNET+ V3.0). Their detections
-// follow the primary BirdNET threshold unless overrideThreshold is enabled, in
-// which case `threshold` gates them instead. modelPath/labelPath/locale are
+// Additional acoustic classifiers (Perch v2, BirdNET v3.0, BirdNET+ v3.0). Their detections
+// follow the BirdNET v2.4 threshold (birdnet.threshold) unless overrideThreshold is enabled,
+// in which case `threshold` gates them instead. modelPath/labelPath/locale are
 // managed by the model gallery, not the detection-settings form.
 export interface PerchSettings {
   modelPath?: string | null;
@@ -723,8 +723,15 @@ export interface Dashboard {
   customColors?: { primary: string; accent: string }; // Custom scheme hex colors
   logoStyle?: string; // Logo display style: "gradient" or "solid"
   layout?: DashboardLayout; // Configurable dashboard element layout
-  defaultAudioGain?: number; // Default playback gain in dB (0-24)
+  defaultAudioGain?: number; // Default playback gain in dB (-12 to 24)
   playbackDenoise?: DenoiseSettings; // Denoise clips when they are played or downloaded
+  playback?: PlaybackDefaults; // Further playback defaults
+}
+
+/** Playback defaults beyond defaultAudioGain and playbackDenoise. */
+export interface PlaybackDefaults {
+  /** High-pass cutoff in Hz a player starts with; 0 is off. */
+  highPassHz: number;
 }
 
 // Dashboard layout configuration
@@ -1209,6 +1216,7 @@ function createEmptySettings(): SettingsFormData & { security: SecuritySettings 
           enabled: false, // Off by default
           strength: DEFAULT_DENOISE_PRESET,
         },
+        playback: { highPassHz: 0 }, // Default high-pass filter off
       },
     },
     webServer: {},
@@ -2643,6 +2651,22 @@ export const settingsActions = {
       await persistFormData(pending.notify);
     })();
     return pending.done;
+  },
+
+  /**
+   * Resolves once every queued load, rebase and save, and every staged section save, has
+   * settled. Work queued while it waited is waited for too, so isSaving going false between two
+   * queued saves does not count as idle.
+   */
+  async whenIdle(): Promise<void> {
+    for (;;) {
+      const tail = serverSyncTail;
+      const pending = pendingFullSave;
+      await Promise.allSettled([tail, pending?.done, ...inFlightSectionSaves]);
+      if (tail === serverSyncTail && pendingFullSave === null && inFlightSectionSaves.size === 0) {
+        return;
+      }
+    }
   },
 
   resetSection<K extends keyof SettingsFormData>(section: K) {

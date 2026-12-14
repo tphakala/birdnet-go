@@ -4,9 +4,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/logger/logtest"
+	"github.com/tphakala/birdnet-go/internal/observability/metrics"
 )
 
 // TestCleanupSummaryNotKeepingUp verifies the primary WARN predicate: a usage
@@ -19,9 +24,10 @@ func TestCleanupSummaryNotKeepingUp(t *testing.T) {
 		s    cleanupSummary
 		want bool
 	}{
-		// Usage is a whole percent, so a working drain on a large disk can leave it
-		// unchanged over one run; that must not WARN.
+		// A working drain on a large disk can leave the whole percent unchanged over one
+		// run; that must not WARN.
 		{"usage, budget stop, usage unchanged", cleanupSummary{stats: cleanupStats{StopReason: stopTimeBudget}, usageBefore: 90, usageAfter: 90, usageThreshold: 80}, false},
+		{"usage, budget stop, usage rising within the same whole percent", cleanupSummary{stats: cleanupStats{StopReason: stopTimeBudget}, usageBefore: 90.2, usageAfter: 90.7, usageThreshold: 80}, false},
 		{"usage, budget stop, usage rising", cleanupSummary{stats: cleanupStats{StopReason: stopTimeBudget}, usageBefore: 90, usageAfter: 92, usageThreshold: 80}, true},
 		{"usage, budget stop, usage falling", cleanupSummary{stats: cleanupStats{StopReason: stopTimeBudget}, usageBefore: 90, usageAfter: 85, usageThreshold: 80}, false},
 		{"age policy", cleanupSummary{stats: cleanupStats{StopReason: stopTimeBudget}, usageBefore: unknownUsagePercent, usageAfter: 90, usageThreshold: unknownUsagePercent}, false},
@@ -45,8 +51,8 @@ func TestCleanupSummaryUsageStillOverTarget(t *testing.T) {
 
 	tests := []struct {
 		name           string
-		usageAfter     int
-		usageThreshold int
+		usageAfter     float64
+		usageThreshold float64
 		want           bool
 	}{
 		{"over target", 95, 80, true},
@@ -134,13 +140,13 @@ func TestLogCleanupSummaryWarnEmission(t *testing.T) {
 		s := &cleanupSummary{
 			policy: "usage", stats: cleanupStats{Scanned: 10, Deleted: 2, BytesFreed: 2048, StopReason: stopExhausted},
 			duration:    time.Second,
-			usageBefore: 95, usageAfter: 94, usageThreshold: 80,
+			usageBefore: 97, usageAfter: 95.7, usageThreshold: 95.5,
 		}
 		out := logtest.Capture(t, func() { logCleanupSummary(s) })
 		assert.Contains(t, out, "level=WARN", "finishing above target must escalate to WARN")
 		assert.Contains(t, out, "at or above the configured target")
-		assert.Contains(t, out, "usage_after_pct=94")
-		assert.Contains(t, out, "usage_threshold_pct=80")
+		assert.Contains(t, out, "usage_after_pct=95.7")
+		assert.Contains(t, out, "usage_threshold_pct=95.5")
 	})
 
 	t.Run("healthy usage run does not WARN", func(t *testing.T) {
@@ -153,4 +159,104 @@ func TestLogCleanupSummaryWarnEmission(t *testing.T) {
 		assert.Contains(t, out, "cleanup run summary", "the INFO summary is always emitted")
 		assert.NotContains(t, out, "level=WARN", "a run that reached target must not escalate")
 	})
+}
+
+// TestShouldSkipUsageBasedCleanup verifies that cleanup is skipped only while usage is
+// below the threshold, at full precision on both sides.
+func TestShouldSkipUsageBasedCleanup(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		maxUsage        string
+		usedBytes       uint64 // of 1000
+		wantSkip        bool
+		wantUtilization int
+	}{
+		// 570/1000*100 is just below 57 in floating point.
+		{"exactly at a whole threshold", "57%", 570, false, 57},
+		{"just below a whole threshold", "57%", 569, true, 56},
+		{"exactly at a fractional threshold", "95.5%", 955, false, 95},
+		{"just below a fractional threshold", "95.5%", 954, true, 95},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			read := func(string) (DiskSpaceInfo, error) {
+				return DiskSpaceInfo{TotalBytes: 1000, UsedBytes: tt.usedBytes}, nil
+			}
+			skip, utilization, err := shouldSkipUsageBasedCleanup(&conf.RetentionSettings{MaxUsage: tt.maxUsage}, "clips", read)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantSkip, skip)
+			assert.Equal(t, tt.wantUtilization, utilization)
+		})
+	}
+
+	// Multiplying this size by 100 rounds down in floating point.
+	t.Run("full disk of a size that rounds down", func(t *testing.T) {
+		t.Parallel()
+		read := func(string) (DiskSpaceInfo, error) {
+			return DiskSpaceInfo{TotalBytes: 360287970189641, UsedBytes: 360287970189641}, nil
+		}
+		skip, utilization, err := shouldSkipUsageBasedCleanup(&conf.RetentionSettings{MaxUsage: "100%"}, "clips", read)
+		require.NoError(t, err)
+		assert.False(t, skip)
+		assert.Equal(t, 100, utilization)
+	})
+
+	// Dividing by a total of 0 would give NaN, which is never below a threshold.
+	t.Run("filesystem without a size", func(t *testing.T) {
+		t.Parallel()
+		read := func(string) (DiskSpaceInfo, error) { return DiskSpaceInfo{}, nil }
+		skip, utilization, err := shouldSkipUsageBasedCleanup(&conf.RetentionSettings{MaxUsage: "80%"}, "clips", read)
+		require.NoError(t, err)
+		assert.True(t, skip)
+		assert.Zero(t, utilization)
+	})
+
+	// A failed reading must not look like an empty disk, which would skip cleanup.
+	t.Run("read error", func(t *testing.T) {
+		t.Parallel()
+		errRead := errors.NewStd("statfs failed")
+		read := func(string) (DiskSpaceInfo, error) { return DiskSpaceInfo{}, errRead }
+		skip, _, err := shouldSkipUsageBasedCleanup(&conf.RetentionSettings{MaxUsage: "80%"}, "clips", read)
+		require.ErrorIs(t, err, errRead)
+		assert.False(t, skip)
+	})
+}
+
+// TestSkippedCleanupUpdatesDiskGauges verifies that the disk gauges are set when cleanup
+// is skipped. On a disk below the threshold nothing else sets them. Not parallel: it
+// replaces the package metrics.
+func TestSkippedCleanupUpdatesDiskGauges(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	m, err := metrics.NewDiskManagerMetrics(registry)
+	require.NoError(t, err)
+	setMetrics := func(m *metrics.DiskManagerMetrics) {
+		diskMetricsMu.Lock()
+		defer diskMetricsMu.Unlock()
+		diskMetrics = m
+	}
+	previous := getMetrics()
+	t.Cleanup(func() { setMetrics(previous) })
+	setMetrics(m)
+
+	skip, _, err := shouldSkipUsageBasedCleanup(&conf.RetentionSettings{MaxUsage: "80%"}, "clips",
+		func(string) (DiskSpaceInfo, error) { return DiskSpaceInfo{TotalBytes: 1000, UsedBytes: 250}, nil })
+	require.NoError(t, err)
+	require.True(t, skip)
+
+	families, err := registry.Gather()
+	require.NoError(t, err)
+	got := map[string]float64{}
+	for _, family := range families {
+		if gauge := family.GetMetric()[0].GetGauge(); gauge != nil {
+			got[family.GetName()] = gauge.GetValue()
+		}
+	}
+	assert.Equal(t, map[string]float64{
+		"diskmanager_disk_usage_bytes":            250,
+		"diskmanager_disk_total_bytes":            1000,
+		"diskmanager_disk_utilization_percentage": 25,
+	}, got)
 }

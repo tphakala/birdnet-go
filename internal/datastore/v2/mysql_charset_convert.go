@@ -16,12 +16,6 @@ import (
 )
 
 const (
-	// utf8mb4ConvertLockWaitSeconds bounds the wait for the table lock and for the
-	// metadata lock of the ALTER, the same bound as the mixed schema drop. A
-	// session that holds the table makes the conversion of that table skip until
-	// the next start.
-	utf8mb4ConvertLockWaitSeconds = mixedSchemaLockWaitSeconds
-
 	// opConvertEmptyTable is the operation field of the conversion log lines.
 	opConvertEmptyTable = "convert_empty_table_utf8mb4"
 
@@ -86,7 +80,10 @@ func convertTableIfEmpty(ctx context.Context, db *gorm.DB, table string, beforeA
 		if err := tx.Raw(sqlReadLockWaitTimeout).Scan(&previousWait).Error; err != nil {
 			return fmt.Errorf("read lock wait timeout: %w", err)
 		}
-		if err := tx.Exec(fmt.Sprintf(sqlSetLockWaitTimeout, utf8mb4ConvertLockWaitSeconds)).Error; err != nil {
+		// The wait for the table lock and for the metadata lock of the ALTER uses the
+		// same bound as the mixed schema drop. A session that holds the table makes
+		// the conversion of that table skip until the next start.
+		if err := tx.Exec(fmt.Sprintf(sqlSetLockWaitTimeout, mixedSchemaLockWaitSeconds)).Error; err != nil {
 			return fmt.Errorf("set lock wait timeout: %w", err)
 		}
 		// Defers run last in, first out: the unlock runs before the timeout restore.

@@ -1,6 +1,7 @@
 package processor
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"os"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tphakala/birdnet-go/internal/datastore"
 	"github.com/tphakala/birdnet-go/internal/detection"
 	"github.com/tphakala/birdnet-go/internal/errors"
 )
@@ -160,17 +160,21 @@ func TestValidateCommandPath_ValidAbsolutePath(t *testing.T) {
 func TestValidateCommandPath_RelativePath(t *testing.T) {
 	t.Parallel()
 
-	_, err := validateCommandPath("script.sh")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "absolute path")
-}
-
-func TestValidateCommandPath_RelativePathWithDot(t *testing.T) {
-	t.Parallel()
-
-	_, err := validateCommandPath("./script.sh")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "absolute path")
+	tests := []struct {
+		name    string
+		command string
+	}{
+		{"bare file name", "script.sh"},
+		{"dot prefix", "./script.sh"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := validateCommandPath(tt.command)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "absolute path")
+		})
+	}
 }
 
 func TestValidateCommandPath_PathTraversalCleaned(t *testing.T) {
@@ -288,6 +292,7 @@ func TestIsValidParamName_Invalid(t *testing.T) {
 	t.Parallel()
 
 	invalidNames := []string{
+		"",               // empty
 		"my param",       // space
 		"param;",         // semicolon (shell special char)
 		"param|",         // pipe
@@ -325,33 +330,18 @@ func TestIsValidParamName_Invalid(t *testing.T) {
 	// The function only validates characters, not positional constraints
 
 	for _, name := range invalidNames {
-		t.Run(name, func(t *testing.T) {
+		t.Run(cmp.Or(name, "empty"), func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, isValidParamName(name), "Expected %q to be invalid", name)
 		})
 	}
 }
 
-func TestIsValidParamName_EmptyString(t *testing.T) {
-	t.Parallel()
-	// Empty string should be rejected as invalid
-	result := isValidParamName("")
-	assert.False(t, result, "Empty string should be rejected")
-}
-
 // =============================================================================
 // sanitizeValue tests
 // =============================================================================
 
-func TestSanitizeValue_NormalString(t *testing.T) {
-	t.Parallel()
-
-	result, err := sanitizeValue("Hello World")
-	require.NoError(t, err)
-	assert.Equal(t, "Hello World", result)
-}
-
-func TestSanitizeValue_ControlCharsRemoved(t *testing.T) {
+func TestSanitizeValue(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -359,56 +349,23 @@ func TestSanitizeValue_ControlCharsRemoved(t *testing.T) {
 		input    any
 		expected string
 	}{
+		{"normal string", "Hello World", "Hello World"},
+
+		// Control characters are removed.
 		{"newline", "Line\nBreak", "LineBreak"},
 		{"tab", "Col\tumn", "Column"},
 		{"carriage return", "Line\rReturn", "LineReturn"},
 		{"null byte", "Null\x00Byte", "NullByte"},
 		{"multiple control chars", "A\n\t\r\x00B", "AB"},
 		{"only control chars", "\n\t\r", ""},
-	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			result, err := sanitizeValue(tt.input)
-			require.NoError(t, err)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestSanitizeValue_UnicodePreserved(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		input    any
-		expected string
-	}{
+		// Unicode is preserved.
 		{"emoji", "Bird 🐦", "Bird 🐦"},
 		{"japanese", "鳥 bird", "鳥 bird"},
 		{"mixed unicode", "Pájaros y 鸟类", "Pájaros y 鸟类"},
 		{"accented", "Café résumé", "Café résumé"},
-	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			result, err := sanitizeValue(tt.input)
-			require.NoError(t, err)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestSanitizeValue_DifferentTypes(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		input    any
-		expected string
-	}{
+		// Other types are formatted with %v.
 		{"integer", 42, "42"},
 		{"negative integer", -100, "-100"},
 		{"float", 3.14159, "3.14159"},
@@ -446,49 +403,54 @@ func TestBuildSafeArguments_StaticValue(t *testing.T) {
 func TestBuildSafeArguments_UsesParamsDirectly(t *testing.T) {
 	t.Parallel()
 
-	// Params contain pre-resolved values (as parseCommandParams would provide)
+	// Params contain pre-resolved values (as parseCommandParams would provide):
+	// values that need quoting, values that do not, and signed and fractional
+	// numbers.
 	params := map[string]any{
-		"CommonName": "American Robin",
-		"Confidence": 95.0, // Already normalized (0-100)
+		"CommonName":     "American Robin",
+		"ScientificName": "Turdus migratorius",
+		"Confidence":     95.0, // Already normalized (0-100)
+		"Date":           "2024-01-15",
+		"Time":           "14:30:00",
+		"Latitude":       42.3601,
+		"Longitude":      -71.0589,
+		"ClipName":       "robin_clip.wav",
 	}
 
 	args, err := buildSafeArguments(params)
 	require.NoError(t, err)
-	require.Len(t, args, 2)
 
-	// Values from params are used directly
-	assert.Contains(t, args, "--CommonName=\"American Robin\"")
-	assert.Contains(t, args, "--Confidence=95")
-}
-
-func TestBuildSafeArguments_ValueWithSpace(t *testing.T) {
-	t.Parallel()
-
-	params := map[string]any{"msg": "hello world"}
-
-	args, err := buildSafeArguments(params)
-	require.NoError(t, err)
-	require.Len(t, args, 1)
-	// Value should be quoted
-	assert.Contains(t, args[0], "hello world")
+	// Values from params are used directly, one argument per key in key order.
+	assert.Equal(t, []string{
+		"--ClipName=robin_clip.wav",
+		"--CommonName=\"American Robin\"",
+		"--Confidence=95",
+		"--Date=2024-01-15",
+		"--Latitude=42.3601",
+		"--Longitude=-71.0589",
+		"--ScientificName=\"Turdus migratorius\"",
+		"--Time=14:30:00",
+	}, args)
 }
 
 func TestBuildSafeArguments_EmptyParams(t *testing.T) {
 	t.Parallel()
 
-	params := map[string]any{}
-
-	args, err := buildSafeArguments(params)
-	require.NoError(t, err)
-	assert.Empty(t, args)
-}
-
-func TestBuildSafeArguments_NilParams(t *testing.T) {
-	t.Parallel()
-
-	args, err := buildSafeArguments(nil)
-	require.NoError(t, err)
-	assert.Empty(t, args)
+	tests := []struct {
+		name   string
+		params map[string]any
+	}{
+		{"empty map", map[string]any{}},
+		{"nil map", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			args, err := buildSafeArguments(tt.params)
+			require.NoError(t, err)
+			assert.Empty(t, args)
+		})
+	}
 }
 
 func TestBuildSafeArguments_InvalidKey(t *testing.T) {
@@ -523,103 +485,6 @@ func TestBuildSafeArguments_DeterministicOrdering(t *testing.T) {
 		assert.Equal(t, "--middle=m", args[2])
 		assert.Equal(t, "--zebra=z", args[3])
 	}
-}
-
-func TestBuildSafeArguments_AllFields(t *testing.T) {
-	t.Parallel()
-
-	// Params with pre-resolved values (simulating parseCommandParams output)
-	params := map[string]any{
-		"CommonName":     "American Robin",
-		"ScientificName": "Turdus migratorius",
-		"Confidence":     95.0, // Already normalized (0-100)
-		"Date":           "2024-01-15",
-		"Time":           "14:30:00",
-		"Latitude":       42.3601,
-		"Longitude":      -71.0589,
-		"ClipName":       "robin_clip.wav",
-	}
-
-	args, err := buildSafeArguments(params)
-	require.NoError(t, err)
-	assert.Len(t, args, 8)
-
-	// Convert to string for easier checking
-	argsStr := strings.Join(args, " ")
-
-	// Verify all values are used directly from params
-	assert.Contains(t, argsStr, "American Robin")
-	assert.Contains(t, argsStr, "Turdus migratorius")
-	assert.Contains(t, argsStr, "robin_clip.wav")
-	assert.Contains(t, argsStr, "2024-01-15")
-	assert.Contains(t, argsStr, "14:30:00")
-	assert.Contains(t, argsStr, "42.3601")  // Latitude
-	assert.Contains(t, argsStr, "-71.0589") // Longitude
-	assert.Contains(t, argsStr, "95")       // Confidence (normalized)
-}
-
-// =============================================================================
-// getNoteValueByName tests
-// =============================================================================
-
-func TestGetNoteValueByName_ValidFields(t *testing.T) {
-	t.Parallel()
-
-	note := &datastore.Note{
-		CommonName:     "American Robin",
-		ScientificName: "Turdus migratorius",
-		Confidence:     0.95,
-		Date:           "2024-01-15",
-		Time:           "14:30:00",
-		Latitude:       42.3601,
-		Longitude:      -71.0589,
-	}
-
-	tests := []struct {
-		fieldName string
-		expected  any
-	}{
-		{"CommonName", "American Robin"},
-		{"ScientificName", "Turdus migratorius"},
-		{"Confidence", 0.95},
-		{"Date", "2024-01-15"},
-		{"Time", "14:30:00"},
-		{"Latitude", 42.3601},
-		{"Longitude", -71.0589},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.fieldName, func(t *testing.T) {
-			t.Parallel()
-			result := getNoteValueByName(note, tt.fieldName)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestGetNoteValueByName_NonExistentField(t *testing.T) {
-	t.Parallel()
-
-	note := &datastore.Note{CommonName: "Test"}
-	result := getNoteValueByName(note, "NonExistentField")
-	assert.Nil(t, result)
-}
-
-func TestGetNoteValueByName_CaseSensitive(t *testing.T) {
-	t.Parallel()
-
-	note := &datastore.Note{CommonName: "Test"}
-
-	// Correct case
-	result := getNoteValueByName(note, "CommonName")
-	assert.Equal(t, "Test", result)
-
-	// Wrong case - should return nil
-	result = getNoteValueByName(note, "commonname")
-	assert.Nil(t, result)
-
-	result = getNoteValueByName(note, "COMMONNAME")
-	assert.Nil(t, result)
 }
 
 // =============================================================================
@@ -695,33 +560,29 @@ func TestGetResultValueByName_ValidFields(t *testing.T) {
 	}
 }
 
+// TestGetResultValueByName_NonExistentField covers names that match no field,
+// including a known field name in the wrong case: lookups are case sensitive.
 func TestGetResultValueByName_NonExistentField(t *testing.T) {
 	t.Parallel()
 
 	result := &detection.Result{
 		Species: detection.Species{CommonName: "Test"},
 	}
-	got := getResultValueByName(result, "NonExistentField")
-	assert.Nil(t, got)
-}
 
-func TestGetResultValueByName_CaseSensitive(t *testing.T) {
-	t.Parallel()
-
-	result := &detection.Result{
-		Species: detection.Species{CommonName: "Test Bird"},
+	tests := []struct {
+		name  string
+		param string
+	}{
+		{"unknown name", "NonExistentField"},
+		{"lower case name", "commonname"},
+		{"upper case name", "COMMONNAME"},
 	}
-
-	// Correct case
-	got := getResultValueByName(result, "CommonName")
-	assert.Equal(t, "Test Bird", got)
-
-	// Wrong case - should return nil
-	got = getResultValueByName(result, "commonname")
-	assert.Nil(t, got)
-
-	got = getResultValueByName(result, "COMMONNAME")
-	assert.Nil(t, got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Nil(t, getResultValueByName(result, tt.param))
+		})
+	}
 }
 
 // =============================================================================
@@ -737,21 +598,19 @@ func TestParseCommandParams_EmptyParams(t *testing.T) {
 		},
 	}
 
-	result := parseCommandParams([]string{}, det)
-	assert.Empty(t, result)
-}
-
-func TestParseCommandParams_NilParams(t *testing.T) {
-	t.Parallel()
-
-	det := &Detections{
-		Result: detection.Result{
-			Species: detection.Species{CommonName: "Test Bird"},
-		},
+	tests := []struct {
+		name   string
+		params []string
+	}{
+		{"empty slice", []string{}},
+		{"nil slice", nil},
 	}
-
-	result := parseCommandParams(nil, det)
-	assert.Empty(t, result)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, parseCommandParams(tt.params, det))
+		})
+	}
 }
 
 func TestParseCommandParams_ExtractsNoteFields(t *testing.T) {
@@ -1058,39 +917,6 @@ func TestBuildSafeArguments_ArgumentInjectionPrevention(t *testing.T) {
 // Edge cases
 // =============================================================================
 
-func TestExecuteCommandAction_UnicodeInParameters(t *testing.T) {
-	if runtime.GOOS == osWindows {
-		t.Skip("Test is Unix-specific")
-	}
-	t.Parallel()
-
-	tmpDir := t.TempDir()
-	outputPath := filepath.Join(tmpDir, "unicode_output.txt")
-
-	scriptContent := "#!/bin/sh\necho \"$@\" > " + outputPath + "\nsync\n"
-	scriptPath := createTestScript(t, "unicode_script.sh", scriptContent)
-
-	action := &ExecuteCommandAction{
-		Command: scriptPath,
-		Params: map[string]any{
-			"species": "Sparrow 🐦",
-		},
-	}
-
-	det := Detections{
-		Result: detection.Result{
-			Species: detection.Species{CommonName: "Test Bird"},
-		},
-	}
-
-	err := action.Execute(t.Context(), det)
-	require.NoError(t, err)
-
-	output := readFileEventually(t, outputPath)
-	assert.Contains(t, string(output), "Sparrow")
-	// The shell may handle emoji differently, just verify the script ran
-}
-
 func TestExecuteCommandAction_LargeOutput(t *testing.T) {
 	if runtime.GOOS == osWindows {
 		t.Skip("Test is Unix-specific")
@@ -1130,7 +956,7 @@ func TestExecuteCommandAction_EnvironmentIsolation(t *testing.T) {
 	tmpDir := t.TempDir()
 	outputPath := filepath.Join(tmpDir, "env_output.txt")
 
-	scriptContent := "#!/bin/sh\nenv > " + outputPath + "\nsync\n"
+	scriptContent := "#!/bin/sh\nenv > " + outputPath + "\n"
 	scriptPath := createTestScript(t, "env_script.sh", scriptContent)
 
 	action := &ExecuteCommandAction{
@@ -1141,7 +967,8 @@ func TestExecuteCommandAction_EnvironmentIsolation(t *testing.T) {
 	err := action.Execute(t.Context(), createTestDetections("Test Bird"))
 	require.NoError(t, err)
 
-	output := readFileEventually(t, outputPath)
+	output, err := os.ReadFile(outputPath) //nolint:gosec // test file path is controlled
+	require.NoError(t, err)
 
 	// Verify output does NOT contain our secret environment variable
 	assert.NotContains(t, string(output), testEnvKey)

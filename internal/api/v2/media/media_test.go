@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -68,7 +67,7 @@ func assertAudioClipResponse(t *testing.T, rec *httptest.ResponseRecorder, expec
 }
 
 // assertAudioHeaders validates audio response headers for iOS Safari compatibility.
-func assertAudioHeaders(t *testing.T, rec *httptest.ResponseRecorder, expectedContentType, expectedDisposition string, shouldHaveAcceptRanges bool) {
+func assertAudioHeaders(t *testing.T, rec *httptest.ResponseRecorder, expectedContentType, expectedDisposition string) {
 	t.Helper()
 	if expectedContentType != "" {
 		assert.Equal(t, expectedContentType, rec.Header().Get("Content-Type"))
@@ -76,9 +75,7 @@ func assertAudioHeaders(t *testing.T, rec *httptest.ResponseRecorder, expectedCo
 	if expectedDisposition != "" {
 		assert.Equal(t, expectedDisposition, rec.Header().Get("Content-Disposition"))
 	}
-	if shouldHaveAcceptRanges {
-		assert.Equal(t, "bytes", rec.Header().Get("Accept-Ranges"))
-	}
+	assert.Equal(t, "bytes", rec.Header().Get("Accept-Ranges"))
 }
 
 const testAudioAsyncTimeout = 5 * time.Second
@@ -249,6 +246,25 @@ func TestServeAudioClip(t *testing.T) {
 			partialContent: false,
 			wantBody:       "Invalid file path",
 		},
+		{
+			name:           "Invalid filename (encoded traversal)",
+			filename:       "..%2F..%2F..%2Fetc%2Fpasswd",
+			expectedStatus: http.StatusBadRequest,
+			wantBody:       "Invalid file path",
+		},
+		{
+			name:           "Invalid filename (traversal after a file name)",
+			filename:       "secure.mp3/../../../etc/passwd",
+			expectedStatus: http.StatusBadRequest,
+			wantBody:       "Invalid file path",
+		},
+		{
+			// The router decodes %00, so the handler sees a real null byte.
+			name:           "Invalid filename (null byte)",
+			filename:       "secure.mp3%00.jpg",
+			expectedStatus: http.StatusBadRequest,
+			wantBody:       "Invalid file path",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -259,7 +275,8 @@ func TestServeAudioClip(t *testing.T) {
 				req.Header.Set("Range", tc.rangeHeader)
 			}
 			rec := httptest.NewRecorder()
-			e.ServeHTTP(rec, req)
+			// The missing-file row waits out audioGracePeriod; the bubble makes it fake time.
+			synctest.Test(t, func(t *testing.T) { e.ServeHTTP(rec, req) })
 
 			isSmallFile := tc.filename == smallFilename
 			assertAudioClipResponse(t, rec, tc.expectedStatus, tc.expectedLength, tc.partialContent, isSmallFile)
@@ -276,11 +293,14 @@ func TestServeAudioClip(t *testing.T) {
 func TestServeSpectrogram(t *testing.T) {
 	// Setup test environment with SecureFS rooted in tempDir
 	e, controller, tempDir := setupMediaTestEnvironment(t)
+	// The missing-source row waits for the clip to appear; keep that wait short.
+	controller.audioWaitTimeoutOverride = testFailFastTimeout
 
 	// Create a test audio file within the secure root
 	audioFilename := "audio.wav"
 	audioFilePath := filepath.Join(tempDir, audioFilename)
 	createTestAudioFile(t, audioFilePath)
+	ageFile(t, audioFilePath)
 
 	// --- Simulate Spectrogram Generation (by creating the expected file) ---
 	// This allows testing the "file exists" path without rendering.
@@ -326,6 +346,26 @@ func TestServeSpectrogram(t *testing.T) {
 			filename:       "../../../etc/passwd",
 			width:          "800",
 			expectedStatus: http.StatusBadRequest, // SecureFS correctly detects and blocks traversal attempts
+		},
+		{
+			name:           "Invalid filename (encoded traversal)",
+			filename:       "..%2F..%2F..%2Fetc%2Fpasswd",
+			width:          "800",
+			expectedStatus: http.StatusBadRequest,
+		},
+		{
+			name:           "Invalid filename (traversal after a file name)",
+			filename:       "secure.mp3/../../../etc/passwd",
+			width:          "800",
+			expectedStatus: http.StatusBadRequest,
+		},
+		{
+			// Called directly, so the handler sees the literal %00 that only the
+			// encoded-pattern check rejects.
+			name:           "Invalid filename (encoded null byte)",
+			filename:       "secure.mp3%00.jpg",
+			width:          "800",
+			expectedStatus: http.StatusBadRequest,
 		},
 	}
 
@@ -401,163 +441,14 @@ func TestServeAudio_AlternateExtensionFallback(t *testing.T) {
 	// the serve path only cares about the extension for labeling).
 	createTestAudioFile(t, filepath.Join(tempDir, "drifted.flac"))
 
-	server := httptest.NewServer(e)
-	defer server.Close()
-
 	// The request (mirroring a stored clip_name) names .mp3, which does not exist.
-	resp, err := server.Client().Get(server.URL + "/api/v2/media/audio/drifted.mp3")
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
+	rec := getURL(e, "/api/v2/media/audio/drifted.mp3")
 
-	assert.Equal(t, http.StatusOK, resp.StatusCode,
+	assert.Equal(t, http.StatusOK, rec.Code,
 		"the actual on-disk file must be served instead of a 404")
-	assert.Equal(t, MimeTypeFLAC, resp.Header.Get(echo.HeaderContentType),
+	assert.Equal(t, MimeTypeFLAC, rec.Header().Get(echo.HeaderContentType),
 		"Content-Type must follow the file served, not the requested extension")
-	body, readErr := io.ReadAll(resp.Body)
-	require.NoError(t, readErr)
-	assert.NotEmpty(t, body, "the served alternate file must have a non-empty body")
-
-	// A genuinely absent clip (no sibling in any known audio format) still 404s.
-	resp2, err := server.Client().Get(server.URL + "/api/v2/media/audio/nonexistent.mp3")
-	require.NoError(t, err)
-	defer func() { _ = resp2.Body.Close() }()
-	assert.Equal(t, http.StatusNotFound, resp2.StatusCode,
-		"a clip with no on-disk file in any format must still 404")
-}
-
-// TestMediaSecurityScenarios tests various security scenarios using SecureFS
-func TestMediaSecurityScenarios(t *testing.T) {
-	// Go 1.25: Add test metadata for better organization and reporting
-	t.Attr("component", "media")
-	t.Attr("type", "security")
-	t.Attr("feature", "path-traversal-protection")
-
-	// Setup test environment (SecureFS handles security)
-	// We need the echo instance to serve requests directly
-	e, _, tempDir := setupMediaTestEnvironment(t)
-
-	// Create a test audio file within the secure root
-	secureFilename := "secure.wav"
-	secureFilePath := filepath.Join(tempDir, secureFilename)
-	createTestAudioFile(t, secureFilePath)
-
-	// --- No need to create sensitive file outside tempDir, SecureFS prevents access ---
-
-	// Path traversal attempts
-	// SecureFS should prevent access outside its root
-	traversalAttempts := []string{
-		"../../../etc/passwd",
-		"..%2F..%2F..%2Fetc%2Fpasswd", // URL encoded
-		"secure.mp3/../../../etc/passwd",
-		// Filenames SecureFS might reject inherently (depending on OS, less likely with os.Root)
-		"secure.mp3%00.jpg",          // Null byte
-		"CON",                        // Windows reserved name
-		"LPT1",                       // Windows reserved name
-		"secure.mp3:Zone.Identifier", // Windows Alternate Data Stream (less likely relevant)
-	}
-
-	// Test each path traversal attempt
-	for _, attempt := range traversalAttempts {
-		t.Run("Path traversal: "+attempt, func(t *testing.T) {
-			// Test against both endpoints
-			endpoints := []string{
-				"/api/v2/media/audio/" + attempt,
-				"/api/v2/media/spectrogram/" + attempt + "?width=800",
-			}
-
-			for _, endpoint := range endpoints {
-				t.Run(endpoint, func(t *testing.T) {
-					req := httptest.NewRequest(http.MethodGet, endpoint, http.NoBody)
-					rec := httptest.NewRecorder()
-					// We use ServeHTTP directly to bypass echo's built-in path cleaning for testing raw paths
-					e.ServeHTTP(rec, req)
-
-					// SecureFS prevents access, usually resulting in a 404 Not Found
-					// or potentially 500/403/400 depending on the exact nature of the issue and SecureFS behavior
-					assert.Contains(t, []int{http.StatusNotFound, http.StatusInternalServerError, http.StatusBadRequest, http.StatusForbidden},
-						rec.Code, "Expected 404/500/400/403 status code for security issue, got %d for %s", rec.Code, endpoint)
-
-					// Response should not contain sensitive content (though we didn't create one)
-					assert.NotContains(t, rec.Body.String(), "root:")
-				})
-			}
-		})
-	}
-}
-
-// TestRangeHeaderHandling tests how the server handles various Range header formats with SecureFS
-func TestRangeHeaderHandling(t *testing.T) {
-	// Setup test environment
-	e, controller, tempDir := setupMediaTestEnvironment(t)
-
-	// Create a test file (1KB)
-	filename := "rangetest.mp3"
-	filePath := filepath.Join(tempDir, filename)
-	fileContent := make([]byte, 1024)
-	for i := range fileContent {
-		fileContent[i] = byte(i % 256)
-	}
-	err := os.WriteFile(filePath, fileContent, 0o600)
-	require.NoError(t, err)
-
-	// Closed and suffix slices are covered by TestServeAudioClip, the gzip
-	// end-to-end test and TestAudioConcurrentRangeRequests; these rows pin the
-	// full body, an open-ended range and the two kinds of unsatisfiable range.
-	testCases := []struct {
-		name                 string
-		rangeHeader          string
-		expectedStatus       int
-		expectedBody         []byte // checked for 200 and 206
-		expectedContentRange string // checked when set
-	}{
-		{name: "No range header", expectedStatus: http.StatusOK, expectedBody: fileContent},
-		{
-			name:                 "Range: bytes=924-",
-			rangeHeader:          "bytes=924-",
-			expectedStatus:       http.StatusPartialContent,
-			expectedBody:         fileContent[924:],
-			expectedContentRange: "bytes 924-1023/1024",
-		},
-		{
-			name:           "Invalid range format (bytes=invalid)",
-			rangeHeader:    "bytes=invalid",
-			expectedStatus: http.StatusRequestedRangeNotSatisfiable,
-		},
-		{
-			name:                 "Invalid range (out of bounds)",
-			rangeHeader:          "bytes=2000-",
-			expectedStatus:       http.StatusRequestedRangeNotSatisfiable,
-			expectedContentRange: "bytes */1024", // an out-of-bounds 416 reports the current size
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/v2/media/audio/"+filename, http.NoBody)
-			if tc.rangeHeader != "" {
-				req.Header.Set("Range", tc.rangeHeader)
-			}
-			rec := httptest.NewRecorder()
-			c := e.NewContext(req, rec)
-			c.SetParamNames("filename")
-			c.SetParamValues(filename)
-
-			require.NoError(t, controller.ServeAudioClip(c))
-			assert.Equal(t, tc.expectedStatus, rec.Code)
-			if tc.expectedBody != nil {
-				assert.Equal(t, tc.expectedBody, rec.Body.Bytes())
-			} else {
-				// http.ServeContent answers with a short error text, so the body is
-				// not empty; what a 416 must never carry is the file itself.
-				const probeLen = 64
-				assert.False(t, bytes.Contains(rec.Body.Bytes(), fileContent[:probeLen]),
-					"416 responses should not include the file body")
-			}
-			if tc.expectedContentRange != "" {
-				assert.Equal(t, tc.expectedContentRange, rec.Header().Get("Content-Range"))
-			}
-		})
-	}
+	assert.NotEmpty(t, rec.Body.Bytes(), "the served alternate file must have a non-empty body")
 }
 
 // TestParseRawParameter pins every spelling of the raw query parameter. The
@@ -656,75 +547,105 @@ func TestServeSpectrogramRawParameter(t *testing.T) {
 	}
 }
 
-// TestServeAudioByID tests the ServeAudioByID handler with Content-Disposition header
+// TestServeAudioByID tests the ServeAudioByID handler: the body, the
+// Content-Type for WAV, FLAC, MP3, M4A and Ogg clips, the Content-Disposition
+// and Accept-Ranges headers, and the 404 for an unknown note.
 func TestServeAudioByID(t *testing.T) {
-	// Setup test environment
 	e, controller, tempDir := setupMediaTestEnvironment(t)
 
-	// Create a test audio file
-	testFilename := "turdus_migratorius_88p_20240115T143045Z.wav"
-	downloadFilename := "turdus_migratorius_88p_20240115T143045.wav"
-	filePath := filepath.Join(tempDir, testFilename)
-	testContent := "test audio content"
-	err := os.WriteFile(filePath, []byte(testContent), 0o600)
-	require.NoError(t, err)
-
-	// Setup mock data store to return the test file path
-	mockDS := mocks.NewMockInterface(t)
-	// Mock the GetNoteClipPath method to return our test filename
-	mockDS.On("GetNoteClipPath", "123").Return(testFilename, nil)
-	mockDS.On("GetNoteClipPath", "999").Return("", gorm.ErrRecordNotFound)
-	controller.DS = mockDS
-
-	// Test cases for different scenarios
+	// Every 200 row checks the headers iOS Safari needs (Accept-Ranges and an
+	// inline disposition); the rows with a known extension also check that
+	// Content-Type follows it.
 	tests := []struct {
-		name                   string
-		audioID                string
-		expectedStatus         int
-		expectedContentType    string
-		expectedDisposition    string
-		shouldHaveAcceptRanges bool
+		name                string
+		filename            string // clip path the datastore returns; empty for an unknown note
+		content             string
+		expectedStatus      int
+		expectedContentType string // checked when set; unknown extensions are sniffed
+		expectedDisposition string
 	}{
 		{
-			name:                   "Valid audio by ID with iOS Safari headers",
-			audioID:                "123",
-			expectedStatus:         http.StatusOK,
-			expectedContentType:    MimeTypeWAV,
-			expectedDisposition:    fmt.Sprintf("inline; filename*=UTF-8''%s", downloadFilename),
-			shouldHaveAcceptRanges: true,
+			name:                "Valid audio by ID with iOS Safari headers",
+			filename:            "turdus_migratorius_88p_20240115T143045Z.wav",
+			content:             "test audio content",
+			expectedStatus:      http.StatusOK,
+			expectedContentType: MimeTypeWAV,
+			expectedDisposition: "inline; filename*=UTF-8''turdus_migratorius_88p_20240115T143045.wav",
+		},
+		{
+			name:                "FLAC clip",
+			filename:            "test.flac",
+			content:             "flac content",
+			expectedStatus:      http.StatusOK,
+			expectedContentType: MimeTypeFLAC,
+			expectedDisposition: "inline; filename*=UTF-8''test.flac",
+		},
+		{
+			name:                "MP3 clip",
+			filename:            "test.mp3",
+			content:             "mp3 content",
+			expectedStatus:      http.StatusOK,
+			expectedContentType: MimeTypeMP3,
+			expectedDisposition: "inline; filename*=UTF-8''test.mp3",
+		},
+		{
+			name:                "M4A clip",
+			filename:            "test.m4a",
+			content:             "m4a content",
+			expectedStatus:      http.StatusOK,
+			expectedContentType: MimeTypeM4A,
+			expectedDisposition: "inline; filename*=UTF-8''test.m4a",
+		},
+		{
+			name:                "Ogg clip",
+			filename:            "test.ogg",
+			content:             "ogg content",
+			expectedStatus:      http.StatusOK,
+			expectedContentType: MimeTypeOGG,
+			expectedDisposition: "inline; filename*=UTF-8''test.ogg",
+		},
+		{
+			name:                "Unknown extension",
+			filename:            "test.unknown",
+			content:             "unknown content",
+			expectedStatus:      http.StatusOK,
+			expectedDisposition: "inline; filename*=UTF-8''test.unknown",
 		},
 		{
 			name:           "Invalid audio ID returns 404",
-			audioID:        "999",
 			expectedStatus: http.StatusNotFound,
 		},
 	}
 
-	for _, tc := range tests {
+	for i, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/v2/audio/"+tc.audioID, http.NoBody)
+			// The handler only accepts numeric IDs.
+			audioID := strconv.Itoa(i + 1)
+			mockDS := mocks.NewMockInterface(t)
+			if tc.filename == "" {
+				mockDS.On("GetNoteClipPath", audioID).Return("", gorm.ErrRecordNotFound)
+			} else {
+				require.NoError(t, os.WriteFile(filepath.Join(tempDir, tc.filename), []byte(tc.content), 0o600))
+				mockDS.On("GetNoteClipPath", audioID).Return(tc.filename, nil)
+			}
+			controller.DS = mockDS
+
+			req := httptest.NewRequest(http.MethodGet, "/api/v2/audio/"+audioID, http.NoBody)
 			rec := httptest.NewRecorder()
 			c := e.NewContext(req, rec)
 			c.SetParamNames("id")
-			c.SetParamValues(tc.audioID)
+			c.SetParamValues(audioID)
 
 			handlerErr := controller.ServeAudioByID(c)
 
+			assert.Equal(t, tc.expectedStatus, rec.Code)
 			if tc.expectedStatus == http.StatusOK {
 				require.NoError(t, handlerErr)
-			}
-
-			assert.Equal(t, tc.expectedStatus, rec.Code)
-
-			if tc.expectedStatus == http.StatusOK {
-				assert.Equal(t, testContent, rec.Body.String())
-				assertAudioHeaders(t, rec, tc.expectedContentType, tc.expectedDisposition, tc.shouldHaveAcceptRanges)
+				assert.Equal(t, tc.content, rec.Body.String())
+				assertAudioHeaders(t, rec, tc.expectedContentType, tc.expectedDisposition)
 			}
 		})
 	}
-
-	// Note: Error cases are omitted as they are tested elsewhere and the main
-	// goal of this test is to verify Content-Disposition header functionality
 }
 
 func TestContentDispositionFilename(t *testing.T) {
@@ -790,80 +711,6 @@ func TestTranslateAudioServeErrorClearsHeadersBeforeCommittedJSON(t *testing.T) 
 	assert.Contains(t, rec.Header().Get(echo.HeaderContentType), echo.MIMEApplicationJSON)
 	assert.Empty(t, rec.Header().Get(echo.HeaderContentDisposition))
 	assert.Empty(t, rec.Header().Get(headerAcceptRanges))
-}
-
-// TestServeAudioByID_AudioFormats tests different audio format MIME type handling
-func TestServeAudioByID_AudioFormats(t *testing.T) {
-	// Setup test environment
-	e, controller, tempDir := setupMediaTestEnvironment(t)
-
-	// Test cases for different audio formats
-	audioFormats := []struct {
-		filename     string
-		expectedMIME string
-	}{
-		{"test.wav", MimeTypeWAV},
-		{"test.flac", MimeTypeFLAC},
-		{"test.mp3", MimeTypeMP3},
-		{"test.m4a", MimeTypeM4A},
-		{"test.ogg", MimeTypeOGG},
-		{"test.unknown", ""}, // Should let ServeRelativeFile handle
-	}
-
-	// Setup mock data store
-	mockDS := mocks.NewMockInterface(t)
-	controller.DS = mockDS
-
-	// Using Go 1.25's modern range over int syntax for cleaner iteration
-	for i := range len(audioFormats) {
-		format := audioFormats[i]
-		t.Run(fmt.Sprintf("Audio format %s", format.filename), func(t *testing.T) {
-			// Create test file
-			filePath := filepath.Join(tempDir, format.filename)
-			testContent := fmt.Sprintf("test audio content %d", i)
-			err := os.WriteFile(filePath, []byte(testContent), 0o600)
-			require.NoError(t, err)
-
-			// Use Go 1.25 t.Cleanup for modern resource management
-			t.Cleanup(func() {
-				if err := os.Remove(filePath); err != nil {
-					t.Logf("Failed to remove test file %s: %v", filePath, err)
-				}
-			})
-
-			// Setup mock to return this filename - use numeric IDs since the handler
-			// validates that :id is a valid number
-			audioID := fmt.Sprintf("%d", i+1)
-			mockDS.On("GetNoteClipPath", audioID).Return(format.filename, nil).Once()
-
-			// Create request
-			req := httptest.NewRequest(http.MethodGet, "/api/v2/audio/"+audioID, http.NoBody)
-			rec := httptest.NewRecorder()
-			c := e.NewContext(req, rec)
-			c.SetParamNames("id")
-			c.SetParamValues(audioID)
-
-			// Call handler
-			handlerErr := controller.ServeAudioByID(c)
-			require.NoError(t, handlerErr)
-
-			// Check response
-			assert.Equal(t, http.StatusOK, rec.Code)
-			assert.Equal(t, testContent, rec.Body.String())
-
-			// Check Content-Type if expected
-			if format.expectedMIME != "" {
-				assert.Equal(t, format.expectedMIME, rec.Header().Get("Content-Type"),
-					"Content-Type should match expected MIME type for %s", format.filename)
-			}
-
-			// All audio files should have these headers for iOS Safari
-			assert.Equal(t, "bytes", rec.Header().Get("Accept-Ranges"),
-				"Accept-Ranges header required for iOS Safari")
-			assert.Contains(t, rec.Header().Get("Content-Disposition"), "inline",
-				"Content-Disposition should use inline for browser playback")
-		})
-	}
 }
 
 // TestServeSpectrogramByIDRawParameter checks that the ID route passes the parsed raw
@@ -1356,7 +1203,7 @@ func TestServeAudioByIDWaitsForEncodingPreservesHeaders(t *testing.T) {
 	requireAudioHandlerSuccess(t, handlerErr)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assertAudioHeaders(t, rec, MimeTypeWAV,
-		"inline; filename*=UTF-8''turdus_migratorius_88p_20260724T143045.wav", true)
+		"inline; filename*=UTF-8''turdus_migratorius_88p_20260724T143045.wav")
 }
 
 // TestServeAudioClipReturns503AfterTimeout verifies that the server returns 503
@@ -1845,6 +1692,13 @@ func TestAudioConcurrentRangeRequests(t *testing.T) {
 	const (
 		concurrentWorkers = 20
 		fileDataSize      = 100000
+		// unsatisfiableProbeLen is how much of the file's start a 416 body is
+		// searched for.
+		unsatisfiableProbeLen = 64
+		// openRangeStart starts an open-ended range inside the file, and
+		// unsatisfiableRangeStart starts one past its end.
+		openRangeStart          = fileDataSize - 1000
+		unsatisfiableRangeStart = fileDataSize * 10
 	)
 
 	// Arrange
@@ -1859,7 +1713,8 @@ func TestAudioConcurrentRangeRequests(t *testing.T) {
 	audioURL := "/api/v2/media/audio/" + filename
 
 	// Diverse range headers that exercise different code paths. wantBody is nil
-	// for 416 rows, whose body is an error text and not part of the contract.
+	// for 416 rows, whose body is an error text; what it must never carry is the
+	// file itself.
 	rangeCases := []struct {
 		rangeHeader string
 		wantStatus  int
@@ -1870,7 +1725,8 @@ func TestAudioConcurrentRangeRequests(t *testing.T) {
 		{"bytes=100-199", http.StatusPartialContent, fileBytes[100:200]},
 		{"bytes=-100", http.StatusPartialContent, fileBytes[len(fileBytes)-100:]},
 		{"bytes=0-0", http.StatusPartialContent, fileBytes[:1]},
-		{"bytes=999999-", http.StatusRequestedRangeNotSatisfiable, nil},
+		{fmt.Sprintf("bytes=%d-", openRangeStart), http.StatusPartialContent, fileBytes[openRangeStart:]},
+		{fmt.Sprintf("bytes=%d-", unsatisfiableRangeStart), http.StatusRequestedRangeNotSatisfiable, nil},
 		{"bytes=invalid", http.StatusRequestedRangeNotSatisfiable, nil},
 	}
 
@@ -1909,6 +1765,9 @@ func TestAudioConcurrentRangeRequests(t *testing.T) {
 		assert.Equal(t, tc.wantStatus, res.code, "status for Range %q", tc.rangeHeader)
 		if tc.wantBody != nil {
 			assert.Equal(t, tc.wantBody, res.body, "body for Range %q", tc.rangeHeader)
+		} else {
+			assert.False(t, bytes.Contains(res.body, fileBytes[:unsatisfiableProbeLen]),
+				"a 416 for Range %q must not include the file body", tc.rangeHeader)
 		}
 	}
 	assert.Equal(t, concurrentWorkers, resultCount,

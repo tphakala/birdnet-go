@@ -131,18 +131,19 @@ All audio infrastructure lives in `internal/audiocore`. (The older `myaudio` pac
 
 `internal/classifier` owns models and prediction. `internal/inference` defines the backend abstraction and the runtime implementations.
 
-**Orchestrator and model manager.** `classifier.Orchestrator` is the entry point for inference. It manages one or more loaded models with per-model locking, name resolution to a common species identity, hot reload and failover. `ModelManager` handles the model catalog, installation, variant and primary swaps, and uninstalling, driven from the settings UI and API.
+**Orchestrator and model manager.** `classifier.Orchestrator` is the entry point for inference. It manages one or more loaded models with per-model locking, name resolution to a common species identity, hot reload and failover. `ModelManager` handles the model catalog, installation, model and variant swaps, and uninstalling, driven from the settings UI and API.
 
 **Models.** The registry knows these model families; which ones run is chosen by `models.enabled` and the per-model settings sections:
 
-| Model         | Format | Clip | Notes                                                          |
-| ------------- | ------ | ---- | -------------------------------------------------------------- |
-| BirdNET v2.4  | TFLite | 3 s  | Default. FP32 model and range filter models are embedded.      |
-| BirdNET v3    | ONNX   | 5 s  | Downloaded.                                                    |
-| BirdNET+ v3.0 | ONNX   | 5 s  | Own settings section (`birdnetplus`).                          |
-| Perch v2      | ONNX   | 5 s  | Downloaded.                                                    |
-| Bat           | ONNX   | 3 s  | Ultrasonic source; gated by a night-time schedule. Downloaded. |
-| BSG Finland   | ONNX   | 3 s  | Regional model. Downloaded.                                    |
+| Model         | Format | Clip   | Notes                                                                                   |
+| ------------- | ------ | ------ | --------------------------------------------------------------------------------------- |
+| BirdNET v2.4  | TFLite | 3 s    | Default. FP32 model and range filter models are embedded.                               |
+| BirdNET v3    | ONNX   | 5 s    | Downloaded.                                                                             |
+| BirdNET+ v3.0 | ONNX   | 5 s    | Own settings section (`birdnetplus`).                                                   |
+| Perch v2      | ONNX   | 5 s    | Downloaded.                                                                             |
+| Bat           | ONNX   | 3 s    | Ultrasonic source; gated by a night-time schedule. Downloaded.                          |
+| BSG-BAT       | ONNX   | 1.02 s | European bat classifier (384 kHz ultrasonic; `bsgbat` settings, nighttime). Downloaded. |
+| BSG Finland   | ONNX   | 3 s    | Regional model. Downloaded.                                                             |
 
 Regional BirdNET v2.4 variants and geographic range models exist in the catalog. Non-embedded models are fetched from Hugging Face by the model manager. Building with the `noembed` tag leaves the embedded models out for smaller binaries and images; the Docker image ships them separately.
 
@@ -150,13 +151,13 @@ Regional BirdNET v2.4 variants and geographic range models exist in the catalog.
 
 - **TFLite** through `go-tflite` (CGO), built unless the `notflite` tag is set. Used for BirdNET v2.4.
 - **ONNX Runtime** through `onnxruntime_go`, loaded as a shared library (`task download-onnxruntime`).
-- **OpenVINO** behind the `openvino` build tag, loaded at runtime, with ONNX Runtime as the fallback when the library is absent. Selected with `birdnet.backend` (`auto`, `onnx`, `openvino`). The default Linux amd64 and arm64 builds carry the tag.
+- **OpenVINO** behind the `openvino` build tag, loaded at runtime, with ONNX Runtime as the fallback when the library is absent. Selected with `birdnet.backend` (`auto`, `onnx`, `openvino`). The default Linux amd64, Linux arm64 and Windows amd64 builds carry the tag.
 
 `internal/hwprofile` decides which model builds a machine can run.
 
 **Species range filter.** A geographic and seasonal model (`classifier/range_filter*.go`, the `range` command) limits detections to species plausible for the configured location. It applies only when a location is configured and a participating model is in use; Bat and BSG never participate. It is refreshed daily by `UpdateRangeFilterAction` and reloaded on settings or model changes.
 
-**Species identity.** `internal/speciesindex` is the single owner of the process-wide species name lookup. `internal/openfauna` supplies embedded multilingual names and taxonomy, `internal/labels` the sound-event and vocalization label sets, and `internal/ebird` taxonomy and observation data.
+**Species identity.** `internal/speciesindex` is the single owner of the process-wide species name lookup. `internal/openfauna` supplies embedded multilingual names and taxonomic aliases, `internal/labels` the sound-event and vocalization label sets, and `internal/ebird` taxonomy and observation data.
 
 **Voice activity detection.** An optional Silero VAD (`internal/inference/vad`, needs ONNX Runtime, off by default) acts as a second source of "speech present" for the privacy filter described below.
 

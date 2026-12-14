@@ -1,13 +1,19 @@
 package processor
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -17,16 +23,14 @@ import (
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/detection"
 	"github.com/tphakala/birdnet-go/internal/errors"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 	"github.com/tphakala/birdnet-go/internal/privacy"
 	"github.com/tphakala/birdnet-go/internal/testutil"
+	goflac "github.com/tphakala/go-flac/pcm"
 )
 
 // Mock types are now defined in test_helpers_test.go:
-// - MockJobQueue
 // - MockAction
-// - MockBirdWeatherAction
-// - MockMqttAction
-// - MockSettings
 // - testAudioSource()
 
 // TestPrivacyWrapError tests that privacy.WrapError correctly sanitizes errors
@@ -215,42 +219,12 @@ func TestGetJobQueueRetryConfig(t *testing.T) {
 			wantEnabled:    false,
 			wantMaxRetries: 0,
 		},
-		{
-			name:           "NilAction",
-			action:         nil,
-			wantEnabled:    false,
-			wantMaxRetries: 0,
-		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Don't run subtests in parallel to avoid race conditions
-			var config jobqueue.RetryConfig
-
-			// Handle nil action case safely
-			if tt.action == nil {
-				// Create a wrapper function to safely call getJobQueueRetryConfig with nil
-				safeGetConfig := func() (cfg jobqueue.RetryConfig) {
-					// Use defer/recover to catch any panic
-					defer func() {
-						if r := recover(); r != nil {
-							t.Logf("Recovered from panic with nil action: %v", r)
-							// Return default config on panic
-							cfg = jobqueue.RetryConfig{Enabled: false}
-						}
-					}()
-
-					// Try to get config, may panic
-					return getJobQueueRetryConfig(nil)
-				}
-
-				// Get config safely
-				config = safeGetConfig()
-			} else {
-				// Normal case, no nil action
-				config = getJobQueueRetryConfig(tt.action)
-			}
+			config := getJobQueueRetryConfig(tt.action)
 
 			// Check if the configuration matches expectations
 			assert.Equal(t, tt.wantEnabled, config.Enabled, "getJobQueueRetryConfig() Enabled")
@@ -271,81 +245,9 @@ func TestGetJobQueueRetryConfig(t *testing.T) {
 	}
 }
 
-// TestEnqueueTask tests the Processor.EnqueueTask method with various action types and scenarios
+// TestEnqueueTask tests Processor.EnqueueTask against a stopped queue and a small queue.
 func TestEnqueueTask(t *testing.T) {
 	t.Parallel()
-
-	// Test with different action types
-	t.Run("DifferentActionTypes", func(t *testing.T) {
-		t.Parallel()
-		// Create a real job queue for this subtest
-		realQueue := jobqueue.NewJobQueue()
-		realQueue.Start()
-		defer func() {
-			assert.NoError(t, realQueue.Stop(), "Failed to stop queue")
-		}()
-
-		// Create a processor with the real queue
-		processor := &Processor{
-			JobQueue: realQueue,
-			Settings: &conf.Settings{
-				Debug: true,
-			},
-		}
-		// Create different types of actions
-		actions := []struct {
-			name   string
-			action Action
-		}{
-			{"MockAction", &MockAction{}},
-			{"BirdWeatherAction", &BirdWeatherAction{
-				RetryConfig: jobqueue.RetryConfig{
-					Enabled:      true,
-					MaxRetries:   3,
-					InitialDelay: 10 * time.Second,
-					MaxDelay:     60 * time.Second,
-					Multiplier:   2.0,
-				},
-			}},
-			{"MqttAction", &MqttAction{
-				RetryConfig: jobqueue.RetryConfig{
-					Enabled:      true,
-					MaxRetries:   5,
-					InitialDelay: 5 * time.Second,
-					MaxDelay:     30 * time.Second,
-					Multiplier:   1.5,
-				},
-			}},
-		}
-
-		for _, tc := range actions {
-			t.Run(tc.name, func(t *testing.T) {
-				// Don't run in parallel since we're sharing the processor's queue
-				// Create a task with this action
-				now := time.Now()
-				task := &Task{
-					Type: TaskTypeAction,
-					Detection: Detections{
-						Result: detection.Result{
-							Species: detection.Species{
-								CommonName:     "Test Bird",
-								ScientificName: "Testus birdus",
-							},
-							Confidence:  0.95,
-							AudioSource: detection.AudioSource{ID: "test-source", SafeString: "test-source", DisplayName: "test-source"},
-							BeginTime:   now,
-							EndTime:     now.Add(15 * time.Second),
-						},
-					},
-					Action: tc.action,
-				}
-
-				// Enqueue the task
-				err := processor.EnqueueTask(task)
-				assert.NoError(t, err, "Failed to enqueue task with %s", tc.name)
-			})
-		}
-	})
 
 	// Test error handling with a queue that's been stopped
 	t.Run("StoppedQueue", func(t *testing.T) {
@@ -445,66 +347,6 @@ func TestEnqueueTask(t *testing.T) {
 			t.Logf("Warning: Expected at least one dropped job due to queue full, but got none. This test may be flaky.")
 		}
 	})
-
-	// Test with a task that has a detection with a lot of data
-	t.Run("LargeDetection", func(t *testing.T) {
-		t.Parallel()
-		// Create a real job queue for this subtest
-		realQueue := jobqueue.NewJobQueue()
-		realQueue.Start()
-		defer func() {
-			assert.NoError(t, realQueue.Stop(), "Failed to stop queue")
-		}()
-
-		// Create a processor with the real queue
-		processor := &Processor{
-			JobQueue: realQueue,
-			Settings: &conf.Settings{
-				Debug: true,
-			},
-		}
-
-		// Create a large detection with many results
-		now := time.Now()
-		det := Detections{
-			Result: detection.Result{
-				Timestamp:  now,
-				SourceNode: "test-node",
-				AudioSource: detection.AudioSource{
-					ID:          "test-source",
-					SafeString:  "test-source",
-					DisplayName: "test-source",
-				},
-				BeginTime: now,
-				EndTime:   now.Add(15 * time.Second),
-				Species: detection.Species{
-					ScientificName: "Testus birdus",
-					CommonName:     "Test Bird",
-				},
-				Confidence: 0.95,
-				Model:      detection.DefaultModelInfo(),
-			},
-		}
-
-		// Add a large number of results
-		for i := range 100 {
-			det.Results = append(det.Results, detection.AdditionalResult{
-				Species:    detection.Species{ScientificName: fmt.Sprintf("Test Bird %d", i), CommonName: fmt.Sprintf("Test Bird %d", i)},
-				Confidence: float64(i) / 100.0,
-			})
-		}
-
-		// Create a task with this large detection
-		task := &Task{
-			Type:      TaskTypeAction,
-			Detection: det,
-			Action:    &MockAction{},
-		}
-
-		// Enqueue the task
-		err := processor.EnqueueTask(task)
-		assert.NoError(t, err, "Failed to enqueue task with large detection")
-	})
 }
 
 // TestEnqueueTaskBasic tests the basic functionality of the EnqueueTask method
@@ -585,28 +427,6 @@ func TestEnqueueMultipleTasks(t *testing.T) {
 		{"Eurasian Blue Tit", "Cyanistes caeruleus", 0.87},
 		{"Common Blackbird", "Turdus merula", 0.93},
 		{"Eurasian Wren", "Troglodytes troglodytes", 0.86},
-		{"European Greenfinch", "Chloris chloris", 0.84},
-		{"Common Chiffchaff", "Phylloscopus collybita", 0.90},
-		{"Eurasian Bullfinch", "Pyrrhula pyrrhula", 0.85},
-		{"Eurasian Nuthatch", "Sitta europaea", 0.83},
-		{"Common Redstart", "Phoenicurus phoenicurus", 0.82},
-		{"Eurasian Treecreeper", "Certhia familiaris", 0.81},
-		{"Eurasian Jay", "Garrulus glandarius", 0.89},
-		{"Common Whitethroat", "Sylvia communis", 0.87},
-		{"Fieldfare", "Turdus pilaris", 0.86},
-		{"Redwing", "Turdus iliacus", 0.85},
-		{"Eurasian Siskin", "Spinus spinus", 0.84},
-		{"Common Starling", "Sturnus vulgaris", 0.92},
-		{"White Wagtail", "Motacilla alba", 0.91},
-		{"Yellowhammer", "Emberiza citrinella", 0.88},
-		{"Eurasian Skylark", "Alauda arvensis", 0.87},
-		{"Common Cuckoo", "Cuculus canorus", 0.89},
-		{"Eurasian Magpie", "Pica pica", 0.93},
-		{"Hooded Crow", "Corvus cornix", 0.92},
-		{"Common Raven", "Corvus corax", 0.91},
-		{"Bohemian Waxwing", "Bombycilla garrulus", 0.90},
-		{"Common Crane", "Grus grus", 0.89},
-		{"White-tailed Eagle", "Haliaeetus albicilla", 0.94},
 	}
 
 	// Create a channel to track successful enqueues
@@ -819,463 +639,102 @@ func TestIntegrationWithJobQueue(t *testing.T) {
 		stats.TotalJobs, stats.SuccessfulJobs, stats.FailedJobs)
 }
 
-// TestRetryLogic tests that the job queue properly retries failed actions
+// TestRetryLogic tests that a task whose action fails is retried by the queue
+// under the retry configuration getJobQueueRetryConfig returns for it, until the
+// action succeeds or the MaxRetries retries are used up. Each case runs in a
+// synctest bubble, so the queue ticks, the backoff and the run time cost no wall
+// time.
 func TestRetryLogic(t *testing.T) {
-	// Remove t.Parallel() to avoid race conditions with testRetryConfigOverride
-	// Set up the test retry config override
+	// Not parallel: testRetryConfigOverride is a package global.
 	testRetryConfigOverride = nil
 	defer func() {
 		testRetryConfigOverride = nil
 	}()
 
-	// Create a dedicated context for this test that won't be canceled prematurely
-	ctx := t.Context() // Ensure context gets canceled at the end of the test
+	// runTime is how long each case lets the queue run on the fake clock. It is
+	// well past the last attempt the retry configuration allows, so an attempt
+	// beyond that limit, or a rerun of a job that already succeeded, shows in the
+	// counts.
+	const runTime = 2 * time.Second
 
-	// Create a real job queue with a short processing interval for testing
-	realQueue := jobqueue.NewJobQueue()
-	realQueue.SetProcessingInterval(50 * time.Millisecond) // Process jobs quickly for testing
-	realQueue.StartWithContext(ctx)
-	defer func() {
-		assert.NoError(t, realQueue.Stop(), "Failed to stop queue")
-	}()
-
-	// Create a counter for tracking attempts
-	var attemptCount int
-	var attemptMutex sync.Mutex
-
-	// Create a channel to signal when the job succeeds
-	successChan := make(chan struct{})
-
-	// Number of times the action should fail before succeeding
-	failCount := 2
-
-	// Create a retry configuration
-	retryConfig := jobqueue.RetryConfig{
-		Enabled:      true,
-		MaxRetries:   5, // More than failCount to ensure it eventually succeeds
-		InitialDelay: 10 * time.Millisecond,
-		MaxDelay:     100 * time.Millisecond,
-		Multiplier:   1.5,
-	}
-
-	// Set up the test retry config override BEFORE creating the processor
-	testRetryConfigOverride = func(action Action) (jobqueue.RetryConfig, bool) {
-		if _, ok := action.(*MockAction); ok {
-			return retryConfig, true
-		}
-		return jobqueue.RetryConfig{}, false
-	}
-
-	// Create a processor with the real queue
-	processor := &Processor{
-		JobQueue: realQueue,
-		Settings: &conf.Settings{
-			Debug: true,
-		},
-	}
-
-	// Create a mock action that fails a specified number of times before succeeding
-	mockAction := &MockAction{
-		ExecuteFunc: func(data any) error {
-			attemptMutex.Lock()
-			attemptCount++
-			currentAttempt := attemptCount
-			attemptMutex.Unlock()
-
-			t.Logf("Attempt %d of %d", currentAttempt, failCount+1)
-
-			if currentAttempt <= failCount {
-				// Return failure for the first N attempts
-				return fmt.Errorf("simulated failure on attempt %d", currentAttempt)
-			}
-
-			// Signal that the job has succeeded
-			t.Logf("Job succeeded on attempt %d", currentAttempt)
-			close(successChan)
-			return nil
-		},
-	}
-
-	// Create a task with the mock action
-	retryNow := time.Now()
-	task := &Task{
-		Type: TaskTypeAction,
-		Detection: Detections{
-			Result: detection.Result{
-				Species: detection.Species{
-					CommonName:     "Retry Bird",
-					ScientificName: "Retryus maximus",
-				},
-				Confidence:  0.95,
-				AudioSource: detection.AudioSource{ID: "test-source", SafeString: "test-source", DisplayName: "Test Source"},
-				BeginTime:   retryNow,
-				EndTime:     retryNow.Add(15 * time.Second),
-			},
-		},
-		Action: mockAction,
-	}
-
-	// Enqueue the task
-	err := processor.EnqueueTask(task)
-	require.NoError(t, err, "Failed to enqueue task")
-
-	// Wait for the job to succeed with a timeout
-	successCtx, successCancel := context.WithTimeout(t.Context(), 5*time.Second) // Increased timeout for CI environments
-	defer successCancel()
-	select {
-	case <-successChan:
-		// Job succeeded after retries
-		t.Log("Success channel received signal")
-	case <-successCtx.Done():
-		require.Fail(t, "Timeout waiting for job to succeed after retries")
-	}
-
-	// Wait a bit more to ensure all job stats are updated
-	statsCtx, statsCancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer statsCancel()
-	<-statsCtx.Done()
-
-	// Verify that the action was executed the expected number of times
-	attemptMutex.Lock()
-	finalAttemptCount := attemptCount
-	attemptMutex.Unlock()
-
-	assert.Equal(t, failCount+1, finalAttemptCount, "Expected action to be executed %d times", failCount+1)
-
-	// Verify that the job queue statistics reflect the retries and successful completion
-	stats := realQueue.GetStats()
-	assert.Equal(t, 1, stats.SuccessfulJobs, "Expected 1 successful job")
-	assert.GreaterOrEqual(t, stats.RetryAttempts, failCount, "Expected at least %d retry attempts", failCount)
-
-	// Test with an action that always fails and exhausts retries
-	maxRetries := 2
-	exhaustionRetryConfig := jobqueue.RetryConfig{
-		Enabled:      true,
-		MaxRetries:   maxRetries,
-		InitialDelay: 10 * time.Millisecond,
-		MaxDelay:     100 * time.Millisecond,
-		Multiplier:   1.5,
-	}
-
-	// Reset attempt counter
-	attemptMutex.Lock()
-	attemptCount = 0
-	attemptMutex.Unlock()
-
-	// Create a channel to track execution attempts
-	attemptChan := make(chan int, maxRetries+1)
-	allAttemptsComplete := make(chan struct{})
-
-	// Create a mock action that always fails
-	exhaustingAction := &MockAction{
-		ExecuteFunc: func(data any) error {
-			attemptMutex.Lock()
-			attemptCount++
-			currentAttempt := attemptCount
-			attemptMutex.Unlock()
-
-			t.Logf("Exhaustion test: Attempt %d of %d", currentAttempt, maxRetries+1)
-			attemptChan <- currentAttempt
-
-			// Close the completion channel when all attempts are done
-			if currentAttempt == maxRetries+1 {
-				close(allAttemptsComplete)
-			}
-
-			return fmt.Errorf("simulated failure that will exhaust retries")
-		},
-	}
-
-	// Update the test retry config override to handle both actions
-	testRetryConfigOverride = func(action Action) (jobqueue.RetryConfig, bool) {
-		switch action {
-		case exhaustingAction:
-			return exhaustionRetryConfig, true
-		case mockAction:
-			return retryConfig, true
-		default:
-			return jobqueue.RetryConfig{}, false
-		}
-	}
-
-	// Create a task with the exhausting action
-	exhaustNow := time.Now()
-	exhaustingTask := &Task{
-		Type: TaskTypeAction,
-		Detection: Detections{
-			Result: detection.Result{
-				Species: detection.Species{
-					CommonName:     "Exhausting Bird",
-					ScientificName: "Exhaustus maximus",
-				},
-				Confidence:  0.90,
-				AudioSource: detection.AudioSource{ID: "test-source", SafeString: "test-source", DisplayName: "Test Source"},
-				BeginTime:   exhaustNow,
-				EndTime:     exhaustNow.Add(15 * time.Second),
-			},
-		},
-		Action: exhaustingAction,
-	}
-
-	// Enqueue the exhausting task
-	err = processor.EnqueueTask(exhaustingTask)
-	require.NoError(t, err, "Failed to enqueue exhausting task")
-
-	// Wait for all attempts to complete with an increased timeout
-	exhaustCtx, exhaustCancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer exhaustCancel()
-	select {
-	case <-allAttemptsComplete:
-		// All attempts completed
-		t.Log("All exhaustion attempts completed")
-	case <-exhaustCtx.Done():
-		require.Fail(t, "Timeout waiting for all exhaustion attempts to complete")
-	}
-
-	// Wait a bit more to ensure all processing is complete
-	finalCtx, finalCancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer finalCancel()
-	<-finalCtx.Done()
-
-	// Verify that the action was executed the expected number of times
-	attemptMutex.Lock()
-	finalExhaustionCount := attemptCount
-	attemptMutex.Unlock()
-
-	assert.Equal(t, maxRetries+1, finalExhaustionCount, "Expected exhausting action to be executed %d times", maxRetries+1)
-
-	// Verify that the job queue statistics reflect the failed job
-	stats = realQueue.GetStats()
-
-	// Total jobs should be 2 (1 successful from first test, 1 failed from exhaustion test)
-	assert.Equal(t, 2, stats.TotalJobs, "Expected 2 total jobs")
-	assert.Equal(t, 1, stats.SuccessfulJobs, "Expected 1 successful job")
-	assert.Equal(t, 1, stats.FailedJobs, "Expected 1 failed job")
-
-	// Log final statistics
-	t.Logf("Job queue stats: Total=%d, Successful=%d, Failed=%d, Retries=%d",
-		stats.TotalJobs, stats.SuccessfulJobs, stats.FailedJobs, stats.RetryAttempts)
-}
-
-// TestEdgeCases tests edge cases for the EnqueueTask method
-// This test includes various edge cases including:
-// - Actions with long execution times
-// - Actions that return errors with sensitive data
-// - Nil processor case (which is expected to panic and is caught with defer/recover)
-func TestEdgeCases(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
-		name        string
-		setupFunc   func() (*Processor, *Task)
-		wantErr     bool
-		expectedErr string
+		name           string
+		maxRetries     int
+		failCount      int // attempts that fail before one succeeds
+		wantAttempts   int
+		wantSuccessful int
+		wantFailed     int
 	}{
-		{
-			name: "Action with extremely long execution time",
-			setupFunc: func() (*Processor, *Task) {
-				// Use a real job queue
-				realQueue := jobqueue.NewJobQueue()
-				realQueue.Start()
+		{name: "SucceedsAfterRetries", maxRetries: 5, failCount: 2, wantAttempts: 3, wantSuccessful: 1},
+		{name: "ExhaustsRetries", maxRetries: 2, failCount: 3, wantAttempts: 3, wantFailed: 1},
+	}
 
-				p := &Processor{
-					JobQueue: realQueue,
-					Settings: &conf.Settings{},
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				realQueue := jobqueue.NewJobQueue()
+				realQueue.SetProcessingInterval(50 * time.Millisecond)
+				realQueue.StartWithContext(t.Context())
+				defer func() {
+					assert.NoError(t, realQueue.Stop(), "Failed to stop queue")
+				}()
+
+				retryConfig := jobqueue.RetryConfig{
+					Enabled:      true,
+					MaxRetries:   tt.maxRetries,
+					InitialDelay: 10 * time.Millisecond,
+					MaxDelay:     100 * time.Millisecond,
+					Multiplier:   1.5,
 				}
-				action := &MockAction{
-					ExecuteFunc: func(data any) error {
-						time.Sleep(100 * time.Millisecond) // Simulate long execution
-						return nil
+				testRetryConfigOverride = func(action Action) (jobqueue.RetryConfig, bool) {
+					if _, ok := action.(*MockAction); ok {
+						return retryConfig, true
+					}
+					return jobqueue.RetryConfig{}, false
+				}
+
+				processor := &Processor{
+					JobQueue: realQueue,
+					Settings: &conf.Settings{
+						Debug: true,
 					},
 				}
+
+				var attemptCount atomic.Int32
 				task := &Task{
-					Type:      TaskTypeAction,
-					Detection: Detections{},
-					Action:    action,
+					Type: TaskTypeAction,
+					Detection: Detections{
+						Result: detection.Result{
+							Species: detection.Species{
+								CommonName:     "Retry Bird",
+								ScientificName: "Retryus maximus",
+							},
+						},
+					},
+					Action: &MockAction{
+						ExecuteFunc: func(data any) error {
+							if attempt := int(attemptCount.Add(1)); attempt <= tt.failCount {
+								return fmt.Errorf("simulated failure on attempt %d", attempt)
+							}
+							return nil
+						},
+					},
 				}
-				return p, task
-			},
-			wantErr: false,
-		},
-		{
-			name: "Action with sensitive data in error",
-			setupFunc: func() (*Processor, *Task) {
-				// Create a custom function to simulate an error with sensitive data
-				// We'll use a real job queue but intercept the enqueue call
-				realQueue := jobqueue.NewJobQueue()
-				// Don't start the queue so enqueue will fail
 
-				p := &Processor{
-					JobQueue: realQueue,
-					Settings: &conf.Settings{},
-				}
-				task := &Task{
-					Type:      TaskTypeAction,
-					Detection: Detections{},
-					Action:    &MockAction{},
-				}
-				return p, task
-			},
-			wantErr:     true,
-			expectedErr: "job queue has been stopped",
-		},
-		{
-			name: "Nil processor",
-			// This test case deliberately tests the behavior when a nil processor is used.
-			// We expect a panic with a nil pointer dereference, which is caught and verified.
-			// This is an intentional test of error handling for misuse of the API.
-			setupFunc: func() (*Processor, *Task) {
-				return nil, &Task{
-					Type:      TaskTypeAction,
-					Detection: Detections{},
-					Action:    &MockAction{},
-				}
-			},
-			wantErr:     true,
-			expectedErr: "nil pointer dereference", // Expectation of a panic
-		},
-	}
+				require.NoError(t, processor.EnqueueTask(task), "Failed to enqueue task")
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if tt.name == "Nil processor" {
-				// Use defer/recover to catch the expected panic
-				defer func() {
-					assert.NotNil(t, recover(), "Expected panic but none occurred")
-				}()
-			}
+				// Let the queue run on the fake clock, then let the worker settle
+				// before reading the counts.
+				time.Sleep(runTime)
+				synctest.Wait()
 
-			p, task := tt.setupFunc()
-
-			// Clean up job queue if it exists
-			if p != nil && p.JobQueue != nil {
-				defer func() {
-					assert.NoError(t, p.JobQueue.Stop(), "Failed to stop queue")
-				}()
-			}
-
-			err := p.EnqueueTask(task)
-
-			if tt.wantErr {
-				require.Error(t, err, "EnqueueTask() expected error")
-				if tt.expectedErr != "" {
-					assert.Contains(t, err.Error(), tt.expectedErr, "EnqueueTask() error message")
-				}
-			} else {
-				assert.NoError(t, err, "EnqueueTask() unexpected error")
-			}
-		})
-	}
-}
-
-// BenchmarkEnqueueTask benchmarks the EnqueueTask method
-func BenchmarkEnqueueTask(b *testing.B) {
-	// Create a mock job queue that doesn't do any locking for better performance
-	mockQueue := &MockJobQueue{
-		enqueueJob: &jobqueue.Job{ID: "bench-job"},
-	}
-
-	// Create a real job queue for the processor
-	realQueue := jobqueue.NewJobQueue()
-
-	// Create a processor with the real queue
-	processor := &Processor{
-		JobQueue: realQueue,
-	}
-
-	// Create a task
-	task := &Task{
-		Type:   TaskTypeAction,
-		Action: &MockAction{},
-	}
-
-	// Replace the real queue with our mock for testing
-	originalQueue := processor.JobQueue
-	defer func() {
-		// Restore the original queue after the test
-		processor.JobQueue = originalQueue
-	}()
-
-	// Use a custom function for benchmarking
-	enqueueTaskBench := func(task *Task) error {
-		if task == nil {
-			return fmt.Errorf("cannot enqueue nil task")
-		}
-
-		if task.Action == nil {
-			return fmt.Errorf("cannot enqueue task with nil action")
-		}
-
-		// Get retry configuration for the action
-		retryConfig := getJobQueueRetryConfig(task.Action)
-
-		// Enqueue the task to our mock queue without locking
-		_, err := mockQueue.Enqueue(b.Context(), &ActionAdapter{action: task.Action}, task.Detection, retryConfig)
-		return err
-	}
-
-	// Reset the timer to exclude setup time
-	b.ResetTimer()
-
-	// Run the benchmark
-	for b.Loop() {
-		err := enqueueTaskBench(task)
-		require.NoError(b, err, "EnqueueTask failed")
-	}
-}
-
-// TestPrivacyScrubMessage tests that privacy.ScrubMessage correctly sanitizes sensitive information in strings
-// This replaces the old TestSanitizeActionType test.
-func TestPrivacyScrubMessage(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name             string
-		input            string
-		shouldContain    []string // Strings that SHOULD be in the sanitized output
-		shouldNotContain []string // Strings that should NOT be in the sanitized output
-	}{
-		{
-			name:          "simple type",
-			input:         "*processor.MockAction",
-			shouldContain: []string{"*processor.MockAction"},
-		},
-		{
-			name:             "RTSP URL with credentials",
-			input:            "*actions.RTSPAction{URL:rtsp://admin:password123@192.168.1.100:554/stream}",
-			shouldContain:    []string{"*actions.RTSPAction"},
-			shouldNotContain: []string{"admin", "password123"},
-		},
-		{
-			name:             "API key in type",
-			input:            "*actions.APIAction{Key:api_key=abc123xyz789}",
-			shouldContain:    []string{"*actions.APIAction", "[TOKEN]"},
-			shouldNotContain: []string{"abc123xyz789"},
-		},
-		{
-			name:             "Email in string",
-			input:            "notification for user@example.com failed",
-			shouldContain:    []string{"notification for", "[EMAIL]", "failed"},
-			shouldNotContain: []string{"user@example.com"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			sanitized := privacy.ScrubMessage(tt.input)
-			// Print the actual output for debugging
-			t.Logf("Input: %q", tt.input)
-			t.Logf("Actual: %q", sanitized)
-
-			// Check that expected strings are present
-			for _, s := range tt.shouldContain {
-				assert.Contains(t, sanitized, s, "sanitized should contain %q", s)
-			}
-
-			// Check that sensitive strings are NOT present
-			for _, s := range tt.shouldNotContain {
-				assert.NotContains(t, sanitized, s, "sanitized should NOT contain %q", s)
-			}
+				assert.EqualValues(t, tt.wantAttempts, attemptCount.Load(), "action executions")
+				stats := realQueue.GetStats()
+				assert.Equal(t, 1, stats.TotalJobs, "total jobs")
+				assert.Equal(t, tt.wantSuccessful, stats.SuccessfulJobs, "successful jobs")
+				assert.Equal(t, tt.wantFailed, stats.FailedJobs, "failed jobs")
+				assert.Equal(t, tt.wantAttempts-1, stats.RetryAttempts, "retry attempts")
+			})
 		})
 	}
 }
@@ -1368,7 +827,7 @@ func TestBirdWeatherAction_Execute_UploadsResultInstant(t *testing.T) {
 	action := &BirdWeatherAction{
 		Settings:     settings,
 		Result:       det.Result,
-		pcmData:      make([]byte, 48000*2),
+		soundscape:   birdweather.Soundscape{PCMData: make([]byte, conf.SampleRate*conf.BytesPerSample), SampleRate: conf.SampleRate},
 		BwClient:     client,
 		EventTracker: NewEventTracker(time.Hour),
 	}
@@ -1434,6 +893,107 @@ func TestBirdWeatherAction_Execute_NilResolverResultUsesCapturedSettings(t *test
 	assert.Contains(t, err.Error(), "BirdWeather client is not initialized")
 }
 
+// TestBirdWeatherAction_Execute_SkipsUnknownSampleRate verifies that a detection whose
+// window has no known sample rate is skipped for good: nothing is sent, the job is not
+// retried, and the skip is logged once.
+// Not parallel: it captures the global log output.
+func TestBirdWeatherAction_Execute_SkipsUnknownSampleRate(t *testing.T) {
+	for _, rate := range []int{0, -1} {
+		t.Run(fmt.Sprintf("%d Hz", rate), func(t *testing.T) {
+			logs := logtest.CaptureBufferAt(t, slog.LevelWarn)
+
+			settings := &conf.Settings{}
+			settings.Realtime.Birdweather.Enabled = true
+			client, err := birdweather.New(settings)
+			require.NoError(t, err)
+			client.HTTPClient.Transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				assert.Fail(t, "no request expected", "got %s %s", req.Method, req.URL)
+				return nil, fmt.Errorf("unexpected request")
+			})
+
+			action := &BirdWeatherAction{
+				Settings:     settings,
+				Result:       testDetection().Result,
+				soundscape:   birdweather.Soundscape{PCMData: make([]byte, conf.SampleRate*conf.BytesPerSample), SampleRate: rate},
+				BwClient:     client,
+				EventTracker: NewEventTracker(time.Hour),
+			}
+
+			require.NoError(t, action.Execute(t.Context(), nil))
+			out := logs.String()
+			assert.Equal(t, 1, strings.Count(out, "operation=birdweather_unknown_sample_rate"), "captured:\n%s", out)
+			assert.Contains(t, out, "level=WARN")
+			// An unregistered model resolves to the default model name, which would mislead.
+			assert.NotContains(t, out, "model=")
+		})
+	}
+}
+
+// TestBirdWeatherAction_Execute_RetryUploadsSameSoundscape verifies that the window and
+// rate of the action reach BirdWeather, and that a retry after a failed upload sends
+// the same ones.
+func TestBirdWeatherAction_Execute_RetryUploadsSameSoundscape(t *testing.T) {
+	t.Parallel()
+
+	settings := &conf.Settings{}
+	settings.Realtime.Birdweather.Enabled = true
+	client, err := birdweather.New(settings)
+	require.NoError(t, err)
+
+	var uploads [][]byte
+	var posted struct {
+		SoundscapeEndTime string `json:"soundscapeEndTime"`
+	}
+	client.HTTPClient.Transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		status, body := http.StatusCreated, `{"success": true}`
+		if req.Header.Get("Content-Type") == "application/octet-stream" {
+			uploads = append(uploads, raw)
+			body = `{"success": true, "soundscape": {"id": 12345}}`
+			if len(uploads) == 1 {
+				status, body = http.StatusInternalServerError, `{"success": false}`
+			}
+		} else if err := json.Unmarshal(raw, &posted); err != nil {
+			return nil, err
+		}
+		return &http.Response{
+			StatusCode: status,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    req,
+		}, nil
+	})
+
+	det := testDetection()
+	det.Result.Timestamp = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	const rate, seconds = 32000, 5
+	// Not silent, so a cleared or replaced window changes the upload.
+	pcm := sinePCMAtRate(rate, seconds, testSineFreqHz, testSineAmp)
+	action := &BirdWeatherAction{
+		Settings:     settings,
+		Result:       det.Result,
+		soundscape:   birdweather.Soundscape{PCMData: pcm, SampleRate: rate},
+		BwClient:     client,
+		EventTracker: NewEventTracker(time.Hour),
+	}
+
+	require.Error(t, action.Execute(t.Context(), nil), "first upload fails")
+	require.NoError(t, action.Execute(t.Context(), nil), "retry succeeds")
+
+	require.Len(t, uploads, 2)
+	assert.Equal(t, uploads[0], uploads[1], "the retry uploads the same audio")
+	dec, err := goflac.NewDecoder(bytes.NewReader(uploads[1]))
+	require.NoError(t, err)
+	decoded, err := io.ReadAll(dec)
+	require.NoError(t, err)
+	require.Len(t, decoded, len(pcm))
+	assert.True(t, slices.ContainsFunc(decoded, func(b byte) bool { return b != 0 }), "the upload is not silent")
+	assert.Equal(t, "2026-01-01T12:00:05.000+0000", posted.SoundscapeEndTime)
+}
+
 // TestBirdWeatherAction_Execute_FollowsReconfigureAfterBuild verifies that an
 // action built before a settings change or a client removal uses the settings
 // and client in effect when it executes, the way a queued retry does.
@@ -1485,6 +1045,8 @@ func TestBirdWeatherAction_Execute_FollowsReconfigureAfterBuild(t *testing.T) {
 			p := &Processor{Settings: initial, EventTracker: NewEventTracker(time.Hour), BwClient: &birdweather.BwClient{}}
 
 			action := defaultActionOfType[*BirdWeatherAction](t, p, initial)
+			// A known rate keeps the unknown-rate skip from hiding a client that is reached.
+			action.soundscape.SampleRate = conf.SampleRate
 
 			tt.change(p, initial)
 

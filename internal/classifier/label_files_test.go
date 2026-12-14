@@ -2,19 +2,16 @@
 //
 // These tests validate:
 // 1. Loading of all label files in the V2.4 directory for each supported locale
-// 2. Line count validation - ensuring each file has exactly GetExpectedLinesV24() (6522) lines
-// 3. Format validation - checking proper scientific_name_common_name format
-// 4. Consistency validation - comparing scientific names across locales (with reporting)
-// 5. Error handling for unsupported models/locales
-// 6. Filename generation validation
+// 2. Line count and format validation: each file has exactly GetExpectedLinesV24() (6522)
+// lines in the scientific_name_common_name format
+// 3. Error handling for unsupported models/locales
+// 4. Filename generation validation
 //
-// The tests discovered some legitimate scientific name differences across certain locale files,
-// which are reported as informational warnings rather than test failures.
+// Scientific names are not compared across locales: the files are not identical in
+// that column (en-us has Lichmera limbata on the line where zh has Lichmera indistincta).
 package classifier
 
 import (
-	"bufio"
-	"bytes"
 	"fmt"
 	"path"
 	"strings"
@@ -39,8 +36,11 @@ func (tl *testLogger) Debug(format string, v ...any) {
 	tl.logs = append(tl.logs, fmt.Sprintf(format, v...))
 }
 
+// TestLoadAllV24LabelFiles loads every locale's label file through
+// DefaultModelVersion, so the default model ID must resolve to the V2.4 label set.
+// The other label file tests name BirdNET_V2_4 directly.
 func TestLoadAllV24LabelFiles(t *testing.T) {
-	modelVersion := BirdNET_V2_4
+	modelVersion := DefaultModelVersion
 
 	// Test each locale code in the mapping
 	for localeCode, fileLocale := range conf.LocaleCodeMapping {
@@ -65,24 +65,6 @@ func TestLoadAllV24LabelFiles(t *testing.T) {
 			// filepath.Join) so it does not become V2.4\... on Windows.
 			expectedPattern := path.Join("V2.4", "BirdNET_GLOBAL_6K_V2.4_Labels_"+fileLocale+".txt")
 			assert.Equal(t, expectedPattern, filename, "Unexpected filename for locale %s", localeCode)
-		})
-	}
-}
-
-func TestValidateV24LabelFileLineCount(t *testing.T) {
-	modelVersion := BirdNET_V2_4
-
-	for localeCode := range conf.LocaleCodeMapping {
-		t.Run(localeCode, func(t *testing.T) {
-			t.Parallel()
-			data, err := GetLabelFileData(modelVersion, localeCode)
-			require.NoError(t, err, "Failed to load label file for locale %s", localeCode)
-
-			lines := countNonEmptyLines(data)
-			require.NotEqual(t, -1, lines, "Error scanning label file for locale %s", localeCode)
-
-			expectedLines := GetExpectedLinesV24()
-			assert.Equal(t, expectedLines, lines, "Label file for locale %s has wrong line count", localeCode)
 		})
 	}
 }
@@ -129,74 +111,6 @@ func TestValidateV24LabelFileFormat(t *testing.T) {
 	}
 }
 
-func TestLabelFileConsistency(t *testing.T) {
-	modelVersion := BirdNET_V2_4
-
-	// Load English labels as reference
-	enData, err := GetLabelFileData(modelVersion, "en-us")
-	require.NoError(t, err, "Failed to load English reference labels")
-
-	enLines := extractNonEmptyLines(enData)
-	enScientificNames := extractScientificNames(enLines)
-
-	// Track inconsistencies for reporting
-	var inconsistencies []string
-
-	// Test that all other locales have the same scientific names in the same order
-	for localeCode := range conf.LocaleCodeMapping {
-		if localeCode == "en-us" {
-			continue // Skip reference locale
-		}
-
-		t.Run("consistency_"+localeCode, func(t *testing.T) {
-			data, err := GetLabelFileData(modelVersion, localeCode)
-			require.NoError(t, err, "Failed to load label file for locale %s", localeCode)
-
-			lines := extractNonEmptyLines(data)
-			scientificNames := extractScientificNames(lines)
-
-			if !assert.Len(t, scientificNames, len(enScientificNames), "Locale %s has wrong scientific name count", localeCode) {
-				return
-			}
-
-			// Check that scientific names match in order, but only log differences
-			mismatches := 0
-			for i, expectedName := range enScientificNames {
-				if i >= len(scientificNames) {
-					break
-				}
-				if scientificNames[i] != expectedName {
-					mismatches++
-					if mismatches <= 5 { // Only report first 5 mismatches to avoid spam
-						inconsistency := fmt.Sprintf("Locale %s line %d: %s vs %s (en-us)",
-							localeCode, i+1, scientificNames[i], expectedName)
-						inconsistencies = append(inconsistencies, inconsistency)
-						t.Logf("Scientific name difference found: %s", inconsistency)
-					}
-				}
-			}
-
-			if mismatches > 0 {
-				t.Logf("Locale %s has %d scientific name differences from en-us reference",
-					localeCode, mismatches)
-			}
-		})
-	}
-
-	// Log summary of inconsistencies but don't fail the test
-	if len(inconsistencies) > 0 {
-		t.Logf("Found %d scientific name inconsistencies across locale files. This may indicate label file version differences.", len(inconsistencies))
-		for i, inconsistency := range inconsistencies {
-			if i < 10 { // Limit output
-				t.Logf("  %s", inconsistency)
-			}
-		}
-		if len(inconsistencies) > 10 {
-			t.Logf("  ... and %d more", len(inconsistencies)-10)
-		}
-	}
-}
-
 func TestLabelFileDataErrors(t *testing.T) {
 	// Test unsupported model version
 	_, err := GetLabelFileData("INVALID_MODEL", "en-us")
@@ -208,75 +122,7 @@ func TestLabelFileDataErrors(t *testing.T) {
 	assert.NotEmpty(t, data, "Expected fallback data for invalid locale")
 }
 
-func TestGetLabelFilename(t *testing.T) {
-	testCases := []struct {
-		modelVersion string
-		localeCode   string
-		expected     string
-		expectError  bool
-	}{
-		{
-			modelVersion: BirdNET_V2_4,
-			localeCode:   "en-us",
-			expected:     path.Join("V2.4", "BirdNET_GLOBAL_6K_V2.4_Labels_en_us.txt"),
-			expectError:  false,
-		},
-		{
-			modelVersion: BirdNET_V2_4,
-			localeCode:   "de",
-			expected:     path.Join("V2.4", "BirdNET_GLOBAL_6K_V2.4_Labels_de.txt"),
-			expectError:  false,
-		},
-		{
-			modelVersion: "INVALID_MODEL",
-			localeCode:   "en-us",
-			expected:     "",
-			expectError:  true,
-		},
-		{
-			modelVersion: BirdNET_V2_4,
-			localeCode:   "invalid-locale",
-			expected:     "",
-			expectError:  true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.modelVersion+"_"+tc.localeCode, func(t *testing.T) {
-			filename, err := conf.GetLabelFilename(tc.modelVersion, tc.localeCode)
-
-			if tc.expectError {
-				assert.Error(t, err, "Expected error for %s/%s", tc.modelVersion, tc.localeCode)
-			} else {
-				require.NoError(t, err, "Unexpected error for %s/%s", tc.modelVersion, tc.localeCode)
-				assert.Equal(t, tc.expected, filename, "Unexpected filename")
-			}
-		})
-	}
-}
-
 // Helper functions
-
-// countNonEmptyLines counts non-empty lines in the data, ignoring trailing empty lines
-func countNonEmptyLines(data []byte) int {
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	count := 0
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line != "" {
-			count++
-		}
-	}
-
-	// Check for scanning errors
-	if err := scanner.Err(); err != nil {
-		// In a test context, we could panic or return a special value
-		// For now, we'll return -1 to indicate an error occurred
-		return -1
-	}
-
-	return count
-}
 
 // isValidTextContent checks if the data contains valid UTF-8 text content
 func isValidTextContent(data []byte) bool {
@@ -291,28 +137,4 @@ func isFirstRuneUpperCase(s string) bool {
 	}
 	firstRune, _ := utf8.DecodeRuneInString(s)
 	return unicode.IsUpper(firstRune)
-}
-
-// extractNonEmptyLines extracts all non-empty lines from data
-func extractNonEmptyLines(data []byte) []string {
-	var lines []string
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line != "" {
-			lines = append(lines, line)
-		}
-	}
-	return lines
-}
-
-// extractScientificNames extracts scientific names (part before underscore) from label lines
-func extractScientificNames(lines []string) []string {
-	// Pre-allocate slice with capacity for all lines
-	scientificNames := make([]string, 0, len(lines))
-	for _, line := range lines {
-		parts := strings.SplitN(line, "_", 2)
-		scientificNames = append(scientificNames, parts[0])
-	}
-	return scientificNames
 }

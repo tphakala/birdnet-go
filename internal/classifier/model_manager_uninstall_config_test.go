@@ -213,90 +213,110 @@ func TestApplyConfigForUninstall_NilSettingsIsNoop(t *testing.T) {
 	assert.Equal(t, "/keep/perch.onnx", current.Perch.ModelPath, "a nil settings receiver must be a no-op")
 }
 
-// TestApplyRangeFilterConfigForUninstall_RepointsWhenOtherGeomodelInstalled verifies the
-// geomodel range filter config is re-pointed at a surviving geomodel-bearing entry when one
-// remains. For the shipped catalog every geomodel entry shares one canonical tuple, so the
-// re-point recomputes identical paths (under mm.modelsDir); the config is only cleared when
-// the last geomodel-bearing model is removed (that clear path is covered by
-// TestModelManager_Uninstall_GeomodelConfigClearing).
-func TestApplyRangeFilterConfigForUninstall_RepointsWhenOtherGeomodelInstalled(t *testing.T) {
-	// Not parallel: mutates the global active catalog via setActiveCatalog.
-	geomodelFiles := []CatalogFile{
-		{RemotePath: "geo.onnx", LocalName: "geomodel_v3.onnx", Role: RoleGeomodelModel},
-		{RemotePath: "geo_labels.txt", LocalName: "geomodel_v3_labels.txt", Role: RoleGeomodelLabels},
+// TestApplyRangeFilterConfigForUninstall_RepointsToSurvivor verifies the geomodel range
+// filter config is re-pointed at a surviving geomodel-bearing entry when one remains, so it
+// never keeps pointing at the removed entry's now-absent files, and that PassUnmappedSpecies
+// is retained across the re-point. The config is only cleared when the last geomodel-bearing
+// model is removed (that clear path is covered by
+// TestModelManager_Uninstall_GeomodelConfigClearing). For the shipped catalog every geomodel
+// entry shares one canonical tuple, which the same-tuple row mirrors; the other rows need a
+// hand-edited catalog.
+func TestApplyRangeFilterConfigForUninstall_RepointsToSurvivor(t *testing.T) {
+	// Not parallel: each row mutates the global active catalog via setActiveCatalog.
+	const removedID = "geo-removed"
+	geoFiles := func(modelName, labelsName string) []CatalogFile {
+		return []CatalogFile{
+			{RemotePath: modelName, LocalName: modelName, Role: RoleGeomodelModel},
+			{RemotePath: labelsName, LocalName: labelsName, Role: RoleGeomodelLabels},
+		}
 	}
-	removed := CatalogEntry{ID: "geo-removed", RegistryID: RegistryIDPerchV2, Category: CategoryWildlife, GeomodelVersion: "v3", Files: geomodelFiles}
-	remaining := CatalogEntry{ID: "geo-remaining", RegistryID: RegistryIDBirdNETV3, Category: CategoryWildlife, GeomodelVersion: "v3", Files: geomodelFiles}
-
-	withEntries := make([]CatalogEntry, len(EmbeddedCatalog), len(EmbeddedCatalog)+2)
-	copy(withEntries, EmbeddedCatalog)
-	withEntries = append(withEntries, removed, remaining)
-	setActiveCatalog(withEntries)
-	t.Cleanup(func() { setActiveCatalog(nil) })
-
-	modelsDir := t.TempDir()
-	mm := NewModelManager(modelsDir, nil, &conf.Settings{})
-	mm.installed["geo-remaining"] = InstalledModel{CatalogID: "geo-remaining"}
-
-	updated := &conf.Settings{}
-	updated.BirdNET.RangeFilter.Model = "v3"
-	updated.BirdNET.RangeFilter.ModelPath = filepath.Join(modelsDir, sharedDirName, "geomodel_v3.onnx")
-	updated.BirdNET.RangeFilter.PassUnmappedSpecies = true
-
-	mm.applyRangeFilterConfigForUninstall(updated, &removed)
-
-	assert.Equal(t, "v3", updated.BirdNET.RangeFilter.Model, "config must reflect the surviving geomodel")
-	assert.Equal(t, filepath.Join(modelsDir, sharedDirName, "geomodel_v3.onnx"), updated.BirdNET.RangeFilter.ModelPath,
-		"model path must re-point to the survivor's shared file")
-	assert.Equal(t, filepath.Join(modelsDir, sharedDirName, "geomodel_v3_labels.txt"), updated.BirdNET.RangeFilter.LabelsPath,
-		"labels path must re-point to the survivor's shared file")
-	assert.True(t, updated.BirdNET.RangeFilter.PassUnmappedSpecies, "PassUnmappedSpecies must be retained")
-}
-
-// TestApplyRangeFilterConfigForUninstall_RepointsToSurvivorWithDifferentTuple pins the fix
-// for the retain-only bug: when the surviving geomodel entry declares a DIFFERENT geomodel
-// tuple than the entry being uninstalled, the range-filter config must be re-pointed at the
-// survivor's present files, not left pointing at the removed entry's now-absent files. This
-// is only reachable with a hand-edited catalog; the shipped catalog shares one canonical v3
-// tuple across every geomodel entry.
-func TestApplyRangeFilterConfigForUninstall_RepointsToSurvivorWithDifferentTuple(t *testing.T) {
-	// Not parallel: mutates the global active catalog via setActiveCatalog.
-	removedFiles := []CatalogFile{
-		{RemotePath: "geo_removed.onnx", LocalName: "geomodel_removed.onnx", Role: RoleGeomodelModel},
-		{RemotePath: "geo_removed_labels.txt", LocalName: "geomodel_removed_labels.txt", Role: RoleGeomodelLabels},
+	type survivor struct {
+		id         string
+		modelName  string
+		labelsName string
 	}
-	survivorFiles := []CatalogFile{
-		{RemotePath: "geo_survivor.onnx", LocalName: "geomodel_survivor.onnx", Role: RoleGeomodelModel},
-		{RemotePath: "geo_survivor_labels.txt", LocalName: "geomodel_survivor_labels.txt", Role: RoleGeomodelLabels},
+
+	tests := []struct {
+		name string
+		// removedModel and removedLabels are the removed entry's shared file names.
+		removedModel, removedLabels string
+		// survivors are the installed entries that still carry a geomodel tuple.
+		survivors []survivor
+		// labelsPointAtRemoved is false when the config starts with an empty labels path.
+		labelsPointAtRemoved bool
+		// wantModel and wantLabels are the shared file names the config must end up on.
+		wantModel, wantLabels string
+	}{
+		{
+			name:          "same tuple",
+			removedModel:  "geomodel_v3.onnx",
+			removedLabels: "geomodel_v3_labels.txt",
+			survivors:     []survivor{{id: "geo-remaining", modelName: "geomodel_v3.onnx", labelsName: "geomodel_v3_labels.txt"}},
+			wantModel:     "geomodel_v3.onnx",
+			wantLabels:    "geomodel_v3_labels.txt",
+		},
+		{
+			name:                 "different tuple",
+			removedModel:         "geomodel_removed.onnx",
+			removedLabels:        "geomodel_removed_labels.txt",
+			survivors:            []survivor{{id: "geo-survivor", modelName: "geomodel_survivor.onnx", labelsName: "geomodel_survivor_labels.txt"}},
+			labelsPointAtRemoved: true,
+			wantModel:            "geomodel_survivor.onnx",
+			wantLabels:           "geomodel_survivor_labels.txt",
+		},
+		{
+			name:          "two survivors pick the lowest catalog ID",
+			removedModel:  "geomodel_removed.onnx",
+			removedLabels: "geomodel_removed_labels.txt",
+			survivors: []survivor{
+				{id: "geo-bbb", modelName: "geomodel_b.onnx", labelsName: "geomodel_b_labels.txt"},
+				{id: "geo-aaa", modelName: "geomodel_a.onnx", labelsName: "geomodel_a_labels.txt"},
+			},
+			labelsPointAtRemoved: true,
+			wantModel:            "geomodel_a.onnx",
+			wantLabels:           "geomodel_a_labels.txt",
+		},
 	}
-	removed := CatalogEntry{ID: "geo-removed", RegistryID: RegistryIDPerchV2, Category: CategoryWildlife, GeomodelVersion: "v3", Files: removedFiles}
-	survivor := CatalogEntry{ID: "geo-survivor", RegistryID: RegistryIDBirdNETV3, Category: CategoryWildlife, GeomodelVersion: "v3", Files: survivorFiles}
 
-	withEntries := make([]CatalogEntry, len(EmbeddedCatalog), len(EmbeddedCatalog)+2)
-	copy(withEntries, EmbeddedCatalog)
-	withEntries = append(withEntries, removed, survivor)
-	setActiveCatalog(withEntries)
-	t.Cleanup(func() { setActiveCatalog(nil) })
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			removed := CatalogEntry{ID: removedID, RegistryID: RegistryIDPerchV2, Category: CategoryWildlife, GeomodelVersion: "v3", Files: geoFiles(tt.removedModel, tt.removedLabels)}
+			withEntries := make([]CatalogEntry, len(EmbeddedCatalog), len(EmbeddedCatalog)+1+len(tt.survivors))
+			copy(withEntries, EmbeddedCatalog)
+			withEntries = append(withEntries, removed)
+			for _, sv := range tt.survivors {
+				withEntries = append(withEntries, CatalogEntry{ID: sv.id, RegistryID: RegistryIDBirdNETV3, Category: CategoryWildlife, GeomodelVersion: "v3", Files: geoFiles(sv.modelName, sv.labelsName)})
+			}
+			setActiveCatalog(withEntries)
+			t.Cleanup(func() { setActiveCatalog(nil) })
 
-	modelsDir := t.TempDir()
-	mm := NewModelManager(modelsDir, nil, &conf.Settings{})
-	mm.installed["geo-survivor"] = InstalledModel{CatalogID: "geo-survivor"}
+			modelsDir := t.TempDir()
+			mm := NewModelManager(modelsDir, nil, &conf.Settings{})
+			for _, sv := range tt.survivors {
+				mm.installed[sv.id] = InstalledModel{CatalogID: sv.id}
+			}
 
-	// Config currently points at the entry being uninstalled.
-	updated := &conf.Settings{}
-	updated.BirdNET.RangeFilter.Model = "v3"
-	updated.BirdNET.RangeFilter.ModelPath = filepath.Join(modelsDir, sharedDirName, "geomodel_removed.onnx")
-	updated.BirdNET.RangeFilter.LabelsPath = filepath.Join(modelsDir, sharedDirName, "geomodel_removed_labels.txt")
-	updated.BirdNET.RangeFilter.PassUnmappedSpecies = true
+			// The config currently points at the entry being uninstalled (its labels path too,
+			// except in the same-tuple row), so the assertions prove a survivor with other files
+			// OVERWRITES it, not merely populates an empty field.
+			updated := &conf.Settings{}
+			updated.BirdNET.RangeFilter.Model = "v3"
+			updated.BirdNET.RangeFilter.ModelPath = filepath.Join(modelsDir, sharedDirName, tt.removedModel)
+			if tt.labelsPointAtRemoved {
+				updated.BirdNET.RangeFilter.LabelsPath = filepath.Join(modelsDir, sharedDirName, tt.removedLabels)
+			}
+			updated.BirdNET.RangeFilter.PassUnmappedSpecies = true
 
-	mm.applyRangeFilterConfigForUninstall(updated, &removed)
+			mm.applyRangeFilterConfigForUninstall(updated, &removed)
 
-	assert.Equal(t, "v3", updated.BirdNET.RangeFilter.Model, "model version must reflect the survivor")
-	assert.Equal(t, filepath.Join(modelsDir, sharedDirName, "geomodel_survivor.onnx"), updated.BirdNET.RangeFilter.ModelPath,
-		"model path must re-point to the survivor's present files, not the removed entry's")
-	assert.Equal(t, filepath.Join(modelsDir, sharedDirName, "geomodel_survivor_labels.txt"), updated.BirdNET.RangeFilter.LabelsPath,
-		"labels path must re-point to the survivor's present files")
-	assert.True(t, updated.BirdNET.RangeFilter.PassUnmappedSpecies, "PassUnmappedSpecies must be retained across a re-point")
+			assert.Equal(t, "v3", updated.BirdNET.RangeFilter.Model, "config must reflect the surviving geomodel")
+			assert.Equal(t, filepath.Join(modelsDir, sharedDirName, tt.wantModel), updated.BirdNET.RangeFilter.ModelPath,
+				"model path must re-point to the survivor's present shared file")
+			assert.Equal(t, filepath.Join(modelsDir, sharedDirName, tt.wantLabels), updated.BirdNET.RangeFilter.LabelsPath,
+				"labels path must re-point to the survivor's present shared file")
+			assert.True(t, updated.BirdNET.RangeFilter.PassUnmappedSpecies, "PassUnmappedSpecies must be retained across a re-point")
+		})
+	}
 }
 
 // TestApplyRangeFilterConfigForUninstall_ClearsWhenSurvivorHasNoGeomodelVersion verifies
@@ -375,52 +395,4 @@ func TestApplyRangeFilterConfigForUninstall_ClearsWhenSurvivorLacksLabelsRole(t 
 	assert.Empty(t, updated.BirdNET.RangeFilter.ModelPath, "model path must clear, never keep the removed entry's file")
 	assert.Empty(t, updated.BirdNET.RangeFilter.LabelsPath, "labels path must clear, never keep the removed entry's now-absent file")
 	assert.False(t, updated.BirdNET.RangeFilter.PassUnmappedSpecies, "PassUnmappedSpecies must reset on clear")
-}
-
-// TestApplyRangeFilterConfigForUninstall_RepointsToLowestCatalogIDSurvivor pins the
-// deterministic pick: with two surviving full-tuple geomodel entries carrying different
-// tuples, the re-point chooses the lowest catalog ID (sorted), not a random map-order entry.
-func TestApplyRangeFilterConfigForUninstall_RepointsToLowestCatalogIDSurvivor(t *testing.T) {
-	// Not parallel: mutates the global active catalog via setActiveCatalog.
-	removedFiles := []CatalogFile{
-		{RemotePath: "geo_removed.onnx", LocalName: "geomodel_removed.onnx", Role: RoleGeomodelModel},
-		{RemotePath: "geo_removed_labels.txt", LocalName: "geomodel_removed_labels.txt", Role: RoleGeomodelLabels},
-	}
-	aFiles := []CatalogFile{
-		{RemotePath: "geo_a.onnx", LocalName: "geomodel_a.onnx", Role: RoleGeomodelModel},
-		{RemotePath: "geo_a_labels.txt", LocalName: "geomodel_a_labels.txt", Role: RoleGeomodelLabels},
-	}
-	bFiles := []CatalogFile{
-		{RemotePath: "geo_b.onnx", LocalName: "geomodel_b.onnx", Role: RoleGeomodelModel},
-		{RemotePath: "geo_b_labels.txt", LocalName: "geomodel_b_labels.txt", Role: RoleGeomodelLabels},
-	}
-	removed := CatalogEntry{ID: "geo-removed", RegistryID: RegistryIDPerchV2, Category: CategoryWildlife, GeomodelVersion: "v3", Files: removedFiles}
-	survivorA := CatalogEntry{ID: "geo-aaa", RegistryID: RegistryIDBirdNETV3, Category: CategoryWildlife, GeomodelVersion: "v3", Files: aFiles}
-	survivorB := CatalogEntry{ID: "geo-bbb", RegistryID: RegistryIDBirdNETV3, Category: CategoryWildlife, GeomodelVersion: "v3", Files: bFiles}
-
-	withEntries := make([]CatalogEntry, len(EmbeddedCatalog), len(EmbeddedCatalog)+3)
-	copy(withEntries, EmbeddedCatalog)
-	withEntries = append(withEntries, removed, survivorA, survivorB)
-	setActiveCatalog(withEntries)
-	t.Cleanup(func() { setActiveCatalog(nil) })
-
-	modelsDir := t.TempDir()
-	mm := NewModelManager(modelsDir, nil, &conf.Settings{})
-	// Insert in reverse ID order so a map-order pick would tend to choose the wrong one.
-	mm.installed["geo-bbb"] = InstalledModel{CatalogID: "geo-bbb"}
-	mm.installed["geo-aaa"] = InstalledModel{CatalogID: "geo-aaa"}
-
-	// Pre-point both paths at the entry being uninstalled so the assertions prove the
-	// survivor OVERWRITES them, not merely populates an empty field.
-	updated := &conf.Settings{}
-	updated.BirdNET.RangeFilter.Model = "v3"
-	updated.BirdNET.RangeFilter.ModelPath = filepath.Join(modelsDir, sharedDirName, "geomodel_removed.onnx")
-	updated.BirdNET.RangeFilter.LabelsPath = filepath.Join(modelsDir, sharedDirName, "geomodel_removed_labels.txt")
-
-	mm.applyRangeFilterConfigForUninstall(updated, &removed)
-
-	assert.Equal(t, filepath.Join(modelsDir, sharedDirName, "geomodel_a.onnx"), updated.BirdNET.RangeFilter.ModelPath,
-		"the re-point must pick the lowest catalog ID survivor (geo-aaa), not geo-bbb")
-	assert.Equal(t, filepath.Join(modelsDir, sharedDirName, "geomodel_a_labels.txt"), updated.BirdNET.RangeFilter.LabelsPath,
-		"labels must come from the lowest catalog ID survivor")
 }

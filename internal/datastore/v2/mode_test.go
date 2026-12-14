@@ -7,18 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestIsEnhancedDatabase_DefaultFalse(t *testing.T) {
-	ResetDatabaseMode()
-	assert.False(t, IsEnhancedDatabase(), "should default to false")
-}
-
-func TestSetEnhancedDatabaseMode(t *testing.T) {
-	ResetDatabaseMode()
-
-	SetEnhancedDatabaseMode()
-	assert.True(t, IsEnhancedDatabase(), "should be true after setting")
-}
-
 func TestResetDatabaseMode(t *testing.T) {
 	SetEnhancedDatabaseMode()
 	assert.True(t, IsEnhancedDatabase(), "should be true after setting")

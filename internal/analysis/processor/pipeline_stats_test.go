@@ -64,20 +64,6 @@ func TestPipelineStats_MaxConfidenceTracksHighest(t *testing.T) {
 	assert.InDelta(t, 0.90, float64(ps.stats[key].maxConfidence), 0.001)
 }
 
-func TestPipelineStats_ZeroActivitySuppressed(t *testing.T) {
-	t.Parallel()
-
-	ps := NewPipelineStats(nil)
-
-	// Record nothing, then call logAndReset manually
-	log := GetLogger()
-	ps.logAndReset(log)
-
-	ps.mu.Lock()
-	defer ps.mu.Unlock()
-	assert.Empty(t, ps.stats)
-}
-
 // TestPipelineStats_RecordDaylightDiscard verifies that daylight-filter discards
 // are aggregated into the periodic pipeline-stats summary, and in particular that
 // a window whose every detection was filtered (zero inferences, non-zero

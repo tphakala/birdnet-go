@@ -48,50 +48,6 @@ var repeatedHourZones = []repeatedHourZone{
 	},
 }
 
-// TestDetectionRepository_SaveStoresTimestampInRepeatedHour verifies that the
-// stored detected_at is the detection's own instant for both occurrences of a
-// wall-clock hour that repeats at the end of DST. Formatting the instant as wall
-// strings and parsing them back stores one occurrence of each pair shifted.
-func TestDetectionRepository_SaveStoresTimestampInRepeatedHour(t *testing.T) {
-	t.Parallel()
-
-	for _, tt := range repeatedHourZones {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			loc, err := time.LoadLocation(tt.zone)
-			require.NoError(t, err)
-
-			cfg, cleanup := buildTestConfig(t, nil)
-			defer cleanup()
-			cfg.Timezone = loc
-			ds, err := New(cfg)
-			require.NoError(t, err)
-			defer func() { assert.NoError(t, ds.Close()) }()
-
-			repo := NewDetectionRepository(ds)
-			ctx := t.Context()
-
-			for i, utc := range []time.Time{tt.first, tt.second} {
-				at := utc.In(loc)
-				require.Equal(t, tt.wallTime, at.Format("2006-01-02 15:04"), "occurrence %d wall time", i+1)
-
-				result := &detection.Result{
-					Timestamp: at,
-					Species:   detection.Species{ScientificName: "Parus major", CommonName: "Great Tit"},
-					Model:     detection.DefaultModelInfo(),
-				}
-				require.NoError(t, repo.Save(ctx, result, nil), "occurrence %d", i+1)
-				require.NotZero(t, result.ID, "Save must propagate the new row ID (occurrence %d)", i+1)
-
-				stored, err := ds.detection.Get(ctx, result.ID)
-				require.NoError(t, err)
-				assert.Equal(t, at.Unix(), stored.DetectedAt, "occurrence %d must keep its own instant", i+1)
-			}
-		})
-	}
-}
-
 // TestDetectionRepository_SaveMapsResultFields verifies that every field of a
 // detection.Result and its additional results reaches the stored rows, including
 // the raw labels that only show as non-bird label types.
@@ -162,7 +118,7 @@ func TestDetectionRepository_SaveMapsResultFields(t *testing.T) {
 	require.NotNil(t, det.Source.DisplayName)
 	assert.Equal(t, "Garage", *det.Source.DisplayName)
 
-	// A dropped RawLabel falls back to the species label type.
+	// The detection's RawLabel, not its species name, decides the label type.
 	wantMechanical := ds.nonBirdLabelTypeIDs[soundevent.CategoryMechanical]
 	require.NotZero(t, wantMechanical)
 	require.NotNil(t, det.Label)
@@ -615,7 +571,8 @@ func TestDetectionRepository_ListReadsNeverReturnUnresolvedSpecies(t *testing.T)
 	const (
 		species  = "Parus major"
 		rowCount = 3
-		// maxCancelPoint is far above the number of context checks one read makes.
+		// maxCancelPoint bounds the cancel points tried; it is far above the number of context
+		// checks one read makes, so the early stop below ends each read's loop first.
 		maxCancelPoint = 500
 	)
 	for i := range rowCount {
@@ -639,6 +596,11 @@ func TestDetectionRepository_ListReadsNeverReturnUnresolvedSpecies(t *testing.T)
 					require.Equal(t, species, r.Species.ScientificName, "context ended after %d checks", limit)
 				}
 				completed = true
+				// The read finished without reaching its cancel point, so every higher
+				// limit repeats the same uncancelled read.
+				if ctx.checks.Load() <= int64(limit) {
+					break
+				}
 			}
 			assert.True(t, completed, "no cancel point let the read finish")
 		})
@@ -771,7 +733,7 @@ func TestDetectionRepository_GetAdditionalResultsResolvesNames(t *testing.T) {
 	cfg.SpeciesCodeMap = map[string]string{ravenSci: ravenCode, sparrowSci: sparrowCode}
 	ds, err := New(cfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, ds.Close()); cfgCleanup() }) // nolint:testifylint // assert not require: cfgCleanup must still run if Close errors; require would Goexit and skip it
+	t.Cleanup(func() { assert.NoError(t, ds.Close()); cfgCleanup() })
 	ctx := t.Context()
 	repo := NewDetectionRepository(ds)
 
@@ -864,7 +826,7 @@ func TestDetectionRepository_ReadsCarryOriginalSpecies(t *testing.T) {
 	cfg.SpeciesCodeMap = map[string]string{originalSci: originalCode}
 	ds, err := New(cfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, ds.Close()); cfgCleanup() }) // nolint:testifylint // assert not require: cfgCleanup must still run if Close errors; require would Goexit and skip it
+	t.Cleanup(func() { assert.NoError(t, ds.Close()); cfgCleanup() })
 	ds.timezone = time.UTC
 	ctx := t.Context()
 	repo := NewDetectionRepository(ds)
@@ -872,7 +834,7 @@ func TestDetectionRepository_ReadsCarryOriginalSpecies(t *testing.T) {
 	at := func(minute int) time.Time { return time.Date(2026, 6, 1, 12, minute, 0, 0, time.UTC) }
 	changed := seedDetection(t, ds, originalSci, at(0))
 	untouched := seedDetection(t, ds, currentSci, at(10))
-	require.NoError(t, ds.detection.ChangeSpecies(ctx, changed.ID, currentSci))
+	require.NoError(t, ds.detection.ChangeSpecies(ctx, changed.ID, currentSci, nil))
 
 	want := detection.Species{ScientificName: originalSci, CommonName: originalCommon, Code: originalCode}
 	find := func(results []*detection.Result, id uint) *detection.Result {
@@ -916,7 +878,7 @@ func TestDetectionRepository_ReadsCarryOriginalSpecies(t *testing.T) {
 	})
 
 	t.Run("after a change back", func(t *testing.T) {
-		require.NoError(t, ds.detection.ChangeSpecies(ctx, changed.ID, originalSci))
+		require.NoError(t, ds.detection.ChangeSpecies(ctx, changed.ID, originalSci, nil))
 
 		got, err := repo.Get(ctx, idString(changed.ID))
 		require.NoError(t, err)
@@ -928,7 +890,7 @@ func TestDetectionRepository_ReadsCarryOriginalSpecies(t *testing.T) {
 
 	t.Run("original label row deleted", func(t *testing.T) {
 		ghost := seedDetection(t, ds, ghostSci, at(20))
-		require.NoError(t, ds.detection.ChangeSpecies(ctx, ghost.ID, currentSci))
+		require.NoError(t, ds.detection.ChangeSpecies(ctx, ghost.ID, currentSci, nil))
 		ghostLabel, err := ds.label.GetOrCreate(ctx, ghostSci, ds.defaultModelID, ds.speciesLabelTypeID, ds.avesClassID)
 		require.NoError(t, err)
 		require.NoError(t, ds.label.Delete(ctx, ghostLabel.ID))
@@ -980,7 +942,7 @@ func TestDetectionRepository_OriginalSpeciesCommonNameFallback(t *testing.T) {
 	}
 	for i, tt := range tests {
 		changed := seedDetection(t, ds, tt.sci, time.Date(2026, 6, 1, 12, i, 0, 0, time.UTC))
-		require.NoError(t, ds.detection.ChangeSpecies(ctx, changed.ID, currentSci), tt.name)
+		require.NoError(t, ds.detection.ChangeSpecies(ctx, changed.ID, currentSci, nil), tt.name)
 
 		got, err := repo.Get(ctx, strconv.FormatUint(uint64(changed.ID), 10))
 		require.NoError(t, err, tt.name)

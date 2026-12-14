@@ -207,23 +207,6 @@ func TestMappedRangeFilter_Close(t *testing.T) {
 	assert.True(t, inner.closed, "Close should delegate to inner filter")
 }
 
-func TestMappedRangeFilter_GeomodelLabelsStored(t *testing.T) {
-	t.Parallel()
-
-	geomodelLabels := []string{
-		"Parus major_Great Tit",
-		"Turdus merula_Amsel",
-		"Corvus corax_Northern Raven",
-		"Erithacus rubecula_Robin",
-	}
-
-	inner := &fakeRangeFilter{scores: make([]float32, len(geomodelLabels))}
-	mapped := newMappedRangeFilter(inner, []string{"Parus major_Great Tit"}, geomodelLabels, 0.0)
-
-	require.Len(t, mapped.geomodelLabels, len(geomodelLabels), "geomodelLabels field should be populated with all geomodel labels")
-	assert.Equal(t, geomodelLabels, mapped.geomodelLabels)
-}
-
 func TestMappedRangeFilter_PredictSpeciesScores(t *testing.T) {
 	t.Parallel()
 

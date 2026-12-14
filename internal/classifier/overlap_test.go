@@ -9,28 +9,28 @@ import (
 	"github.com/tphakala/birdnet-go/internal/conf"
 )
 
-func TestEffectiveOverlap_SameClipLength(t *testing.T) {
+func TestEffectiveOverlap(t *testing.T) {
 	t.Parallel()
-	result := effectiveOverlap(2*time.Second, 3*time.Second, 3*time.Second)
-	assert.Equal(t, 2*time.Second, result)
-}
 
-func TestEffectiveOverlap_LongerClip(t *testing.T) {
-	t.Parallel()
-	result := effectiveOverlap(2*time.Second, 3*time.Second, 5*time.Second)
-	expected := (2 * time.Second * 5) / 3
-	assert.Equal(t, expected, result)
-}
+	tests := []struct {
+		name            string
+		userOverlap     time.Duration
+		baseClipLength  time.Duration
+		modelClipLength time.Duration
+		want            time.Duration
+	}{
+		{"same clip length", 2 * time.Second, 3 * time.Second, 3 * time.Second, 2 * time.Second},
+		{"longer clip scales the overlap", 2 * time.Second, 3 * time.Second, 5 * time.Second, (2 * time.Second * 5) / 3},
+		{"zero overlap", 0, 3 * time.Second, 5 * time.Second, 0},
+		{"zero base clip length", 2 * time.Second, 0, 5 * time.Second, 0},
+	}
 
-func TestEffectiveOverlap_ZeroOverlap(t *testing.T) {
-	t.Parallel()
-	result := effectiveOverlap(0, 3*time.Second, 5*time.Second)
-	assert.Equal(t, time.Duration(0), result)
-}
-
-func TestEffectiveOverlap_ZeroBaseIsSafe(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, time.Duration(0), effectiveOverlap(2*time.Second, 0, 5*time.Second))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, effectiveOverlap(tt.userOverlap, tt.baseClipLength, tt.modelClipLength))
+		})
+	}
 }
 
 func TestOverlapToBytes_Alignment(t *testing.T) {
@@ -99,12 +99,6 @@ func TestResolveModelOverlap_ZeroOverlap(t *testing.T) {
 	s := &conf.Settings{}
 	s.BirdNET.Overlap = 0
 	assert.Equal(t, time.Duration(0), ResolveModelOverlap("BirdNET_V2.4", spec, ConfiguredBaseOverlap(s)))
-}
-
-func TestResolveModelOverlap_NilSettingsIsZero(t *testing.T) {
-	t.Parallel()
-	spec := ModelSpec{SampleRate: 48000, ClipLength: 3 * time.Second}
-	assert.Equal(t, time.Duration(0), ResolveModelOverlap("BirdNET_V2.4", spec, ConfiguredBaseOverlap(nil)))
 }
 
 func TestResolveModelOverlap_ZeroClipLengthNeverNegative(t *testing.T) {

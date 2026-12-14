@@ -379,6 +379,10 @@ func TestServeAudioByID_DenoiseGuestMissingClipFollowsStoredPath(t *testing.T) {
 
 	rec := getAudio(e, denoiseURL("42", denoiseTestPreset), nil)
 	assert.Equal(t, http.StatusNotFound, rec.Code, "a guest gets the stored-clip answer for a missing clip")
+	// The denoise path answers a missing clip with a different body and caching,
+	// so these tell the stored-clip answer apart from it.
+	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	assert.Contains(t, rec.Body.String(), "File not found")
 }
 
 func TestProcessWAV_ServesCachedEntryWhenSlotsAreTaken(t *testing.T) {

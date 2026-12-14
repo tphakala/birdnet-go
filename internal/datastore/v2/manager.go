@@ -93,10 +93,11 @@ type Config struct {
 	DataDir string
 }
 
-// scrubErrorWithPaths scrubs an error message, replacing known file paths with
-// anonymized versions before applying general scrubbing. This is necessary because
-// privacy.ScrubMessage() does not handle file paths, but OS-level errors from
-// os.Rename, gorm.Open, etc. embed absolute paths that may contain usernames.
+// scrubErrorWithPaths scrubs an error message, replacing the values the caller
+// names with anonymized versions before applying general scrubbing. Those values
+// are file paths and also values that are not paths, such as the MySQL host,
+// database and user name. privacy.ScrubMessage has no pattern for a bare
+// database or user name, so such a value is removed only by this loop.
 func scrubErrorWithPaths(errMsg string, paths ...string) string {
 	result := errMsg
 	for _, p := range paths {
@@ -984,24 +985,6 @@ func (m *SQLiteManager) IsMySQL() bool {
 // For MySQL, this would return "v2_".
 func (m *SQLiteManager) TablePrefix() string {
 	return ""
-}
-
-// ExistsFromPath checks if a v2 migration database exists for the given configured path.
-// This derives the v2 migration path and checks if that file exists.
-// This is a helper function for detecting database state before creating a manager.
-func ExistsFromPath(configuredPath string) bool {
-	v2Path := V2MigrationPathFromConfigured(configuredPath)
-	_, err := os.Stat(v2Path)
-	return err == nil
-}
-
-// ExistsFromDataDir checks if a v2 migration database exists at the given data directory.
-// This is a backwards-compatible helper that assumes configured path is DataDir/birdnet.db.
-//
-// Deprecated: Use ExistsFromPath with the actual configured path instead.
-func ExistsFromDataDir(dataDir string) bool {
-	configuredPath := filepath.Join(dataDir, "birdnet.db")
-	return ExistsFromPath(configuredPath)
 }
 
 // GetDataDirFromLegacyPath extracts the data directory from a legacy database path.

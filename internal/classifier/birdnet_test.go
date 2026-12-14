@@ -112,45 +112,77 @@ func TestShouldAutoSelectV3Geomodel(t *testing.T) {
 	}
 }
 
-// TestShouldAutoSelectV3GeomodelForConfig covers the config-level gate that drives
-// the v3 geomodel auto-selection in initializeMetaModel: the model must be
-// auto-select ("" or the "latest" default), no explicit rangefilter.modelpath may be
-// set (an explicit user path is never overridden), and the classifier + stock files
-// must qualify. The explicit-modelpath rows are the #3932-followup regression guard:
-// extending auto-select to the default "latest" must not clobber a user-provided
-// range-filter path (mirrors shouldSelectDefaultONNXRangeFilter's ModelPath guard).
-func TestShouldAutoSelectV3GeomodelForConfig(t *testing.T) {
+// TestIsStockMDataRangeFilterPath pins that a stock MData model is recognized by its
+// base name alone, in any directory and in any letter case, and that nothing else is.
+func TestIsStockMDataRangeFilterPath(t *testing.T) {
 	t.Parallel()
-
-	modelsDir := t.TempDir()
-	sharedDir := filepath.Join(modelsDir, "shared")
-	require.NoError(t, os.MkdirAll(sharedDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(sharedDir, conf.GeomodelONNXLocalName), []byte("fake-onnx"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(sharedDir, conf.GeomodelLabelsLocalName), []byte("fake-labels"), 0o644))
 
 	tests := []struct {
 		name      string
-		model     string
 		modelPath string
-		modelID   string
-		modelsDir string
 		want      bool
 	}{
-		{"latest + no path + PerchV2 + files -> auto-select", conf.RangeFilterModelLatest, "", RegistryIDPerchV2, modelsDir, true},
-		{"empty model + no path + BirdNET V3.0 + files -> auto-select", "", "", RegistryIDBirdNETV3, modelsDir, true},
-		{"latest + explicit modelpath suppresses (custom path honored)", conf.RangeFilterModelLatest, "/data/custom_geomodel.onnx", RegistryIDPerchV2, modelsDir, false},
-		{"empty model + explicit modelpath suppresses", "", "/data/custom_geomodel.onnx", RegistryIDPerchV2, modelsDir, false},
-		{"explicit v3 is not auto-select", "v3", "", RegistryIDPerchV2, modelsDir, false},
-		{"legacy is not auto-select", "legacy", "", RegistryIDPerchV2, modelsDir, false},
-		{"v2.4 family classifier not eligible", conf.RangeFilterModelLatest, "", "BirdNET_V2.4", modelsDir, false},
-		{"empty modelsDir -> false", conf.RangeFilterModelLatest, "", RegistryIDPerchV2, "", false},
+		{"empty path", "", false},
+		{"ONNX MData under the model dir", filepath.Join(DefaultModelDirectory, DefaultRangeFilterV2ONNXModelName), true},
+		{"V1 TFLite MData, absolute", filepath.Join(t.TempDir(), DefaultRangeFilterV1ModelName), true},
+		{"V2 TFLite MData, bare name", DefaultRangeFilterV2ModelName, true},
+		{"different letter case", filepath.Join(DefaultModelDirectory, strings.ToLower(DefaultRangeFilterV2ONNXModelName)), true},
+		{"custom file", filepath.FromSlash("/mnt/nas/range/my_filter.onnx"), false},
+		{"shared geomodel file", filepath.Join("models", sharedDirName, conf.GeomodelONNXLocalName), false},
+		{"stock name as a directory", filepath.Join(DefaultRangeFilterV2ONNXModelName, "my_filter.onnx"), false},
+		{"stock name with a suffix", DefaultRangeFilterV2ONNXModelName + ".bak", false},
+		// Literal names that existing user configs hold; they must stay stock even if
+		// the Default* constants are renamed for a new release.
+		{"literal ONNX MData name", "model/BirdNET_MData_V2.onnx", true},
+		{"literal V1 TFLite MData name", "model/BirdNET_GLOBAL_6K_V2.4_MData_Model_FP16.tflite", true},
+		{"literal V2 TFLite MData name", "model/BirdNET_GLOBAL_6K_V2.4_MData_Model_V2_FP16.tflite", true},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := shouldAutoSelectV3GeomodelForConfig(tt.model, tt.modelPath, tt.modelID, tt.modelsDir)
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, isStockMDataRangeFilterPath(tt.modelPath))
+		})
+	}
+}
+
+// TestIsStockMDataRangeFilterPath_ExpandsEnv pins that a model path written through
+// an environment variable is judged by the file it expands to, the same expansion
+// the range filter loader applies, so a stock MData file named that way still yields
+// to an installed geomodel.
+func TestIsStockMDataRangeFilterPath_ExpandsEnv(t *testing.T) {
+	// Not parallel: t.Setenv.
+	t.Setenv("BNG_TEST_RF_DIR", DefaultModelDirectory)
+	t.Setenv("BNG_TEST_RF_MODEL", filepath.Join(DefaultModelDirectory, DefaultRangeFilterV2ONNXModelName))
+
+	assert.True(t, isStockMDataRangeFilterPath("${BNG_TEST_RF_MODEL}"), "a whole path in a variable")
+	assert.True(t, isStockMDataRangeFilterPath(filepath.Join("${BNG_TEST_RF_DIR}", DefaultRangeFilterV1ModelName)), "a variable directory")
+	assert.False(t, isStockMDataRangeFilterPath("${BNG_TEST_RF_UNSET}"), "an unset variable expands to nothing")
+}
+
+// TestRangeFilterYieldsToGeomodel pins which range filter configs give way to an
+// installed geomodel: every model value except v3, with no path or a stock MData path.
+// A custom path never yields.
+func TestRangeFilterYieldsToGeomodel(t *testing.T) {
+	t.Parallel()
+
+	stockPath := filepath.Join(DefaultModelDirectory, DefaultRangeFilterV2ONNXModelName)
+	tests := []struct {
+		name string
+		rf   conf.RangeFilterSettings
+		want bool
+	}{
+		{"default config", conf.RangeFilterSettings{}, true},
+		{"latest, no path", conf.RangeFilterSettings{Model: conf.RangeFilterModelLatest}, true},
+		{"legacy pin, no path", conf.RangeFilterSettings{Model: conf.RangeFilterModelLegacy}, true},
+		{"latest, stock MData path", conf.RangeFilterSettings{Model: conf.RangeFilterModelLatest, ModelPath: stockPath}, true},
+		{"legacy pin, stock MData path", conf.RangeFilterSettings{Model: conf.RangeFilterModelLegacy, ModelPath: stockPath}, true},
+		{"latest, custom path", conf.RangeFilterSettings{Model: conf.RangeFilterModelLatest, ModelPath: "/m/custom.onnx"}, false},
+		{"v3 already selects the geomodel", conf.RangeFilterSettings{Model: conf.RangeFilterModelV3}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, rangeFilterYieldsToGeomodel(&tt.rf))
 		})
 	}
 }
@@ -221,6 +253,9 @@ func TestApplyAutoSelectedGeomodelPaths(t *testing.T) {
 	})
 }
 
+// TestOrchestrator_SetModelsDir checks that SetModelsDir stores the directory in
+// both places it is kept: o.modelsDir and the atomic snapshot ModelsDirSnapshot
+// returns.
 func TestOrchestrator_SetModelsDir(t *testing.T) {
 	t.Parallel()
 
@@ -228,64 +263,26 @@ func TestOrchestrator_SetModelsDir(t *testing.T) {
 	o.mu.RLock()
 	assert.Empty(t, o.modelsDir)
 	o.mu.RUnlock()
+	assert.Empty(t, o.ModelsDirSnapshot())
 
 	o.SetModelsDir("/some/path")
 	o.mu.RLock()
 	assert.Equal(t, "/some/path", o.modelsDir)
 	o.mu.RUnlock()
+	assert.Equal(t, "/some/path", o.ModelsDirSnapshot())
 }
 
-func TestPrimaryRangeFilterCoverage_NoFilter(t *testing.T) {
-	// Not parallel: RangeFilterStatus reads the globally published settings snapshot
-	// via primary.currentSettings() (Phase 2b moved coverage assembly onto the
-	// orchestrator), so this publishes settings globally rather than relying on a
-	// struct field a concurrent test could shadow.
-	settings := &conf.Settings{}
-	settings.BirdNET.Labels = []string{
-		"Turdus merula_Common Blackbird",
-		"Parus major_Great Tit",
-	}
-	settings.BirdNET.RangeFilter.Model = ""
-	settings.BirdNET.RangeFilter.Threshold = 0.05
-	conftest.SetTestSettings(settings)
-	t.Cleanup(func() { conftest.SetTestSettings(nil) })
-
-	bn := &BirdNET{
-		Settings:  settings,
-		ModelInfo: ModelInfo{ID: "BirdNET_V2.4", Name: "BirdNET v2.4"},
-	}
-	bn.settingsAtomic.Store(settings)
-	o := &Orchestrator{Settings: settings,
-		models: map[string]*modelEntry{RegistryIDBirdNETV24: {instance: bn}}}
-	o.settingsAtomic.Store(settings)
-	o.rangeFilter = newTestRangeFilterService(nil)
-
-	resp := o.RangeFilterStatus()
-
-	assert.Nil(t, resp.Geomodel, "geomodel should be nil when no mapped filter is active")
-	require.NotEmpty(t, resp.Classifiers)
-	primary := resp.Classifiers[0]
-	assert.Equal(t, "BirdNET_V2.4", primary.ID)
-	assert.Equal(t, "BirdNET v2.4", primary.Name)
-	assert.Equal(t, 2, primary.TotalSpecies)
-	assert.Zero(t, primary.WithRangeData)
-	assert.Zero(t, primary.WithoutRangeData)
-}
-
-func TestPrimaryRangeFilterCoverage_WithMappedFilter(t *testing.T) {
-	// Not parallel: see TestPrimaryRangeFilterCoverage_NoFilter; RangeFilterStatus
-	// reads the globally published settings snapshot.
-	modelsDir := t.TempDir()
-	sharedDir := filepath.Join(modelsDir, "shared")
-	require.NoError(t, os.MkdirAll(sharedDir, 0o755))
-
-	expectedONNX := filepath.Join(sharedDir, conf.GeomodelONNXLocalName)
-	expectedLabels := filepath.Join(sharedDir, conf.GeomodelLabelsLocalName)
-
+// TestRangeFilterStatus_BirdNETV3Only covers a status response where BirdNET v3.0
+// is the only loaded model and the range filter backend is a mapped geomodel. It
+// checks the v3.0 coverage counts, that PassUnmappedSpecies is reported, and the
+// geomodel labels the service exposes through mappedView.
+//
+// Not parallel: RangeFilterStatus reads the globally published settings snapshot,
+// so this publishes settings globally rather than relying on a struct field a
+// concurrent test could shadow.
+func TestRangeFilterStatus_BirdNETV3Only(t *testing.T) {
 	settings := &conf.Settings{}
 	settings.BirdNET.RangeFilter.Model = "v3"
-	settings.BirdNET.RangeFilter.ModelPath = expectedONNX
-	settings.BirdNET.RangeFilter.LabelsPath = expectedLabels
 	settings.BirdNET.RangeFilter.Threshold = 0.03
 	settings.BirdNET.RangeFilter.PassUnmappedSpecies = true
 	settings.BirdNET.LocationConfigured = true
@@ -317,24 +314,21 @@ func TestPrimaryRangeFilterCoverage_WithMappedFilter(t *testing.T) {
 		ModelInfo: ModelInfo{ID: RegistryIDBirdNETV3, Name: ModelNameBirdNETv30},
 	}
 	bn.settingsAtomic.Store(settings)
-	o := &Orchestrator{Settings: settings, modelsDir: modelsDir,
+	o := &Orchestrator{Settings: settings,
 		models: map[string]*modelEntry{RegistryIDBirdNETV3: {instance: bn}}}
 	o.settingsAtomic.Store(settings)
 	o.rangeFilter = newTestRangeFilterService(mapped)
 
 	resp := o.RangeFilterStatus()
 
-	require.NotNil(t, resp.Geomodel)
-	assert.Equal(t, "v3.0", resp.Geomodel.Version)
-	assert.Equal(t, len(geomodelLabels), resp.Geomodel.TotalSpecies)
-	assert.True(t, resp.Geomodel.AutoSelected)
+	assert.True(t, resp.PassUnmappedSpecies)
 
-	require.NotEmpty(t, resp.Classifiers)
-	primary := resp.Classifiers[0]
-	assert.Equal(t, RegistryIDBirdNETV3, primary.ID)
-	assert.Equal(t, len(classifierLabels), primary.TotalSpecies)
-	assert.Equal(t, 3, primary.WithRangeData)
-	assert.Equal(t, 1, primary.WithoutRangeData)
+	require.Len(t, resp.Classifiers, 1)
+	v3 := resp.Classifiers[0]
+	assert.Equal(t, RegistryIDBirdNETV3, v3.ID)
+	assert.Equal(t, len(classifierLabels), v3.TotalSpecies)
+	assert.Equal(t, 3, v3.WithRangeData)
+	assert.Equal(t, 1, v3.WithoutRangeData)
 
 	// geoLabels are internal to the service now; assert them via the mapped view.
 	mrf, ok := o.rangeFilter.mappedView()

@@ -212,19 +212,24 @@ func TestGetAllProbableSpecies_UnmappedBlockedWhenDisabled(t *testing.T) {
 	assert.False(t, ok, "geomodel-unmapped species must be blocked when PassUnmappedSpecies is false")
 }
 
-// TestGetAllProbableSpecies_ExcludeHonored verifies that an excluded
-// non-primary species is never added regardless of mapping state.
+// TestGetAllProbableSpecies_ExcludeHonored verifies that an excluded species is
+// never listed: neither a Perch label regardless of mapping state, nor a species
+// the geomodel itself scores.
 func TestGetAllProbableSpecies_ExcludeHonored(t *testing.T) {
 	settings := universalSettings(t)
 	settings.BirdNET.RangeFilter.PassUnmappedSpecies = true
-	settings.Realtime.Species.Exclude = []string{"Aratinga solstitialis"}
+	// Aratinga solstitialis is a Perch label (dropped by the participant
+	// backfill); Parus major is scored by the geomodel (dropped by the range-filter
+	// scoring call).
+	settings.Realtime.Species.Exclude = []string{"Aratinga solstitialis", "Parus major"}
 
 	rf := &fakeUniversalRangeFilter{
-		geoLabels: []string{"Turdus merula_Common Blackbird"},
+		geoLabels: []string{"Turdus merula_Common Blackbird", "Parus major_Great Tit"},
 		scores: []SpeciesScore{
 			{Score: 0.9, Label: "Turdus merula_Common Blackbird"},
+			{Score: 0.8, Label: "Parus major_Great Tit"},
 		},
-		rawScores: []float32{0.9},
+		rawScores: []float32{0.9, 0.8},
 	}
 
 	o := buildAllSpeciesOrchestrator(t, settings, rf, "Perch_V2",
@@ -235,6 +240,12 @@ func TestGetAllProbableSpecies_ExcludeHonored(t *testing.T) {
 
 	_, ok := scoreForLabel(scores, "Aratinga solstitialis")
 	assert.False(t, ok, "excluded species must never be added even when unmapped and pass-through is enabled")
+
+	_, ok = scoreForLabel(scores, "Parus major_Great Tit")
+	assert.False(t, ok, "an excluded species the geomodel scores must be dropped from the listing")
+
+	_, ok = scoreForLabel(scores, "Turdus merula_Common Blackbird")
+	assert.True(t, ok, "a species that is not excluded stays listed")
 }
 
 // TestGetAllProbableSpecies_NonUniversalPrimary verifies that when the primary

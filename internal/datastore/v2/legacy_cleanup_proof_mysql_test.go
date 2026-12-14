@@ -22,18 +22,39 @@ const (
 	proofChildDDL       = "CREATE TABLE `note_comments` (id INT PRIMARY KEY AUTO_INCREMENT, note_id INT NOT NULL)"
 	proofChildInsertSQL = "INSERT INTO `note_comments` (note_id) VALUES (?)"
 	proofBadChildDDL    = "CREATE TABLE `results` (id INT PRIMARY KEY AUTO_INCREMENT)"
+
+	// Cleared between cases: the legacy tables a case may create (dropped) and the
+	// v2 tables a case may fill (emptied).
+	proofDropLegacySQL      = "DROP TABLE IF EXISTS `notes`, `note_comments`, `results`"
+	proofClearDetectionsSQL = "DELETE FROM v2_detections"
+	proofClearDirtySQL      = "DELETE FROM v2_migration_dirty_ids"
 )
 
-// proofFixture prepares a prefixed v2 schema beside plain legacy tables and
-// returns the manager's handle. Legacy tables carry only the columns the proof
-// reads, with no foreign keys, so a case can drop notes without ceremony.
-func proofFixture(t *testing.T) *gorm.DB {
+// proofFixture prepares a prefixed v2 schema once, for every case of
+// TestVerifyMySQLLegacyMigrated, and returns the manager's handle with the row
+// count of every table right after Initialize. Cases add plain legacy tables
+// beside it, with only the columns the proof reads and no foreign keys, so a case
+// can drop notes without ceremony; resetProofState drops those tables again and
+// empties the two v2 tables the cases fill.
+func proofFixture(t *testing.T) (db *gorm.DB, baseline map[string]int64) {
 	t.Helper()
 	dropAllTables(t, coexTestDB, coexTestDBName)
 	mgr := newTestMySQLManager(t, true)
 	require.NoError(t, mgr.Initialize())
 	t.Cleanup(func() { _ = mgr.Close() })
-	return mgr.DB()
+	return mgr.DB(), tableRowCounts(t)
+}
+
+// resetProofState returns the database to its state right after Initialize: it
+// drops the legacy tables a case created and empties the two v2 tables a case
+// fills. A case that leaves a table or a row count different from the state right
+// after Initialize fails the guard at the start of the next case; a change to an
+// existing row that keeps the counts is not caught.
+func resetProofState(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.NoError(t, db.Exec(proofDropLegacySQL).Error)
+	require.NoError(t, db.Exec(proofClearDetectionsSQL).Error)
+	require.NoError(t, db.Exec(proofClearDirtySQL).Error)
 }
 
 // proofSeed seeds one case of TestVerifyMySQLLegacyMigrated.
@@ -69,8 +90,12 @@ func (s proofSeed) inV2(ids ...uint) {
 }
 
 // TestVerifyMySQLLegacyMigrated pins the MySQL drop-time tail proof for the
-// notes-present and notes-absent branches and for read failures.
+// notes-present and notes-absent branches and for read failures. The cases share
+// one schema build and run in order; each starts by checking that no earlier case
+// left a table or a row behind.
 func TestVerifyMySQLLegacyMigrated(t *testing.T) {
+	db, baseline := proofFixture(t)
+
 	tests := []struct {
 		name   string
 		prefix string
@@ -166,7 +191,9 @@ func TestVerifyMySQLLegacyMigrated(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db := proofFixture(t)
+			t.Cleanup(func() { resetProofState(t, db) })
+			require.Equal(t, baseline, tableRowCounts(t),
+				"an earlier case left tables or rows behind; resetProofState must undo what it seeds")
 			tt.setup(proofSeed{t: t, db: db})
 
 			ctx := t.Context()

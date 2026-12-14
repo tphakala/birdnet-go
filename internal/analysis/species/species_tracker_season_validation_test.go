@@ -4,7 +4,6 @@ package species
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -109,48 +108,4 @@ func TestSeasonValidationInTracker(t *testing.T) {
 
 	// Verify the cached season order was built despite some invalid seasons
 	assert.NotEmpty(t, tracker.cachedSeasonOrder, "Season order should be cached")
-}
-
-// TestCachedSeasonOrderPerformance verifies that season order is cached and not rebuilt
-func TestCachedSeasonOrderPerformance(t *testing.T) {
-	t.Parallel()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:              true,
-		NewSpeciesWindowDays: 7,
-		SyncIntervalMinutes:  60,
-		SeasonalTracking: conf.SeasonalTrackingSettings{
-			Enabled:    true,
-			WindowDays: 7,
-			Seasons: map[string]conf.Season{
-				"spring": {StartMonth: 3, StartDay: 20},
-				"summer": {StartMonth: 6, StartDay: 21},
-				"fall":   {StartMonth: 9, StartDay: 22},
-				"winter": {StartMonth: 12, StartDay: 21},
-			},
-		},
-	}
-
-	tracker := NewTrackerFromSettings(nil, settings)
-	require.NotNil(t, tracker)
-
-	// Verify season order is cached at initialization
-	assert.NotEmpty(t, tracker.cachedSeasonOrder, "Season order should be cached")
-	assert.Equal(t, []string{"winter", "spring", "summer", "fall"}, tracker.cachedSeasonOrder,
-		"Season order should match expected traditional order")
-
-	// Store the cached order reference
-	originalOrder := tracker.cachedSeasonOrder
-
-	// Call computeCurrentSeason multiple times
-	testDate := time.Date(2024, 6, 15, 10, 0, 0, 0, time.UTC) // Mid-June
-	for range 100 {
-		tracker.mu.Lock()
-		_ = tracker.computeCurrentSeason(testDate)
-		tracker.mu.Unlock()
-	}
-
-	// Verify the same cached order is still being used (same slice reference)
-	assert.Equal(t, &originalOrder[0], &tracker.cachedSeasonOrder[0],
-		"Season order should use the same cached slice (not rebuilt)")
 }

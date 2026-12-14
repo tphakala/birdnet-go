@@ -61,14 +61,17 @@ func newMarkedExportAction(t *testing.T, denoiseOn bool, pcm []byte) (*SaveAudio
 
 // The export action records the marker after the clip is encoded: true only for
 // a clip it denoised, false for a clip written as captured whatever the reason.
+// Without a marker recorder (the legacy store) Execute returns without an error
+// or a nil dereference.
 func TestSaveAudioAction_RecordsClipDenoised(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name      string
-		denoiseOn bool
-		pcm       func() []byte
-		denoise   pcmDenoiser
-		want      bool
+		name       string
+		denoiseOn  bool
+		pcm        func() []byte
+		denoise    pcmDenoiser
+		noRecorder bool
+		want       bool
 	}{
 		{
 			name:      "denoised",
@@ -97,6 +100,12 @@ func TestSaveAudioAction_RecordsClipDenoised(t *testing.T) {
 			pcm:       func() []byte { return make([]byte, (maxExportDenoiseFrames+1)*conf.BytesPerSample) },
 			want:      false,
 		},
+		{
+			name:       "no marker recorder",
+			denoiseOn:  false,
+			pcm:        func() []byte { return noisyPCM(conf.SampleRate, 1.5) },
+			noRecorder: true,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,23 +114,21 @@ func TestSaveAudioAction_RecordsClipDenoised(t *testing.T) {
 			if tc.denoise != nil {
 				a.denoise = tc.denoise
 			}
-			detectionCtx.NoteID.Store(denoiseMarkNoteID)
+			if tc.noRecorder {
+				a.clipMarks = nil
+			}
+			detectionCtx.markDatabaseSaved(denoiseMarkNoteID)
 
 			require.NoError(t, a.Execute(t.Context(), nil))
 
+			if tc.noRecorder {
+				// Execute returning without a nil dereference is the check; the
+				// recorder it would have written to is no longer attached.
+				return
+			}
 			assert.Equal(t, []markCall{{denoiseMarkNoteID, denoiseMarkClipName, tc.want}}, marks.recorded())
 		})
 	}
-}
-
-// A detection without a marker recorder (the legacy store) exports as before.
-func TestSaveAudioAction_NilClipMarksIsNoOp(t *testing.T) {
-	t.Parallel()
-	a, detectionCtx, _ := newMarkedExportAction(t, true, noisyPCM(conf.SampleRate, 1.5))
-	a.clipMarks = nil
-	detectionCtx.NoteID.Store(denoiseMarkNoteID)
-
-	require.NoError(t, a.Execute(t.Context(), nil))
 }
 
 // A clip can be encoded before its row exists: the export action waits a bounded

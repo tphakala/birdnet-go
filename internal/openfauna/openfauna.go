@@ -1,12 +1,11 @@
 // Package openfauna provides read-only, memory-frugal lookups of species common
-// names (translations across many locales) and taxonomic metadata, embedded from
-// a vendored copy of the compiled OpenFauna dataset
-// (https://github.com/tphakala/openfauna).
+// names (translations across many locales), embedded from a vendored copy of the
+// compiled OpenFauna dataset (https://github.com/tphakala/openfauna).
 //
 // The dataset is large (tens of thousands of species across 40+ locales), so the
 // package never materializes all of it. Build a sparse Index for just the species
-// and locale you need with BuildIndex, and use Lookup/LookupMeta for the rare
-// species that fall outside a pre-built Index. LookupScientificNames serves the
+// and locale you need with BuildIndex, and use Lookup for the rare species that
+// fall outside a pre-built Index. LookupScientificNames serves the
 // reverse direction (localized common name -> scientific name) for the rare need to
 // canonicalize a user-supplied common name.
 //
@@ -18,7 +17,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/csv"
-	"encoding/json"
 	"io"
 	"maps"
 	"slices"
@@ -53,24 +51,10 @@ func DataVersion() string {
 	return strings.TrimSpace(string(dataSource))
 }
 
-// Meta holds taxonomy metadata for a species, sourced from the GBIF backbone
-// taxonomy.
-//
-// The embedded metadata.jsonl also carries link ids and media, which are not read
-// yet; see metaRecord for how to add a field.
-type Meta struct {
-	Class        string
-	Order        string
-	Family       string
-	FamilyCommon string
-}
-
 // Index is a sparse, immutable lookup table for a single locale, holding only the
 // species requested at BuildIndex time. It is safe for concurrent reads.
 type Index struct {
-	locale string
-	names  map[string]string // scientific name -> common name (this locale)
-	meta   map[string]Meta   // scientific name -> metadata
+	names map[string]string // scientific name -> common name (this locale)
 }
 
 // translationRowFunc receives one decoded translations row.
@@ -123,78 +107,6 @@ func decodeTranslationRows(src io.Reader, fn translationRowFunc) error {
 	}
 }
 
-// metaRowFunc receives one decoded metadata row.
-type metaRowFunc func(scientific string, m Meta) error
-
-// streamMetadata decodes the embedded metadata.jsonl.gz record by record. It never
-// holds more than one record in memory.
-func streamMetadata(fn metaRowFunc) error {
-	zr, err := gzip.NewReader(bytes.NewReader(metadataGz))
-	if err != nil {
-		return errors.New(err).
-			Component(loggerModule).
-			Category(errors.CategoryFileParsing).
-			Context("operation", "open_metadata_gzip").
-			Build()
-	}
-	defer func() { _ = zr.Close() }()
-	return decodeMetadataRows(zr, fn)
-}
-
-// metaRecord is the subset of a metadata.jsonl line this package reads. Keys not
-// listed (links, media, and any added upstream) are skipped, so upstream additions
-// do not break this decoder or a shipped binary. To consume one, add a field here
-// and to Meta.
-type metaRecord struct {
-	ScientificName string `json:"scientific_name"`
-	Taxonomy       struct {
-		Class        string `json:"class"`
-		Order        string `json:"order"`
-		Family       string `json:"family"`
-		FamilyCommon string `json:"family_common"`
-	} `json:"taxonomy"`
-}
-
-// decodeMetadataRows reads the (uncompressed) metadata JSON Lines from src and
-// calls fn for each record. Split out from streamMetadata so the field mapping can
-// be tested with synthetic data.
-func decodeMetadataRows(src io.Reader, fn metaRowFunc) error {
-	dec := json.NewDecoder(src)
-	for {
-		// Declared per record: json.Decoder does not zero fields absent from the
-		// input, so a reused record would leak the previous taxonomy into a record
-		// that has none.
-		var rec metaRecord
-		err := dec.Decode(&rec)
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return errors.New(err).
-				Component(loggerModule).
-				Category(errors.CategoryFileParsing).
-				Context("operation", "read_metadata_record").
-				Build()
-		}
-		if rec.ScientificName == "" {
-			return errors.Newf("openfauna: metadata record missing scientific_name").
-				Component(loggerModule).
-				Category(errors.CategoryFileParsing).
-				Context("operation", "validate_metadata_record").
-				Build()
-		}
-		m := Meta{
-			Class:        rec.Taxonomy.Class,
-			Order:        rec.Taxonomy.Order,
-			Family:       rec.Taxonomy.Family,
-			FamilyCommon: rec.Taxonomy.FamilyCommon,
-		}
-		if cbErr := fn(rec.ScientificName, m); cbErr != nil {
-			return cbErr
-		}
-	}
-}
-
 // normalizeName canonicalizes a scientific name for case-insensitive matching.
 // The dataset stores canonical binomials, but callers (model labels, the
 // datastore, search input) may supply varying case or surrounding whitespace, so
@@ -205,8 +117,8 @@ func normalizeName(s string) string {
 }
 
 // BuildIndex streams the embedded dataset once and returns a sparse Index holding
-// only the requested scientific names, with common names for the given locale and
-// metadata for those species. Names not present in the dataset are simply absent.
+// only the requested scientific names, with common names for the given locale.
+// Names not present in the dataset are simply absent.
 // An unrecognized locale yields an Index with no translations (still valid).
 //
 // Memory: only matching rows are retained; the full dataset is never held at once.
@@ -215,11 +127,7 @@ func BuildIndex(scientificNames []string, locale string) (*Index, error) {
 	for _, n := range scientificNames {
 		want[normalizeName(n)] = struct{}{}
 	}
-	ix := &Index{
-		locale: locale,
-		names:  make(map[string]string, len(want)),
-		meta:   make(map[string]Meta, len(want)),
-	}
+	ix := &Index{names: make(map[string]string, len(want))}
 	if len(want) == 0 {
 		return ix, nil
 	}
@@ -241,26 +149,11 @@ func BuildIndex(scientificNames []string, locale string) (*Index, error) {
 		return nil, err
 	}
 
-	if err := streamMetadata(func(sci string, m Meta) error {
-		key := normalizeName(sci)
-		if _, ok := want[key]; ok {
-			ix.meta[key] = m
-		}
-		return nil
-	}); err != nil {
-		GetLogger().Error("failed to read embedded metadata",
-			logger.String("locale", locale),
-			logger.Error(err),
-		)
-		return nil, err
-	}
-
 	GetLogger().Info("built openfauna species index",
 		logger.String("locale", locale),
 		logger.String("data_version", DataVersion()),
 		logger.Int("requested", len(want)),
 		logger.Int("resolved_names", len(ix.names)),
-		logger.Int("with_metadata", len(ix.meta)),
 	)
 	return ix, nil
 }
@@ -274,24 +167,6 @@ func (ix *Index) CommonName(scientific string) (string, bool) {
 	}
 	v, ok := ix.names[normalizeName(scientific)]
 	return v, ok
-}
-
-// Meta returns taxonomy metadata for a scientific name, if present. A nil
-// Index reports not-found rather than panicking.
-func (ix *Index) Meta(scientific string) (Meta, bool) {
-	if ix == nil {
-		return Meta{}, false
-	}
-	v, ok := ix.meta[normalizeName(scientific)]
-	return v, ok
-}
-
-// Locale returns the locale this Index was built for, or "" for a nil Index.
-func (ix *Index) Locale() string {
-	if ix == nil {
-		return ""
-	}
-	return ix.locale
 }
 
 // errStop is returned by a streaming callback to halt iteration early once the
@@ -337,8 +212,8 @@ func Lookup(scientific, locale string) (string, bool) {
 // Each name's scientific list is de-duplicated and sorted.
 //
 // It exists for the rare cold-path need to canonicalize user-supplied localized common
-// names (for example a non-primary model's bat or mammal, whose model label is
-// scientific-only so the forward, scientific-keyed resolvers cannot reverse it). The
+// names (for example a bat or mammal from a model whose labels are scientific-only,
+// so the forward, scientific-keyed resolvers cannot reverse it). The
 // scan is O(dataset) once regardless of how many names are requested, so callers batch
 // all of a rebuild's unresolved overrides into one call rather than looping; it must
 // not be used on a hot path.
@@ -472,8 +347,8 @@ func ReverseResolveToScientificSet(entries []string, bngLocale string) map[strin
 // translation in either the active locale or English is absent from the result.
 //
 // It exists for the cold-path need to give the reverse search maps a localized
-// common name for every model label, including the scientific-only labels emitted
-// by non-primary models (bats, Perch-unique species) that the forward,
+// common name for every model label, including the labels of models with
+// scientific-only labels (bats, Perch-unique species) that the forward,
 // scientific-keyed working-set resolver (ResolveLocal) does not cover. The scan is
 // O(dataset) once regardless of how many names are requested, so callers batch all
 // of a name-map rebuild's unresolved labels into one call; it must not be used on a
@@ -550,32 +425,6 @@ func lookupCommonNamesEffective(scientificNames []string, eff string) map[string
 		logger.Int("resolved", len(out)),
 	)
 	return out
-}
-
-// LookupMeta returns taxonomy metadata for one scientific name by scanning
-// the embedded dataset. Same performance caveat as Lookup.
-func LookupMeta(scientific string) (Meta, bool) {
-	target := normalizeName(scientific)
-	var found Meta
-	var ok bool
-	if err := streamMetadata(func(sci string, m Meta) error {
-		if normalizeName(sci) == target {
-			found, ok = m, true
-			return errStop
-		}
-		return nil
-	}); err != nil && !errors.Is(err, errStop) {
-		GetLogger().Error("openfauna metadata lookup failed",
-			logger.String("scientific", target),
-			logger.Error(err),
-		)
-		return Meta{}, false
-	}
-	GetLogger().Debug("openfauna single-species metadata lookup (index-miss fallback)",
-		logger.String("scientific", target),
-		logger.Bool("found", ok),
-	)
-	return found, ok
 }
 
 // Locales returns the sorted list of locale codes available in the dataset

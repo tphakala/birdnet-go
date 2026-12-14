@@ -73,7 +73,7 @@ func TestRuntimeInfoArchive_ShapeAndNoRawPaths(t *testing.T) {
 			LibraryPath: filepath.Join(home, "lib", "libonnxruntime.so.1.25.1"), LibraryConfigured: true,
 		},
 		OpenVINO: &OpenVINOInfo{
-			CompiledIn: true, Initialized: true, LibraryPath: "libopenvino_c.so",
+			CompiledIn: true, Initialized: true, GPUFailed: true, LibraryPath: "libopenvino_c.so",
 			Probe: OpenVINOProbeInfo{Status: "cached", Devices: []string{"CPU"}},
 		},
 		OrchestratorAvailable: true,
@@ -110,8 +110,9 @@ func TestRuntimeInfoArchive_ShapeAndNoRawPaths(t *testing.T) {
 
 	ov, ok := got["openvino"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, []string{"active", "compiled_in", "initialized", "library_file", "library_source", "probe"}, sortedKeys(ov))
+	assert.Equal(t, []string{"active", "compiled_in", "gpu_failed", "initialized", "library_file", "library_source", "probe"}, sortedKeys(ov))
 	assert.Equal(t, true, ov["compiled_in"])
+	assert.Equal(t, true, ov["gpu_failed"])
 	assert.Equal(t, "libopenvino_c.so", ov["library_file"])
 	assert.Equal(t, LibrarySourceLoaderSearch, ov["library_source"])
 
@@ -159,6 +160,30 @@ func TestLibraryLocation(t *testing.T) {
 			assert.Equal(t, tt.wantFile, file)
 			assert.Equal(t, tt.wantDir, dir)
 			assert.Equal(t, tt.wantSource, source)
+		})
+	}
+}
+
+// TestFinalizeRuntimeInfo_OpenVINOLibrarySource pins that the OpenVINO library
+// source follows the configured flag, not whether a path is present: a library
+// found by the automatic search has a path and must be reported as "auto".
+func TestFinalizeRuntimeInfo_OpenVINOLibrarySource(t *testing.T) {
+	t.Parallel()
+	const libraryPath = "/opt/x/lib/libopenvino_c.so"
+	for name, tt := range map[string]struct {
+		configured bool
+		want       string
+	}{
+		"discovered": {configured: false, want: LibrarySourceAuto},
+		"configured": {configured: true, want: LibrarySourceConfigured},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			info := &RuntimeInfo{OpenVINO: &OpenVINOInfo{LibraryPath: libraryPath, LibraryConfigured: tt.configured}}
+			finalizeRuntimeInfo(info)
+			assert.Equal(t, tt.want, info.OpenVINO.LibrarySource)
+			assert.Equal(t, "libopenvino_c.so", info.OpenVINO.LibraryFile)
+			assert.Empty(t, info.OpenVINO.LibraryPath, "the raw path must be cleared")
 		})
 	}
 }

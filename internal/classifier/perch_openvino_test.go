@@ -29,19 +29,30 @@ func TestIsPerchNoDFT(t *testing.T) {
 	}
 }
 
-// TestTryPerchOpenVINO_StockModelFallsBack verifies that a stock (non-no_dft)
-// Perch model never attempts OpenVINO and falls back to ORT, regardless of build
-// tag or host. The isPerchNoDFT gate short-circuits before any library load, so
-// this is deterministic everywhere (no libopenvino_c required).
-func TestTryPerchOpenVINO_StockModelFallsBack(t *testing.T) {
+// TestPerchOpenVINOPlanPrecedence pins the reason order for Perch: backend onnx,
+// then a binary without OpenVINO, then the stock model file. A stock file on a
+// build without OpenVINO reports not built, not the file.
+func TestPerchOpenVINOPlanPrecedence(t *testing.T) {
 	t.Parallel()
-	c, device, precisionHint, ok := tryPerchOpenVINO(&PerchConfig{
-		ModelPath:      "/models/perch_v2.onnx",
-		Backend:        conf.BackendPrefOpenVINO,
-		OpenVINODevice: conf.OVDeviceAuto,
-	}, []string{"a", "b"})
-	assert.False(t, ok, "stock perch_v2 must not use OpenVINO")
-	assert.Nil(t, c)
-	assert.Empty(t, device, "fallback path must not report an OpenVINO device")
-	assert.Empty(t, precisionHint, "fallback path must not report an OpenVINO precision hint")
+	const stock, noDFT = "/models/perch_v2.onnx", "/models/perch_v2_no_dft.onnx"
+	tests := []struct {
+		name      string
+		path      string
+		backend   string
+		available bool
+		want      OpenVINOReason
+	}{
+		{"stock, unavailable, openvino", stock, conf.BackendPrefOpenVINO, false, ovReasonNotBuilt},
+		{"stock, onnx, unavailable", stock, conf.BackendPrefONNX, false, ovReasonBackendONNX},
+		{"stock, available, openvino", stock, conf.BackendPrefOpenVINO, true, ovReasonNotPerchNoDFT},
+		{"no_dft, unavailable", noDFT, conf.BackendPrefOpenVINO, false, ovReasonNotBuilt},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, ok, reason := perchOpenVINOPlan(&PerchConfig{ModelPath: tt.path, Backend: tt.backend}, tt.available)
+			assert.False(t, ok)
+			assert.Equal(t, tt.want, reason)
+		})
+	}
 }

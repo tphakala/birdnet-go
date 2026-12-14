@@ -361,7 +361,7 @@ func (t *SpeciesTracker) ShouldSuppressLiferNotification(scientificName string, 
 // (matching loadLiferNotificationsFromDatabase's gate) — writing rows that
 // would never be reloaded when it's disabled would just leak storage, so it's
 // skipped in that case. In-memory suppression, and the pruning of this map by
-// CleanupOldNotificationRecords/PruneOldEntries, work correctly either way.
+// PruneOldEntries, work correctly either way.
 func (t *SpeciesTracker) RecordLiferNotificationSent(scientificName string, sentTime time.Time) {
 	// Record and persist under the canonical name so suppression survives a restart
 	// and matches a later detection under either the legacy or canonical name.
@@ -380,60 +380,6 @@ func (t *SpeciesTracker) RecordLiferNotificationSent(scientificName string, sent
 	t.persistNotificationSent(scientificName, sentTime, liferNotificationSuppressionWindow, notificationTypeLifer, "lifer notification")
 }
 
-// CleanupOldNotificationRecords removes notification records older than their
-// suppression window to prevent unbounded memory growth.
-//
-// The new-species map and the database cleanup are both gated on
-// NotificationSuppressionHours: with suppression disabled nothing is recorded
-// in-memory under a positive window, and RecordLiferNotificationSent skips
-// database persistence entirely, so neither has anything to remove. The lifer
-// in-memory map is different — RecordLiferNotificationSent always writes it,
-// because lifer suppression uses the fixed liferNotificationSuppressionWindow
-// and works regardless of the setting — so it is always pruned here.
-// BG-17 fix: Also cleans up expired records from database
-func (t *SpeciesTracker) CleanupOldNotificationRecords(currentTime time.Time) int {
-	suppressionEnabled := t.notificationSuppressionWindow > 0
-
-	// Clean up in-memory records (removes entries older than currentTime - window).
-	// cleanupOldNotificationRecordsLocked is a no-op for a non-positive window,
-	// which covers the new-species map when suppression is disabled.
-	t.mu.Lock()
-	cleaned := t.cleanupOldNotificationRecordsLocked(t.notificationLastSent, currentTime, t.notificationSuppressionWindow)
-	cleaned += t.cleanupOldNotificationRecordsLocked(t.liferNotificationLastSent, currentTime, liferNotificationSuppressionWindow)
-	t.mu.Unlock()
-
-	if cleaned > 0 {
-		getLog().Debug("Cleaned up old notification records from memory",
-			logger.Int("removed_count", cleaned))
-	}
-
-	// Clean up database records asynchronously (BG-17 fix)
-	// Deletes records where ExpiresAt < currentTime (i.e., suppression has expired).
-	// Runs under a bounded context so a stuck delete cannot leak this goroutine.
-	// Gated on suppressionEnabled: with the setting disabled nothing was ever
-	// persisted, matching the pre-existing early-return behaviour.
-	if suppressionEnabled && t.ds != nil {
-		t.asyncOpsWg.Go(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), notificationPersistTimeout)
-			defer cancel()
-
-			// Delete records that have expired (ExpiresAt < now)
-			deletedCount, err := t.ds.DeleteExpiredNotificationHistory(ctx, currentTime)
-			if err != nil {
-				getLog().Error("Failed to cleanup expired notification history from database",
-					logger.Error(err),
-					logger.String("current_time", currentTime.Format(time.DateTime)))
-			} else if deletedCount > 0 {
-				getLog().Debug("Cleaned up expired notification history from database",
-					logger.Int64("deleted_count", deletedCount),
-					logger.String("current_time", currentTime.Format(time.DateTime)))
-			}
-		})
-	}
-
-	return cleaned
-}
-
 // Close releases resources associated with the species tracker.
 // This should be called during application shutdown or when the tracker is no longer needed.
 // It waits for any in-flight async database operations to complete before returning.
@@ -445,7 +391,8 @@ func (t *SpeciesTracker) Close() error {
 		(*cancel)()
 	}
 
-	// Wait for any in-flight async database operations (notification persistence/cleanup)
+	// Wait for any in-flight async database work (notification-history saves and
+	// the background historical load)
 	// This prevents goroutine leaks and ensures data is persisted before shutdown
 	t.asyncOpsWg.Wait()
 

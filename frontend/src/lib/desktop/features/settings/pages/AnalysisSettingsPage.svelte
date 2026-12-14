@@ -31,17 +31,30 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { downloadBlob } from '$lib/utils/fileHelpers';
   import { canReturnFocus, pickOpener } from '$lib/utils/pressedElement';
-  import type { CatalogEntry, DownloadProgress, ModelRegionsResponse } from '$lib/types/models';
+  import type {
+    AgreementDocument,
+    CatalogEntry,
+    DownloadProgress,
+    ModelRegionsResponse,
+  } from '$lib/types/models';
   import {
     fetchCatalog,
     fetchModelRegions,
+    cancelInstall,
     installModel,
     reinstallModel,
     uninstallModel,
     subscribeInstallProgress,
     isNetworkDownloadError,
+    MODEL_AGREEMENT_REQUIRED_KEY,
+    MODEL_CANCEL_UNAVAILABLE_KEY,
     MODEL_OPERATION_IN_PROGRESS_KEY,
   } from '$lib/utils/modelsApi';
+  import {
+    documentKindLabel,
+    refusalDocuments,
+    splitEntryDocuments,
+  } from '$lib/utils/modelDocuments';
   import {
     getAvailableModels,
     modelsLoading,
@@ -60,9 +73,13 @@
     type ThresholdRow,
     type ThresholdSectionValues,
   } from './analysisThresholds';
+  import { isExplicitOpenVinoSelection, openVinoDeviceField } from './openVinoDeviceOptions';
+  import { wizardState } from '$lib/desktop/features/wizard/wizardState.svelte';
+  import type { InstalledModelContext } from '$lib/desktop/features/wizard/types';
   import {
     analysisCadence,
     invalidateAcousticModels,
+    onTopologyChanged,
     watchAcousticModels,
   } from '$lib/stores/acousticModels.svelte';
   import {
@@ -83,6 +100,7 @@
     type CadenceReadoutRow,
   } from '$lib/desktop/features/settings/utils/fpCadence';
   import ModelCardGrid from '$lib/desktop/features/settings/components/ModelCardGrid.svelte';
+  import SettingsGroupLabel from '$lib/desktop/features/settings/components/SettingsGroupLabel.svelte';
   import type {
     ModelCardAction,
     ModelCardMode,
@@ -90,10 +108,12 @@
   import SettingsTabs from '$lib/desktop/features/settings/components/SettingsTabs.svelte';
   import type { TabDefinition } from '$lib/desktop/features/settings/components/SettingsTabs.svelte';
   import SettingsSection from '$lib/desktop/features/settings/components/SettingsSection.svelte';
+  import BatIcon from '$lib/components/icons/BatIcon.svelte';
   import SettingsNote from '$lib/desktop/features/settings/components/SettingsNote.svelte';
   import ErrorAlert from '$lib/desktop/components/ui/ErrorAlert.svelte';
   import SkeletonStatus from '$lib/desktop/components/ui/SkeletonStatus.svelte';
   import ModelVariantPicker from '$lib/desktop/features/settings/components/ModelVariantPicker.svelte';
+  import ModelBuildNotes from '$lib/desktop/features/settings/components/ModelBuildNotes.svelte';
   import ModelRegionSelector from '$lib/desktop/features/settings/components/ModelRegionSelector.svelte';
   import NumberField from '$lib/desktop/components/forms/NumberField.svelte';
   import FalsePositiveFilterControl, {
@@ -129,24 +149,30 @@
   import { api, ApiError, getCsrfToken } from '$lib/utils/api';
   import { buildAppUrl } from '$lib/utils/urlHelpers';
   import { toastActions } from '$lib/stores/toast';
-  import { formatBytes, formatNumber } from '$lib/utils/formatters';
+  import { formatBytes, formatDate, formatNumber } from '$lib/utils/formatters';
   import {
     pickPreselectedVariant,
+    familyRegionSlug,
     normalizeRegionMode,
     DEFAULT_REGION_MODE,
     GLOBAL_REGION_MODE,
     optimizeOffers,
+    targetBuildNotes,
     CHANNEL_EXPERIMENTAL,
     CHANNEL_PREVIEW,
     type OptimizeOffer,
   } from '$lib/utils/variantSelection';
   import OptimizeReviewDialog from '$lib/desktop/features/settings/components/OptimizeReviewDialog.svelte';
-  import { safeArrayAccess } from '$lib/utils/security';
+  import ModelAgreementDialog from '$lib/desktop/features/settings/components/ModelAgreementDialog.svelte';
+  import ModelDocumentText from '$lib/desktop/features/settings/components/ModelDocumentText.svelte';
+  import { safeArrayAccess, validateProtocolURL } from '$lib/utils/security';
   import { generateId } from '$lib/utils/uuid';
   import { loggers } from '$lib/utils/logger';
   import { t } from '$lib/i18n';
   import {
+    ArrowRight,
     Download,
+    ExternalLink,
     Trash2,
     Shield,
     ShieldAlert,
@@ -163,6 +189,14 @@
     Gauge,
     Moon,
     Settings as SettingsIcon,
+    Target,
+    TrendingUp,
+    Tag,
+    ShieldCheck,
+    Map as MapIcon,
+    AudioLines,
+    LayoutGrid,
+    Wrench,
   } from '@lucide/svelte';
 
   const logger = loggers.settings;
@@ -197,6 +231,9 @@
   // HTTP status the models API returns when a remove is refused because
   // installed models still depend on the target.
   const HTTP_STATUS_CONFLICT = 409;
+  // HTTP status the models API returns when acceptedDocuments names a document that
+  // is not a current agreement document of the entry (a catalog older than the server).
+  const HTTP_STATUS_BAD_REQUEST = 400;
   interface GalleryActionError {
     modelId: string;
     modelName: string;
@@ -205,12 +242,18 @@
     variantId?: string; // reused when retrying an install
     network: boolean; // download could not reach the model host
     blocked: boolean; // the server refused the action and sent a translated reason (models still need it, or another model operation is running)
+    nextSteps?: InstalledModelContext; // set for a fresh install, so its Retry still offers the next steps
+    accepted?: string[]; // documents the user agreed to for this start, sent again on Retry
   }
   let installError = $state<GalleryActionError | null>(null);
 
   let installingId = $state<string | null>(null);
   let deletingId = $state<string | null>(null);
   let reinstallingId = $state<string | null>(null);
+  // The entry whose Cancel was requested and whose operation has not ended yet.
+  let cancellingId = $state<string | null>(null);
+  // Counts cancel requests, so a late rejection can tell it is no longer the current one.
+  let cancelRequestCount = 0;
   let downloadProgress = $state<DownloadProgress | null>(null);
   let completionTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -268,14 +311,21 @@
   // The variant the user picked in the license/install dialog, null until they pick
   // one. Reset each time the dialog opens.
   let chosenVariantId = $state<string | null>(null);
+  // The region the dialog's picker is scoped to: the page-wide slug, or the model
+  // family's own resolution when its tile set lacks that slug (familyRegionSlug).
+  const licenseRegionSlug = $derived.by(() =>
+    licenseModel
+      ? familyRegionSlug(licenseModel, activeRegionSlug, regionsData?.families)
+      : activeRegionSlug
+  );
   // The variant the dialog installs: the user's pick, else the smart default (the
   // server-recommended one, falling back sensibly and skipping other regions'
-  // slices). The default follows activeRegionSlug, so it is recomputed when the
+  // slices). The default follows licenseRegionSlug, so it is recomputed when the
   // regions load after the dialog opened. Empty for flat (variant-less) entries.
   const selectedVariantId = $derived.by(
     () =>
       chosenVariantId ??
-      (licenseModel ? pickPreselectedVariant(licenseModel, activeRegionSlug) : '')
+      (licenseModel ? pickPreselectedVariant(licenseModel, licenseRegionSlug) : '')
   );
   // The download-size row and the install target follow the selected variant when
   // the entry has variants; otherwise they fall back to the whole-entry size.
@@ -285,6 +335,14 @@
   const licenseDownloadSize = $derived(
     licenseSelectedVariant?.sizeBytes ?? licenseModel?.totalSizeBytes ?? 0
   );
+  // The release notes of the build a swap of an installed model installs, shown before
+  // the swap runs; null for a fresh install, a swap within the installed build and a
+  // target build without notes (see targetBuildNotes for an unlisted installed variant).
+  const licenseBuildNotes = $derived(
+    licenseModel ? targetBuildNotes(licenseModel, selectedVariantId) : null
+  );
+  // Names the scrollable release notes region after its heading.
+  const BUILD_NOTES_HEADING_ID = generateId('license-build-notes');
   // The notice the license dialog shows for a non-stable release channel
   const licenseChannelNotice = $derived.by(() => {
     switch (licenseModel?.channel) {
@@ -313,6 +371,34 @@
   );
   // Links the blocked (aria-disabled) Install button to the visible reason.
   const INSTALL_BLOCKED_HELP_ID = generateId('install-blocked-help');
+
+  // ── Document agreements ───────────────────────────────────────────────
+  // The documents of the entry in the license dialog: those that need an agreement
+  // first (the agreement dialog then follows the license dialog), and the rest,
+  // shown as a link or as text to view.
+  const licenseDocuments = $derived(
+    licenseModel ? splitEntryDocuments(licenseModel) : { outstanding: [], reference: [] }
+  );
+  const licenseNeedsAgreement = $derived(licenseDocuments.outstanding.length > 0);
+  // The hosted document whose text the license dialog shows, if any.
+  let licenseViewedSha = $state<string | null>(null);
+  const licenseViewedDocument = $derived(
+    licenseDocuments.reference.find(d => d.sha256 === licenseViewedSha)
+  );
+  const LICENSE_DOCUMENT_TEXT_ID = generateId('license-document-text');
+  const DOCUMENT_LINK_PROTOCOLS = ['https'];
+  const DOCUMENT_LINK_CLASS =
+    'inline-flex min-h-6 items-center gap-1 rounded-sm text-[var(--color-base-content)] underline underline-offset-2 hover:decoration-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]';
+
+  // A start (install, reinstall or swap) that waits for the user to agree to the
+  // entry's documents. resume repeats that same start with the accepted sha256 list.
+  interface AgreementRequest {
+    modelId: string;
+    modelName: string;
+    documents: AgreementDocument[];
+    resume: (_accepted: string[]) => void;
+  }
+  let agreementRequest = $state<AgreementRequest | null>(null);
   const RANGE_DIALOG_TITLE_ID = generateId('range-filter-dialog-title');
   const BSG_BAT_STEP_READOUT_ID = generateId('bsg-bat-step-readout');
   /** Bounds of the dynamic threshold fields (confidence values and a number of hours). */
@@ -340,8 +426,6 @@
   const INFERENCE_AUTO = 'auto';
   const BACKEND_ONNX = 'onnx';
   const BACKEND_OPENVINO = 'openvino';
-  const DEVICE_CPU = 'cpu';
-  const DEVICE_GPU = 'gpu';
   const INFERENCE_STATUS_ENDPOINT = '/api/v2/system/inference';
   // The line that says why the runtime selects are disabled: loading, or the failure warning.
   const INFERENCE_STATUS_ID = generateId('inference-status');
@@ -381,7 +465,7 @@
     return regionNameMap.has(liveModelRegion) ? liveModelRegion : '';
   });
   // The SAVED region the catalog's recommendation flags were computed from. Those
-  // flags come from the persisted setting (resolveRecommendRegion on the server),
+  // flags come from the persisted setting (resolveRecommendRegions on the server),
   // so the picker's server-side recommendation only needs a re-fetch when this
   // changes, not on unsaved toggles.
   const savedModelRegion = $derived.by<string | null>(() => {
@@ -558,6 +642,9 @@
   const selectedDevice = $derived(birdnet?.openVinoDevice || INFERENCE_AUTO);
   const savedBackend = $derived(store.originalData.birdnet?.backend || INFERENCE_AUTO);
   const savedDevice = $derived(store.originalData.birdnet?.openVinoDevice || INFERENCE_AUTO);
+  // Unless the saved selection is explicit, the server moves the models that ran on a failed
+  // GPU to the CPU; under an explicit selection its GPU models stay stopped.
+  const gpuFaultMovesModels = $derived(!isExplicitOpenVinoSelection(savedBackend, savedDevice));
   const inferenceChange: ChangePair = $derived({
     original: {
       backend: savedBackend,
@@ -603,9 +690,24 @@
   let inferenceBackends = $state<InferenceBackends | null>(null);
   let inferenceBackendsFailed = $state(false);
 
+  // Lookups can overlap and answer in any order, so a status publishes only when the server
+  // read it no earlier than the shown one (snapshotAtUnix). Within the same second the GPU
+  // fault wins: the server never clears it while it runs. A server restart stamps later
+  // snapshots, so its healthy status replaces a fault from the previous run.
+  let inferenceLookupRequested = false;
+  let inferenceSnapshotShown = Number.NEGATIVE_INFINITY;
+
   async function loadInferenceBackends() {
+    inferenceLookupRequested = true;
     try {
       const status = await api.get<InferenceStatusResponse>(INFERENCE_STATUS_ENDPOINT);
+      const snapshot = status.snapshotAtUnix;
+      if (snapshot < inferenceSnapshotShown) return;
+      const hidesShownFault =
+        inferenceBackends?.openvino.gpuFailed === true &&
+        status.backends.openvino.gpuFailed !== true;
+      if (snapshot === inferenceSnapshotShown && hidesShownFault) return;
+      inferenceSnapshotShown = snapshot;
       inferenceBackends = status.backends;
       inferenceBackendsFailed = false;
     } catch (e) {
@@ -619,14 +721,19 @@
     if (pageTab === 'inference' && !inferenceBackends) untrack(() => void loadInferenceBackends());
   });
 
+  // The GPU fault latch trips while the page is open: the topology stream announces it, so
+  // refetch the status and the failed alert and labels appear without a reload.
+  $effect(() =>
+    onTopologyChanged(() => {
+      // A lookup in flight may predate the change, so refetch once the tab asked for the list.
+      if (inferenceLookupRequested) void loadInferenceBackends();
+    })
+  );
+
   // A choice the host lacks stays offered while it is selected or saved, so picking another
   // one keeps the way back to the saved choice.
   const keptBackends = $derived(new Set([selectedBackend, savedBackend]));
-  const keptDevices = $derived(new Set([selectedDevice, savedDevice]));
   const openVinoSupported = $derived(inferenceBackends?.openvino.supported ?? false);
-  const hostHasGpu = $derived(
-    inferenceBackends?.openvino.devices?.some(d => d.toLowerCase().startsWith(DEVICE_GPU)) ?? false
-  );
 
   const backendOptions: SelectOption[] = $derived([
     { value: INFERENCE_AUTO, label: t('analysis.inference.backend.options.auto') },
@@ -637,13 +744,12 @@
       ? [{ value: BACKEND_OPENVINO, label: t('analysis.inference.backend.options.openvino') }]
       : []),
   ]);
-  const deviceOptions: SelectOption[] = $derived([
-    { value: INFERENCE_AUTO, label: t('analysis.inference.device.options.auto') },
-    { value: DEVICE_CPU, label: t('analysis.inference.device.options.cpu') },
-    ...(hostHasGpu || keptDevices.has(DEVICE_GPU)
-      ? [{ value: DEVICE_GPU, label: t('analysis.inference.device.options.gpu') }]
-      : []),
-  ]);
+  const deviceField = $derived(
+    openVinoDeviceField(
+      { status: inferenceBackends?.openvino, selected: selectedDevice, saved: savedDevice },
+      t
+    )
+  );
   // The device applies only to models that OpenVINO runs.
   const showDeviceField = $derived(
     (openVinoSupported || selectedDevice !== INFERENCE_AUTO || savedDevice !== INFERENCE_AUTO) &&
@@ -686,8 +792,8 @@
   }
 
   // Review dialog + apply-flow state. Applies reuse the normal install/variant-swap
-  // path (startInstall); a within-model swap never changes the license, so no extra
-  // consent is needed beyond the review dialog itself.
+  // path (startInstall), so a swap the server refuses for an outstanding document
+  // agreement opens the agreement dialog like any other start.
   let optimizeReviewOpen = $state(false);
   let appliedOptimizeIds = $state(new Set<string>());
   // Entry ids whose optimize swap failed this session (drives the dialog's per-row
@@ -745,21 +851,32 @@
   // set to the applying id): mark it applied on success, then advance the batch
   // queue. A failed swap (installError names the id) is not marked applied but still
   // advances the queue so one failure does not stall the rest.
+  // A swap waiting in the agreement dialog is not settled here: agreeing starts it
+  // again, and cancelling settles it as failed (handleAgreementCancel).
   $effect(() => {
     const current = installingId;
-    if (lastInstallingId !== null && current === null && lastInstallingId === optimizeApplyingId) {
-      const done = lastInstallingId;
-      optimizeApplyingId = null;
-      const failed = installError?.modelId === done;
-      if (failed) failedOptimizeIds = new Set(failedOptimizeIds).add(done);
-      else appliedOptimizeIds = new Set(appliedOptimizeIds).add(done);
-      if (applyAllQueue[0] === done) {
-        applyAllQueue = applyAllQueue.slice(1);
-        applyNextInQueue();
-      }
+    if (
+      lastInstallingId !== null &&
+      current === null &&
+      lastInstallingId === optimizeApplyingId &&
+      agreementRequest?.modelId !== lastInstallingId
+    ) {
+      settleOptimizeApply(lastInstallingId, installError?.modelId === lastInstallingId);
     }
     lastInstallingId = current;
   });
+
+  // Mark a finished optimize swap applied or failed, then advance the apply-all
+  // queue, so one failed or cancelled swap does not stall the rest.
+  function settleOptimizeApply(done: string, failed: boolean) {
+    optimizeApplyingId = null;
+    if (failed) failedOptimizeIds = new Set(failedOptimizeIds).add(done);
+    else appliedOptimizeIds = new Set(appliedOptimizeIds).add(done);
+    if (applyAllQueue[0] === done) {
+      applyAllQueue = applyAllQueue.slice(1);
+      applyNextInQueue();
+    }
+  }
 
   const availableWildlife = $derived(
     catalog.filter(e => !e.installed && e.category === 'wildlife')
@@ -1771,6 +1888,8 @@
 
   // ── SSE cleanup handle ────────────────────────────────────────────────
   let progressCleanup: (() => void) | null = null;
+  // Set on unmount, so a settings refresh that resolves later opens no wizard
+  let unmounted = false;
 
   onMount(() => {
     loadCatalog();
@@ -1779,6 +1898,7 @@
     loadRangeFilterCount();
     loadRangeFilterStatus();
     return () => {
+      unmounted = true;
       if (progressCleanup) progressCleanup();
       clearTimeout(completionTimer);
     };
@@ -1817,9 +1937,12 @@
     }
   }
 
-  function openLicenseDialog(entry: CatalogEntry) {
+  // `variantId` preselects a variant (the Update action preselects the successor build); without
+  // it the dialog starts from the smart default.
+  function openLicenseDialog(entry: CatalogEntry, variantId: string | null = null) {
     licenseModel = entry;
-    chosenVariantId = null;
+    chosenVariantId = variantId;
+    licenseViewedSha = null;
     licenseDialogRef?.showModal();
   }
 
@@ -1842,31 +1965,175 @@
     // Only send a variantId when the entry actually offers variants; a flat entry
     // installs its single build with no variant.
     const variantId = licenseModel.variants?.length ? selectedVariantId : undefined;
+    // Only a fresh install offers the next steps; a variant swap keeps the model's
+    // place on the audio sources
+    const nextSteps = licenseModel.installed ? undefined : nextStepsContext(licenseModel);
+    // Ask for any outstanding agreement before the first request, so a fresh install
+    // never needs the server's refusal to find out.
+    const documents = licenseDocuments.outstanding;
     closeLicenseDialog();
-    startInstall(modelId, modelName, variantId);
+    if (documents.length > 0) {
+      agreementRequest = {
+        modelId,
+        modelName,
+        documents,
+        resume: accepted => startInstall(modelId, modelName, variantId, { nextSteps, accepted }),
+      };
+      return;
+    }
+    startInstall(modelId, modelName, variantId, { nextSteps });
+  }
+
+  // True when the server refused a start because a document of the entry still
+  // needs an agreement. Classified by error_key, like isOperationInProgress.
+  function isAgreementRequired(e: unknown): e is ApiError {
+    return e instanceof ApiError && e.errorKey === MODEL_AGREEMENT_REQUIRED_KEY;
+  }
+
+  // Handle a start the server refused for an outstanding agreement: open the
+  // agreement dialog with the documents the server named; agreeing repeats the start
+  // through resume. Returns false for any other error, for a refusal that named
+  // nothing the user can agree to, and for one that names only documents this start
+  // already sent, so the caller shows its reason instead of asking again in a loop.
+  function handleAgreementRefusal(
+    e: unknown,
+    modelId: string,
+    modelName: string,
+    accepted: string[],
+    resume: (_accepted: string[]) => void
+  ): boolean {
+    if (!isAgreementRequired(e)) return false;
+    const documents = refusalDocuments(e.errorParams);
+    if (documents.length === 0) return false;
+    if (documents.every(doc => accepted.includes(doc.sha256))) return false;
+    agreementRequest = { modelId, modelName, documents, resume };
+    return true;
+  }
+
+  // The documents agreed to before a start was refused again, joined with those
+  // agreed to after the refusal, so the repeated start carries every agreement.
+  function withAgreed(earlier: string[], again: string[]): string[] {
+    return [...new Set([...earlier, ...again])];
+  }
+
+  // The agreements a Retry of a failed start sends again. A 400 is how the server
+  // rejects an accepted list it does not recognize (a catalog older than the server),
+  // so after one the Retry sends none and asks for the current documents instead.
+  function retryableAgreements(e: unknown, accepted: string[]): string[] {
+    return e instanceof ApiError && e.status === HTTP_STATUS_BAD_REQUEST ? [] : accepted;
+  }
+
+  // Mark the documents the server accepted as agreed in the catalog, so the license
+  // dialog does not ask again before the next catalog load reports them.
+  function noteAgreed(modelId: string, accepted: string[]) {
+    if (accepted.length === 0) return;
+    for (const doc of catalog.find(e => e.id === modelId)?.documents ?? []) {
+      if (doc.sha256 && accepted.includes(doc.sha256)) doc.agreed = true;
+    }
+  }
+
+  function handleAgreementAccept(accepted: string[]) {
+    const request = agreementRequest;
+    agreementRequest = null;
+    request?.resume(accepted);
+  }
+
+  // Cancelling is the user's choice, not a failure, so no error banner shows. A
+  // cancelled optimize swap still settles as failed so the apply-all queue moves on.
+  function handleAgreementCancel() {
+    const request = agreementRequest;
+    agreementRequest = null;
+    if (request && optimizeApplyingId === request.modelId) {
+      settleOptimizeApply(request.modelId, true);
+    }
   }
 
   // Rebase the settings store on the server after a gallery action changed model
   // config outside the form. Call it before the completion timer, which unmount
-  // cancels. A failure is only logged; the next save rebases again.
-  function refreshSettingsAfterGalleryChange() {
-    settingsActions.refreshKeepingEdits().catch((e: unknown) => {
-      logger.error('Failed to refresh settings after a model gallery change:', e);
-    });
+  // cancels. A failure is only logged; the next save rebases again. The returned
+  // promise never rejects: it resolves to whether the store now holds the server
+  // values (a refresh before the first settings load returns without loading).
+  function refreshSettingsAfterGalleryChange(): Promise<boolean> {
+    return settingsActions.refreshKeepingEdits().then(
+      () => store.dataLoaded,
+      (e: unknown) => {
+        logger.error('Failed to refresh settings after a model gallery change:', e);
+        return false;
+      }
+    );
+  }
+
+  function nextStepsContext(entry: CatalogEntry): InstalledModelContext {
+    return {
+      catalogId: entry.id,
+      name: entry.name,
+      category: entry.category,
+      registryId: entry.registryId,
+    };
+  }
+
+  // After a fresh install: the recommended next steps when one applies, else a
+  // success toast. The steps save whole source lists built from the settings
+  // store, so this runs once the settings refresh has finished, and only a
+  // refresh that succeeded opens them.
+  function offerNextSteps(model: InstalledModelContext, settingsFresh: boolean) {
+    if (unmounted) return;
+    // Without fresh settings, or with a model list that does not include the new
+    // model yet (its refresh failed or was already running), the steps cannot run,
+    // so the user is pointed to the audio settings, where a model is turned on for
+    // a source
+    const listed =
+      !model.registryId || getAvailableModels().some(m => m.registryId === model.registryId);
+    if (!settingsFresh || !listed) {
+      toastActions.info(t('analysis.gallery.installedEnableOnSources', { name: model.name }));
+      return;
+    }
+    if (wizardState.isActive || !wizardState.launch('model-next-steps', { model })) {
+      toastActions.success(t('analysis.gallery.installSuccess', { name: model.name }));
+    }
+  }
+
+  // What a start carries besides the model and variant (see startInstall).
+  interface StartInstallOptions {
+    nextSteps?: InstalledModelContext;
+    accepted?: string[];
   }
 
   // The install body, extracted so a failed install's Retry can re-run it without
-  // reopening the license dialog (the license was accepted this session).
-  async function startInstall(modelId: string, modelName: string, variantId: string | undefined) {
+  // reopening the license dialog. `options.nextSteps` is set for a fresh install,
+  // whose completion then offers the next steps; `options.accepted` lists the
+  // documents the user agreed to for this start. A refusal for an outstanding
+  // agreement opens the agreement dialog, which repeats this start with them.
+  async function startInstall(
+    modelId: string,
+    modelName: string,
+    variantId: string | undefined,
+    { nextSteps, accepted = [] }: StartInstallOptions = {}
+  ) {
     // Defensive boundary: callers already gate on galleryActionInFlight, but keep
     // the invariant here so a future caller cannot start an overlapping action.
     if (galleryActionInFlight) return;
     installError = null;
     installingId = modelId;
+    cancellingId = null;
     downloadProgress = null;
+    // A failed install keeps its next steps, so Retry still offers them. A request the
+    // server refused also keeps its agreements for Retry; once the server accepted
+    // the request it has recorded them, so a later download failure keeps none.
+    const installFailed = (
+      message: string,
+      blocked = false,
+      agreed: string[] = []
+    ): GalleryActionError => ({
+      ...reportActionError(modelId, modelName, 'install', message, variantId, blocked),
+      nextSteps,
+      accepted: agreed,
+    });
 
     try {
-      await installModel(modelId, variantId);
+      if (accepted.length > 0) await installModel(modelId, variantId, accepted);
+      else await installModel(modelId, variantId);
+      noteAgreed(modelId, accepted);
 
       if (progressCleanup) progressCleanup();
       progressCleanup = subscribeInstallProgress(
@@ -1884,36 +2151,97 @@
             totalFiles: 0,
           };
           progressCleanup = null;
-          refreshSettingsAfterGalleryChange();
+          cancellingId = null;
+          const settingsRefreshed = refreshSettingsAfterGalleryChange();
           clearTimeout(completionTimer);
           completionTimer = setTimeout(() => {
             if (installingId === modelId) {
               installingId = null;
               downloadProgress = null;
             }
-            void refreshModels();
+            const modelsRefreshed = refreshModels();
             loadCatalog();
+            // After both refreshes, so the steps read the current sources and list the new model
+            if (nextSteps) {
+              void Promise.all([settingsRefreshed, modelsRefreshed]).then(([fresh]) =>
+                offerNextSteps(nextSteps, fresh)
+              );
+            }
           }, 2000);
         },
         (err: string) => {
-          installError = reportActionError(modelId, modelName, 'install', err, variantId);
+          installError = installFailed(err);
           installingId = null;
+          cancellingId = null;
           downloadProgress = null;
           progressCleanup = null;
-        }
+        },
+        () => handleInstallCancelled(modelId, modelName)
       );
     } catch (e) {
-      const message = e instanceof Error ? e.message : t('analysis.gallery.errors.installFailed');
-      installError = reportActionError(
-        modelId,
-        modelName,
-        'install',
-        message,
-        variantId,
-        isOperationInProgress(e)
-      );
+      // Cleared before the agreement dialog opens, in the same synchronous step: the
+      // optimize completion effect then sees the swap is waiting for an agreement.
       installingId = null;
+      if (
+        handleAgreementRefusal(e, modelId, modelName, accepted, again =>
+          startInstall(modelId, modelName, variantId, {
+            nextSteps,
+            accepted: withAgreed(accepted, again),
+          })
+        )
+      ) {
+        return;
+      }
+      const message = e instanceof Error ? e.message : t('analysis.gallery.errors.installFailed');
+      installError = installFailed(
+        message,
+        isOperationInProgress(e) || isAgreementRequired(e),
+        retryableAgreements(e, accepted)
+      );
     }
+  }
+
+  // Ask the server to cancel the running install or update. A refusal (the download can
+  // no longer be cancelled, or the request failed) clears the "Cancelling..." state and
+  // leaves the operation running: the progress stream reports how it ends. A refusal that
+  // arrives late, once that state belongs to nothing or to another model, does nothing.
+  async function handleCancelInstall(entry: CatalogEntry) {
+    if (installingId !== entry.id || cancellingId !== null) return;
+    cancellingId = entry.id;
+    const request = ++cancelRequestCount;
+    try {
+      await cancelInstall(entry.id);
+    } catch (e) {
+      // A rejection of an earlier request owns no state any more, whether its install
+      // ended or the same or another model was cancelled since: leave it alone.
+      if (unmounted || request !== cancelRequestCount || cancellingId !== entry.id) return;
+      cancellingId = null;
+      const showMessage =
+        e instanceof Error &&
+        !(e instanceof ApiError && e.errorKey === MODEL_CANCEL_UNAVAILABLE_KEY);
+      toastActions.warning(
+        showMessage
+          ? e.message
+          : t('analysis.gallery.errors.cancelUnavailable', { name: entry.name })
+      );
+    }
+  }
+
+  // The install ended because the user cancelled it: no error banner. The old variant of
+  // an update keeps running, so the card just returns to its previous state. Cancelling
+  // an optimize swap stops the whole apply-all queue and settles the item neither
+  // applied nor failed; the queue and the applying id are cleared before installingId,
+  // since the completion effect would otherwise mark the cancelled swap applied.
+  function handleInstallCancelled(modelId: string, modelName: string) {
+    if (optimizeApplyingId === modelId) {
+      applyAllQueue = [];
+      optimizeApplyingId = null;
+    }
+    installingId = null;
+    downloadProgress = null;
+    cancellingId = null;
+    progressCleanup = null;
+    toastActions.info(t('analysis.gallery.cancelled', { name: modelName }));
   }
 
   // True when the server refused an install or reinstall because another model
@@ -1990,12 +2318,16 @@
     startReinstall(entry.id, entry.name);
   }
 
-  // A card's action button was used. Install and the Optimize swap both go through the
-  // license dialog, which picks the variant.
+  // A card's action button was used. Install, the Optimize swap and Update all go through the
+  // license dialog, which picks the variant; Update preselects the successor of the installed
+  // build.
   function handleCardAction(action: ModelCardAction, entry: CatalogEntry) {
     switch (action) {
       case 'install':
         openLicenseDialog(entry);
+        break;
+      case 'update':
+        openLicenseDialog(entry, entry.update?.variantId ?? null);
         break;
       case 'reinstall':
         handleReinstall(entry);
@@ -2007,7 +2339,8 @@
   }
 
   // The reinstall body, extracted so a failed reinstall's Retry can re-run it.
-  async function startReinstall(modelId: string, modelName: string) {
+  // `accepted` works as in startInstall.
+  async function startReinstall(modelId: string, modelName: string, accepted: string[] = []) {
     // Defensive boundary: callers already gate on galleryActionInFlight.
     if (galleryActionInFlight) return;
     installError = null;
@@ -2015,7 +2348,9 @@
     downloadProgress = null;
 
     try {
-      await reinstallModel(modelId);
+      if (accepted.length > 0) await reinstallModel(modelId, accepted);
+      else await reinstallModel(modelId);
+      noteAgreed(modelId, accepted);
 
       if (progressCleanup) progressCleanup();
       progressCleanup = subscribeInstallProgress(
@@ -2049,19 +2384,36 @@
           reinstallingId = null;
           downloadProgress = null;
           progressCleanup = null;
+        },
+        // A reinstall is not cancellable; this ends one that was sent the retained
+        // cancelled state of an earlier install of the same model.
+        () => {
+          reinstallingId = null;
+          downloadProgress = null;
+          progressCleanup = null;
         }
       );
     } catch (e) {
-      const message = e instanceof Error ? e.message : t('analysis.gallery.errors.installFailed');
-      installError = reportActionError(
-        modelId,
-        modelName,
-        'reinstall',
-        message,
-        undefined,
-        isOperationInProgress(e)
-      );
       reinstallingId = null;
+      if (
+        handleAgreementRefusal(e, modelId, modelName, accepted, again =>
+          startReinstall(modelId, modelName, withAgreed(accepted, again))
+        )
+      ) {
+        return;
+      }
+      const message = e instanceof Error ? e.message : t('analysis.gallery.errors.installFailed');
+      installError = {
+        ...reportActionError(
+          modelId,
+          modelName,
+          'reinstall',
+          message,
+          undefined,
+          isOperationInProgress(e) || isAgreementRequired(e)
+        ),
+        accepted: retryableAgreements(e, accepted),
+      };
     }
   }
 
@@ -2074,9 +2426,21 @@
     // so this is currently unreachable, but it keeps the invariant explicit and
     // survives future refactors that might retry while an action is running.
     if (galleryActionInFlight) return;
-    const { modelId, modelName, variantId, kind } = installError;
-    if (kind === 'install') startInstall(modelId, modelName, variantId);
-    else if (kind === 'reinstall') startReinstall(modelId, modelName);
+    const { modelId, modelName, variantId, kind, nextSteps } = installError;
+    const accepted = stillOutstanding(modelId, installError.accepted ?? []);
+    if (kind === 'install') startInstall(modelId, modelName, variantId, { nextSteps, accepted });
+    else if (kind === 'reinstall') startReinstall(modelId, modelName, accepted);
+  }
+
+  // The agreements a Retry sends again: only those the catalog still lists as
+  // outstanding for the entry. One the server recorded when it accepted the failed
+  // start is marked agreed (noteAgreed), and one the catalog no longer lists would
+  // be refused with a 400.
+  function stillOutstanding(modelId: string, accepted: string[]): string[] {
+    const entry = catalog.find(e => e.id === modelId);
+    if (!entry || accepted.length === 0) return [];
+    const outstanding = new Set(splitEntryDocuments(entry).outstanding.map(d => d.sha256));
+    return accepted.filter(sha => outstanding.has(sha));
   }
 
   function dismissInstallError() {
@@ -2169,6 +2533,7 @@
     <!-- Detection thresholds: one row per enabled classifier -->
     <SettingsSection
       title={t('analysis.thresholds.title')}
+      icon={Target}
       description={t('analysis.thresholds.description')}
       defaultOpen={true}
       originalData={thresholdsChange.original}
@@ -2265,6 +2630,7 @@
     <!-- Dynamic threshold -->
     <SettingsSection
       title={t('settings.main.sections.dynamicThreshold.title')}
+      icon={TrendingUp}
       description={t('settings.main.sections.dynamicThreshold.description')}
       originalData={dynamicThresholdChange.original}
       currentData={dynamicThresholdChange.current}
@@ -2329,6 +2695,7 @@
     <!-- Species names -->
     <SettingsSection
       title={t('analysis.speciesNames.title')}
+      icon={Tag}
       description={t('analysis.speciesNames.description')}
       originalData={speciesNamesChange.original}
       currentData={speciesNamesChange.current}
@@ -2390,6 +2757,7 @@
     <!-- False positive filter: every classifier except bats -->
     <SettingsSection
       title={t('settings.main.sections.falsePositiveFilter.title')}
+      icon={ShieldCheck}
       description={t('settings.main.sections.falsePositiveFilter.description')}
       defaultOpen={true}
       originalData={falsePositiveChange.original}
@@ -2490,6 +2858,7 @@
     <!-- Range filter -->
     <SettingsSection
       title={t('settings.main.sections.rangeFilter.title')}
+      icon={MapIcon}
       description={t('settings.main.sections.rangeFilter.description')}
       originalData={rangeFilterChange.original}
       currentData={rangeFilterChange.current}
@@ -2628,39 +2997,41 @@
                 <table class="w-full text-sm">
                   <thead>
                     <tr class="border-b border-[var(--color-base-300)]">
-                      <th scope="col" class="text-left py-2 pr-4 font-medium text-muted"
-                        >{t('analysis.rangeFilter.status.classifier')}</th
-                      >
-                      <th scope="col" class="text-right py-2 px-4 font-medium text-muted"
-                        >{t('analysis.rangeFilter.status.totalSpecies')}</th
-                      >
+                      <th scope="col" class="text-left py-2 pr-4 font-medium text-muted">
+                        {t('analysis.rangeFilter.status.classifier')}
+                      </th>
+                      <th scope="col" class="text-right py-2 px-4 font-medium text-muted">
+                        {t('analysis.rangeFilter.status.totalSpecies')}
+                      </th>
                       <th
                         scope="col"
                         class="text-right py-2 px-4 font-medium text-muted"
                         title={t('analysis.rangeFilter.status.withRangeDataTooltip')}
-                        >{t('analysis.rangeFilter.status.withRangeData')}</th
                       >
+                        {t('analysis.rangeFilter.status.withRangeData')}
+                      </th>
                       <th
                         scope="col"
                         class="text-right py-2 pl-4 font-medium text-muted"
                         title={t('analysis.rangeFilter.status.withoutRangeDataTooltip')}
-                        >{t('analysis.rangeFilter.status.withoutRangeData')}</th
                       >
+                        {t('analysis.rangeFilter.status.withoutRangeData')}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {#each rangeCoveredClassifiers as classifier (classifier.id)}
                       <tr class="border-b border-[var(--color-base-300)]/50 last:border-0">
                         <td class="py-2 pr-4 font-medium">{classifier.name}</td>
-                        <td class="py-2 px-4 text-right tabular-nums"
-                          >{formatNumber(classifier.totalSpecies)}</td
-                        >
-                        <td class="py-2 px-4 text-right tabular-nums"
-                          >{formatNumber(classifier.withRangeData)}</td
-                        >
-                        <td class="py-2 pl-4 text-right tabular-nums"
-                          >{formatNumber(classifier.withoutRangeData)}</td
-                        >
+                        <td class="py-2 px-4 text-right tabular-nums">
+                          {formatNumber(classifier.totalSpecies)}
+                        </td>
+                        <td class="py-2 px-4 text-right tabular-nums">
+                          {formatNumber(classifier.withRangeData)}
+                        </td>
+                        <td class="py-2 pl-4 text-right tabular-nums">
+                          {formatNumber(classifier.withoutRangeData)}
+                        </td>
                       </tr>
                     {/each}
                   </tbody>
@@ -2712,6 +3083,7 @@
     <!-- Bat detection -->
     <SettingsSection
       title={t('analysis.bat.title')}
+      icon={BatIcon}
       description={t('analysis.bat.description')}
       defaultOpen={true}
       originalData={batChange.original}
@@ -2813,6 +3185,7 @@
   <div class="space-y-6">
     <SettingsSection
       title={t('analysis.inference.runtime.title')}
+      icon={Cpu}
       description={t('analysis.inference.runtime.description')}
       originalData={inferenceChange.original}
       currentData={inferenceChange.current}
@@ -2835,6 +3208,16 @@
           />
         </p>
       {/if}
+      <!-- The text follows the saved selection, so the alert waits until the settings loaded. -->
+      {#if inferenceBackends?.openvino.gpuFailed && store.dataLoaded}
+        <ErrorAlert type="error" className="mb-6" data-testid="inference-gpu-failed">
+          {t(
+            gpuFaultMovesModels
+              ? 'analysis.inference.gpuFailedMoved'
+              : 'analysis.inference.gpuFailed'
+          )}
+        </ErrorAlert>
+      {/if}
       <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
         <SelectDropdown
           id={INFERENCE_BACKEND_ID}
@@ -2851,10 +3234,10 @@
         />
         {#if showDeviceField}
           <SelectDropdown
-            options={deviceOptions}
+            options={deviceField.options}
             value={selectedDevice}
             label={t('analysis.inference.device.label')}
-            helpText={t('analysis.inference.device.helpText')}
+            helpText={deviceField.helpText}
             disabled={store.isLoading || store.isSaving || !inferenceBackends}
             aria-describedby={inferenceBackends ? undefined : INFERENCE_STATUS_ID}
             variant="select"
@@ -2881,6 +3264,7 @@
 
     <SettingsSection
       title={t('analysis.inference.running.title')}
+      icon={AudioLines}
       description={t('analysis.inference.running.description')}
     >
       <ul class="divide-y divide-[var(--border-100)]" data-testid="inference-running-list">
@@ -2915,6 +3299,7 @@
   <div class="space-y-6">
     <SettingsSection
       title={t('analysis.gallery.title')}
+      icon={LayoutGrid}
       description={t('analysis.gallery.description')}
       defaultOpen={true}
       originalData={modelRegionChange.original}
@@ -3067,6 +3452,7 @@
 
     <SettingsSection
       title={t('analysis.downloadSource.title')}
+      icon={Download}
       description={t('analysis.downloadSource.description')}
       originalData={downloadSourceChange.original}
       currentData={downloadSourceChange.current}
@@ -3115,6 +3501,7 @@
     <!-- Advanced -->
     <SettingsSection
       title={t('analysis.advanced.title')}
+      icon={Wrench}
       description={t('analysis.advanced.description')}
       defaultOpen={false}
       originalData={advancedChange.original}
@@ -3181,6 +3568,8 @@
     pausedReasonId={GALLERY_ACTION_STATUS_ID}
     optimizeEntryIds={optimizeIds}
     onAction={handleCardAction}
+    onCancel={handleCancelInstall}
+    {cancellingId}
   />
 {/snippet}
 
@@ -3189,9 +3578,9 @@
     {#if loading}
       <div class="flex items-center justify-center py-12">
         <Loader2 class="size-6 animate-spin text-[var(--text-primary)]" />
-        <span class="ml-3 text-sm text-[var(--color-base-content)]/80"
-          >{t('analysis.gallery.loading')}</span
-        >
+        <span class="ml-3 text-sm text-[var(--color-base-content)]/80">
+          {t('analysis.gallery.loading')}
+        </span>
       </div>
     {:else if catalogError}
       {@render catalogErrorBanner()}
@@ -3216,9 +3605,9 @@
     {#if loading}
       <div class="flex items-center justify-center py-12">
         <Loader2 class="size-6 animate-spin text-[var(--text-primary)]" />
-        <span class="ml-3 text-sm text-[var(--color-base-content)]/80"
-          >{t('analysis.gallery.loading')}</span
-        >
+        <span class="ml-3 text-sm text-[var(--color-base-content)]/80">
+          {t('analysis.gallery.loading')}
+        </span>
       </div>
     {:else if catalogError}
       {@render catalogErrorBanner()}
@@ -3226,39 +3615,33 @@
       <!-- Acoustic Classifiers section -->
       {#if availableWildlife.length > 0 || availableBirds.length > 0 || availableBats.length > 0}
         <div class="space-y-4">
-          <h2 class="text-sm font-bold uppercase tracking-wider text-[var(--color-base-content)]">
+          <SettingsGroupLabel as="h2">
             {t('analysis.gallery.sections.acoustic')}
-          </h2>
+          </SettingsGroupLabel>
 
           {#if availableWildlife.length > 0}
             <div>
-              <h3
-                class="mb-3 text-sm font-semibold uppercase tracking-wider text-[var(--color-base-content)]/80"
-              >
+              <SettingsGroupLabel as="h3" class="mb-3">
                 {t('analysis.gallery.categories.wildlife')}
-              </h3>
+              </SettingsGroupLabel>
               {@render galleryGrid(availableWildlife, 'available')}
             </div>
           {/if}
 
           {#if availableBirds.length > 0}
             <div>
-              <h3
-                class="mb-3 text-sm font-semibold uppercase tracking-wider text-[var(--color-base-content)]/80"
-              >
+              <SettingsGroupLabel as="h3" class="mb-3">
                 {t('analysis.gallery.categories.bird')}
-              </h3>
+              </SettingsGroupLabel>
               {@render galleryGrid(availableBirds, 'available')}
             </div>
           {/if}
 
           {#if availableBats.length > 0}
             <div>
-              <h3
-                class="mb-3 text-sm font-semibold uppercase tracking-wider text-[var(--color-base-content)]/80"
-              >
+              <SettingsGroupLabel as="h3" class="mb-3">
                 {t('analysis.gallery.categories.bat')}
-              </h3>
+              </SettingsGroupLabel>
               {@render galleryGrid(availableBats, 'available')}
             </div>
           {/if}
@@ -3268,9 +3651,9 @@
       <!-- Geomodels section -->
       {#if availableGeomodels.length > 0}
         <div class="space-y-4">
-          <h2 class="text-sm font-bold uppercase tracking-wider text-[var(--color-base-content)]">
+          <SettingsGroupLabel as="h2">
             {t('analysis.gallery.sections.geomodel')}
-          </h2>
+          </SettingsGroupLabel>
           {@render galleryGrid(availableGeomodels, 'available')}
         </div>
       {/if}
@@ -3325,39 +3708,44 @@
               <th
                 scope="row"
                 class="px-4 pt-4 pb-1 text-left font-normal align-top text-[var(--color-base-content)]/80"
-                >{t('analysis.gallery.license.model')}</th
               >
+                {t('analysis.gallery.license.model')}
+              </th>
               <td
                 class="px-4 pt-4 pb-1 text-right align-top font-medium text-[var(--color-base-content)]"
-                >{licenseModel.name}</td
               >
+                {licenseModel.name}
+              </td>
             </tr>
             <tr>
               <th
                 scope="row"
                 class="px-4 py-1 text-left font-normal align-top text-[var(--color-base-content)]/80"
-                >{t('analysis.gallery.license.author')}</th
               >
-              <td class="px-4 py-1 text-right align-top text-[var(--color-base-content)]"
-                >{licenseModel.author}</td
-              >
+                {t('analysis.gallery.license.author')}
+              </th>
+              <td class="px-4 py-1 text-right align-top text-[var(--color-base-content)]">
+                {licenseModel.author}
+              </td>
             </tr>
             <tr>
               <th
                 scope="row"
                 class="px-4 py-1 text-left font-normal align-top text-[var(--color-base-content)]/80"
-                >{t('analysis.gallery.license.license')}</th
               >
-              <td class="px-4 py-1 text-right align-top text-[var(--color-base-content)]"
-                >{licenseModel.license}</td
-              >
+                {t('analysis.gallery.license.license')}
+              </th>
+              <td class="px-4 py-1 text-right align-top text-[var(--color-base-content)]">
+                {licenseModel.license}
+              </td>
             </tr>
             <tr>
               <th
                 scope="row"
                 class="px-4 py-1 text-left font-normal align-top text-[var(--color-base-content)]/80"
-                >{t('analysis.gallery.license.commercialUse')}</th
               >
+                {t('analysis.gallery.license.commercialUse')}
+              </th>
               <td class="px-4 py-1 text-right align-top">
                 {#if licenseModel.commercialUse}
                   <span class="inline-flex items-center gap-1 text-[var(--text-success)]">
@@ -3376,11 +3764,12 @@
               <th
                 scope="row"
                 class="px-4 pt-1 pb-4 text-left font-normal align-top text-[var(--color-base-content)]/80"
-                >{t('analysis.gallery.license.downloadSize')}</th
               >
-              <td class="px-4 pt-1 pb-4 text-right align-top text-[var(--color-base-content)]"
-                >{formatBytes(licenseDownloadSize)}</td
-              >
+                {t('analysis.gallery.license.downloadSize')}
+              </th>
+              <td class="px-4 pt-1 pb-4 text-right align-top text-[var(--color-base-content)]">
+                {formatBytes(licenseDownloadSize)}
+              </td>
             </tr>
           </tbody>
         </table>
@@ -3390,7 +3779,7 @@
             variants={licenseModel.variants}
             installedVariantId={licenseModel.installedVariantId}
             {selectedVariantId}
-            {activeRegionSlug}
+            activeRegionSlug={licenseRegionSlug}
             regionNames={regionNameMap}
             onSelect={id => (chosenVariantId = id)}
             idPrefix="license-variant"
@@ -3405,6 +3794,93 @@
             </summary>
             <p class="mt-1">{t('analysis.gallery.variants.precisionHelp')}</p>
           </details>
+        {/if}
+
+        {#if licenseBuildNotes}
+          <div class="rounded-lg border border-[var(--color-base-300)] p-4 text-sm">
+            <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <h4 id={BUILD_NOTES_HEADING_ID} class="font-medium text-[var(--color-base-content)]">
+                {t('analysis.gallery.buildNotes.heading', {
+                  build: licenseBuildNotes.build,
+                  version: licenseBuildNotes.version,
+                })}
+              </h4>
+              <time
+                datetime={licenseBuildNotes.date}
+                class="text-xs text-[var(--color-base-content)]/80"
+              >
+                {t('analysis.gallery.buildNotes.released', {
+                  date: formatDate(licenseBuildNotes.date),
+                })}
+              </time>
+            </div>
+            <!-- Focusable so keyboard users can scroll long notes. The region has a
+                 bounded height, so the documents and the buttons below stay in reach;
+                 it sits after the variant picker, so a pick that adds or removes it
+                 does not push the picker down within the dialog's content. -->
+            <!-- Keyed on the build, so picking a variant with other notes starts them
+                 at the top instead of keeping the scroll position of the last ones. -->
+            {#key `${licenseBuildNotes.version}:${licenseBuildNotes.build}`}
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+              <div
+                role="region"
+                aria-labelledby={BUILD_NOTES_HEADING_ID}
+                tabindex="0"
+                class="mt-3 max-h-56 overflow-y-auto rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
+              >
+                <ModelBuildNotes record={licenseBuildNotes} />
+              </div>
+            {/key}
+          </div>
+        {/if}
+
+        {#if licenseDocuments.reference.length > 0}
+          <div class="text-sm">
+            <p class="font-medium text-[var(--color-base-content)]">
+              {t('analysis.gallery.documents.heading')}
+            </p>
+            <ul class="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+              {#each licenseDocuments.reference as doc (`${doc.repo}:${doc.kind}`)}
+                {@const label = documentKindLabel(doc.kind)}
+                {@const href =
+                  doc.url && validateProtocolURL(doc.url, DOCUMENT_LINK_PROTOCOLS) ? doc.url : null}
+                <li>
+                  {#if href}
+                    <a {href} target="_blank" rel="noopener noreferrer" class={DOCUMENT_LINK_CLASS}>
+                      {label}
+                      <ExternalLink class="size-3.5" aria-hidden="true" />
+                      <span class="sr-only">({t('common.aria.opensInNewTab')})</span>
+                    </a>
+                  {:else if doc.sha256}
+                    {@const sha = doc.sha256}
+                    {@const shown = licenseViewedSha === sha}
+                    <button
+                      type="button"
+                      aria-expanded={shown}
+                      aria-controls={LICENSE_DOCUMENT_TEXT_ID}
+                      onclick={() => (licenseViewedSha = shown ? null : sha)}
+                      class={DOCUMENT_LINK_CLASS}
+                    >
+                      {shown
+                        ? t('analysis.gallery.documents.hide', { document: label })
+                        : t('analysis.gallery.documents.view', { document: label })}
+                    </button>
+                  {:else}
+                    <span class="text-[var(--color-base-content)]">{label}</span>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+            <div id={LICENSE_DOCUMENT_TEXT_ID}>
+              {#if licenseViewedDocument?.sha256}
+                <ModelDocumentText
+                  sha256={licenseViewedDocument.sha256}
+                  label={documentKindLabel(licenseViewedDocument.kind)}
+                  className="mt-2"
+                />
+              {/if}
+            </div>
+          </div>
         {/if}
 
         {#if !licenseModel.commercialUse}
@@ -3422,6 +3898,11 @@
         {/if}
       </div>
 
+      {#if licenseNeedsAgreement}
+        <p class="mt-4 text-sm text-[var(--color-base-content)]/80">
+          {t('analysis.gallery.license.agreementNext')}
+        </p>
+      {/if}
       {#if installBlocked}
         <p id={INSTALL_BLOCKED_HELP_ID} class="mt-4 text-sm text-[var(--text-error)]" role="alert">
           {t('analysis.gallery.variants.incompatible')}
@@ -3443,8 +3924,13 @@
           title={installBlocked ? t('analysis.gallery.variants.incompatible') : undefined}
           class="inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-content)] hover:bg-[var(--color-primary-hover)] transition-colors aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-[var(--color-primary)]"
         >
-          <Download class="size-4" />
-          {t('analysis.gallery.license.acceptAndInstall')}
+          {#if licenseNeedsAgreement}
+            {t('analysis.gallery.license.continue')}
+            <ArrowRight class="size-4" aria-hidden="true" />
+          {:else}
+            <Download class="size-4" />
+            {t('analysis.gallery.license.acceptAndInstall')}
+          {/if}
         </button>
       </div>
     </div>
@@ -3511,6 +3997,15 @@
   onClose={closeOptimizeReview}
 />
 
+<!-- Document agreement step of an install, reinstall or swap -->
+<ModelAgreementDialog
+  open={agreementRequest !== null}
+  modelName={agreementRequest?.modelName ?? ''}
+  documents={agreementRequest?.documents ?? []}
+  onAgree={handleAgreementAccept}
+  onCancel={handleAgreementCancel}
+/>
+
 <!-- Range Filter Species Modal -->
 {#if rangeFilterState.showModal}
   <div
@@ -3545,27 +4040,27 @@
       <div class="mb-4 p-3 bg-[var(--color-base-200)]/50 rounded-lg">
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
           <div>
-            <span class="text-[var(--color-base-content)] opacity-60"
-              >{t('settings.main.sections.rangeFilter.modal.speciesCount')}</span
-            >
+            <span class="text-[var(--color-base-content)] opacity-60">
+              {t('settings.main.sections.rangeFilter.modal.speciesCount')}
+            </span>
             <span class="font-medium ml-1">{rangeFilterState.speciesCount}</span>
           </div>
           <div>
-            <span class="text-[var(--color-base-content)] opacity-60"
-              >{t('settings.main.sections.rangeFilter.modal.threshold')}</span
-            >
+            <span class="text-[var(--color-base-content)] opacity-60">
+              {t('settings.main.sections.rangeFilter.modal.threshold')}
+            </span>
             <span class="font-medium ml-1">{birdnet?.rangeFilter?.threshold}</span>
           </div>
           <div>
-            <span class="text-[var(--color-base-content)] opacity-60"
-              >{t('settings.main.sections.rangeFilter.modal.latitude')}</span
-            >
+            <span class="text-[var(--color-base-content)] opacity-60">
+              {t('settings.main.sections.rangeFilter.modal.latitude')}
+            </span>
             <span class="font-medium ml-1">{birdnet?.latitude}</span>
           </div>
           <div>
-            <span class="text-[var(--color-base-content)] opacity-60"
-              >{t('settings.main.sections.rangeFilter.modal.longitude')}</span
-            >
+            <span class="text-[var(--color-base-content)] opacity-60">
+              {t('settings.main.sections.rangeFilter.modal.longitude')}
+            </span>
             <span class="font-medium ml-1">{birdnet?.longitude}</span>
           </div>
         </div>

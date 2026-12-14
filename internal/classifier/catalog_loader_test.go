@@ -627,8 +627,25 @@ func TestCatalogChecksum_OmitemptyKeepsOldFilesPristine(t *testing.T) {
 	// pristine catalog written by an older version still hashes the same.
 	plain, err := json.Marshal(EmbeddedCatalog)
 	require.NoError(t, err)
-	assert.NotContains(t, string(plain), `"depends_on"`)
 	assert.NotContains(t, string(plain), `"component"`)
+
+	// Only entries that declare a dependency carry the key; the rest omit it.
+	var independent []CatalogEntry
+	for i := range EmbeddedCatalog {
+		if len(EmbeddedCatalog[i].DependsOn) == 0 {
+			e := EmbeddedCatalog[i]
+			e.Variants = nil
+			independent = append(independent, e)
+		}
+	}
+	require.NotEmpty(t, independent)
+	noDeps, err := json.Marshal(independent)
+	require.NoError(t, err)
+	assert.NotContains(t, string(noDeps), `"depends_on"`)
+
+	dependent, err := json.Marshal(CatalogEntry{ID: "a", DependsOn: []string{"b"}})
+	require.NoError(t, err)
+	assert.Contains(t, string(dependent), `"depends_on":["b"]`)
 
 	// Only entries that name a successor carry the entry-level key; the rest omit
 	// it. Variants are stripped: a withdrawn variant carries its own superseded_by.
@@ -649,17 +666,39 @@ func TestCatalogChecksum_OmitemptyKeepsOldFilesPristine(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(named), `"superseded_by":"new"`)
 
-	var round []CatalogEntry
-	require.NoError(t, json.Unmarshal(plain, &round))
-	again, err := json.Marshal(round)
+	// Only a variant above build 1 carries the key; every build 1 variant omits it.
+	// The embedded catalog holds later builds, so only the build 1 variants are
+	// marshalled for the absence check (without the entry's release notes, whose
+	// records carry a "build" of their own; they are checked below).
+	buildOne := make([]CatalogEntry, 0, len(EmbeddedCatalog))
+	for i := range EmbeddedCatalog {
+		e := EmbeddedCatalog[i]
+		e.Builds = nil
+		e.Variants = slices.DeleteFunc(slices.Clone(e.Variants), func(v CatalogVariant) bool { return v.Build > 1 })
+		buildOne = append(buildOne, e)
+	}
+	buildOneJSON, err := json.Marshal(buildOne)
 	require.NoError(t, err)
-	assert.Equal(t, string(plain), string(again), "re-marshalled bytes must be identical")
+	assert.NotContains(t, string(buildOneJSON), `"build"`)
 
-	want, err := catalogChecksum(EmbeddedCatalog)
+	later, err := json.Marshal(CatalogVariant{ID: "v", Build: 2})
 	require.NoError(t, err)
-	got, err := catalogChecksum(round)
+	assert.Contains(t, string(later), `"build":2`)
+
+	// Only entries with release notes carry the builds key; the rest omit it.
+	// Variants are stripped: a later build carries its own "build" key.
+	var noRecords []CatalogEntry
+	for i := range EmbeddedCatalog {
+		if len(EmbeddedCatalog[i].Builds) == 0 {
+			e := EmbeddedCatalog[i]
+			e.Variants = nil
+			noRecords = append(noRecords, e)
+		}
+	}
+	require.NotEmpty(t, noRecords)
+	noRecordsJSON, err := json.Marshal(noRecords)
 	require.NoError(t, err)
-	assert.Equal(t, want, got)
+	assert.NotContains(t, string(noRecordsJSON), `"builds"`)
 }
 
 func TestCatalogChecksum_RoundTripKeepsDependencyFields(t *testing.T) {

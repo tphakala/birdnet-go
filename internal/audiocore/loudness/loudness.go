@@ -47,15 +47,15 @@ func ClipPlanOptions(sampleRate, channels int, targetLUFS, truePeakDBTP float64)
 }
 
 // SoundscapePlanOptions returns the planning options for the BirdWeather
-// soundscape upload: capture format from conf, SoundscapeTargetLUFS, the
+// soundscape upload: the given sample rate, mono from conf, SoundscapeTargetLUFS, the
 // library's default -1 dBTP ceiling (inter-sample-peak protection the earlier
 // volume filter lacked), and a loudnorm.DefaultMaxGainDB clamp, the bound the
 // FFmpeg path used so a near-silent clip is not amplified into loud static.
 // The gate fallback is off by design: a sub-gate soundscape is left untouched
 // rather than boosted into noise.
-func SoundscapePlanOptions() loudnorm.PlanOptions {
+func SoundscapePlanOptions(sampleRate int) loudnorm.PlanOptions {
 	return loudnorm.PlanOptions{
-		SampleRate:   conf.SampleRate,
+		SampleRate:   sampleRate,
 		Channels:     conf.NumChannels,
 		TargetLUFS:   SoundscapeTargetLUFS,
 		TruePeakDBTP: loudnorm.DefaultTruePeakDBTP,

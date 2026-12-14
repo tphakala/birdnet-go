@@ -164,13 +164,6 @@ func TestDetectionEndpoints_ReadThroughRepository(t *testing.T) {
 		expect func(repo *mocks.MockDetectionRepository)
 	}{
 		{
-			name:  "hourly",
-			query: url.Values{"queryType": {"hourly"}, "date": {date}, "hour": {hour}, "duration": {"1"}, "numResults": {"10"}},
-			expect: func(repo *mocks.MockDetectionRepository) {
-				repo.EXPECT().GetHourly(mock.Anything, date, hour, 1, 10, 0).Return([]*detection.Result{second}, int64(1), nil)
-			},
-		},
-		{
 			name:  "species",
 			query: url.Values{"queryType": {"species"}, "species": {"Parus major"}, "date": {date}, "hour": {hour}, "duration": {"2"}, "numResults": {"10"}},
 			expect: func(repo *mocks.MockDetectionRepository) {

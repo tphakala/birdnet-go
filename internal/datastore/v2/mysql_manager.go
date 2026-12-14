@@ -410,17 +410,3 @@ func (m *MySQLManager) CheckpointWAL() error {
 func (m *MySQLManager) TablePrefix() string {
 	return m.tablePrefix
 }
-
-// V2TableName returns the full table name with v2 prefix for explicit queries.
-// Use this when you need to do raw SQL or explicit Table() calls.
-func V2TableName(baseName string) string {
-	return v2TablePrefix + baseName
-}
-
-// RenameTablesAfterMigration renames v2_ prefixed tables to their final names
-// and legacy tables to legacy_ prefix. This is called during cutover.
-func (m *MySQLManager) RenameTablesAfterMigration() error {
-	// This will be implemented in the cutover phase
-	// For now, just return nil as a placeholder
-	return nil
-}

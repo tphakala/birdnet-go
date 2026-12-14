@@ -67,6 +67,18 @@ func TestDatabaseService_GettersBeforeStart(t *testing.T) {
 	assert.False(t, svc.IsV2OnlyMode(), "IsV2OnlyMode() should return false before Start()")
 }
 
+// stopOnCleanup registers a cleanup that stops svc and asserts that the datastore is
+// closed. t.Context() is already canceled when cleanups run, and with a canceled context
+// Stop does not wait for the migration worker: it leaves the datastore open, and Windows
+// cannot remove the temporary directory of an open database.
+func stopOnCleanup(t *testing.T, svc *DatabaseService) {
+	t.Helper()
+	t.Cleanup(func() {
+		assert.NoError(t, svc.Stop(context.WithoutCancel(t.Context())), "Stop() should succeed")
+		assert.Nil(t, svc.DataStore(), "Stop() should close the datastore")
+	})
+}
+
 func TestDatabaseService_Stop_NilSafe(t *testing.T) {
 	t.Parallel()
 
@@ -138,9 +150,7 @@ func TestDatabaseService_Start_FreshInstall(t *testing.T) {
 	require.NoError(t, err, "Start() should succeed for fresh install")
 	assert.Zero(t, probed, "a SQLite install must not probe a MySQL server")
 	assert.Nil(t, svc.serverNotice, "no database server notice on SQLite")
-	t.Cleanup(func() {
-		assert.NoError(t, svc.Stop(t.Context()), "Stop() should succeed")
-	})
+	stopOnCleanup(t, svc)
 
 	// DataStore should be set after Start.
 	assert.NotNil(t, svc.DataStore(), "DataStore() should not be nil after Start()")
@@ -191,11 +201,12 @@ func TestDatabaseService_Start_LegacyInstallRunsStateMonitor(t *testing.T) {
 
 	svc := NewDatabaseService(settings, metrics)
 	require.NoError(t, svc.Start(t.Context()))
+	// Runs after the cleanup below.
 	t.Cleanup(func() {
-		assert.NoError(t, svc.Stop(t.Context()), "Stop() should succeed")
 		assert.Nil(t, svc.legacyMonitor, "Stop releases the monitor")
 		assert.Nil(t, svc.DetectionRepository(), "Stop releases the detection repository")
 	})
+	stopOnCleanup(t, svc)
 
 	require.False(t, svc.IsV2OnlyMode(), "an existing legacy database starts in legacy mode")
 	require.NotNil(t, svc.legacyMonitor, "legacy install with a state manager gets the monitor")
@@ -260,9 +271,7 @@ func TestDatabaseService_Start_LegacyInstallWithoutStateManager(t *testing.T) {
 
 	svc := NewDatabaseService(settings, metrics)
 	require.NoError(t, svc.Start(t.Context()))
-	t.Cleanup(func() {
-		assert.NoError(t, svc.Stop(t.Context()), "Stop() should succeed")
-	})
+	stopOnCleanup(t, svc)
 
 	require.False(t, svc.IsV2OnlyMode(), "an existing legacy database starts in legacy mode")
 	assert.Nil(t, svc.legacyMonitor, "no monitor without a readable migration state")
@@ -635,7 +644,7 @@ func TestDatabaseService_Start_RejectionShapedErrorKeepsFallbackWithoutMySQL(t *
 	}
 
 	require.NoError(t, svc.Start(t.Context()))
-	t.Cleanup(func() { assert.NoError(t, svc.Stop(t.Context())) })
+	stopOnCleanup(t, svc)
 	assert.Contains(t, buf.String(), legacyFallbackWarnMessage)
 }
 
@@ -729,7 +738,7 @@ func TestDatabaseService_Start_StateErrorWarnsOnLegacyFallback(t *testing.T) {
 	}
 
 	require.NoError(t, svc.Start(t.Context()))
-	t.Cleanup(func() { assert.NoError(t, svc.Stop(t.Context())) })
+	stopOnCleanup(t, svc)
 	assert.Contains(t, buf.String(), legacyFallbackWarnMessage)
 }
 
@@ -837,7 +846,7 @@ func TestDatabaseService_Start_UnverifiedLegacyTail(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			t.Cleanup(func() { assert.NoError(t, svc.Stop(t.Context())) })
+			stopOnCleanup(t, svc)
 			assert.False(t, svc.IsV2OnlyMode())
 			assert.NotNil(t, svc.DataStore())
 			assert.FileExists(t, legacyPath, "consolidation must not run on an unverified tail")

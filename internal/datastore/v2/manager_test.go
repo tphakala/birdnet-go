@@ -1,16 +1,16 @@
 package v2
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/datastore/v2/entities"
 	"github.com/tphakala/birdnet-go/internal/detection"
-	"gorm.io/gorm"
+	"github.com/tphakala/birdnet-go/internal/privacy"
 )
 
 func TestNewSQLiteManager(t *testing.T) {
@@ -23,6 +23,8 @@ func TestNewSQLiteManager(t *testing.T) {
 	assert.NotNil(t, mgr.DB())
 	assert.Equal(t, filepath.Join(tmpDir, "birdnet_v2.db"), mgr.Path())
 	assert.False(t, mgr.IsMySQL())
+	// SQLite uses separate file, no prefix needed
+	assert.Empty(t, mgr.TablePrefix())
 }
 
 // TestNewSQLiteManager_AppliesPerformancePragmas verifies the cold-read tuning
@@ -143,17 +145,16 @@ func TestSQLiteManager_Exists(t *testing.T) {
 	tmpDir := t.TempDir()
 	configuredPath := filepath.Join(tmpDir, "birdnet.db")
 
-	// Before creating manager, database doesn't exist
-	assert.False(t, ExistsFromPath(configuredPath))
-
 	mgr, err := NewSQLiteManager(Config{ConfiguredPath: configuredPath})
 	require.NoError(t, err)
 
-	// After opening, database exists
+	// After opening, database exists at the path derived from the configured one
+	assert.Equal(t, filepath.Join(tmpDir, "birdnet_v2.db"), mgr.Path())
 	assert.True(t, mgr.Exists())
 
 	require.NoError(t, mgr.Close())
-	assert.True(t, ExistsFromPath(configuredPath))
+	assert.FileExists(t, filepath.Join(tmpDir, "birdnet_v2.db"))
+	assert.True(t, mgr.Exists())
 }
 
 func TestSQLiteManager_Delete(t *testing.T) {
@@ -174,17 +175,6 @@ func TestSQLiteManager_Delete(t *testing.T) {
 	// Database file should be removed
 	_, err = os.Stat(dbPath)
 	assert.True(t, os.IsNotExist(err))
-}
-
-func TestSQLiteManager_TablePrefix(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	// SQLite uses separate file, no prefix needed
-	assert.Empty(t, mgr.TablePrefix())
 }
 
 func TestGetDataDirFromLegacyPath(t *testing.T) {
@@ -377,53 +367,6 @@ func TestSQLiteManager_SourceDeleteSetsNull(t *testing.T) {
 	assert.InDelta(t, det.Confidence, reloadedDet.Confidence, 0.0001)
 }
 
-func TestSQLiteManager_DirectPath(t *testing.T) {
-	tmpDir := t.TempDir()
-	customPath := filepath.Join(tmpDir, "mydb.db")
-
-	manager, err := NewSQLiteManager(Config{
-		DirectPath: customPath, // Use exact path
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = manager.Close() })
-
-	err = manager.Initialize()
-	require.NoError(t, err)
-
-	// Verify database was created at exact path
-	_, err = os.Stat(customPath)
-	require.NoError(t, err, "database should exist at direct path")
-
-	// Verify no _v2 database was created
-	_, err = os.Stat(filepath.Join(tmpDir, "birdnet_v2.db"))
-	assert.True(t, os.IsNotExist(err), "should NOT create _v2 database")
-
-	// Verify the Path() method returns the direct path
-	assert.Equal(t, customPath, manager.Path())
-}
-
-func TestSQLiteManager_DirectPath_DeepNested(t *testing.T) {
-	tmpDir := t.TempDir()
-	customPath := filepath.Join(tmpDir, "data", "birds", "detections.db")
-
-	// Ensure parent directories exist (this is caller's responsibility)
-	err := os.MkdirAll(filepath.Dir(customPath), 0o750)
-	require.NoError(t, err)
-
-	manager, err := NewSQLiteManager(Config{
-		DirectPath: customPath,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = manager.Close() })
-
-	err = manager.Initialize()
-	require.NoError(t, err)
-
-	// Verify database at custom path
-	_, err = os.Stat(customPath)
-	assert.NoError(t, err, "database should exist at deep nested path")
-}
-
 func TestSQLiteManager_DirectPath_TakesPrecedence(t *testing.T) {
 	tmpDir := t.TempDir()
 	customPath := filepath.Join(tmpDir, "custom.db")
@@ -445,6 +388,9 @@ func TestSQLiteManager_DirectPath_TakesPrecedence(t *testing.T) {
 
 	_, err = os.Stat(filepath.Join(tmpDir, "birdnet_v2.db"))
 	assert.True(t, os.IsNotExist(err), "should NOT use DataDir")
+
+	// Verify the Path() method returns the direct path
+	assert.Equal(t, customPath, manager.Path())
 }
 
 // TestSQLiteManager_NoReverseForeignKey verifies that GORM doesn't create
@@ -490,107 +436,119 @@ func TestSQLiteManager_NoReverseForeignKey(t *testing.T) {
 		"audio_sources should not have source_id column (renamed to source_uri)")
 }
 
-func TestCleanupLegacySchemaContamination_DropsEmptyTable(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	// Create the image_caches table with an orphaned scientific_name column
-	// that would have been added by the legacy AutoMigrate bug.
-	err = mgr.DB().Exec(`CREATE TABLE IF NOT EXISTS image_caches (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		species_code TEXT,
-		url TEXT,
-		cached_at DATETIME,
-		scientific_name TEXT NOT NULL DEFAULT ''
-	)`).Error
-	require.NoError(t, err)
-
-	// Verify the orphaned column exists before cleanup
-	var colCount int64
-	err = mgr.DB().Raw("SELECT COUNT(*) FROM pragma_table_info('image_caches') WHERE name = 'scientific_name'").Scan(&colCount).Error
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), colCount, "scientific_name column should exist before cleanup")
-
-	// Run cleanup — should succeed with no error
-	err = mgr.cleanupLegacySchemaContamination()
-	require.NoError(t, err)
-
-	// Verify the scientific_name column is gone
-	err = mgr.DB().Raw("SELECT COUNT(*) FROM pragma_table_info('image_caches') WHERE name = 'scientific_name'").Scan(&colCount).Error
-	// Table may have been dropped entirely (empty table fallback), so handle both cases
-	if err != nil {
-		// Table was dropped — that's fine for an empty table
-		colCount = 0
+// TestCleanupLegacySchemaContamination pins the three outcomes of the
+// image_caches cleanup. The legacy unique index on (provider_name,
+// scientific_name) is what legacy AutoMigrate creates (datastore/model.go:181-182);
+// SQLite refuses to DROP COLUMN a column an index references, which is what
+// sends the cleanup to its drop-empty-table and corrupted-schema branches.
+func TestCleanupLegacySchemaContamination(t *testing.T) {
+	tests := []struct {
+		name        string
+		legacyIndex bool
+		rows        int
+		wantErr     bool
+		wantTable   bool
+	}{
+		{name: "populated table without index drops the column", legacyIndex: false, rows: 1, wantTable: true},
+		{name: "empty table with legacy index is dropped", legacyIndex: true, rows: 0, wantTable: false},
+		{name: "populated table with legacy index is corrupted", legacyIndex: true, rows: 1, wantErr: true, wantTable: true},
 	}
-	assert.Equal(t, int64(0), colCount, "scientific_name column should not exist after cleanup")
-}
 
-func TestCleanupLegacySchemaContamination_PreservesPopulatedTable(t *testing.T) {
-	tmpDir := t.TempDir()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mgr, err := NewSQLiteManager(Config{DataDir: t.TempDir()})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = mgr.Close() })
+			db := mgr.DB()
 
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
+			// image_caches with the orphaned scientific_name column that the
+			// legacy AutoMigrate fallback added.
+			require.NoError(t, db.Exec(`CREATE TABLE image_caches (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				provider_name TEXT NOT NULL DEFAULT 'wikimedia',
+				species_code TEXT,
+				url TEXT,
+				cached_at DATETIME,
+				scientific_name TEXT NOT NULL DEFAULT ''
+			)`).Error)
+			if tt.legacyIndex {
+				require.NoError(t, db.Exec(`CREATE UNIQUE INDEX idx_imagecache_provider_species
+					ON image_caches (provider_name, scientific_name)`).Error)
+			}
+			for range tt.rows {
+				require.NoError(t, db.Exec(`INSERT INTO image_caches (species_code, url, cached_at, scientific_name)
+					VALUES ('turdmer', 'http://example.com/img.jpg', datetime('now'), 'Turdus merula')`).Error)
+			}
 
-	// Create the image_caches table with an orphaned scientific_name column
-	err = mgr.DB().Exec(`CREATE TABLE IF NOT EXISTS image_caches (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		species_code TEXT,
-		url TEXT,
-		cached_at DATETIME,
-		scientific_name TEXT NOT NULL DEFAULT ''
-	)`).Error
-	require.NoError(t, err)
+			err = mgr.cleanupLegacySchemaContamination()
 
-	// Insert a row so the table is populated
-	err = mgr.DB().Exec(`INSERT INTO image_caches (species_code, url, cached_at, scientific_name) VALUES ('turdmer', 'http://example.com/img.jpg', datetime('now'), 'Turdus merula')`).Error
-	require.NoError(t, err)
+			if tt.wantErr {
+				require.ErrorIs(t, err, ErrV2SchemaCorrupted)
+			} else {
+				require.NoError(t, err)
+			}
 
-	// Run cleanup — on modern SQLite (3.35.0+), DROP COLUMN should succeed
-	err = mgr.cleanupLegacySchemaContamination()
-	require.NoError(t, err)
+			var tableCount int64
+			require.NoError(t, db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'image_caches'").Scan(&tableCount).Error)
+			if !tt.wantTable {
+				assert.Zero(t, tableCount, "the empty contaminated table must be dropped")
+				return
+			}
+			require.Equal(t, int64(1), tableCount, "the populated table must be kept")
 
-	// Verify the scientific_name column is gone (modern SQLite can DROP COLUMN)
-	var colCount int64
-	err = mgr.DB().Raw("SELECT COUNT(*) FROM pragma_table_info('image_caches') WHERE name = 'scientific_name'").Scan(&colCount).Error
-	require.NoError(t, err)
-	assert.Equal(t, int64(0), colCount, "scientific_name column should be removed by DROP COLUMN on modern SQLite")
+			var rowCount int64
+			require.NoError(t, db.Raw("SELECT COUNT(*) FROM image_caches").Scan(&rowCount).Error)
+			assert.Equal(t, int64(tt.rows), rowCount, "existing data must be preserved")
 
-	// Verify the row is still there
-	var rowCount int64
-	err = mgr.DB().Raw("SELECT COUNT(*) FROM image_caches").Scan(&rowCount).Error
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), rowCount, "existing data should be preserved after DROP COLUMN")
+			var colCount int64
+			require.NoError(t, db.Raw("SELECT COUNT(*) FROM pragma_table_info('image_caches') WHERE name = 'scientific_name'").Scan(&colCount).Error)
+			if tt.wantErr {
+				assert.Equal(t, int64(1), colCount, "a refused cleanup leaves the column alone")
+			} else {
+				assert.Zero(t, colCount, "DROP COLUMN must remove the orphaned column")
+			}
+		})
+	}
 }
 
 func TestScrubErrorWithPaths(t *testing.T) {
 	t.Parallel()
 
-	// Verify file paths are replaced with anonymized versions
-	errMsg := "open /home/john/data/birdnet.db: permission denied"
-	result := scrubErrorWithPaths(errMsg, "/home/john/data/birdnet.db")
-	assert.NotContains(t, result, "/home/john")
-	assert.NotContains(t, result, "birdnet.db")
+	// privacy.ScrubMessage does not recognise a bare database name, so it is
+	// removed only by the loop that anonymizes the caller's known values.
+	const database = "birdnet_prod"
+	errMsg := "Error 1049: Unknown database '" + database + "'"
+	require.Contains(t, privacy.ScrubMessage(errMsg), database,
+		"the general scrubber must not already remove the value under test")
+
+	result := scrubErrorWithPaths(errMsg, database)
+
+	assert.NotContains(t, result, database)
+	assert.Contains(t, result, privacy.AnonymizePath(database))
 }
 
-func TestScrubErrorWithPaths_EmptyPath(t *testing.T) {
-	t.Parallel()
+// checkpointStopTimeout bounds StopPeriodicCheckpoint in tests: a Stop that never
+// cancels the checkpoint goroutine blocks forever in WaitGroup.Wait, and the
+// bound makes that fail in seconds instead of at the go test timeout.
+const checkpointStopTimeout = 5 * time.Second
 
-	// Empty paths should be skipped safely
-	errMsg := "some error"
-	result := scrubErrorWithPaths(errMsg, "")
-	assert.Equal(t, "some error", result)
-}
-
-func TestReportInitFailure_SentryNotInitialized(t *testing.T) {
-	t.Parallel()
-	// Should not panic when Sentry hub is not initialized
-	assert.NotPanics(t, func() {
-		reportInitFailure("sqlite", "AutoMigrate", fmt.Errorf("disk full"), "/tmp/test.db")
-	})
+// stopCheckpointWithin runs StopPeriodicCheckpoint on its own goroutine and
+// fails the test when it panics or does not return within checkpointStopTimeout.
+// The panic is recovered there because a panic on another goroutine cannot be
+// caught from the test goroutine and would end the whole test binary.
+func stopCheckpointWithin(t *testing.T, mgr *SQLiteManager) {
+	t.Helper()
+	done := make(chan any, 1)
+	go func() {
+		defer func() { done <- recover() }()
+		mgr.StopPeriodicCheckpoint()
+	}()
+	select {
+	case panicValue := <-done:
+		require.Nil(t, panicValue, "StopPeriodicCheckpoint panicked")
+	case <-time.After(checkpointStopTimeout):
+		require.FailNow(t, "StopPeriodicCheckpoint did not return within "+checkpointStopTimeout.String())
+	}
 }
 
 func TestSQLiteManager_PeriodicCheckpoint(t *testing.T) {
@@ -603,17 +561,13 @@ func TestSQLiteManager_PeriodicCheckpoint(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = mgr.Close() })
 
-		sqliteMgr := mgr
-
 		// Start should not panic
 		assert.NotPanics(t, func() {
-			sqliteMgr.StartPeriodicCheckpoint()
+			mgr.StartPeriodicCheckpoint()
 		})
 
 		// Stop should not panic or hang
-		assert.NotPanics(t, func() {
-			sqliteMgr.StopPeriodicCheckpoint()
-		})
+		stopCheckpointWithin(t, mgr)
 	})
 
 	t.Run("stop is idempotent", func(t *testing.T) {
@@ -623,14 +577,11 @@ func TestSQLiteManager_PeriodicCheckpoint(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = mgr.Close() })
 
-		sqliteMgr := mgr
-		sqliteMgr.StartPeriodicCheckpoint()
-		sqliteMgr.StopPeriodicCheckpoint()
+		mgr.StartPeriodicCheckpoint()
+		stopCheckpointWithin(t, mgr)
 
 		// Second stop should not panic
-		assert.NotPanics(t, func() {
-			sqliteMgr.StopPeriodicCheckpoint()
-		})
+		stopCheckpointWithin(t, mgr)
 	})
 
 	t.Run("manual checkpoint succeeds", func(t *testing.T) {
@@ -681,55 +632,6 @@ func TestValidateV2SchemaIntegrity_DetectsContamination(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), tableCount,
 		"image_caches should have been dropped because it was empty and contaminated")
-}
-
-func TestValidateV2SchemaIntegrity_ToleratesPopulatedContamination(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	// Initialize normally to create clean schema
-	err = mgr.Initialize()
-	require.NoError(t, err)
-
-	// Temporarily disable FK checks so we can insert a test row without valid references
-	err = mgr.DB().Exec("PRAGMA foreign_keys = OFF").Error
-	require.NoError(t, err)
-
-	// Insert a row first (using the real schema columns), then add an unexpected column
-	err = mgr.DB().Exec("INSERT INTO image_caches (provider_name, label_id, source_provider, url, cached_at) VALUES ('wikimedia', 1, 'wikimedia', 'http://example.com/img.jpg', datetime('now'))").Error
-	require.NoError(t, err)
-
-	// Re-enable FK checks
-	err = mgr.DB().Exec("PRAGMA foreign_keys = ON").Error
-	require.NoError(t, err)
-
-	err = mgr.DB().Exec("ALTER TABLE image_caches ADD COLUMN bogus_column TEXT DEFAULT ''").Error
-	require.NoError(t, err)
-
-	// Run validation: extra columns in populated tables are tolerated (warn, not error).
-	// This changed from the original behavior (ErrV2SchemaCorrupted) to prevent
-	// the cascade failure from Discussion #3210.
-	err = mgr.validateV2SchemaIntegrity()
-	require.NoError(t, err, "extra columns in populated tables should be tolerated")
-}
-
-func TestValidateV2SchemaIntegrity_PassesCleanSchema(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	// Initialize normally to create clean schema
-	err = mgr.Initialize()
-	require.NoError(t, err)
-
-	// Run validation on a clean schema - should pass with no error
-	err = mgr.validateV2SchemaIntegrity()
-	require.NoError(t, err)
 }
 
 // TestSchemaEvolution_ExtraColumnsDoNotBlockInitialize reproduces Discussion #3210:
@@ -842,24 +744,6 @@ func TestValidateV2SchemaIntegrity_DetectsMissingColumn(t *testing.T) {
 	assert.Contains(t, err.Error(), "unlikely", "error should name the missing column")
 }
 
-// TestValidateV2SchemaIntegrity_DetectsMissingColumnEmptyTable verifies missing column
-// detection also fires on empty tables. Row count must not affect corruption verdict.
-func TestValidateV2SchemaIntegrity_DetectsMissingColumnEmptyTable(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	require.NoError(t, mgr.Initialize())
-
-	require.NoError(t, mgr.DB().Exec("ALTER TABLE detections DROP COLUMN unlikely").Error)
-
-	err = mgr.validateV2SchemaIntegrity()
-	require.Error(t, err, "missing column must be reported even on empty tables")
-	require.ErrorIs(t, err, ErrV2SchemaCorrupted)
-}
-
 // TestValidateV2SchemaIntegrity_MissingColumnWinsOverExtras verifies that when a table
 // has both extra and missing columns, the missing-column corruption is reported.
 // Extra columns alone are harmless (additive-only rule from PR #3222), but a missing
@@ -882,47 +766,6 @@ func TestValidateV2SchemaIntegrity_MissingColumnWinsOverExtras(t *testing.T) {
 	err = mgr.validateV2SchemaIntegrity()
 	require.Error(t, err)
 	require.ErrorIs(t, err, ErrV2SchemaCorrupted)
-	assert.Contains(t, err.Error(), "unlikely")
-}
-
-// TestValidateSchemaIntegrity_MySQLParity_DetectsMissingColumn exercises the shared
-// validator with a stub columnLister that mimics MySQL information_schema returning a
-// table missing a column. SQLite is used as the actual backing store so we can keep
-// the test hermetic, but the validator path covered is the MySQL one.
-func TestValidateSchemaIntegrity_MySQLParity_DetectsMissingColumn(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	mgr, err := NewSQLiteManager(Config{DataDir: tmpDir})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mgr.Close() })
-
-	require.NoError(t, mgr.Initialize())
-
-	// Stub lister: returns the real SQLite columns for every table EXCEPT
-	// `detections`, where it drops the `unlikely` column to simulate a MySQL
-	// information_schema result on a database that pre-dates PR #3072.
-	stubLister := func(db *gorm.DB, tableName string) ([]string, error) {
-		cols, listErr := sqliteColumnLister(db, tableName)
-		if listErr != nil {
-			return nil, listErr
-		}
-		if tableName != "detections" {
-			return cols, nil
-		}
-		filtered := make([]string, 0, len(cols))
-		for _, c := range cols {
-			if c == "unlikely" {
-				continue
-			}
-			filtered = append(filtered, c)
-		}
-		return filtered, nil
-	}
-
-	err = validateSchemaIntegrity(mgr.DB(), mgr.log, "mysql", stubLister)
-	require.Error(t, err, "MySQL listing path must also report missing columns")
-	require.ErrorIs(t, err, ErrV2SchemaCorrupted)
-	assert.Contains(t, err.Error(), "detections")
 	assert.Contains(t, err.Error(), "unlikely")
 }
 

@@ -101,8 +101,10 @@ vi.mock('$lib/utils/logger', () => ({
   setSentryCaptureError: vi.fn(),
 }));
 
-// Mock transition utilities - transitions don't run in jsdom, use instant duration
-const instantTransition = () => ({ duration: 0, css: () => '' });
+// Mock transition utilities - transitions don't run in jsdom, use instant duration.
+// No css: Svelte then finishes the transition at once without calling
+// Element.animate, which jsdom does not have.
+const instantTransition = () => ({ duration: 0 });
 vi.mock('$lib/utils/transitions', () => ({
   dropdown: instantTransition,
   flyout: instantTransition,
@@ -240,6 +242,13 @@ const translations: Record<string, string> = {
   'notifications.timeAgo.daysAgo': '{days}d ago',
   'forms.networkAddressList.remove': 'Remove {address}',
   'media.audio.seekValueText': '{current} of {total}',
+  'shortcuts.withKey': '{label} ({keys})',
+  'shortcuts.keys.shift': 'Shift',
+  'shortcuts.keys.combination': '{first} plus {second}',
+  'shortcuts.keys.arrowLeft': 'Left Arrow',
+  'shortcuts.keys.arrowRight': 'Right Arrow',
+  'shortcuts.keys.comma': 'Comma',
+  'shortcuts.keys.period': 'Period',
   'settings.audio.soundCards.deleteConfirm': 'Remove sound card source "{name}"?',
   'settings.audio.streams.deleteConfirm': 'Remove stream "{name}"?',
 };

@@ -62,56 +62,12 @@ func TestExecuteCommandAction_WithoutParameters(t *testing.T) {
 	validCmd := resolveValidExecutable(t)
 
 	tests := []struct {
-		name            string
-		speciesConfig   conf.SpeciesConfig
-		expectAction    bool
-		expectedCommand string
+		name       string
+		parameters []string
 	}{
-		{
-			name: "command without parameters should still create action",
-			speciesConfig: conf.SpeciesConfig{
-				Threshold: 0.8,
-				Actions: []conf.SpeciesAction{
-					{
-						Type:       "ExecuteCommand",
-						Command:    validCmd,
-						Parameters: []string{}, // Empty parameters - this was the bug!
-					},
-				},
-			},
-			expectAction:    true,
-			expectedCommand: validCmd,
-		},
-		{
-			name: "command with nil parameters should still create action",
-			speciesConfig: conf.SpeciesConfig{
-				Threshold: 0.8,
-				Actions: []conf.SpeciesAction{
-					{
-						Type:       "ExecuteCommand",
-						Command:    validCmd,
-						Parameters: nil, // Nil parameters - should also work
-					},
-				},
-			},
-			expectAction:    true,
-			expectedCommand: validCmd,
-		},
-		{
-			name: "command with parameters should create action with params",
-			speciesConfig: conf.SpeciesConfig{
-				Threshold: 0.8,
-				Actions: []conf.SpeciesAction{
-					{
-						Type:       "ExecuteCommand",
-						Command:    validCmd,
-						Parameters: []string{"CommonName", "Confidence"},
-					},
-				},
-			},
-			expectAction:    true,
-			expectedCommand: validCmd,
-		},
+		{"empty parameters", []string{}},
+		{"nil parameters", nil},
+		{"with parameters", []string{"CommonName", "Confidence"}},
 	}
 
 	for _, tt := range tests {
@@ -125,7 +81,12 @@ func TestExecuteCommandAction_WithoutParameters(t *testing.T) {
 					Realtime: conf.RealtimeSettings{
 						Species: conf.SpeciesSettings{
 							Config: map[string]conf.SpeciesConfig{
-								"american robin": tt.speciesConfig,
+								"american robin": {
+									Threshold: 0.8,
+									Actions: []conf.SpeciesAction{
+										{Type: "ExecuteCommand", Command: validCmd, Parameters: tt.parameters},
+									},
+								},
 							},
 						},
 					},
@@ -139,19 +100,17 @@ func TestExecuteCommandAction_WithoutParameters(t *testing.T) {
 			// Get actions for the detection
 			actions := processor.getActionsForItem(&detection, processor.currentSettings())
 
-			if tt.expectAction {
-				// Find the ExecuteCommandAction in the list
-				var foundExecuteAction *ExecuteCommandAction
-				for _, action := range actions {
-					if execAction, ok := action.(*ExecuteCommandAction); ok {
-						foundExecuteAction = execAction
-						break
-					}
+			// Find the ExecuteCommandAction in the list
+			var foundExecuteAction *ExecuteCommandAction
+			for _, action := range actions {
+				if execAction, ok := action.(*ExecuteCommandAction); ok {
+					foundExecuteAction = execAction
+					break
 				}
-
-				require.NotNil(t, foundExecuteAction, "Expected ExecuteCommandAction to be in the actions list")
-				assert.Equal(t, tt.expectedCommand, foundExecuteAction.Command)
 			}
+
+			require.NotNil(t, foundExecuteAction, "Expected ExecuteCommandAction to be in the actions list")
+			assert.Equal(t, validCmd, foundExecuteAction.Command)
 		})
 	}
 }

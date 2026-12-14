@@ -10,13 +10,11 @@ import (
 
 const (
 	detectionRateHourLayout = "2006-01-02T15:00:00Z"
-	detectionRateDayLayout  = "2006-01-02"
 	detectionRateSpecies    = "Turdus merula"
-	detectionRateDailyDays  = 7
 )
 
 // TestV2OnlyDatastore_DetectionRateLabelsUTC pins that the detection rate
-// buckets are labelled by the UTC hour and UTC date of each detection's instant.
+// buckets are labelled by the UTC hour of each detection's instant.
 func TestV2OnlyDatastore_DetectionRateLabelsUTC(t *testing.T) {
 	t.Parallel()
 
@@ -25,8 +23,8 @@ func TestV2OnlyDatastore_DetectionRateLabelsUTC(t *testing.T) {
 	assertDetectionRateLabelsUTC(t, ds)
 }
 
-// assertDetectionRateLabelsUTC seeds detections around hour and day boundaries
-// and checks GetDetectionRate24h and GetDetectionRateDaily. It is shared by the
+// assertDetectionRateLabelsUTC seeds detections around hour boundaries and the
+// 24 hour window edge and checks GetDetectionRate24h. It is shared by the
 // SQLite test and the MySQL/MariaDB integration test, which runs it with a
 // non-UTC server time zone.
 func assertDetectionRateLabelsUTC(t *testing.T, ds *Datastore) {
@@ -46,8 +44,7 @@ func assertDetectionRateLabelsUTC(t *testing.T, ds *Datastore) {
 	for _, at := range inWindow {
 		seedDetection(t, ds, detectionRateSpecies, at)
 	}
-	outsideHourly := now.Add(-25 * time.Hour) // outside the 24 h window, inside the daily one
-	seedDetection(t, ds, detectionRateSpecies, outsideHourly)
+	seedDetection(t, ds, detectionRateSpecies, now.Add(-25*time.Hour)) // outside the 24 h window
 
 	wantHours := map[string]int64{}
 	for _, at := range inWindow {
@@ -64,27 +61,4 @@ func assertDetectionRateLabelsUTC(t *testing.T, ds *Datastore) {
 		}
 	}
 	assert.Equal(t, wantHours, gotHours)
-
-	// Daily: two rows on one UTC date that fall on different dates at +05:45,
-	// and one row outside the window. The hourly rows above count too.
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	d3 := today.AddDate(0, 0, -3)
-	d3Rows := []time.Time{d3.Add(2 * time.Hour), d3.Add(20 * time.Hour)}
-	for _, at := range d3Rows {
-		seedDetection(t, ds, detectionRateSpecies, at)
-	}
-	inDaily := append(append([]time.Time{outsideHourly}, d3Rows...), inWindow...)
-	seedDetection(t, ds, detectionRateSpecies, today.AddDate(0, 0, -10).Add(12*time.Hour))
-	wantDays := map[string]int64{}
-	for _, at := range inDaily {
-		wantDays[at.UTC().Format(detectionRateDayLayout)]++
-	}
-
-	daily, err := ds.GetDetectionRateDaily(detectionRateDailyDays)
-	require.NoError(t, err)
-	gotDays := map[string]int64{}
-	for _, r := range daily {
-		gotDays[r.Date] = r.Count
-	}
-	assert.Equal(t, wantDays, gotDays)
 }

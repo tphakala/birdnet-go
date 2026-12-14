@@ -1,9 +1,7 @@
 package classifier
 
 import (
-	"bufio"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -11,30 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf/conftest"
 )
-
-// v24EnUKLabelsPath is the embedded v2.4 en_uk label corpus, read from disk so the
-// taxonomy parity tests run over the real label set instead of a synthetic sample.
-const v24EnUKLabelsPath = "data/labels/V2.4/BirdNET_GLOBAL_6K_V2.4_Labels_en_uk.txt"
-
-// readV24Corpus reads the v2.4 en_uk label corpus. It fails hard if the file is
-// missing so a moved or renamed corpus surfaces as a loud failure, not a silent skip.
-func readV24Corpus(t *testing.T) []string {
-	t.Helper()
-	f, err := os.Open(v24EnUKLabelsPath)
-	require.NoError(t, err, "v2.4 label corpus must be present at %s", v24EnUKLabelsPath)
-	t.Cleanup(func() { assert.NoError(t, f.Close()) })
-
-	var labels []string
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if line := sc.Text(); line != "" {
-			labels = append(labels, line)
-		}
-	}
-	require.NoError(t, sc.Err())
-	require.NotEmpty(t, labels, "v2.4 label corpus must not be empty")
-	return labels
-}
 
 func TestNewTaxonomyService_EmbeddedLoads(t *testing.T) {
 	t.Parallel()
@@ -54,45 +28,45 @@ func TestNewTaxonomyService_CustomPathMissingFails(t *testing.T) {
 	assert.Contains(t, err.Error(), "does-not-exist-taxonomy", "error must name the unreadable taxonomy file")
 }
 
-// TestTaxonomyService_SpeciesCode_MatchesFreeFunction pins that the service returns
-// the same code and found flag as the free GetSpeciesCodeFromName over the whole
-// v2.4 corpus, plus the legacy-remap and placeholder paths.
-func TestTaxonomyService_SpeciesCode_MatchesFreeFunction(t *testing.T) {
+// TestTaxonomyService_MatchesFreeFunctions pins that the service returns the same
+// code, name and found flags as the free GetSpeciesCodeFromName and
+// GetSpeciesNameFromCode it delegates to. The labels cover a species the taxonomy
+// knows, a legacy code that is remapped, and a species absent from the taxonomy
+// (a placeholder code that maps back to no name); an unknown code covers the
+// not-found answer of nameFromCode.
+func TestTaxonomyService_MatchesFreeFunctions(t *testing.T) {
 	t.Parallel()
 	freeMap, freeIndex, err := LoadTaxonomyData("")
 	require.NoError(t, err)
 	svc, err := newTaxonomyService("")
 	require.NoError(t, err)
 
-	labels := readV24Corpus(t)
-	// Exercise the legacy-remap ("hergul" -> "amhgul1") and placeholder paths too.
-	labels = append(labels,
-		"Larus argentatus_Herring Gull",
-		"Definitely Notaspecies_Placeholder Only",
-	)
-	for _, label := range labels {
-		gotCode, gotOK := svc.speciesCode(label)
-		wantCode, wantOK := GetSpeciesCodeFromName(freeMap, freeIndex, label)
-		assert.Equal(t, wantOK, gotOK, "found flag must match for %q", label)
-		assert.Equal(t, wantCode, gotCode, "code must match for %q", label)
+	tests := []struct {
+		name      string
+		label     string
+		wantFound bool
+	}{
+		{"known species", "Turdus merula_Eurasian Blackbird", true},
+		{"legacy code remapped", "Larus argentatus_Herring Gull", true}, // "hergul" -> "amhgul1"
+		{"species absent from the taxonomy", "Definitely Notaspecies_Placeholder Only", false},
 	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			wantCode, wantOK := GetSpeciesCodeFromName(freeMap, freeIndex, tt.label)
+			require.Equal(t, tt.wantFound, wantOK, "the label must take the intended path in the free function")
 
-// TestTaxonomyService_NameFromCode_MatchesFreeFunction pins that the service returns
-// the same name and found flag as the free GetSpeciesNameFromCode over every code.
-func TestTaxonomyService_NameFromCode_MatchesFreeFunction(t *testing.T) {
-	t.Parallel()
-	freeMap, _, err := LoadTaxonomyData("")
-	require.NoError(t, err)
-	svc, err := newTaxonomyService("")
-	require.NoError(t, err)
+			gotCode, gotOK := svc.speciesCode(tt.label)
+			assert.Equal(t, wantOK, gotOK, "found flag must match")
+			assert.Equal(t, wantCode, gotCode, "code must match")
 
-	for code := range freeMap {
-		gotName, gotOK := svc.nameFromCode(code)
-		wantName, wantOK := GetSpeciesNameFromCode(freeMap, code)
-		assert.Equal(t, wantOK, gotOK, "found flag must match for code %q", code)
-		assert.Equal(t, wantName, gotName, "name must match for code %q", code)
+			wantName, wantNameOK := GetSpeciesNameFromCode(freeMap, wantCode)
+			gotName, gotNameOK := svc.nameFromCode(wantCode)
+			assert.Equal(t, wantNameOK, gotNameOK, "found flag must match for code %q", wantCode)
+			assert.Equal(t, wantName, gotName, "name must match for code %q", wantCode)
+		})
 	}
+
 	_, ok := svc.nameFromCode("definitely-not-a-code")
 	assert.False(t, ok, "an unknown code must report not-found")
 }

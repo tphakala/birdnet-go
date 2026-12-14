@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/conf/conftest"
 	"github.com/tphakala/birdnet-go/internal/errors"
 )
@@ -28,7 +29,7 @@ func overrideModelLoader(t *testing.T, registryID string, fn func(*Orchestrator,
 
 // TestReconcileEnabledModels drives ReconcileEnabledModels through load, no-op and unload:
 // enabling a model loads it, a re-run with the same set is a no-op, and disabling it unloads
-// it. Uses a real N=0 orchestrator with the Perch loader overridden to register a mock.
+// it. Uses a real N=0 orchestrator with the BSG loader overridden to register a mock.
 func TestReconcileEnabledModels(t *testing.T) {
 	// Not parallel: NewOrchestrator publishes into the global settings snapshot and the test
 	// overrides the global modelLoaders map.
@@ -38,9 +39,9 @@ func TestReconcileEnabledModels(t *testing.T) {
 	conftest.SetTestSettings(settings)
 	t.Cleanup(func() { conftest.SetTestSettings(nil) })
 
-	perchLabels := []string{"Cyanistes caeruleus_Eurasian Blue Tit"}
-	overrideModelLoader(t, RegistryIDPerchV2, func(o *Orchestrator, _ int) error {
-		o.models[RegistryIDPerchV2] = &modelEntry{instance: &mockModelInstance{id: RegistryIDPerchV2, labels: perchLabels, numSpecies: len(perchLabels)}}
+	bsgLabels := []string{"Cyanistes caeruleus_Eurasian Blue Tit"}
+	overrideModelLoader(t, RegistryIDBSG, func(o *Orchestrator, _ int) error {
+		o.models[RegistryIDBSG] = &modelEntry{instance: &mockModelInstance{id: RegistryIDBSG, labels: bsgLabels, numSpecies: len(bsgLabels)}}
 		return nil
 	})
 
@@ -54,14 +55,14 @@ func TestReconcileEnabledModels(t *testing.T) {
 	assert.Empty(t, loaded)
 	assert.Empty(t, unloaded)
 
-	// Enable Perch -> it loads.
-	settings.Models.Enabled = []string{"perch_v2"}
+	// Enable BSG -> it loads.
+	settings.Models.Enabled = []string{conf.ModelIDBSG}
 	conftest.SetTestSettings(settings)
 	loaded, unloaded, rerr = o.ReconcileEnabledModels()
 	require.NoError(t, rerr)
-	assert.Equal(t, []string{RegistryIDPerchV2}, loaded)
+	assert.Equal(t, []string{RegistryIDBSG}, loaded)
 	assert.Empty(t, unloaded)
-	assert.True(t, o.IsModelLoaded(RegistryIDPerchV2))
+	assert.True(t, o.IsModelLoaded(RegistryIDBSG))
 
 	// Re-run with the same enabled set: idempotent no-op.
 	loaded, unloaded, rerr = o.ReconcileEnabledModels()
@@ -69,14 +70,14 @@ func TestReconcileEnabledModels(t *testing.T) {
 	assert.Empty(t, loaded)
 	assert.Empty(t, unloaded)
 
-	// Disable Perch -> it unloads.
+	// Disable BSG -> it unloads.
 	settings.Models.Enabled = []string{}
 	conftest.SetTestSettings(settings)
 	loaded, unloaded, rerr = o.ReconcileEnabledModels()
 	require.NoError(t, rerr)
 	assert.Empty(t, loaded)
-	assert.Equal(t, []string{RegistryIDPerchV2}, unloaded)
-	assert.False(t, o.IsModelLoaded(RegistryIDPerchV2))
+	assert.Equal(t, []string{RegistryIDBSG}, unloaded)
+	assert.False(t, o.IsModelLoaded(RegistryIDBSG))
 }
 
 // TestReconcileEnabledModels_FailingLoaderRecordsError verifies a loader failure is surfaced
