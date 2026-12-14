@@ -42,6 +42,21 @@ describe('navigation store', () => {
     });
   });
 
+  it('distinguishes route transitions from query-only writes', async () => {
+    const nav = createNavigation();
+    expect(nav.navigationType).toBeNull();
+    await nav.navigate('/ui/search');
+    expect(nav.navigationType).toBe('push');
+    nav.writeUrl('/ui/search?searched=1');
+    expect(nav.navigationType).toBe('push');
+    nav.handlePopState();
+    expect(nav.navigationType).toBe('popstate');
+    nav.writeUrl('/ui/search?searched=1');
+    expect(nav.navigationType).toBe('popstate');
+    await nav.redirect('/ui/search');
+    expect(nav.navigationType).toBe('replace');
+  });
+
   describe('navigate', () => {
     it('exposes same-page query changes independently of the route', () => {
       const nav = createNavigation();
