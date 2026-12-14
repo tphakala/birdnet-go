@@ -3,19 +3,19 @@ import { LiveSpectrum, spectrumGainMap } from './liveSpectrum';
 
 const streams = vi.hoisted(() => ({
   opened: [] as Array<{
-    events: Map<string, (event: MessageEvent<string>) => void>;
+    events: Map<string, (event: Event) => void>;
     close: () => void;
   }>,
 }));
 
 vi.mock('./ReconnectingEventSource', () => ({
   ReconnectingEventSource: class {
-    events = new Map<string, (event: MessageEvent<string>) => void>();
+    events = new Map<string, (event: Event) => void>();
     close = vi.fn();
     constructor() {
       streams.opened.push(this);
     }
-    addEventListener(name: string, handler: (event: MessageEvent<string>) => void) {
+    addEventListener(name: string, handler: (event: Event) => void) {
       this.events.set(name, handler);
     }
   },
@@ -29,10 +29,16 @@ function createSession(native = false) {
   Object.defineProperties(audio, {
     paused: { value: false },
     readyState: { value: 4 },
-    getStartDate: { value: () => nativeStart },
+    getStartDate: {
+      configurable: true,
+      value: function (this: HTMLMediaElement) {
+        return this === audio ? nativeStart : null;
+      },
+    },
   });
   const browser = new Uint8Array(512);
   const context = { state: 'running' };
+  // observe() reads only context.state. The caller supplies the sampled bins separately.
   const analyser = { context } as unknown as AnalyserNode;
   const spectrum = new LiveSpectrum('/api/v2/streams/hls/spectrum', audio, () =>
     native ? null : new Date(start + audio.currentTime * 1000)
@@ -42,6 +48,7 @@ function createSession(native = false) {
     return spectrum.observe(analyser, browser);
   };
   return {
+    audio,
     browser,
     context,
     spectrum,
@@ -52,8 +59,12 @@ function createSession(native = false) {
   };
 }
 
+function dispatch(event: Event) {
+  streams.opened[0].events.get(event.type)?.(event);
+}
+
 function emit(name: string, value: unknown) {
-  streams.opened[0].events.get(name)?.(new MessageEvent(name, { data: JSON.stringify(value) }));
+  dispatch(new MessageEvent(name, { data: JSON.stringify(value) }));
 }
 
 function sendMeta() {
@@ -157,6 +168,50 @@ describe('LiveSpectrum', () => {
     expect(spectrum.binsAt(start + 40000)?.[0]).toBe(120);
     expect(spectrum.binsAt(start + 220050)).toBeUndefined();
     expect(tick(220.1)).toEqual({ time: start + 220100, epoch: 1 });
+  });
+
+  it.each([undefined, 1, () => 'invalid date'])(
+    'skips native probing when getStartDate is unavailable or invalid (%s)',
+    getStartDate => {
+      const { audio, tick } = createSession(true);
+      Object.defineProperty(audio, 'getStartDate', { value: getStartDate });
+      expect(tick(0)).toBeNull();
+      expect(tick(2)).toBeNull();
+      expect(streams.opened).toHaveLength(0);
+    }
+  );
+
+  it('ignores malformed spectrum events and resumes after valid metadata', () => {
+    const { spectrum, tick } = createSession();
+    tick(0);
+    tick(1);
+    const meta = { fftSize: 1024, sampleRate: 48000, columnIntervalMs: 50 };
+    dispatch(Object.assign(new Event('spectrum-meta'), { data: JSON.stringify(meta) }));
+    sendColumn(1200, 120);
+    expect(spectrum.binsAt(start + 1200)).toBeUndefined();
+
+    sendMeta();
+    sendColumn(1250, 120);
+    expect(spectrum.binsAt(start + 1250)?.[0]).toBe(120);
+    dispatch(new MessageEvent('spectrum-meta', { data: '{' }));
+    expect(spectrum.binsAt(start + 1250)).toBeUndefined();
+
+    sendMeta();
+    const column = {
+      pdtMs: start + 1300,
+      epoch: 0,
+      bins: globalThis.btoa(String.fromCharCode(120).repeat(512)),
+    };
+    dispatch(Object.assign(new Event('spectrum'), { data: JSON.stringify(column) }));
+    emit('spectrum', null);
+    emit('spectrum', { ...column, epoch: -1 });
+    emit('spectrum', { ...column, pdtMs: Number.MAX_SAFE_INTEGER + 1 });
+    emit('spectrum', { ...column, bins: 'A'.repeat(column.bins.length) });
+    emit('spectrum', { ...column, bins: '!'.repeat(column.bins.length) });
+    emit('spectrum', { ...column, bins: 'AAAA' });
+    expect(spectrum.binsAt(start + 1300)).toBeUndefined();
+    sendColumn(1300, 120);
+    expect(spectrum.binsAt(start + 1300)?.[0]).toBe(120);
   });
 
   it('honors per-viewer visual gain and leaves silence at the floor', () => {

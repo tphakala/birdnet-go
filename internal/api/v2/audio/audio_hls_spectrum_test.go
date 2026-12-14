@@ -134,6 +134,36 @@ func TestSpectrumSlowListenerCannotBlockProducer(t *testing.T) {
 	})
 }
 
+func TestSpectrumListenerRetainsEachMaximumPCMBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var spectrum streamSpectrum
+		columns, release, err := spectrum.subscribe(t.Context())
+		require.NoError(t, err)
+		defer release()
+
+		start := time.Unix(100, 0)
+		// Leave a window one sample short, so the first sample of the next
+		// batch triggers analysis with carried data.
+		samples := spectrumFFTSize - 1
+		spectrum.offer(make([]byte, samples*nativeHLSBytesPerSample), start, 0)
+		synctest.Wait()
+		require.Empty(t, columns)
+
+		batch := make([]byte, spectrumPCMLimit)
+		expectedTime := start.Add(spectrumInterval / 2)
+		for _, count := range []int{13, 14, 13} {
+			spectrum.offer(batch, start.Add(spectrumSampleDuration(samples)), 0)
+			samples += len(batch) / nativeHLSBytesPerSample
+			synctest.Wait()
+			require.Len(t, columns, count)
+			for range count {
+				assert.Equal(t, expectedTime.UnixMilli(), (<-columns).Time)
+				expectedTime = expectedTime.Add(spectrumInterval)
+			}
+		}
+	})
+}
+
 func TestSpectrumWorkerPanicReleasesListenersWithoutCancellingHLS(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -157,7 +187,7 @@ func TestSpectrumWorkerPanicReleasesListenersWithoutCancellingHLS(t *testing.T) 
 		case _, open := <-columns:
 			assert.False(t, open)
 		default:
-			t.Fatal("spectrum subscription stayed open after its worker stopped")
+			require.FailNow(t, "spectrum subscription stayed open after its worker stopped")
 		}
 		require.NoError(t, ctx.Err())
 		_, _, err = spectrum.subscribe(ctx)
@@ -226,7 +256,7 @@ func TestHLSSpectrumClosesWhenSessionLogsOut(t *testing.T) {
 			assert.Contains(t, response.Body.String(), spectrumColumnEvent)
 			assert.Nil(t, stream.spectrum.active.Load())
 		default:
-			t.Error("spectrum stream stayed open after logout")
+			assert.Fail(t, "spectrum stream stayed open after logout")
 		}
 	})
 }

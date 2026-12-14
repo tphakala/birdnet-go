@@ -16,7 +16,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('$lib/utils/api', () => ({ fetchWithCSRF: mocks.fetchWithCSRF }));
 
-vi.mock('$lib/utils/liveSpectrum', () => ({
+vi.mock('$lib/utils/liveSpectrum', async importOriginal => ({
+  ...(await importOriginal<typeof import('$lib/utils/liveSpectrum')>()),
   LiveSpectrum: class {
     fftSize = 1024;
     sampleRate = 48000;
@@ -38,6 +39,7 @@ vi.mock('$lib/utils/ReconnectingEventSource', () => ({
       );
     }
     onerror: unknown = null;
+    addEventListener() {}
     close() {}
   },
 }));
@@ -71,6 +73,8 @@ describe('LiveStreamPage spectrum lifecycle', () => {
       await waitFor(() =>
         expect(mocks.spectrumStart).toHaveBeenCalledWith('/spectrum', media.element)
       );
+      expect(await screen.findByText('spectrogram.page.connected')).toBeInTheDocument();
+      expect(mocks.spectrumClose).not.toHaveBeenCalled();
     } finally {
       view.unmount();
       canPlayType.mockRestore();

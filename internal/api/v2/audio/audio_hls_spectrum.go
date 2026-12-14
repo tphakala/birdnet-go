@@ -16,15 +16,19 @@ import (
 )
 
 const (
-	spectrumFFTSize     = 1024
-	spectrumHopSize     = spectrumFFTSize / 2
-	spectrumBins        = spectrumFFTSize / 2
-	spectrumInterval    = 50 * time.Millisecond
-	spectrumMinDB       = -100
-	spectrumMaxDB       = -30
-	spectrumPCMQueue    = 4
-	spectrumPCMLimit    = 64 * 1024
-	spectrumColumnQueue = 4
+	spectrumFFTSize  = 1024
+	spectrumHopSize  = spectrumFFTSize / 2
+	spectrumBins     = spectrumFFTSize / 2
+	spectrumInterval = 50 * time.Millisecond
+	spectrumMinDB    = -100
+	spectrumMaxDB    = -30
+	spectrumPCMQueue = 4
+	spectrumPCMLimit = 64 * 1024
+	// A carried partial window can finish with the first sample. Round up
+	// first to FFT hops and then to column intervals for any column alignment.
+	spectrumMaxBatchHops = (spectrumPCMLimit/nativeHLSBytesPerSample + spectrumHopSize - 1) / spectrumHopSize
+	spectrumColumnQueue  = int((spectrumMaxBatchHops*spectrumHopSize*time.Second +
+		nativeHLSSampleRate*spectrumInterval - 1) / (nativeHLSSampleRate * spectrumInterval))
 	spectrumSourceLimit = 16
 )
 

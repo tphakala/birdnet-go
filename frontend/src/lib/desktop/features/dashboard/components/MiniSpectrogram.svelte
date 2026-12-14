@@ -23,6 +23,8 @@
   import { appState, hasLiveAudioAccess } from '$lib/stores/appState.svelte';
   import { HLS_AUDIO_CONFIG } from '$lib/desktop/components/ui/hls-config';
   import { canPlayHls, tryLoadHls } from '$lib/desktop/components/ui/hls-loader';
+  import Skeleton from '$lib/desktop/components/ui/Skeleton.svelte';
+  import SkeletonStatus from '$lib/desktop/components/ui/SkeletonStatus.svelte';
   import { useSpectrogramAnalyser } from '$lib/utils/useSpectrogramAnalyser.svelte';
   import SpectrogramCanvas from '$lib/desktop/components/media/SpectrogramCanvas.svelte';
   import { fetchWithCSRF } from '$lib/utils/api';
@@ -574,7 +576,7 @@
       </div>
     </div>
 
-    {#if (isActive || isConnecting) && (spectro.isActive || liveSpectrum)}
+    {#if isActive}
       <SpectrogramCanvas
         analyser={spectro.analyser}
         frequencyData={spectro.frequencyData}
@@ -596,11 +598,10 @@
       >
         {errorMessage}
       </div>
-    {:else if isActive || isConnecting}
-      <div class="flex h-28 items-center justify-center bg-black">
-        <div
-          class="h-5 w-5 animate-spin rounded-full border-2 border-[var(--color-primary)] border-t-transparent"
-        ></div>
+    {:else if isConnecting}
+      <div class="relative flex h-28 items-center justify-center">
+        <Skeleton className="absolute inset-0 h-full w-full" />
+        <SkeletonStatus label={t('common.loading')} className="relative text-sm" />
       </div>
     {/if}
   </div>

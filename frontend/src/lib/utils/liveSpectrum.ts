@@ -1,4 +1,5 @@
 import { ReconnectingEventSource } from './ReconnectingEventSource';
+import { isPlainObject } from './security';
 
 const FFT_SIZE = 1024;
 const BIN_COUNT = FFT_SIZE / 2;
@@ -21,6 +22,16 @@ interface Column {
 interface Position {
   time: number;
   epoch: number;
+}
+
+function parseSpectrumEvent(event: Event): unknown {
+  if (!(event instanceof MessageEvent) || typeof event.data !== 'string') return null;
+  try {
+    const payload: unknown = JSON.parse(event.data);
+    return payload;
+  } catch {
+    return null;
+  }
 }
 
 /** Look up display magnitudes after applying the viewer's visualization gain. */
@@ -58,11 +69,13 @@ export class LiveSpectrum {
     if (playingDate !== undefined && Number.isFinite(playingDate) && playingDate > 0) {
       return playingDate;
     }
-    const nativeAudio = this.audio as HTMLMediaElement & { getStartDate?: () => Date | null };
-    const start = nativeAudio.getStartDate?.()?.getTime();
-    return start !== undefined && Number.isFinite(start) && start > 0
-      ? start + this.audio.currentTime * 1000
-      : null;
+    if (!('getStartDate' in this.audio) || typeof this.audio.getStartDate !== 'function') {
+      return null;
+    }
+    const startDate: unknown = this.audio.getStartDate();
+    if (!(startDate instanceof Date)) return null;
+    const start = startDate.getTime();
+    return Number.isFinite(start) && start > 0 ? start + this.audio.currentTime * 1000 : null;
   }
 
   /** Observe the current render frame and return the media clock once the fallback is selected. */
@@ -140,38 +153,31 @@ export class LiveSpectrum {
       if (attempts >= MAX_RECONNECT_FAILURES) this.close();
     };
     stream.addEventListener('spectrum-meta', event => {
-      try {
-        const meta = JSON.parse((event as MessageEvent<string>).data) as Record<
-          string,
-          unknown
-        > | null;
-        this.metadataReceived =
-          meta?.sampleRate === SAMPLE_RATE &&
-          meta.fftSize === FFT_SIZE &&
-          meta.columnIntervalMs === COLUMN_INTERVAL_MS;
-      } catch {
-        this.metadataReceived = false;
-      }
+      const meta = parseSpectrumEvent(event);
+      this.metadataReceived =
+        isPlainObject(meta) &&
+        meta.sampleRate === SAMPLE_RATE &&
+        meta.fftSize === FFT_SIZE &&
+        meta.columnIntervalMs === COLUMN_INTERVAL_MS;
       if (!this.metadataReceived) this.clearColumns();
     });
     stream.addEventListener('spectrum', event => {
       if (!this.metadataReceived) return;
+      const column = parseSpectrumEvent(event);
+      if (
+        !isPlainObject(column) ||
+        typeof column.pdtMs !== 'number' ||
+        !Number.isSafeInteger(column.pdtMs) ||
+        column.pdtMs <= 0 ||
+        typeof column.epoch !== 'number' ||
+        !Number.isSafeInteger(column.epoch) ||
+        column.epoch < 0 ||
+        typeof column.bins !== 'string' ||
+        column.bins.length !== Math.ceil(BIN_COUNT / 3) * 4
+      ) {
+        return;
+      }
       try {
-        const column = JSON.parse((event as MessageEvent<string>).data) as Record<
-          string,
-          unknown
-        > | null;
-        if (
-          typeof column?.pdtMs !== 'number' ||
-          !Number.isSafeInteger(column.pdtMs) ||
-          column.pdtMs <= 0 ||
-          typeof column.epoch !== 'number' ||
-          !Number.isSafeInteger(column.epoch) ||
-          column.epoch < 0 ||
-          typeof column.bins !== 'string' ||
-          column.bins.length !== Math.ceil(BIN_COUNT / 3) * 4
-        )
-          return;
         const decoded = globalThis.atob(column.bins);
         if (decoded.length !== BIN_COUNT) return;
         const last = this.columns.at((this.oldestColumn + this.columns.length - 1) % MAX_COLUMNS);
