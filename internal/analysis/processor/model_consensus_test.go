@@ -630,18 +630,18 @@ func TestShouldDiscardDetection_PrivacyBeforeConsensus(t *testing.T) {
 		runsFor(map[string]scoredRun{consensusStubBirdA: runCovering(), consensusStubBirdB: runCovering()}), settings)
 
 	priv := p.checkPrivacy(settings, item, time.Now())
-	discard, reason := p.shouldDiscardDetection(item, settings, 1, &priv, tick)
+	discard, reason := p.shouldDiscardDetection(item, settings, minDetectionRequirement{count: 1}, &priv, tick)
 	assert.True(t, discard)
 	assert.Equal(t, reasonPrivacyFilter, reason)
 
 	settings.Realtime.PrivacyFilter.Enabled = false
 	settings.Bat.UltrasonicFilter.DiscardUnlikely = false
 	priv = p.checkPrivacy(settings, item, time.Now())
-	discard, reason = p.shouldDiscardDetection(item, settings, 1, &priv, tick)
+	discard, reason = p.shouldDiscardDetection(item, settings, minDetectionRequirement{count: 1}, &priv, tick)
 	assert.True(t, discard)
 	assert.Equal(t, reasonModelConsensus, reason)
 
-	discard, _ = p.shouldDiscardDetection(item, settings, 1, &priv, nil)
+	discard, _ = p.shouldDiscardDetection(item, settings, minDetectionRequirement{count: 1}, &priv, nil)
 	assert.False(t, discard, "a nil tick skips the check")
 }
 
@@ -722,7 +722,7 @@ func TestShouldDiscardDetection_OtherChecksBeforeConsensus(t *testing.T) {
 				p.Settings = settings
 				conf.StoreSettings(settings)
 				priv := p.checkPrivacy(settings, item, time.Now())
-				return p.shouldDiscardDetection(item, settings, minDetections, &priv, tick)
+				return p.shouldDiscardDetection(item, settings, minDetectionRequirement{count: minDetections}, &priv, tick)
 			}
 
 			// Every row also has the ultrasonic filter discarding the tagged item, so a

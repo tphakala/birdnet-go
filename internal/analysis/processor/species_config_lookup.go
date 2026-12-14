@@ -8,6 +8,39 @@ import (
 	"github.com/tphakala/birdnet-go/internal/openfauna"
 )
 
+// speciesMatchesList reports whether a species, named by either its common or its
+// scientific name, matches any entry of a user-supplied species list
+// (realtime.species.include, realtime.species.exclude, or a per-model list). Matching
+// is case-insensitive on either name form, consistent with the range filter's
+// matchesSpecies.
+//
+// An entry keyed on a legacy or alias scientific name matches the canonical name a
+// detection now carries, and the reverse, through openfauna.CanonicalName. That is
+// identity for a name with no reclassification, so a species that was never
+// reclassified compares exactly as a plain case-insensitive match would.
+//
+// A blank entry and a blank name never match, so a stray empty line in a user's list
+// cannot claim a detection from a model that emits scientific-name-only labels and so
+// carries no common name.
+func speciesMatchesList(commonName, scientificName string, list []string) bool {
+	var canonicalSci string
+	if strings.TrimSpace(scientificName) != "" {
+		canonicalSci = openfauna.CanonicalName(scientificName)
+	}
+	for _, entry := range list {
+		if strings.TrimSpace(entry) == "" {
+			continue
+		}
+		if commonName != "" && strings.EqualFold(commonName, entry) {
+			return true
+		}
+		if canonicalSci != "" && strings.EqualFold(canonicalSci, openfauna.CanonicalName(entry)) {
+			return true
+		}
+	}
+	return false
+}
+
 // lookupSpeciesConfig looks up a species configuration by either common name or scientific name.
 // This provides consistent behavior with include/exclude list matching (see matchesSpecies in range_filter.go).
 //
