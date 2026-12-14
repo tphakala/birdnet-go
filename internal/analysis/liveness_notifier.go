@@ -54,13 +54,14 @@ type livenessNotifier struct {
 
 // newLivenessNotifier builds a notifier that dispatches through send and labels
 // sources using nameOf. A nil send is replaced with a no-op and a nil nameOf
-// with the identity, so notify never panics on a misconfigured caller.
+// with the sanitized ID, so notify never panics on a misconfigured caller and
+// the default still honors the resolver contract.
 func newLivenessNotifier(send livenessNotifySender, nameOf livenessNameResolver) *livenessNotifier {
 	if send == nil {
 		send = func(notification.Priority, string, string) {}
 	}
 	if nameOf == nil {
-		nameOf = func(sourceID string) string { return sourceID }
+		nameOf = sanitizeLivenessLabel
 	}
 	return &livenessNotifier{
 		burst:  notification.NewErrorBurstTracker(livenessBurstThreshold, livenessBurstWindow),
@@ -77,7 +78,9 @@ func (n *livenessNotifier) notify(sourceID string, state audiocore.LivenessState
 	// mid-window would otherwise split one flapping incident into two buckets.
 	name := n.nameOf(sourceID)
 	if name == "" {
-		name = sourceID
+		// Sanitized, because a legacy call path can pass a raw connection string
+		// as the ID and the resolver contract forbids returning one unredacted.
+		name = sanitizeLivenessLabel(sourceID)
 	}
 
 	// Escalated/failed mean the source did not recover on its own; always alert

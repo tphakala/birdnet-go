@@ -588,22 +588,18 @@ func (p *AudioPipelineService) livenessSourceName(sourceID string) string {
 	return sanitizeLivenessLabel(sourceID)
 }
 
-// sanitizeLivenessLabel removes the credentials from a label that carries a URL
-// authority and leaves every other name unchanged.
+// sanitizeLivenessLabel removes the credentials from a source label before it
+// is shown in a notification, and leaves every other name unchanged.
 //
-// privacy.RedactURLUserinfo does the redaction rather than url.Parse, because
-// the shapes that matter here are the ones parsing gets wrong: a password
-// containing "/" makes url.Parse read the credentials as the host, and a
-// malformed percent escape makes it fail outright. It also redacts whatever the
-// scheme, where privacy.SanitizeStreamUrl only covers the stream protocols.
-//
-// The guard keeps it to labels that carry an authority, so an ordinary name
-// with an "@" in it, such as "Feeder @ Backyard", is not redacted.
+// privacy.RedactLabelUserinfo does the work rather than url.Parse, because the
+// shapes that matter here are the ones parsing gets wrong: a password holding a
+// "/" makes url.Parse read the credentials as the host, and a malformed percent
+// escape makes it fail outright. It redacts whatever the scheme, where
+// privacy.SanitizeStreamUrl only covers the stream protocols, and it works per
+// segment, so an ordinary name such as "Feeder @ Backyard" keeps its text while
+// credentials later in the label are still removed.
 func sanitizeLivenessLabel(label string) string {
-	if !strings.Contains(label, "://") && !strings.HasPrefix(label, "//") {
-		return label
-	}
-	return privacy.RedactURLUserinfo(label)
+	return privacy.RedactLabelUserinfo(label)
 }
 
 // RestartSource tears down and reinitializes a single audio source.
