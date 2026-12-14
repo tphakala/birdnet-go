@@ -306,7 +306,10 @@ func errorMessage(event *AlertEvent) (key string, params map[string]any, fallbac
 	// the English fallback: with several cameras configured, "connection timed
 	// out" on its own does not say which one to go and check. The wrapper key
 	// renders "{source_name}: {error}" and resolves error_key into error first.
-	if sourceName != "" {
+	// An event with a name but no error text is left to the keys below, so the
+	// localized message does not end in the dangling colon of "Backyard feeder: "
+	// where formatErrorFallback gives just "Backyard feeder".
+	if sourceName != "" && errMsg != "" {
 		if classifiedKey != "" {
 			params["error_key"] = classifiedKey
 		}

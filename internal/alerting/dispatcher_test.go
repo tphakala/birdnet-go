@@ -625,6 +625,24 @@ func TestDispatcher_DefaultTemplate_ErrorMessage(t *testing.T) {
 			wantInMessage:    []string{"Backyard feeder", "stream ended without producing data"},
 		},
 		{
+			// A source with no error text must not render the wrapper, which
+			// would leave the dangling colon of "Backyard feeder: ".
+			name:        "source without error text",
+			ruleName:    "Audio stream error",
+			ruleNameKey: RuleKeyStreamErrorName,
+			objectType:  ObjectTypeStream,
+			eventName:   EventStreamError,
+			properties: map[string]any{
+				PropertyStreamName: "Backyard feeder",
+				PropertyError:      "",
+			},
+			wantMessageKey:   MsgAlertErrorOccurred,
+			wantParams:       map[string]any{"source_name": "Backyard feeder", "error": ""},
+			wantParamsAbsent: []string{"error_key"},
+			wantInMessage:    []string{"Backyard feeder"},
+			wantNotInMessage: []string{"Backyard feeder: "},
+		},
+		{
 			name:        "unclassified error without source",
 			ruleName:    "BirdWeather upload failed",
 			ruleNameKey: RuleKeyBirdWeatherName,
