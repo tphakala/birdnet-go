@@ -55,7 +55,7 @@ func TestCreateDetectionResult_ModelInfo(t *testing.T) {
 				0.95,
 				datastore.AudioSource{ID: "test", DisplayName: "Test"},
 				"clip.wav",
-				100*time.Millisecond, 0.5, true, false,
+				100*time.Millisecond, 0.5, true,
 				tc.modelID,
 				"Parus major_Great Tit_gretit1",
 			)
@@ -118,7 +118,7 @@ func TestCreateDetectionResult_ThresholdModelAware(t *testing.T) {
 				0.95,
 				datastore.AudioSource{ID: "test", DisplayName: "Test"},
 				"clip.wav",
-				100*time.Millisecond, 0.5, true, false,
+				100*time.Millisecond, 0.5, true,
 				tc.modelID,
 				"Parus major_Great Tit_gretit1",
 			)

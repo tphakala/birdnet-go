@@ -1276,7 +1276,7 @@ func (o *Orchestrator) GetAllProbableSpeciesWithSettings(date time.Time, week fl
 // GetSpeciesOccurrence returns the occurrence probability for a species at the current
 // time, together with whether it is a genuine range-filter prediction (see
 // GetSpeciesOccurrenceAtTime).
-func (o *Orchestrator) GetSpeciesOccurrence(species string) (occurrence float64, valid, manuallyIncluded bool) {
+func (o *Orchestrator) GetSpeciesOccurrence(species string) (occurrence float64, valid bool) {
 	return o.GetSpeciesOccurrenceAtTime(species, time.Now())
 }
 
@@ -1287,14 +1287,10 @@ func (o *Orchestrator) GetSpeciesOccurrence(species string) (occurrence float64,
 // score for the species, so a caller never mistakes the fallback zero for a real
 // "extremely rare" score (mirrors the GetRarityContext.FilterActive distinction and the
 // #3935 fix it exists for).
-//
-// manuallyIncluded reports whether the user named the species in
-// realtime.species.include. The rarity filter uses it to leave a force-included
-// species' confirmation count alone; see rarityMinDetections.
-func (o *Orchestrator) GetSpeciesOccurrenceAtTime(species string, detectionTime time.Time) (occurrence float64, valid, manuallyIncluded bool) {
+func (o *Orchestrator) GetSpeciesOccurrenceAtTime(species string, detectionTime time.Time) (occurrence float64, valid bool) {
 	rfs, ok := o.rangeFilterReady()
 	if !ok || rfs == nil {
-		return 0, false, false
+		return 0, false
 	}
 	return rfs.occurrenceAtTime(species, detectionTime, o.CurrentSettings())
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
 )
 
@@ -56,16 +57,19 @@ func BenchmarkOccurrenceAtTime_CacheHit(b *testing.B) {
 		b.Run(fmt.Sprintf("species=%d", n), func(b *testing.B) {
 			rfs, settings, species := benchOccurrenceService(b, n)
 			at := time.Date(2026, 5, 14, 12, 0, 0, 0, time.Local)
-			if _, valid, _ := rfs.occurrenceAtTime(species, at, settings); !valid {
-				b.Fatalf("fixture did not produce a valid occurrence for %q", species)
-			}
+			_, valid := rfs.occurrenceAtTime(species, at, settings)
+			require.True(b, valid, "fixture did not produce a valid occurrence for %q", species)
 
+			// Validity is collected in the loop and asserted after it, so the
+			// assertion never lands in the measured path.
+			stayedValid := true
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, valid, _ := rfs.occurrenceAtTime(species, at, settings); !valid {
-					b.Fatal("occurrence became invalid")
+				if _, ok := rfs.occurrenceAtTime(species, at, settings); !ok {
+					stayedValid = false
 				}
 			}
+			require.True(b, stayedValid, "occurrence became invalid during the measured loop")
 		})
 	}
 }

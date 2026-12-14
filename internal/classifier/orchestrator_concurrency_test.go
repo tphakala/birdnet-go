@@ -40,10 +40,10 @@ func TestOrchestrator_AccessorsNilPrimary_NoPanic(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, scores2)
 
-	occurrence, valid, _ := o.GetSpeciesOccurrence("Turdus merula_Common Blackbird")
+	occurrence, valid := o.GetSpeciesOccurrence("Turdus merula_Common Blackbird")
 	assert.Zero(t, occurrence)
 	assert.False(t, valid)
-	occurrence, valid, _ = o.GetSpeciesOccurrenceAtTime("Turdus merula_Common Blackbird", time.Now())
+	occurrence, valid = o.GetSpeciesOccurrenceAtTime("Turdus merula_Common Blackbird", time.Now())
 	assert.Zero(t, occurrence)
 	assert.False(t, valid)
 

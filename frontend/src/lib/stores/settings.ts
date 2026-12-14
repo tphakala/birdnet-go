@@ -128,7 +128,7 @@ export interface FalsePositiveFilterSettings {
 /** A rarity band: species with occurrence below maxOccurrence need minDetections confirmations. */
 export interface RarityBand {
   maxOccurrence: number; // (0, 1]
-  minDetections: number; // 1-10
+  minDetections: number; // 1-5
 }
 
 /** The rarity filter: an on/off switch and the bands that set the confirmations required. */

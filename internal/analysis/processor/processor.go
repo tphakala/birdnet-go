@@ -1367,24 +1367,11 @@ func (p *Processor) shouldFilterDetection(settings *conf.Settings, result datast
 	return false, confidenceThreshold
 }
 
-// isSpeciesExcluded checks if a species (by common or scientific name) matches any entry
-// in the exclude list. Matching is case-insensitive and supports either name form, consistent
-// with the range filter's matchesSpecies logic (see birdnet/range_filter.go).
+// isSpeciesExcluded checks if a species (by common or scientific name) matches any
+// entry in the exclude list. It is speciesMatchesList under the name the exclude path
+// reads by; the include path uses the same matcher, so the two lists cannot drift.
 func isSpeciesExcluded(commonName, scientificName string, excludeList []string) bool {
-	// Canonicalize the detection's scientific name once so an exclude entry the user
-	// keyed on a legacy/alias scientific name still matches a detection that now
-	// carries the canonical name (and vice versa). CanonicalName is identity for
-	// non-aliased names, so non-reclassified species behave exactly as before.
-	canonicalSci := openfauna.CanonicalName(scientificName)
-	for _, excluded := range excludeList {
-		if strings.EqualFold(commonName, excluded) {
-			return true
-		}
-		if scientificName != "" && strings.EqualFold(canonicalSci, openfauna.CanonicalName(excluded)) {
-			return true
-		}
-	}
-	return false
+	return speciesMatchesList(commonName, scientificName, excludeList)
 }
 
 // createDetection creates a detection object with all necessary information.
@@ -1413,9 +1400,8 @@ func (p *Processor) createDetection(settings *conf.Settings, item classifier.Res
 	beginTime := item.StartTime
 	endTime := item.StartTime.Add(normalDetectionWindow(settings))
 
-	// Get occurrence probability for this species at detection time, with the
-	// manual-inclusion provenance the rarity filter needs.
-	occurrence, occurrenceValid, manuallyIncluded := p.Bn.GetSpeciesOccurrenceAtTime(result.Species, item.StartTime)
+	// Get occurrence probability for this species at detection time
+	occurrence, occurrenceValid := p.Bn.GetSpeciesOccurrenceAtTime(result.Species, item.StartTime)
 
 	// Compute detection time once to ensure Result has consistent timestamp
 	// This prevents date mismatch around midnight when time.Now() would be called separately
@@ -1428,7 +1414,7 @@ func (p *Processor) createDetection(settings *conf.Settings, item classifier.Res
 		scientificName, commonName, speciesCode, rawScientificName,
 		float64(result.Confidence),
 		item.Source, "",
-		item.ElapsedTime, occurrence, occurrenceValid, manuallyIncluded,
+		item.ElapsedTime, occurrence, occurrenceValid,
 		item.ModelID,
 		result.Species)
 	detectionResult.ClipName = p.resolveClipName(settings, &detectionResult, scientificName, result.Confidence)
@@ -1478,7 +1464,7 @@ func (p *Processor) createDetectionResult(settings *conf.Settings,
 	scientificName, commonName, speciesCode, rawScientificName string,
 	confidence float64,
 	source datastore.AudioSource, clipName string,
-	elapsedTime time.Duration, occurrence float64, occurrenceValid, manuallyIncluded bool,
+	elapsedTime time.Duration, occurrence float64, occurrenceValid bool,
 	modelID string,
 	rawLabel string) detection.Result {
 
@@ -1497,18 +1483,17 @@ func (p *Processor) createDetectionResult(settings *conf.Settings,
 			Code:              speciesCode,
 			RawScientificName: rawScientificName,
 		},
-		Confidence:              math.Round(confidence*100) / 100,
-		Latitude:                settings.BirdNET.Latitude,
-		Longitude:               settings.BirdNET.Longitude,
-		Threshold:               float64(modelGlobalConfidenceThreshold(settings, modelID)),
-		Sensitivity:             settings.BirdNET.Sensitivity,
-		ClipName:                clipName,
-		ProcessingTime:          elapsedTime,
-		Occurrence:              math.Max(0.0, math.Min(1.0, occurrence)),
-		OccurrenceValid:         occurrenceValid,
-		SpeciesManuallyIncluded: manuallyIncluded,
-		Model:                   classifier.DetectionModelInfoForID(modelID),
-		RawLabel:                rawLabel,
+		Confidence:      math.Round(confidence*100) / 100,
+		Latitude:        settings.BirdNET.Latitude,
+		Longitude:       settings.BirdNET.Longitude,
+		Threshold:       float64(modelGlobalConfidenceThreshold(settings, modelID)),
+		Sensitivity:     settings.BirdNET.Sensitivity,
+		ClipName:        clipName,
+		ProcessingTime:  elapsedTime,
+		Occurrence:      math.Max(0.0, math.Min(1.0, occurrence)),
+		OccurrenceValid: occurrenceValid,
+		Model:           classifier.DetectionModelInfoForID(modelID),
+		RawLabel:        rawLabel,
 	}
 	return result
 }
@@ -1853,6 +1838,7 @@ func (p *Processor) shouldDiscardDetection(item *PendingDetection, settings *con
 			logger.Int("count", item.Count),
 			logger.Int("minimum_required", required.count),
 			logger.Bool("rarity_filter_applied", required.rarityApplied),
+			logger.Int("rarity_band_count", required.bandCount),
 			logger.String("source", p.getDisplayNameForSource(item.Source)),
 			logger.String("operation", "minimum_count_filter"))
 		return true, required.discardReason(item.Count)
@@ -2233,6 +2219,7 @@ func (p *Processor) flushPendingDetections() (pendingCount, flushedCount int) {
 			logger.Int("model_count", len(item.ModelContributions)),
 			logger.Int("required", required.count),
 			logger.Bool("rarity_filter_applied", required.rarityApplied),
+			logger.Int("rarity_band_count", required.bandCount),
 			logger.String("operation", "flush_detection"))
 
 		p.processApprovedDetection(&item, speciesName, settings)

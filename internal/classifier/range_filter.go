@@ -136,6 +136,17 @@ func BuildRangeFilter(o *Orchestrator) error {
 			Build()
 	}
 
+	// The per-day occurrence index is built from this rebuild's inputs: the exclude
+	// list drops a species from it entirely, so an entry cached under the old settings
+	// would keep answering for the new ones until the day rolled over or the backend
+	// reloaded. A rebuild runs on exactly the changes that can move those inputs
+	// (exclude list, range-filter settings, location; the include list comes along with
+	// them, though it cannot move an indexed score, since the index skips the synthetic
+	// override rows). Deferred so a rebuild that fails partway still drops the index it
+	// has invalidated, rather than leaving the stale one to answer for the rest of the
+	// day.
+	defer rfs.invalidateSpeciesCache()
+
 	// Silent threshold clamp, matching the previous BuildRangeFilter (the
 	// getProbableSpecies path logs a warning on an invalid value; this one did not).
 	threshold := settings.BirdNET.RangeFilter.Threshold

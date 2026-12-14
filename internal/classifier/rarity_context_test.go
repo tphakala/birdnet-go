@@ -42,20 +42,19 @@ func publishTestSettings(t *testing.T, settings *conf.Settings) {
 
 func TestBuildOccurrenceIndexAndLookup(t *testing.T) {
 	scores := []SpeciesScore{
-		{Label: aliasCanonicalLabel, Score: 0.4, IsManuallyIncluded: true},
+		{Label: aliasCanonicalLabel, Score: 0.4},
 		{Label: "Turdus merula_Common Blackbird", Score: 0.7},
 	}
 	index := buildOccurrenceIndex(scores)
 
 	tests := []struct {
-		name         string
-		lookup       string
-		wantScore    float64
-		wantFound    bool
-		wantIncluded bool
+		name      string
+		lookup    string
+		wantScore float64
+		wantFound bool
 	}{
-		{name: "exact scientific name", lookup: aliasCanonicalLabel, wantScore: 0.4, wantFound: true, wantIncluded: true},
-		{name: "legacy synonym resolves to the canonical entry", lookup: aliasLegacyLabel, wantScore: 0.4, wantFound: true, wantIncluded: true},
+		{name: "exact scientific name", lookup: aliasCanonicalLabel, wantScore: 0.4, wantFound: true},
+		{name: "legacy synonym resolves to the canonical entry", lookup: aliasLegacyLabel, wantScore: 0.4, wantFound: true},
 		{name: "bare scientific name", lookup: "Turdus merula", wantScore: 0.7, wantFound: true},
 		{name: "case and space are normalized", lookup: "  tURdus MERula  ", wantScore: 0.7, wantFound: true},
 		{name: "absent species", lookup: "Myotis brandtii", wantFound: false},
@@ -66,9 +65,7 @@ func TestBuildOccurrenceIndexAndLookup(t *testing.T) {
 			got, found := lookupOccurrence(index, tt.lookup)
 			assert.Equal(t, tt.wantFound, found)
 			if tt.wantFound {
-				assert.InDelta(t, tt.wantScore, got.score, 0.001)
-				assert.Equal(t, tt.wantIncluded, got.manuallyIncluded,
-					"the index must carry the force-include provenance the rarity filter reads")
+				assert.InDelta(t, tt.wantScore, got, 0.001)
 			}
 		})
 	}
@@ -83,7 +80,7 @@ func TestBuildOccurrenceIndex_IgnoresSyntheticOverrideScores(t *testing.T) {
 
 	got, found := lookupOccurrence(index, aliasLegacyLabel)
 	require.True(t, found)
-	assert.InDelta(t, 0.4, got.score, 0.001,
+	assert.InDelta(t, 0.4, got, 0.001,
 		"legacy alias must resolve to the native geomodel probability, not the override sentinel")
 }
 
@@ -104,11 +101,11 @@ func TestBuildOccurrenceIndex_CollidingSpeciesKeepOwnScores(t *testing.T) {
 
 	gotA, foundA := lookupOccurrence(index, collidingLabelA)
 	require.True(t, foundA)
-	assert.InDelta(t, 0.9, gotA.score, 0.001, "exact name must win over the alias collapse")
+	assert.InDelta(t, 0.9, gotA, 0.001, "exact name must win over the alias collapse")
 
 	gotB, foundB := lookupOccurrence(index, collidingLabelB)
 	require.True(t, foundB)
-	assert.InDelta(t, 0.1, gotB.score, 0.001, "the merged species must keep its own score")
+	assert.InDelta(t, 0.1, gotB, 0.001, "the merged species must keep its own score")
 }
 
 // newAliasedGeomodelBirdNET builds a primary model whose classifier labels use the
@@ -176,14 +173,14 @@ func TestGetSpeciesOccurrenceAtTime_AliasHitsCache(t *testing.T) {
 	o, inner := newAliasedGeomodelBirdNET(t, wantScore)
 	at := time.Date(2026, 5, 14, 12, 0, 0, 0, time.Local)
 
-	got, valid, _ := o.GetSpeciesOccurrenceAtTime(aliasLegacyLabel, at)
+	got, valid := o.GetSpeciesOccurrenceAtTime(aliasLegacyLabel, at)
 	assert.InDelta(t, wantScore, got, 0.001,
 		"legacy classifier label must resolve to the geomodel's canonical score")
 	assert.True(t, valid, "a cached geomodel score is a genuine prediction")
 	require.Equal(t, 1, inner.calls,
 		"first lookup should populate the cache and answer from it, not also run the fallback")
 
-	got, valid, _ = o.GetSpeciesOccurrenceAtTime(aliasLegacyLabel, at)
+	got, valid = o.GetSpeciesOccurrenceAtTime(aliasLegacyLabel, at)
 	assert.InDelta(t, wantScore, got, 0.001)
 	assert.True(t, valid)
 	assert.Equal(t, 1, inner.calls, "second lookup must be served entirely from cache")
@@ -197,7 +194,7 @@ func TestGetSpeciesOccurrenceAtTime_CanonicalNameAlsoResolves(t *testing.T) {
 	o, _ := newAliasedGeomodelBirdNET(t, wantScore)
 	at := time.Date(2026, 5, 14, 12, 0, 0, 0, time.Local)
 
-	got, valid, _ := o.GetSpeciesOccurrenceAtTime(aliasCanonicalLabel, at)
+	got, valid := o.GetSpeciesOccurrenceAtTime(aliasCanonicalLabel, at)
 	assert.InDelta(t, wantScore, got, 0.001)
 	assert.True(t, valid)
 }
@@ -210,13 +207,13 @@ func TestGetSpeciesOccurrenceAtTime_UnknownSpecies(t *testing.T) {
 	o, inner := newAliasedGeomodelBirdNET(t, 0.42)
 	at := time.Date(2026, 5, 14, 12, 0, 0, 0, time.Local)
 
-	got, valid, _ := o.GetSpeciesOccurrenceAtTime("Myotis brandtii_Brandt's Bat", at)
+	got, valid := o.GetSpeciesOccurrenceAtTime("Myotis brandtii_Brandt's Bat", at)
 	assert.InDelta(t, 0.0, got, 0.001, "a species the range filter cannot score has no occurrence")
 	assert.False(t, valid, "a species missing from the prediction has no genuine score")
 	assert.Equal(t, 1, inner.calls,
 		"a species absent from the index must not trigger a second prediction")
 
-	_, _, _ = o.GetSpeciesOccurrenceAtTime("Myotis brandtii_Brandt's Bat", at)
+	_, _ = o.GetSpeciesOccurrenceAtTime("Myotis brandtii_Brandt's Bat", at)
 	assert.Equal(t, 1, inner.calls, "the repeat lookup must be served from the cached index")
 }
 
@@ -232,7 +229,7 @@ func TestGetSpeciesOccurrenceAtTime_InvalidWithoutGenuinePrediction(t *testing.T
 		noLocation := conf.CloneSettings(o.CurrentSettings())
 		noLocation.BirdNET.LocationConfigured = false
 
-		got, valid, _ := o.rangeFilter.occurrenceAtTime(aliasLegacyLabel, at, noLocation)
+		got, valid := o.rangeFilter.occurrenceAtTime(aliasLegacyLabel, at, noLocation)
 		assert.Zero(t, got)
 		assert.False(t, valid, "no location configured must not yield a valid score")
 	})
@@ -254,10 +251,29 @@ func TestGetSpeciesOccurrenceAtTime_InvalidWithoutGenuinePrediction(t *testing.T
 	})
 
 	t.Run("no_backend", func(t *testing.T) {
-		got, valid, _ := newTestRangeFilterService(nil).occurrenceAtTime(aliasLegacyLabel, at, &conf.Settings{})
+		got, valid := newTestRangeFilterService(nil).occurrenceAtTime(aliasLegacyLabel, at, &conf.Settings{})
 		assert.Zero(t, got)
 		assert.False(t, valid, "no backend loaded must not yield a valid score")
 	})
+}
+
+// TestBuildRangeFilter_ClearsOccurrenceCache guards the hot-reload rule for the
+// per-day occurrence index. The index is built from the rebuild's own inputs — the
+// exclude list drops a species from it entirely — while its cache key carries only
+// the day, the location and the model, so an entry cached under the previous settings
+// would keep answering until the day rolled over or the backend reloaded. A rebuild
+// runs on exactly those settings changes, so it must drop the cache.
+func TestBuildRangeFilter_ClearsOccurrenceCache(t *testing.T) {
+	o, _ := newAliasedGeomodelBirdNET(t, 0.42)
+
+	_, valid := o.GetSpeciesOccurrenceAtTime(aliasLegacyLabel, time.Now())
+	require.True(t, valid, "test precondition: the lookup must produce a genuine score")
+	require.Equal(t, 1, o.rangeFilter.speciesCacheLen(),
+		"test precondition: the lookup must have cached the day's index")
+
+	require.NoError(t, BuildRangeFilter(o))
+	assert.Zero(t, o.rangeFilter.speciesCacheLen(),
+		"a range-filter rebuild must drop the occurrence index it was built from")
 }
 
 func TestGetRarityContext_UniversalGeomodel(t *testing.T) {
@@ -390,50 +406,28 @@ func TestGetRarityContext_NilPrimary(t *testing.T) {
 	assert.Same(t, distinct, rc.Settings, "with no primary, GetRarityContext returns the orchestrator's current settings snapshot")
 }
 
-// TestIndexedOccurrence checks that an indexed score is clamped to [0, 1], that the
-// unscored backfill marker is reported as not a valid prediction, and that manual
-// inclusion is reported only alongside a genuine score.
+// TestIndexedOccurrence checks that an indexed score is clamped to [0, 1] and that the unscored backfill marker is reported as not a valid prediction.
 func TestIndexedOccurrence(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name         string
-		entry        occurrenceIndexEntry
-		want         float64
-		wantValid    bool
-		wantIncluded bool
+		name      string
+		indexed   float64
+		want      float64
+		wantValid bool
 	}{
-		{name: "genuine score", entry: occurrenceIndexEntry{score: 0.42}, want: 0.42, wantValid: true},
-		{name: "genuine zero", entry: occurrenceIndexEntry{score: 0}, want: 0, wantValid: true},
-		{name: "above range is clamped", entry: occurrenceIndexEntry{score: 1.5}, want: 1, wantValid: true},
-		{
-			name:         "manually included species carries its provenance",
-			entry:        occurrenceIndexEntry{score: 0.02, manuallyIncluded: true},
-			want:         0.02,
-			wantValid:    true,
-			wantIncluded: true,
-		},
-		{
-			name:      "unscored backfill",
-			entry:     occurrenceIndexEntry{score: unscoredOccurrence, manuallyIncluded: true},
-			want:      0,
-			wantValid: false,
-		},
-		{
-			name:      "NaN",
-			entry:     occurrenceIndexEntry{score: math.NaN(), manuallyIncluded: true},
-			want:      0,
-			wantValid: false,
-		},
+		{name: "genuine score", indexed: 0.42, want: 0.42, wantValid: true},
+		{name: "genuine zero", indexed: 0, want: 0, wantValid: true},
+		{name: "above range is clamped", indexed: 1.5, want: 1, wantValid: true},
+		{name: "unscored backfill", indexed: unscoredOccurrence, want: 0, wantValid: false},
+		{name: "NaN", indexed: math.NaN(), want: 0, wantValid: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, valid, included := indexedOccurrence(tt.entry)
+			got, valid := indexedOccurrence(tt.indexed)
 			assert.InDelta(t, tt.want, got, 0.001)
 			assert.Equal(t, tt.wantValid, valid)
-			assert.Equal(t, tt.wantIncluded, included,
-				"manual inclusion is reported only with a genuine score")
 		})
 	}
 }
@@ -449,10 +443,8 @@ func TestGetSpeciesOccurrenceAtTime_IncludedBelowThresholdKeepsGenuineScore(t *t
 	})
 	at := time.Date(2026, 5, 14, 12, 0, 0, 0, time.Local)
 
-	got, valid, manuallyIncluded := o.GetSpeciesOccurrenceAtTime(aliasCanonicalLabel, at)
+	got, valid := o.GetSpeciesOccurrenceAtTime(aliasCanonicalLabel, at)
 	assert.True(t, valid, "an included species the geomodel scores has a genuine occurrence")
 	assert.InDelta(t, belowThreshold, got, 0.0001,
 		"the genuine geomodel score must be used, not the synthetic override score")
-	assert.True(t, manuallyIncluded,
-		"a species on realtime.species.include must report that provenance, so the rarity filter leaves its count alone")
 }

@@ -20,13 +20,22 @@ const (
 
 // Rarity filter band limits.
 //
-// MaxRarityBandDetections is capped at the number of confirmations a detection can
-// actually collect in the worst supported configuration, so no band can be set to a
-// count that silently discards every species under it. A pending detection collects
-// one hit per analysis window over the detection window (realtime.audio.export.length
-// minus precapture, 15s by default); with the 3s BirdNET clip and no overlap
-// configured that is 5 windows. Overlap only produces more windows, so 5 is reachable
-// everywhere the default export length applies.
+// MaxRarityBandDetections bounds what a band may ask for. A pending detection gains
+// one confirmation per analysis window over the window it is held for
+// (realtime.audio.export.length minus precapture, 12s by default), so at the 3s
+// BirdNET clip it reaches 12s/3s = 4 with no overlap, and more as birdnet.overlap
+// shortens the step. The bound is a guard against a count no configuration can
+// deliver; it is not a promise that the default configuration reaches it.
+//
+// A short detection window holds fewer windows than a saved band asks for, and
+// validation does not reject that: export length, precapture and overlap are the
+// user's to set, and changing one must not make a saved band unsaveable. The flush
+// path caps the count the rarity filter requires at the windows the item's own
+// collection window holds (reachableConfirmations in
+// internal/analysis/processor/rarity_filter.go), so a band can never require a count
+// its window cannot deliver and discard every species under it. That cap applies to
+// the rarity count alone: the false positive filter's own count is scaled to a fixed
+// reference window and is not capped there.
 const (
 	MinRarityBandDetections = 1  // Smallest confirmation count a rarity band may require
 	MaxRarityBandDetections = 5  // Largest confirmation count a rarity band may require

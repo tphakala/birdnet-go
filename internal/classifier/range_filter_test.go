@@ -905,13 +905,13 @@ func TestScoreProbableSpecies_ReturnsUnmappedAddedCount(t *testing.T) {
 	for _, label := range []string{"Ficedula hypoleuca_Pied Flycatcher", "Regulus regulus_Goldcrest"} {
 		indexed, found := lookupOccurrence(index, label)
 		require.True(t, found, "backfilled species must stay indexed (cache-hit path)")
-		occurrence, valid, _ := indexedOccurrence(indexed)
+		occurrence, valid := indexedOccurrence(indexed)
 		assert.Zero(t, occurrence)
 		assert.False(t, valid, "unmapped backfill %s must not read as a genuine zero", label)
 	}
 	indexed, found := lookupOccurrence(index, "Turdus merula_Common Blackbird")
 	require.True(t, found)
-	occurrence, valid, _ := indexedOccurrence(indexed)
+	occurrence, valid := indexedOccurrence(indexed)
 	assert.InDelta(t, 0.9, occurrence, 0.001)
 	assert.True(t, valid)
 

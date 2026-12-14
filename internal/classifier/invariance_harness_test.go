@@ -123,7 +123,7 @@ func buildInvarianceSnapshot(t *testing.T) rangeFilterInvarianceSnapshot {
 	occurrence := make([]occurrenceProbe, 0, 3)
 	for _, sp := range []string{"Turdus merula", "Parus major", "Corvus corax"} {
 		got, found := lookupOccurrence(idx, sp)
-		occurrence = append(occurrence, occurrenceProbe{Species: sp, Score: got.score, Found: found})
+		occurrence = append(occurrence, occurrenceProbe{Species: sp, Score: got, Found: found})
 	}
 
 	require.NoError(t, BuildRangeFilter(o))

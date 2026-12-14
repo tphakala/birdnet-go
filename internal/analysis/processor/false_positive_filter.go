@@ -129,11 +129,38 @@ func MinDetectionsForModel(settings *conf.Settings, modelID string, baseOverlap 
 // derives its step from the effective base overlap in
 // calculateMinDetectionsFromSettings.
 func minDetectionsForSpec(settings *conf.Settings, modelID string, spec classifier.ModelSpec, baseOverlap time.Duration) int {
-	if spec.ClipLength > 0 && (spec.ClipLength != classifier.AnalysisBaseClipLength || spec.StepSamples > 0) {
+	if usesOwnBufferCadence(spec) {
 		step := spec.BufferInterval(classifier.ResolveModelOverlap(modelID, spec, baseOverlap)).Seconds()
 		return minDetectionsForSegment(step, settings.Realtime.FalsePositiveFilter.Level)
 	}
 	return calculateMinDetectionsFromSettings(settings, baseOverlap)
+}
+
+// usesOwnBufferCadence reports whether a model derives its analysis step from its own
+// buffer rather than from the 3s BirdNET base clip and the effective base overlap: a
+// clip length of its own (e.g. Perch 5s), or a fixed StepSamples.
+func usesOwnBufferCadence(spec classifier.ModelSpec) bool {
+	return spec.ClipLength > 0 && (spec.ClipLength != classifier.AnalysisBaseClipLength || spec.StepSamples > 0)
+}
+
+// analysisStepForModel returns how often a model produces a new analysis window, i.e.
+// how often a pending detection of that model can gain a confirmation. It follows the
+// same split as minDetectionsForSpec: a model with its own buffer cadence reports that
+// cadence, every other model the 3s base clip less the effective base overlap. Both
+// branches are floored so a caller may divide by the result, but not by the same
+// value: BufferInterval floors at classifier.minAnalysisStep (1ms), while the bird
+// path floors at minBirdAnalysisStep (100ms), the coarser value the false positive
+// filter already assumes on that path.
+//
+// The bat model is not special-cased here, so its fixed 50% overlap is not reflected;
+// bat-group models never reach this helper (effectiveMinDetections returns first).
+//
+// baseOverlap is the effective base overlap; see Processor.effectiveBaseOverlap.
+func analysisStepForModel(settings *conf.Settings, modelID string, baseOverlap time.Duration) time.Duration {
+	if spec, ok := classifier.RegistrySpec(modelID, settings); ok && usesOwnBufferCadence(spec) {
+		return spec.BufferInterval(classifier.ResolveModelOverlap(modelID, spec, baseOverlap))
+	}
+	return max(classifier.AnalysisBaseClipLength-baseOverlap, minBirdAnalysisStep)
 }
 
 // Shared constants for the false-positive confirmation-count math.
@@ -146,6 +173,12 @@ const (
 	fpMinSegmentLength = 0.1
 	// fpEpsilon absorbs floating-point rounding before Ceil (e.g. 5.0000000003).
 	fpEpsilon = 1e-9
+	// minBirdAnalysisStep floors the 3s-clip analysis step analysisStepForModel
+	// reports, so a caller may divide by it. Derived from fpMinSegmentLength rather
+	// than restated, since it is that same floor in the duration domain. The false
+	// positive filter's own overlap caps at 2.8s and never reaches it; a hand-set
+	// birdnet.overlap above 2.9s does, which only makes the derived cap more generous.
+	minBirdAnalysisStep = time.Duration(fpMinSegmentLength * float64(time.Second))
 )
 
 // minDetectionsForSegment computes the minimum number of confirming detections

@@ -115,13 +115,6 @@ type Result struct {
 	// it never mistakes "no data" for "extremely rare" (#3935).
 	OccurrenceValid bool
 
-	// SpeciesManuallyIncluded is true when the user named this species in
-	// realtime.species.include. Runtime-only, resolved with Occurrence from the same
-	// range-filter lookup. The rarity filter leaves a force-included species'
-	// confirmation count alone: the user added it because it is locally rare, so the
-	// filter must not hold back the very detections the list exists to admit.
-	SpeciesManuallyIncluded bool
-
 	// OriginalSpecies is the model's own pick, set once a reviewer has changed the
 	// species and kept when it is changed back. It is zero when the species was never
 	// changed. Only the enhanced (v2) database reads set it and saves ignore it. Its
