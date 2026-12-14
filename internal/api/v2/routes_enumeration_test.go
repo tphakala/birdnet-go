@@ -139,6 +139,8 @@ var publicReadRoutes = map[string]bool{
 // protectedReadRoutes lists the GET routes outside authOnlyPrefixes that
 // require authentication, with where each is registered.
 var protectedReadRoutes = map[string]bool{
+	// Live audio settings gate the audio domain spectrum endpoint.
+	"GET /api/v2/streams/hls/spectrum": true,
 	// Registered in the auth domain's protected group (auth/auth.go, RegisterRoutes).
 	"GET /api/v2/auth/status": true,
 	// Registered in the privacy domain's protected group (privacy/privacy.go, RegisterRoutes).

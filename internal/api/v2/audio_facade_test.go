@@ -39,6 +39,7 @@ func TestIsPrivateModeExempt(t *testing.T) {
 		{http.MethodPost, apiV2Prefix + audioapi.HLSGroupPath + audioapi.HLSStartPath},
 		{http.MethodPost, apiV2Prefix + audioapi.HLSGroupPath + audioapi.HLSHeartbeatPath},
 		{http.MethodGet, apiV2Prefix + audioapi.HLSGroupPath + audioapi.HLSStatusPath},
+		{http.MethodGet, apiV2Prefix + audioapi.HLSGroupPath + audioapi.HLSSpectrumPath},
 		{http.MethodGet, apiV2Prefix + audioapi.HLSGroupPath + audioapi.HLSTokenGroupPath + audioapi.HLSPlaylistPath},
 		{http.MethodGet, apiV2Prefix + audioapi.HLSGroupPath + audioapi.HLSTokenGroupPath + audioapi.HLSContentPath},
 	}
@@ -66,6 +67,7 @@ func TestIsPrivateModeExempt(t *testing.T) {
 		{http.MethodGet, "/api/v2/streams/sources"},
 		{http.MethodGet, "/health"},
 		// Method mismatches must NOT match the allow-list.
+		{http.MethodPost, apiV2Prefix + audioapi.HLSGroupPath + audioapi.HLSSpectrumPath},
 		{http.MethodGet, apiV2Prefix + authapi.AuthGroupPath + authapi.AuthLoginPath}, // login is POST-only
 		{http.MethodPost, apiV2Prefix + app.AppConfigEndpoint},                        // config is GET-only
 		{http.MethodDelete, apiV2Prefix + app.AppConfigEndpoint},
