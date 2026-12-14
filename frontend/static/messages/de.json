@@ -672,6 +672,13 @@
       "page": "Seite {current} von {total}",
       "goToPrevious": "Zur vorherigen Seite",
       "goToNext": "Zur nächsten Seite"
+    },
+    "box": {
+      "placeholder": "Erkennungen durchsuchen",
+      "clearSearch": "Suche löschen",
+      "removeFilter": "Filter entfernen",
+      "filterSyntax": "Filtersyntax:",
+      "removeFromHistory": "Aus dem Verlauf entfernen"
     }
   },
   "error": {

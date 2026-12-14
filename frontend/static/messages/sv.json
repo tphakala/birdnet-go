@@ -672,6 +672,13 @@
       "page": "Sida {current} av {total}",
       "goToPrevious": "Gå till föregående sida",
       "goToNext": "Gå till nästa sida"
+    },
+    "box": {
+      "placeholder": "Sök detektioner",
+      "clearSearch": "Rensa sökning",
+      "removeFilter": "Ta bort filter",
+      "filterSyntax": "Filtersyntax:",
+      "removeFromHistory": "Ta bort från historik"
     }
   },
   "error": {

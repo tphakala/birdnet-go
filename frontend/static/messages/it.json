@@ -672,6 +672,13 @@
       "page": "Pagina {current} di {total}",
       "goToPrevious": "Vai alla pagina precedente",
       "goToNext": "Vai alla pagina successiva"
+    },
+    "box": {
+      "placeholder": "Cerca rilevamenti",
+      "clearSearch": "Cancella ricerca",
+      "removeFilter": "Rimuovi filtro",
+      "filterSyntax": "Sintassi dei filtri:",
+      "removeFromHistory": "Rimuovi dalla cronologia"
     }
   },
   "error": {

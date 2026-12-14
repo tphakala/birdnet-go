@@ -11,6 +11,7 @@
   import { X, Search, Filter, Clock, TriangleAlert } from '@lucide/svelte';
   import { dropdown } from '$lib/utils/transitions';
   import { safeArrayAccess } from '$lib/utils/security';
+  import { t } from '$lib/i18n';
 
   interface Props {
     className?: string;
@@ -25,7 +26,7 @@
 
   let {
     className = '',
-    placeholder = 'Search detections',
+    placeholder,
     value = '',
     onSearch,
     onNavigate,
@@ -33,6 +34,8 @@
     showOnPages = ['dashboard', 'detections'],
     currentPage = 'dashboard',
   }: Props = $props();
+
+  let effectivePlaceholder = $derived(placeholder ?? t('search.box.placeholder'));
 
   // Use untrack to explicitly capture initial value without creating dependency
   let searchQuery = $state(untrack(() => value));
@@ -428,8 +431,8 @@
           onkeydown={handleKeyDown}
           onfocus={handleFocus}
           onblur={handleBlur}
-          aria-label={placeholder}
-          {placeholder}
+          aria-label={effectivePlaceholder}
+          placeholder={effectivePlaceholder}
           autocomplete="off"
           class={inputClasses}
         />
@@ -440,7 +443,7 @@
             type="button"
             onclick={clearSearch}
             class="absolute inset-y-0 right-8 sm:right-10 flex items-center pr-2 hover:bg-[var(--color-base-200)] rounded-full"
-            aria-label="Clear search"
+            aria-label={t('search.box.clearSearch')}
           >
             <X class="size-4 text-[var(--color-base-content)]/60" />
           </button>
@@ -473,7 +476,7 @@
                       type="button"
                       onclick={() => removeFilter(index)}
                       class="btn btn-ghost btn-xs btn-circle"
-                      aria-label="Remove filter"
+                      aria-label={t('search.box.removeFilter')}
                     >
                       <X class="size-3" />
                     </button>
@@ -499,7 +502,7 @@
               <div
                 class="text-xs text-[var(--color-base-content)]/60 border-t border-[var(--color-base-300)] pt-2"
               >
-                <p class="font-medium mb-1">Filter Syntax:</p>
+                <p class="font-medium mb-1">{t('search.box.filterSyntax')}</p>
                 <p>confidence:>85, time:dawn, date:today, verified:true</p>
               </div>
             {/if}
@@ -546,7 +549,7 @@
                       removeFromHistory(suggestion);
                     }}
                     class="opacity-0 group-hover:opacity-100 hover:opacity-100 p-2 mr-2 hover:bg-[var(--color-base-300)] rounded-sm"
-                    aria-label="Remove from history"
+                    aria-label={t('search.box.removeFromHistory')}
                   >
                     <X class="size-4" />
                   </button>

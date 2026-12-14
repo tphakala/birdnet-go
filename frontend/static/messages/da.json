@@ -672,6 +672,13 @@
       "page": "Side {current} af {total}",
       "goToPrevious": "Gå til forrige side",
       "goToNext": "Gå til næste side"
+    },
+    "box": {
+      "placeholder": "Søg i detektioner",
+      "clearSearch": "Ryd søgning",
+      "removeFilter": "Fjern filter",
+      "filterSyntax": "Filtersyntaks:",
+      "removeFromHistory": "Fjern fra historik"
     }
   },
   "error": {

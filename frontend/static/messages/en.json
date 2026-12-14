@@ -672,6 +672,13 @@
       "page": "Page {current} of {total}",
       "goToPrevious": "Go to previous page",
       "goToNext": "Go to next page"
+    },
+    "box": {
+      "placeholder": "Search detections",
+      "clearSearch": "Clear search",
+      "removeFilter": "Remove filter",
+      "filterSyntax": "Filter Syntax:",
+      "removeFromHistory": "Remove from history"
     }
   },
   "error": {
