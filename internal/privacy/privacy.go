@@ -929,9 +929,12 @@ func RedactURLUserinfo(raw string) string {
 // the user, so this function redacts only the userinfo of each URL-like segment
 // and leaves the rest of the name intact.
 //
-// A segment is a run of bytes containing no white space, "?" or "#", so
-// credentials in a query, in a fragment, or in a second URL later in the label
-// are redacted as well.
+// The label is split on white space into tokens, and each token on "?" and "#"
+// into segments, so credentials in a query, in a fragment, or in a second URL
+// later in the label are redacted as well. A "?" or "#" that falls inside an
+// authority is the exception: it is an unencoded character of the password
+// ("rtsp://admin:P#ss@cam"), not a separator, and the token is redacted whole
+// so that the half after it cannot survive.
 //
 // Within a segment the authority starts after "://" or a leading "//", and ends
 // at the first "/". Credentials are taken to be present when:
@@ -962,10 +965,10 @@ func RedactLabelUserinfo(label string) string {
 	out.Grow(len(label))
 	start := 0
 	for i := 0; i <= len(label); i++ {
-		if i < len(label) && !isLabelSegmentBreak(label[i]) {
+		if i < len(label) && !isLabelWhitespace(label[i]) {
 			continue
 		}
-		out.WriteString(redactLabelSegment(label[start:i]))
+		out.WriteString(redactLabelToken(label[start:i]))
 		if i < len(label) {
 			out.WriteByte(label[i])
 		}
@@ -974,15 +977,72 @@ func RedactLabelUserinfo(label string) string {
 	return out.String()
 }
 
-// isLabelSegmentBreak reports whether c ends a label segment: white space, or
-// the "?" and "#" that separate a URL from its query and fragment.
-func isLabelSegmentBreak(c byte) bool {
+// isLabelWhitespace reports whether c separates two tokens of a label.
+func isLabelWhitespace(c byte) bool {
 	switch c {
-	case ' ', '\t', '\n', '\r', '\v', '\f', '?', '#':
+	case ' ', '\t', '\n', '\r', '\v', '\f':
 		return true
 	default:
 		return false
 	}
+}
+
+// redactLabelToken redacts the credentials of one white-space-free token.
+//
+// A userinfo normally lies within one "?"/"#" segment, so the token is cut at
+// those and each piece judged on its own, which leaves a query or fragment that
+// merely holds an "@" intact. The exception is tried first: an unencoded "?" or
+// "#" inside a password ("rtsp://admin:P#ss@cam") puts the cut in the middle of
+// the credentials, and judging the pieces separately would publish the half
+// after the cut.
+func redactLabelToken(tok string) string {
+	if redacted, ok := redactSplitUserinfo(tok); ok {
+		return redacted
+	}
+
+	var out strings.Builder
+	out.Grow(len(tok))
+	start := 0
+	for i := 0; i <= len(tok); i++ {
+		if i < len(tok) && tok[i] != '?' && tok[i] != '#' {
+			continue
+		}
+		out.WriteString(redactLabelSegment(tok[start:i]))
+		if i < len(tok) {
+			out.WriteByte(tok[i])
+		}
+		start = i + 1
+	}
+	return out.String()
+}
+
+// redactSplitUserinfo redacts a userinfo that a raw "?" or "#" cut in two, and
+// reports whether it did. Camera passwords often hold a "#", and a pasted
+// connection string rarely percent-encodes it.
+//
+// The cut must land inside the authority, before any "/": past that the
+// authority is closed, and a later "@" belongs to a path, query or fragment
+// that redactLabelSegment judges on its own. The authority must also carry the
+// ":" of a "user:password" pair and be followed by the "@" closing the userinfo.
+// A host and port cut by a "?" whose query holds an "@" has that same shape and
+// is redacted too, as with a port and an "@" in the path.
+func redactSplitUserinfo(tok string) (string, bool) {
+	start := labelAuthorityStart(tok)
+	rest := tok[start:]
+
+	cut := strings.IndexAny(rest, "/?#")
+	if cut < 0 || rest[cut] == '/' {
+		return "", false
+	}
+	authority := rest[:cut]
+	if !strings.Contains(authority, ":") || strings.Contains(authority, "@") {
+		return "", false
+	}
+	at := strings.IndexByte(rest[cut:], '@')
+	if at < 0 {
+		return "", false
+	}
+	return tok[:start] + RedactedMarker + rest[cut+at:], true
 }
 
 // redactLabelSegment replaces the credentials of one label segment, which holds

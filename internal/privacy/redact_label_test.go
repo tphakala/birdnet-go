@@ -56,6 +56,14 @@ func TestRedactLabelUserinfo(t *testing.T) {
 		// Ambiguous: a port with an "@" in the path is shaped exactly like a
 		// password holding a raw "/", so it is redacted.
 		{"port then at sign in the path", "rtsp://cam:554/live@main", "rtsp://[REDACTED]@main"},
+		{"port then at sign in a query", "https://cam.local:8080?user=a@b", "https://[REDACTED]@b"},
+
+		// An unencoded "?" or "#" inside the password cuts the credentials in
+		// two. The half after the cut must not survive.
+		{"hash in the password", "rtsp://admin:P#ssw0rd@cam/live", "rtsp://[REDACTED]@cam/live"},
+		{"question mark in the password", "rtsp://admin:P?ssw0rd@cam/live", "rtsp://[REDACTED]@cam/live"},
+		{"digits before a hash in the password", "rtsp://admin:12#secret@cam", "rtsp://[REDACTED]@cam"},
+		{"hash in a scheme-less password", "admin:P#ssw0rd@cam/live", "[REDACTED]@cam/live"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -98,6 +106,10 @@ func TestRedactLabelUserinfoNeverLeaksSecret(t *testing.T) {
 		"cam rtsp://admin:" + secret + "@host/live",
 		"rtsp://admin:" + secret,
 		"rtsp://admin:" + secret + "@[2001:db8::1]:554/live",
+		"rtsp://admin:P#" + secret + "@host/live",
+		"rtsp://admin:12?" + secret + "@host",
+		"rtsp://admin:" + secret + "#more@host/live",
+		"admin:P#" + secret + "@host/live",
 	}
 	for _, in := range labels {
 		got := RedactLabelUserinfo(in)
