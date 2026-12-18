@@ -487,6 +487,31 @@ describe('ActionMenu', () => {
     expect(incorrectItem.textContent).toContain('✗');
   });
 
+  it('renders a "Reference sounds" link built from the common name', async () => {
+    render(ActionMenu, {
+      props: { detection: createMockDetection({ commonName: 'American Robin' }) },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /actions menu/i }));
+
+    const link = screen.getByRole('menuitem', { name: /reference sounds/i });
+    expect(link).toHaveAttribute(
+      'href',
+      'https://www.allaboutbirds.org/guide/American_Robin/sounds'
+    );
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('closes the menu after the reference sounds link is clicked', async () => {
+    render(ActionMenu, { props: { detection: createMockDetection() } });
+    await fireEvent.click(screen.getByRole('button', { name: /actions menu/i }));
+
+    const link = screen.getByRole('menuitem', { name: /reference sounds/i });
+    await fireEvent.click(link);
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
   it('re-anchors the open menu when its size changes', async () => {
     // The shared ResizeObserver mock never calls back; this one calls back for the elements it
     // observes, so a size change only reaches the component through observe()

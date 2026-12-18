@@ -63,3 +63,38 @@ describe('IdentityCard photo credit', () => {
     ).toBe('https://creativecommons.org/licenses/by/4.0/');
   });
 });
+
+describe('IdentityCard species reference links', () => {
+  afterEach(() => cleanup());
+
+  function references(commonName: string, displayName = commonName) {
+    const { container } = render(IdentityCard, {
+      props: {
+        detection: { ...detection, commonName },
+        displayName,
+        predictionCount: 0,
+        onShowPredictions: vi.fn(),
+      },
+    });
+    return container.querySelectorAll<HTMLAnchorElement>('.dd-identity-reference');
+  }
+
+  it('links to the All About Birds guide and the Wikipedia article', () => {
+    const links = references('Gray Catbird');
+    expect(links).toHaveLength(2);
+    expect(links[0].getAttribute('href')).toBe(
+      'https://www.allaboutbirds.org/guide/Gray_Catbird/id'
+    );
+    expect(links[1].getAttribute('href')).toBe('https://en.wikipedia.org/wiki/Gray_Catbird');
+    links.forEach(link => {
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    });
+  });
+
+  // A blank common name would build a guide URL for a page that does not exist,
+  // so the links are omitted rather than rendered broken.
+  it('omits both links when the detection has no common name', () => {
+    expect(references('   ', 'Dumetella carolinensis')).toHaveLength(0);
+  });
+});

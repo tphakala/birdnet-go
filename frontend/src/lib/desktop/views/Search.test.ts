@@ -5,6 +5,7 @@ import Search from './Search.svelte';
 
 const SEARCH_ENDPOINT = '/api/v2/search';
 const DETECTION_ENDPOINT = '/api/v2/detections/';
+const DETAIL_REQUEST_PATTERN = /\/api\/v2\/detections\/\d+(?:[?#]|$)/;
 const SPECTROGRAM_ENDPOINT = '/api/v2/spectrogram/';
 // Rate the stubbed detail endpoint resolves, and the rate one search row carries.
 const RESOLVED_RATE = 384_000;
@@ -69,8 +70,10 @@ function stubFetch(rows: unknown[]) {
     return Promise.resolve(jsonResponse({ data: [] }));
   });
   vi.stubGlobal('fetch', fetchMock);
+  // Only the per-detection detail requests: the page also hydrates the excluded
+  // species list from /api/v2/detections/ignored, which is not a rate lookup.
   const detailCalls = () =>
-    fetchMock.mock.calls.map(call => String(call[0])).filter(u => u.includes(DETECTION_ENDPOINT));
+    fetchMock.mock.calls.map(call => String(call[0])).filter(u => DETAIL_REQUEST_PATTERN.test(u));
   return { detailCalls };
 }
 
