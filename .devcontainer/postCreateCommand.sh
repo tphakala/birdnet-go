@@ -7,7 +7,7 @@ echo "Setting up BirdNET-Go development environment..."
 sudo apt-get update -q
 
 # Install required runtime dependencies
-sudo apt-get install -y ca-certificates libasound2 ffmpeg sox alsa-utils
+sudo apt-get install -y ca-certificates libasound2 ffmpeg alsa-utils
 
 # Install development tools (git is already included)
 sudo apt-get install -y nano vim curl wget git dialog build-essential fish socat
@@ -102,10 +102,11 @@ cd /workspaces/birdnet-go
 # Install Go development tools
 echo "Installing Go tools..."
 go install github.com/air-verse/air@latest
-# Pin to the v2 module path and the same version CI uses (.github/workflows/golangci-lint.yml, Taskfile.yml).
+# Pin to the v2 module path and the same version CI uses (.github/workflows/golangci-lint.yml,
+# GOLANGCI_LINT_VERSION in Taskfile.yml, .husky/pre-commit).
 # The legacy v1 path (github.com/golangci/golangci-lint/cmd/golangci-lint) installs golangci-lint v1,
 # which cannot read this project's v2 .golangci.yaml config.
-go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2
+go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 go install golang.org/x/tools/gopls@latest
 go install github.com/go-delve/delve/cmd/dlv@latest
 go install golang.org/x/tools/cmd/goimports@latest

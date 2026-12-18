@@ -12,56 +12,17 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tphakala/birdnet-go/internal/analysis/processor"
 	"github.com/tphakala/birdnet-go/internal/api/v2/apitest"
 	"github.com/tphakala/birdnet-go/internal/audiocore"
 	"github.com/tphakala/birdnet-go/internal/classifier"
+	"github.com/tphakala/birdnet-go/internal/classifier/cadence"
 	"github.com/tphakala/birdnet-go/internal/classifier/inferencestats"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/hwprofile"
+	"github.com/tphakala/birdnet-go/internal/inference"
 	"github.com/tphakala/birdnet-go/internal/observability"
 )
-
-// TestBuildSourceAttachments verifies that buildSourceAttachments correctly
-// routes audio sources to their configured model, or to the primary fallback
-// when no configured model resolves to a loaded model.
-func TestBuildSourceAttachments(t *testing.T) {
-	t.Parallel()
-
-	// classifier.DefaultModelVersion is the registry key for the primary BirdNET model.
-	const primaryID = classifier.DefaultModelVersion
-
-	// Two loaded models: the primary BirdNET and Perch.
-	models := []classifier.ModelInfo{
-		{ID: primaryID},
-		{ID: classifier.RegistryIDPerchV2},
-	}
-
-	settings := &conf.Settings{}
-	// Front Yard uses conf.ModelIDPerchV2 ("perch_v2"), which ResolveConfigModelID
-	// maps to classifier.RegistryIDPerchV2 ("Perch_V2"). Fallback must be false.
-	settings.Realtime.Audio.Sources = []conf.AudioSourceConfig{
-		{Name: "Front Yard", Models: []string{conf.ModelIDPerchV2}},
-		{Name: "Garage", Models: nil}, // no models: falls back to primary
-	}
-	settings.Realtime.RTSP.Streams = []conf.StreamConfig{
-		{Name: "Cam1", Type: "rtsp", Models: []string{"unknown_model"}}, // unresolved: falls back to primary
-	}
-
-	got := buildSourceAttachments(settings, models, []string{primaryID}, nil)
-
-	// Perch_V2 should have exactly Front Yard, attached without fallback.
-	perch := got[classifier.RegistryIDPerchV2]
-	require.Len(t, perch, 1, "Perch_V2 attachments")
-	assert.Equal(t, "Front Yard", perch[0].Name, "Perch_V2 source name")
-	assert.False(t, perch[0].Fallback, "Perch_V2 source must not be a fallback")
-
-	// Primary should have Garage and Cam1, both as fallbacks.
-	prim := got[primaryID]
-	require.Len(t, prim, 2, "primary attachments must have 2 entries (Garage, Cam1)")
-	for _, s := range prim {
-		assert.True(t, s.Fallback, "primary attachment %q should have Fallback=true", s.Name)
-	}
-}
 
 // TestBuildSourceAttachments_ResolvesButNotLoaded verifies that a source whose
 // config model alias resolves to a registry ID, but that registry ID is NOT in
@@ -260,68 +221,19 @@ func TestApplyRuntimeBackend(t *testing.T) {
 	})
 }
 
-// TestGetInferenceStatus_HTTP200 verifies that GetInferenceStatus returns HTTP
-// 200 and a valid InferenceStatusResponse whose TFLite backend availability
-// tracks the compiled-in state (true by default, false under the notflite build
-// tag). It uses an apitest.NewCore-backed Handler over httptest to exercise the
-// handler without starting any background goroutines.
-func TestGetInferenceStatus_HTTP200(t *testing.T) {
-	// NOT parallel: apitest.NewCore publishes settings to the process-global snapshot.
-	e := echo.New()
-	controller := &Handler{Core: apitest.NewCore(t, apitest.WithEcho(e))}
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v2/system/inference", http.NoBody)
-	rec := httptest.NewRecorder()
-	ctx := e.NewContext(req, rec)
-
-	require.NoError(t, controller.GetInferenceStatus(ctx))
-	assert.Equal(t, http.StatusOK, rec.Code)
-
-	var resp InferenceStatusResponse
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp), "response body must unmarshal to InferenceStatusResponse")
-	assert.Equal(t, hwprofile.TFLiteLinked(), resp.Backends.TFLite.Available, "TFLite backend availability must match the compiled-in state (false under the notflite build tag)")
-	assert.NotZero(t, resp.SnapshotAtUnix, "SnapshotAtUnix must be a non-zero Unix timestamp")
-}
-
-// TestGetInferenceStatus_NoModelFieldsContract pins the Phase 4 no-model fields the
-// dashboard gates on: defaultTargets is always an array (never null), and
-// acousticModelsState is always present. This is the producer-side check that guards the
-// full-stack field-consumption contract (model de-privilege epic, Phase 4): with no
-// orchestrator wired (bare Core) the targets are empty and the state is "".
-func TestGetInferenceStatus_NoModelFieldsContract(t *testing.T) {
-	// NOT parallel: apitest.NewCore publishes settings to the process-global snapshot.
-	e := echo.New()
-	controller := &Handler{Core: apitest.NewCore(t, apitest.WithEcho(e))}
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v2/system/inference", http.NoBody)
-	rec := httptest.NewRecorder()
-	ctx := e.NewContext(req, rec)
-
-	require.NoError(t, controller.GetInferenceStatus(ctx))
-	assert.Equal(t, http.StatusOK, rec.Code)
-
-	// Assert against the raw JSON so a null-vs-[] regression (which a typed decode hides)
-	// is caught: the frontend indexes defaultTargets.
-	var raw map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
-
-	dt, ok := raw["defaultTargets"]
-	require.True(t, ok, "defaultTargets must always be present")
-	assert.Equal(t, "[]", string(dt), "defaultTargets must marshal as an empty array (never null) with no orchestrator")
-
-	st, ok := raw["acousticModelsState"]
-	require.True(t, ok, "acousticModelsState must always be present")
-	assert.Equal(t, `""`, string(st), "acousticModelsState is empty with no orchestrator")
-}
-
-// eventInferenceTopologyChangedName is asserted against the package constant so
-// the SSE event name stays the single source of truth shared with the frontend.
-const eventInferenceTopologyChangedName = "system.inference_topology_changed"
-
-// TestGetInferenceStatus_AudioBlock verifies that GetInferenceStatus returns an
-// audio block with the expected metric key for queue depth and a non-negative
-// queue capacity matching RouteInboxCapacity.
-func TestGetInferenceStatus_AudioBlock(t *testing.T) {
+// TestGetInferenceStatus_BareCore pins what GetInferenceStatus returns for a bare
+// Core with no orchestrator wired, from one request through an
+// apitest.NewCore-backed Handler over httptest (no background goroutines):
+//   - HTTP 200 and a body that decodes to InferenceStatusResponse, with a
+//     non-zero SnapshotAtUnix;
+//   - the TFLite backend and its capability token follow the build tag, not a
+//     hardcoded true, so a notflite build is not offered models it cannot run;
+//   - the no-model fields the dashboard gates on: defaultTargets is always an
+//     array (never null) and acousticModelsState is always present, empty here.
+//     Both are read from the raw JSON because a typed decode hides null versus [];
+//   - the audio block carries the shared queue depth metric key, the queue
+//     capacity equals RouteInboxCapacity, and the depth is not negative.
+func TestGetInferenceStatus_BareCore(t *testing.T) {
 	// NOT parallel: apitest.NewCore publishes settings to the process-global snapshot.
 	e := echo.New()
 	controller := &Handler{Core: apitest.NewCore(t, apitest.WithEcho(e))}
@@ -334,7 +246,23 @@ func TestGetInferenceStatus_AudioBlock(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	var resp InferenceStatusResponse
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp), "response body must unmarshal to InferenceStatusResponse")
+	assert.NotZero(t, resp.SnapshotAtUnix, "SnapshotAtUnix must be a non-zero Unix timestamp")
+	assert.Equal(t, hwprofile.TFLiteLinked(), resp.Backends.TFLite.Available, "TFLite backend availability must match the compiled-in state (false under the notflite build tag)")
+	assert.Equal(t, hwprofile.TFLiteLinked(),
+		slices.Contains(resp.Hardware.Capabilities, hwprofile.CapTFLite),
+		"the capability token must agree with the backend the build actually links")
+
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+
+	dt, ok := raw["defaultTargets"]
+	require.True(t, ok, "defaultTargets must always be present")
+	assert.Equal(t, "[]", string(dt), "defaultTargets must marshal as an empty array (never null) with no orchestrator")
+
+	st, ok := raw["acousticModelsState"]
+	require.True(t, ok, "acousticModelsState must always be present")
+	assert.Equal(t, `""`, string(st), "acousticModelsState is empty with no orchestrator")
 
 	assert.Equal(t, observability.MetricKeyAudioQueueDepthAggregate, resp.Audio.MetricKeys.QueueDepth,
 		"audio.metricKeys.queueDepth must match the shared constant")
@@ -342,6 +270,41 @@ func TestGetInferenceStatus_AudioBlock(t *testing.T) {
 		"audio.queueCapacity must equal RouteInboxCapacity")
 	assert.GreaterOrEqual(t, resp.Audio.QueueDepth, 0, "audio.queueDepth must be non-negative")
 }
+
+// TestGetInferenceStatus_AnalysisCadenceFromPublishedPlan pins the handler
+// wiring of analysisCadence: with an orchestrator attached, the response carries
+// the published plan's status and overlaps.
+func TestGetInferenceStatus_AnalysisCadenceFromPublishedPlan(t *testing.T) {
+	// NOT parallel: apitest.NewCore publishes settings to the process-global snapshot.
+	e := echo.New()
+	core := apitest.NewCore(t, apitest.WithEcho(e))
+	orch := &classifier.Orchestrator{}
+	orch.SetCadencePlan(&cadence.Plan{
+		ConfiguredBaseOverlap: 2800 * time.Millisecond,
+		EffectiveBaseOverlap:  1800 * time.Millisecond,
+		Status:                cadence.StatusCapped,
+	})
+	core.Processor = &processor.Processor{Bn: orch}
+	controller := &Handler{Core: core}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v2/system/inference", http.NoBody)
+	rec := httptest.NewRecorder()
+	ctx := e.NewContext(req, rec)
+
+	require.NoError(t, controller.GetInferenceStatus(ctx))
+	assert.Equal(t, http.StatusOK, rec.Code)
+
+	var resp InferenceStatusResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.NotNil(t, resp.AnalysisCadence, "a published plan must be reported")
+	assert.Equal(t, "capped", resp.AnalysisCadence.Status)
+	assert.InDelta(t, 2.8, resp.AnalysisCadence.ConfiguredOverlapSec, 1e-9)
+	assert.InDelta(t, 1.8, resp.AnalysisCadence.EffectiveOverlapSec, 1e-9)
+}
+
+// eventInferenceTopologyChangedName is asserted against the package constant so
+// the SSE event name stays the single source of truth shared with the frontend.
+const eventInferenceTopologyChangedName = "system.inference_topology_changed"
 
 // TestVADStatusInfo_JSONContract pins the wire field names of the VAD block and
 // the omitempty behaviour the frontend InferenceVAD type depends on.
@@ -662,29 +625,6 @@ func TestBuildHardwareInfo(t *testing.T) {
 // predate the hardware profile and the frontend already reads them, so the
 // extension has to be additive: renaming or retyping any of them is a breaking
 // change this test is here to catch.
-// TestGetInferenceStatus_TFLiteFollowsTheBuildTag pins the endpoint to the
-// compile-time fact rather than a hardcoded true. Hardcoding it fed straight
-// into capability derivation, which would have offered a notflite build models
-// it cannot execute.
-func TestGetInferenceStatus_TFLiteFollowsTheBuildTag(t *testing.T) {
-	t.Parallel()
-
-	e := echo.New()
-	rec := httptest.NewRecorder()
-	ctx := e.NewContext(httptest.NewRequest(http.MethodGet, "/api/v2/system/inference", http.NoBody), rec)
-	h := &Handler{Core: apitest.NewCore(t)}
-
-	require.NoError(t, h.GetInferenceStatus(ctx))
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	var resp InferenceStatusResponse
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	assert.Equal(t, hwprofile.TFLiteLinked(), resp.Backends.TFLite.Available)
-	assert.Equal(t, hwprofile.TFLiteLinked(),
-		slices.Contains(resp.Hardware.Capabilities, hwprofile.CapTFLite),
-		"the capability token must agree with the backend the build actually links")
-}
-
 func TestHardwareInfo_JSONContract(t *testing.T) {
 	t.Parallel()
 
@@ -844,39 +784,32 @@ func TestBuildSourceAttachments_LiveRouterState(t *testing.T) {
 		require.Len(t, prim, 1)
 		assert.False(t, prim[0].NotRunning)
 	})
-}
 
-// TestBuildSourceAttachments_RTSPStream covers an RTSP stream source (the
-// reporters run RTSP; only audio.sources were covered before). An assigned model
-// that the router does not feed for the stream is marked NotRunning.
-func TestBuildSourceAttachments_RTSPStream(t *testing.T) {
-	t.Parallel()
+	t.Run("rtsp stream assigned but not routed is marked not running", func(t *testing.T) {
+		t.Parallel()
 
-	const primaryID = classifier.DefaultModelVersion
-	models := []classifier.ModelInfo{
-		{ID: primaryID},
-		{ID: classifier.RegistryIDPerchV2},
-	}
+		// A stream comes from Realtime.RTSP.Streams, not from the audio sources the
+		// other subtests configure.
+		rtspSettings := &conf.Settings{}
+		rtspSettings.Realtime.RTSP.Streams = []conf.StreamConfig{
+			{Name: "Cam1", Type: "rtsp", Models: []string{conf.ModelIDBirdNET, conf.ModelIDPerchV2}},
+		}
 
-	settings := &conf.Settings{}
-	settings.Realtime.RTSP.Streams = []conf.StreamConfig{
-		{Name: "Cam1", Type: "rtsp", Models: []string{conf.ModelIDBirdNET, conf.ModelIDPerchV2}},
-	}
+		// The router feeds only BirdNET for this stream; Perch is assigned but idle.
+		running := map[string]map[string]bool{"Cam1": {primaryID: true}}
 
-	// The router feeds only BirdNET for this stream; Perch is assigned but idle.
-	running := map[string]map[string]bool{"Cam1": {primaryID: true}}
+		got := buildSourceAttachments(rtspSettings, models, []string{primaryID}, running)
 
-	got := buildSourceAttachments(settings, models, []string{primaryID}, running)
+		perch := got[classifier.RegistryIDPerchV2]
+		require.Len(t, perch, 1)
+		assert.Equal(t, "Cam1", perch[0].Name)
+		assert.Equal(t, "rtsp", perch[0].Type)
+		assert.True(t, perch[0].NotRunning, "the assigned but unrouted Perch model on the RTSP stream")
 
-	perch := got[classifier.RegistryIDPerchV2]
-	require.Len(t, perch, 1)
-	assert.Equal(t, "Cam1", perch[0].Name)
-	assert.Equal(t, "rtsp", perch[0].Type)
-	assert.True(t, perch[0].NotRunning, "the assigned but unrouted Perch model on the RTSP stream")
-
-	prim := got[primaryID]
-	require.Len(t, prim, 1)
-	assert.False(t, prim[0].NotRunning, "BirdNET is genuinely routed for the stream")
+		prim := got[primaryID]
+		require.Len(t, prim, 1)
+		assert.False(t, prim[0].NotRunning, "BirdNET is genuinely routed for the stream")
+	})
 }
 
 // TestBuildSourceAttachments_FallbackRowCarriesLiveness pins that the
@@ -961,14 +894,14 @@ func TestBuildModelHealth(t *testing.T) {
 	}{
 		{
 			name: "idle before the first window",
-			in:   classifier.ModelInferenceHealth{},
+			in:   classifier.ModelInferenceHealth{FailureThreshold: classifier.InferenceFailureNoticeThreshold},
 			want: ModelHealthInfo{State: modelHealthIdle, FailureThreshold: classifier.InferenceFailureNoticeThreshold},
 		},
 		{
 			name: "ok with a short failure run",
 			in: classifier.ModelInferenceHealth{
 				ConsecutiveFailures: 2, InferenceCount: 50, LastInferenceAt: at, LastSuccessAt: at.Add(-time.Minute),
-				ErrorClass: classifier.InferenceErrorClassOther,
+				FailureThreshold: classifier.InferenceFailureNoticeThreshold, ErrorClass: classifier.InferenceErrorClassOther,
 			},
 			want: ModelHealthInfo{
 				State: modelHealthOK, ConsecutiveFailures: 2, FailureThreshold: classifier.InferenceFailureNoticeThreshold,
@@ -980,11 +913,22 @@ func TestBuildModelHealth(t *testing.T) {
 			name: "failing, never succeeded",
 			in: classifier.ModelInferenceHealth{
 				ConsecutiveFailures: 20, InferenceCount: 20, LastInferenceAt: at, Failing: true,
-				ErrorClass: classifier.InferenceErrorClassNonFinite,
+				FailureThreshold: classifier.InferenceFailureNoticeThreshold, ErrorClass: classifier.InferenceErrorClassNonFinite,
 			},
 			want: ModelHealthInfo{
 				State: modelHealthFailing, ConsecutiveFailures: 20, FailureThreshold: classifier.InferenceFailureNoticeThreshold,
 				InferenceCount: 20, LastInferenceAtUnix: at.Unix(), ErrorClass: classifier.InferenceErrorClassNonFinite,
+			},
+		},
+		{
+			name: "failing from the first GPU fault window",
+			in: classifier.ModelInferenceHealth{
+				ConsecutiveFailures: 1, InferenceCount: 1, LastInferenceAt: at, Failing: true,
+				FailureThreshold: 1, ErrorClass: classifier.InferenceErrorClassGPUFault,
+			},
+			want: ModelHealthInfo{
+				State: modelHealthFailing, ConsecutiveFailures: 1, FailureThreshold: 1,
+				InferenceCount: 1, LastInferenceAtUnix: at.Unix(), ErrorClass: classifier.InferenceErrorClassGPUFault,
 			},
 		},
 	}
@@ -1022,4 +966,36 @@ func TestModelHealthInfo_JSONFieldNames(t *testing.T) {
 	raw, err = json.Marshal(InferenceModelStatus{ID: "m", Health: &ModelHealthInfo{State: modelHealthIdle}})
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"health":{"state":"idle"`)
+}
+
+// TestOpenVINOGPUStatuses pins the wire shape of backends.openvino.gpus: the id
+// is the enumerated OpenVINO name, the name and type are the probe's best-effort
+// values, and a host without GPUs omits the field.
+func TestOpenVINOGPUStatuses(t *testing.T) {
+	t.Parallel()
+
+	assert.Nil(t, openVINOGPUStatuses(nil))
+
+	got := openVINOGPUStatuses([]inference.OpenVINODevice{
+		{Name: "GPU.0", Type: "integrated", FullName: "Intel(R) UHD Graphics 730 (iGPU)"},
+		{Name: "GPU.1"},
+	})
+	assert.Equal(t, []OpenVINOGPUStatus{
+		{ID: "GPU.0", Name: "Intel(R) UHD Graphics 730 (iGPU)", Type: "integrated"},
+		{ID: "GPU.1"},
+	}, got)
+
+	raw, err := json.Marshal(OpenVINOBackendStatus{Supported: true, GPUs: got})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"supported":true,"active":false,"gpus":[`+
+		`{"id":"GPU.0","name":"Intel(R) UHD Graphics 730 (iGPU)","type":"integrated"},`+
+		`{"id":"GPU.1"}]}`, string(raw))
+
+	raw, err = json.Marshal(OpenVINOBackendStatus{Supported: true})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"supported":true,"active":false}`, string(raw), "no gpus key without GPUs")
+
+	raw, err = json.Marshal(OpenVINOBackendStatus{Supported: true, GPUFailed: true})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"supported":true,"active":false,"gpuFailed":true}`, string(raw), "gpuFailed is the wire name the frontend reads")
 }

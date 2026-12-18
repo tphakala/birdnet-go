@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tphakala/birdnet-go/internal/ebird"
@@ -152,7 +153,9 @@ var birdnetSynonyms = map[string]string{
 	"spodiornis rusticus": "emberiza rustica",
 }
 
-// TaxonomyDatabase represents the complete genus/family taxonomy database
+// TaxonomyDatabase represents the complete genus/family taxonomy database.
+// A database returned by LoadTaxonomyDatabase is shared by every caller and is
+// read-only.
 type TaxonomyDatabase struct {
 	Version      string                     `json:"version"`
 	Description  string                     `json:"description"`
@@ -194,8 +197,19 @@ type SpeciesTreeResult struct {
 	TotalInFamily   int                 `json:"total_in_family"`
 }
 
-// LoadTaxonomyDatabase loads the embedded genus taxonomy database
+// loadSharedTaxonomyDatabase decodes the embedded JSON once per process.
+var loadSharedTaxonomyDatabase = sync.OnceValues(loadTaxonomyDatabase)
+
+// LoadTaxonomyDatabase returns the embedded genus taxonomy database, decoded on
+// the first call. Every caller gets the same instance, so callers must not
+// modify it or anything it points to (its maps, the *GenusMetadata and
+// *FamilyMetadata values, or their slices).
 func LoadTaxonomyDatabase() (*TaxonomyDatabase, error) {
+	return loadSharedTaxonomyDatabase()
+}
+
+// loadTaxonomyDatabase decodes and normalizes the embedded genus taxonomy database.
+func loadTaxonomyDatabase() (*TaxonomyDatabase, error) {
 	var db TaxonomyDatabase
 
 	if err := json.Unmarshal(genusTaxonomyData, &db); err != nil {

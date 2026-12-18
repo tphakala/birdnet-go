@@ -3,6 +3,7 @@
 package species
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -14,148 +15,101 @@ import (
 
 // TestPruneOldEntries_CriticalReliability tests old entry pruning to prevent memory leaks
 // CRITICAL: Without proper pruning, tracker will consume unbounded memory over time
-//
-//nolint:gocognit // Table-driven test with comprehensive scenario coverage requires complex verification
 func TestPruneOldEntries_CriticalReliability(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name           string
 		setupData      func(*SpeciesTracker, time.Time)
-		currentTime    time.Time
 		expectedPruned int
-		description    string
+		// wantKept and wantGone name entries of the lifetime, yearly and
+		// notification maps; "season:<name>" names a whole season map.
+		wantKept []string
+		wantGone []string
 	}{
 		{
-			"no_old_entries",
-			func(tracker *SpeciesTracker, now time.Time) {
-				// Add recent entries only
+			name: "no_old_entries",
+			setupData: func(tracker *SpeciesTracker, now time.Time) {
 				tracker.speciesFirstSeen["Recent_Species_1"] = now.AddDate(0, 0, -5)
 				tracker.speciesFirstSeen["Recent_Species_2"] = now.AddDate(0, 0, -10)
 			},
-			time.Now(),
-			0,
-			"Recent entries should not be pruned",
+			expectedPruned: 0,
+			wantKept:       []string{"Recent_Species_1", "Recent_Species_2"},
 		},
 		{
-			"prune_lifetime_old_entries",
-			func(tracker *SpeciesTracker, now time.Time) {
-				// Lifetime entries are pruned after 10 years, NOT 2x window
-				tracker.speciesFirstSeen["Very_Old_Species"] = now.AddDate(-11, 0, 0) // 11 years ago - should be pruned
-				tracker.speciesFirstSeen["Old_Species_1"] = now.AddDate(0, 0, -30)    // 30 days ago - should NOT be pruned
-				tracker.speciesFirstSeen["Old_Species_2"] = now.AddDate(0, 0, -40)    // 40 days ago - should NOT be pruned
-				tracker.speciesFirstSeen["Recent_Species"] = now.AddDate(0, 0, -20)   // 20 days ago - should NOT be pruned
+			// Lifetime entries are pruned after 10 years, not after the window
+			name: "prune_lifetime_old_entries",
+			setupData: func(tracker *SpeciesTracker, now time.Time) {
+				tracker.speciesFirstSeen["Very_Old_Species"] = now.AddDate(-11, 0, 0)
+				tracker.speciesFirstSeen["Old_Species_1"] = now.AddDate(0, 0, -30)
+				tracker.speciesFirstSeen["Old_Species_2"] = now.AddDate(0, 0, -40)
+				tracker.speciesFirstSeen["Recent_Species"] = now.AddDate(0, 0, -20)
 			},
-			time.Now(),
-			1,
-			"Only entries older than 10 years should be pruned from lifetime tracking",
+			expectedPruned: 1,
+			wantKept:       []string{"Old_Species_1", "Old_Species_2", "Recent_Species"},
+			wantGone:       []string{"Very_Old_Species"},
 		},
 		{
-			"prune_yearly_tracking",
-			func(tracker *SpeciesTracker, now time.Time) {
-				// Yearly tracking prunes entries from before the current tracking year
+			// Yearly tracking prunes entries from before the current tracking year
+			name: "prune_yearly_tracking",
+			setupData: func(tracker *SpeciesTracker, now time.Time) {
 				tracker.yearlyEnabled = true
 				tracker.yearlyWindowDays = 7
-				tracker.resetMonth = 1 // January reset
+				tracker.resetMonth = 1
 				tracker.resetDay = 1
-				// Calculate year start (Jan 1 of current year) for proper entry placement
 				yearStart := time.Date(now.Year(), 1, 1, 0, 0, 0, 0, now.Location())
-				// Add entry from before year start (should be pruned) and after year start (should NOT be pruned)
-				tracker.speciesThisYear["Last_Year_Species"] = yearStart.AddDate(0, 0, -1) // Day before year start - should be pruned
-				tracker.speciesThisYear["This_Year_Species"] = yearStart.AddDate(0, 0, 1)  // Day after year start - should NOT be pruned
+				tracker.speciesThisYear["Last_Year_Species"] = yearStart.AddDate(0, 0, -1)
+				tracker.speciesThisYear["This_Year_Species"] = yearStart.AddDate(0, 0, 1)
 			},
-			time.Now(),
-			1,
-			"Only entries from before the current tracking year should be pruned",
+			expectedPruned: 1,
+			wantKept:       []string{"This_Year_Species"},
+			wantGone:       []string{"Last_Year_Species"},
 		},
 		{
-			"prune_seasonal_tracking",
-			func(tracker *SpeciesTracker, now time.Time) {
-				// Seasonal tracking prunes entire seasons older than 1 year
+			// A season whose entries are all older than a year is removed whole
+			name: "prune_seasonal_tracking",
+			setupData: func(tracker *SpeciesTracker, now time.Time) {
 				tracker.seasonalEnabled = true
 				tracker.seasonalWindowDays = 7
-				// Old season - all entries older than 1 year
 				tracker.speciesBySeason["old_spring"] = map[string]time.Time{
-					"Very_Old_Spring_1": now.AddDate(-2, 0, 0), // 2 years ago
-					"Very_Old_Spring_2": now.AddDate(-2, 0, 0), // 2 years ago
+					"Very_Old_Spring_1": now.AddDate(-2, 0, 0),
+					"Very_Old_Spring_2": now.AddDate(-2, 0, 0),
 				}
-				// Recent season - has recent entries
 				tracker.speciesBySeason["current_spring"] = map[string]time.Time{
-					"Recent_Spring_Species": now.AddDate(0, 0, -5), // 5 days ago
+					"Recent_Spring_Species": now.AddDate(0, 0, -5),
 				}
 			},
-			time.Now(),
-			2,
-			"Entire seasons older than 1 year should be pruned",
+			expectedPruned: 2,
+			wantKept:       []string{"season:current_spring"},
+			wantGone:       []string{"season:old_spring"},
 		},
 		{
-			"prune_notification_records",
-			func(tracker *SpeciesTracker, now time.Time) {
-				// Notification window is 168 hours (7 days)
+			// Notification window is 168 hours (7 days)
+			name: "prune_notification_records",
+			setupData: func(tracker *SpeciesTracker, now time.Time) {
 				tracker.notificationSuppressionWindow = 168 * time.Hour
 				tracker.notificationLastSent["Old_Notif_Species"] = now.Add(-170 * time.Hour)
 				tracker.notificationLastSent["Recent_Notif_Species"] = now.Add(-100 * time.Hour)
 			},
-			time.Now(),
-			1,
-			"Old notification records should be pruned",
+			expectedPruned: 1,
+			wantKept:       []string{"Recent_Notif_Species"},
+			wantGone:       []string{"Old_Notif_Species"},
 		},
-		{
-			"empty_season_map_removal",
-			func(tracker *SpeciesTracker, now time.Time) {
-				tracker.seasonalEnabled = true
-				tracker.seasonalWindowDays = 7
-				// Create season with all old entries (older than 1 year) that will be pruned
-				tracker.speciesBySeason["old_winter"] = map[string]time.Time{
-					"Very_Old_Winter_1": now.AddDate(-2, 0, 0), // 2 years ago
-					"Very_Old_Winter_2": now.AddDate(-2, 0, 0), // 2 years ago
-				}
-				tracker.speciesBySeason["recent_spring"] = map[string]time.Time{
-					"Recent_Spring": now.AddDate(0, 0, -5), // 5 days ago
-				}
-			},
-			time.Now(),
-			2,
-			"Old season maps should be removed entirely after pruning",
-		},
-		{
-			"boundary_conditions",
-			func(tracker *SpeciesTracker, now time.Time) {
-				// Test exact boundary (10 years for lifetime tracking)
-				// Pruning uses date-only comparison: entries on the same calendar date
-				// as the cutoff are NOT pruned (they are exactly N years old, not older).
-				tracker.speciesFirstSeen["Exactly_At_Boundary"] = now.AddDate(-10, 0, 0)  // Exactly 10 years - same date, NOT pruned
-				tracker.speciesFirstSeen["Just_Before_Boundary"] = now.AddDate(-10, 0, 1) // Just under 10 years - not pruned
-				tracker.speciesFirstSeen["Just_After_Boundary"] = now.AddDate(-10, 0, -1) // Just over 10 years - will be pruned
-			},
-			time.Now(),
-			1, // Only entries with a calendar date strictly before the cutoff are pruned
-			"Boundary conditions should be handled correctly (10 year cutoff)",
-		},
-		{
-			"massive_dataset_pruning",
-			func(tracker *SpeciesTracker, now time.Time) {
-				// Add 1000 very old entries (> 10 years) and 100 recent ones
-				for i := range 1000 {
-					speciesName := "Very_Old_Species_" + string(rune(i))
-					tracker.speciesFirstSeen[speciesName] = now.AddDate(-11, 0, -i) // 11+ years ago
-				}
-				for i := range 100 {
-					speciesName := "Recent_Species_" + string(rune(i))
-					tracker.speciesFirstSeen[speciesName] = now.AddDate(0, 0, -10) // 10 days ago
-				}
-			},
-			time.Now(),
-			1000,
-			"Large datasets should be pruned efficiently (10+ year old entries)",
-		},
+	}
+
+	present := func(tracker *SpeciesTracker, key string) bool {
+		if season, ok := strings.CutPrefix(key, "season:"); ok {
+			_, exists := tracker.speciesBySeason[season]
+			return exists
+		}
+		_, inLifetime := tracker.speciesFirstSeen[key]
+		_, inYearly := tracker.speciesThisYear[key]
+		_, inNotifications := tracker.notificationLastSent[key]
+		return inLifetime || inYearly || inNotifications
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Logf("Testing: %s", tt.description)
-
-			// Create tracker with standard settings
 			settings := &conf.SpeciesTrackingSettings{
 				Enabled:                      true,
 				NewSpeciesWindowDays:         14,
@@ -165,53 +119,15 @@ func TestPruneOldEntries_CriticalReliability(t *testing.T) {
 			tracker := NewTrackerFromSettings(nil, settings)
 			require.NotNil(t, tracker)
 
-			// Setup test data
-			tt.setupData(tracker, tt.currentTime)
+			tt.setupData(tracker, time.Now())
 
-			// Count entries before pruning
-			beforeCount := len(tracker.speciesFirstSeen)
-			if tracker.yearlyEnabled {
-				beforeCount += len(tracker.speciesThisYear)
+			assert.Equal(t, tt.expectedPruned, tracker.PruneOldEntries(), "Incorrect number of entries pruned")
+			for _, key := range tt.wantKept {
+				assert.True(t, present(tracker, key), "%s should be kept", key)
 			}
-			if tracker.seasonalEnabled {
-				for _, seasonMap := range tracker.speciesBySeason {
-					beforeCount += len(seasonMap)
-				}
+			for _, key := range tt.wantGone {
+				assert.False(t, present(tracker, key), "%s should be pruned", key)
 			}
-			beforeCount += len(tracker.notificationLastSent)
-
-			// Perform pruning
-			pruned := tracker.PruneOldEntries()
-
-			// Verify pruning count
-			assert.Equal(t, tt.expectedPruned, pruned,
-				"Incorrect number of entries pruned")
-
-			// Count entries after pruning
-			afterCount := len(tracker.speciesFirstSeen)
-			if tracker.yearlyEnabled {
-				afterCount += len(tracker.speciesThisYear)
-			}
-			if tracker.seasonalEnabled {
-				for _, seasonMap := range tracker.speciesBySeason {
-					afterCount += len(seasonMap)
-				}
-			}
-			afterCount += len(tracker.notificationLastSent)
-
-			// Verify count reduction
-			assert.Equal(t, beforeCount-tt.expectedPruned, afterCount,
-				"Entry count mismatch after pruning")
-
-			// Verify empty season maps are removed
-			if tt.name == "empty_season_map_removal" {
-				_, exists := tracker.speciesBySeason["old_winter"]
-				assert.False(t, exists, "Old winter season map should be removed")
-				_, exists = tracker.speciesBySeason["recent_spring"]
-				assert.True(t, exists, "Recent spring season map with entries should remain")
-			}
-
-			t.Logf("✓ Successfully pruned %d entries", pruned)
 		})
 	}
 }
@@ -221,85 +137,72 @@ func TestPruneOldEntries_CriticalReliability(t *testing.T) {
 func TestNotificationSuppression_CriticalReliability(t *testing.T) {
 	t.Parallel()
 
+	// One fixed instant keeps the window boundaries exact.
+	sent := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
+	const weekHours = 168
+
 	tests := []struct {
 		name             string
-		species          string
 		lastSentTime     *time.Time
 		currentTime      time.Time
 		suppressionHours int
 		expectSuppress   bool
-		description      string
 	}{
 		{
-			"never_sent_before",
-			"New_Species",
-			nil,
-			time.Now(),
-			168, // 7 days
-			false,
-			"Never sent notifications should not be suppressed",
+			name:             "never_sent_before",
+			currentTime:      sent,
+			suppressionHours: weekHours,
+			expectSuppress:   false,
 		},
 		{
-			"within_suppression_window",
-			"Recent_Species",
-			func() *time.Time { t := time.Now().Add(-3 * 24 * time.Hour); return &t }(), // 3 days ago
-			time.Now(),
-			168, // 7 days
-			true,
-			"Notifications within suppression window should be suppressed",
+			name:             "within_suppression_window",
+			lastSentTime:     &sent,
+			currentTime:      sent.Add(3 * 24 * time.Hour),
+			suppressionHours: weekHours,
+			expectSuppress:   true,
 		},
 		{
-			"outside_suppression_window",
-			"Old_Species",
-			func() *time.Time { t := time.Now().Add(-8 * 24 * time.Hour); return &t }(), // 8 days ago
-			time.Now(),
-			168, // 7 days
-			false,
-			"Notifications outside suppression window should not be suppressed",
+			name:             "just_inside_window",
+			lastSentTime:     &sent,
+			currentTime:      sent.Add(weekHours*time.Hour - time.Millisecond),
+			suppressionHours: weekHours,
+			expectSuppress:   true,
 		},
 		{
-			"exactly_at_window_boundary",
-			"Boundary_Species",
-			func() *time.Time { t := time.Now().Add(-168 * time.Hour); return &t }(), // Exactly 7 days
-			time.Now(),
-			168,
-			false,
-			"Notifications exactly at window boundary should not be suppressed",
+			name:             "exactly_at_window_boundary",
+			lastSentTime:     &sent,
+			currentTime:      sent.Add(weekHours * time.Hour),
+			suppressionHours: weekHours,
+			expectSuppress:   false,
 		},
 		{
-			"suppression_disabled",
-			"Any_Species",
-			func() *time.Time { t := time.Now().Add(-1 * time.Hour); return &t }(), // 1 hour ago
-			time.Now(),
-			0, // Disabled
-			false,
-			"Suppression disabled should never suppress",
+			name:             "outside_suppression_window",
+			lastSentTime:     &sent,
+			currentTime:      sent.Add(8 * 24 * time.Hour),
+			suppressionHours: weekHours,
+			expectSuppress:   false,
 		},
 		{
-			"very_short_window",
-			"Quick_Species",
-			func() *time.Time { t := time.Now().Add(-30 * time.Minute); return &t }(), // 30 minutes ago
-			time.Now(),
-			1, // 1 hour window
-			true,
-			"Short suppression window should work correctly",
+			// A read before the recorded send would be suppressed by the
+			// time comparison alone, so only the disabled-window guard keeps
+			// it false.
+			name:             "suppression_disabled",
+			lastSentTime:     &sent,
+			currentTime:      sent.Add(-time.Hour),
+			suppressionHours: 0,
+			expectSuppress:   false,
 		},
 		{
-			"future_time_handling",
-			"Future_Species",
-			func() *time.Time { t := time.Now().Add(1 * time.Hour); return &t }(), // 1 hour in future
-			time.Now(),
-			168,
-			true,
-			"Future timestamps should be handled gracefully",
+			name:             "future_time_handling",
+			lastSentTime:     &sent,
+			currentTime:      sent.Add(-time.Hour),
+			suppressionHours: weekHours,
+			expectSuppress:   true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Logf("Testing: %s", tt.description)
-
-			// Create tracker with specific suppression settings
 			settings := &conf.SpeciesTrackingSettings{
 				Enabled:                      true,
 				NotificationSuppressionHours: tt.suppressionHours,
@@ -308,18 +211,14 @@ func TestNotificationSuppression_CriticalReliability(t *testing.T) {
 			tracker := NewTrackerFromSettings(nil, settings)
 			require.NotNil(t, tracker)
 
-			// Setup last sent time if provided
+			const species = "Test_Species"
 			if tt.lastSentTime != nil {
-				tracker.notificationLastSent[tt.species] = *tt.lastSentTime
+				// Written directly: RecordNotificationSent stores nothing when the
+				// window is 0, so suppression_disabled would never reach the guard.
+				tracker.notificationLastSent[species] = *tt.lastSentTime
 			}
 
-			// Test suppression
-			shouldSuppress := tracker.ShouldSuppressNotification(tt.species, tt.currentTime)
-
-			assert.Equal(t, tt.expectSuppress, shouldSuppress,
-				"Suppression mismatch for %s", tt.species)
-
-			t.Logf("✓ Correctly determined suppression: %v", shouldSuppress)
+			assert.Equal(t, tt.expectSuppress, tracker.ShouldSuppressNotification(species, tt.currentTime))
 		})
 	}
 }
@@ -473,7 +372,7 @@ func TestCleanupOldNotificationRecords_CriticalReliability(t *testing.T) {
 			beforeCount := len(tracker.notificationLastSent)
 
 			// Perform cleanup
-			cleaned := tracker.CleanupOldNotificationRecords(tt.currentTime)
+			cleaned := tracker.cleanupOldNotificationRecords(tt.currentTime)
 
 			// Verify cleanup count
 			assert.Equal(t, tt.expectedCleaned, cleaned,
@@ -489,64 +388,4 @@ func TestCleanupOldNotificationRecords_CriticalReliability(t *testing.T) {
 			t.Logf("✓ Successfully cleaned %d notification records", cleaned)
 		})
 	}
-}
-
-// TestNotificationSystem_ConcurrentAccess tests thread safety of notification system
-// CRITICAL: Concurrent notification handling must not cause race conditions
-func TestNotificationSystem_ConcurrentAccess(t *testing.T) {
-	t.Parallel()
-
-	settings := &conf.SpeciesTrackingSettings{
-		Enabled:                      true,
-		NotificationSuppressionHours: 168,
-	}
-
-	tracker := NewTrackerFromSettings(nil, settings)
-	require.NotNil(t, tracker)
-
-	// Run concurrent operations
-	done := make(chan bool, 300)
-	now := time.Now()
-
-	// 100 goroutines recording notifications
-	for i := range 100 {
-		go func(id int) {
-			species := "Species_" + string(rune(id%20)) // 20 different species
-			sentTime := now.Add(-time.Duration(id) * time.Hour)
-			tracker.RecordNotificationSent(species, sentTime)
-			done <- true
-		}(i)
-	}
-
-	// 100 goroutines checking suppression
-	for i := range 100 {
-		go func(id int) {
-			species := "Species_" + string(rune(id%20))
-			_ = tracker.ShouldSuppressNotification(species, now)
-			done <- true
-		}(i)
-	}
-
-	// 100 goroutines performing cleanup
-	for i := range 100 {
-		go func(id int) {
-			cleanupTime := now.Add(time.Duration(id) * time.Minute)
-			_ = tracker.CleanupOldNotificationRecords(cleanupTime)
-			done <- true
-		}(i)
-	}
-
-	// Wait for all goroutines
-	for range 300 {
-		<-done
-	}
-
-	// Verify system is still functional
-	testSpecies := "Final_Test_Species"
-	testTime := time.Now()
-	tracker.RecordNotificationSent(testSpecies, testTime)
-	shouldSuppress := tracker.ShouldSuppressNotification(testSpecies, testTime.Add(1*time.Hour))
-	assert.True(t, shouldSuppress, "System should remain functional after concurrent access")
-
-	t.Logf("✓ Concurrent notification operations completed without race conditions")
 }

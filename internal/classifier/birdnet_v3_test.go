@@ -68,21 +68,26 @@ func TestParseBirdNETV3Labels(t *testing.T) {
 	}
 }
 
-// TestParseBirdNETV3Labels_LargeFile checks the parser handles a full-size label
-// file (11,560 classes) without truncation and preserves order.
+// TestParseBirdNETV3Labels_LargeFile checks that a label file larger than the
+// scanner's initial buffer (labelScannerInitialBufBytes) is parsed without
+// truncation and keeps its order, so the lines around the first buffer boundary
+// still come back whole. The input stops at the first whole line past that
+// boundary.
 func TestParseBirdNETV3Labels_LargeFile(t *testing.T) {
 	t.Parallel()
 
-	const n = 11560
 	var sb strings.Builder
-	for i := range n {
-		fmt.Fprintf(&sb, "Genus%d_Common %d\n", i, i)
+	n := 0
+	for sb.Len() <= labelScannerInitialBufBytes {
+		fmt.Fprintf(&sb, "Genus%d_Common %d\n", n, n)
+		n++
 	}
 	got, err := ParseBirdNETV3Labels([]byte(sb.String()))
 	require.NoError(t, err)
 	require.Len(t, got, n)
 	// Order is preserved: spot-check first, middle, and last labels.
 	assert.Equal(t, "Genus0_Common 0", got[0])
-	assert.Equal(t, "Genus5780_Common 5780", got[5780])
-	assert.Equal(t, "Genus11559_Common 11559", got[n-1])
+	mid := n / 2
+	assert.Equal(t, fmt.Sprintf("Genus%d_Common %d", mid, mid), got[mid])
+	assert.Equal(t, fmt.Sprintf("Genus%d_Common %d", n-1, n-1), got[n-1])
 }

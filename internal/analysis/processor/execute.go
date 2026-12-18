@@ -8,14 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/tphakala/birdnet-go/internal/conf"
-	"github.com/tphakala/birdnet-go/internal/datastore"
 	"github.com/tphakala/birdnet-go/internal/detection"
 	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/logger"
@@ -323,20 +321,6 @@ func getCleanEnvironment() []string {
 	}
 
 	return env
-}
-
-// getNoteValueByName retrieves a value from a Note by field name using reflection
-func getNoteValueByName(note *datastore.Note, paramName string) any {
-	val := reflect.ValueOf(*note)
-	fieldVal := val.FieldByName(paramName)
-
-	// Check if the field is valid (exists in the struct) and can be interfaced
-	if fieldVal.IsValid() && fieldVal.CanInterface() {
-		return fieldVal.Interface()
-	}
-
-	// Return nil or an appropriate zero value if the field does not exist
-	return nil
 }
 
 // getResultValueByName retrieves a value from a Result by parameter name using explicit mapping.

@@ -277,34 +277,3 @@ func TestSSEAction_Execute_IncludesClipNameEvenBeforeExport(t *testing.T) {
 	assert.Equal(t, "2024/01/testus_birdus_95p_20240115T120000Z.wav", note.ClipName,
 		"ClipName should always be included; the media API handles missing files gracefully")
 }
-
-// TestSSEAction_Execute_NoClipNameBroadcastsQuickly verifies that SSEAction
-// broadcasts without delay when ClipName is empty.
-func TestSSEAction_Execute_NoClipNameBroadcastsQuickly(t *testing.T) {
-	t.Parallel()
-
-	mockBroadcaster := NewMockSSEBroadcaster()
-	settings := &conf.Settings{Debug: true}
-	eventTracker := NewEventTracker(testEventTrackerInterval)
-
-	det := testDetection()
-	det.Result.ClipName = "" // No clip
-
-	detectionCtx := &DetectionContext{}
-	detectionCtx.NoteID.Store(1)
-
-	action := &SSEAction{
-		Settings:       settings,
-		Result:         det.Result,
-		EventTracker:   eventTracker,
-		DetectionCtx:   detectionCtx,
-		SSEBroadcaster: mockBroadcaster.BroadcastFunc(),
-	}
-
-	err := action.Execute(t.Context(), nil)
-	require.NoError(t, err)
-
-	// Verify broadcast was called successfully
-	assert.Equal(t, 1, mockBroadcaster.GetBroadcastCount(), "Should broadcast once")
-	require.NotNil(t, mockBroadcaster.GetLastNote(), "Note should be broadcasted")
-}

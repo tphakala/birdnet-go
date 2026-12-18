@@ -14,7 +14,29 @@ import (
 	v2 "github.com/tphakala/birdnet-go/internal/datastore/v2"
 	"github.com/tphakala/birdnet-go/internal/datastore/v2/entities"
 	"github.com/tphakala/birdnet-go/internal/suncalc"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
+
+// Station coordinates for the fresh-install tests (Helsinki). InitializeFreshInstall builds a
+// sun calculator that resolves the station's time zone, and the first resolution for each
+// distinct coordinate pair loads the zone finder. The fresh-install tests that reach that setup
+// share this one pair, so they pay that load once between them.
+const (
+	freshInstallLatitude  = 60.1699
+	freshInstallLongitude = 24.9384
+)
+
+// freshInstallSettings returns settings for a SQLite fresh install at dbPath with the shared
+// station coordinates.
+func freshInstallSettings(dbPath string) *conf.Settings {
+	settings := &conf.Settings{}
+	settings.Output.SQLite.Enabled = true
+	settings.Output.SQLite.Path = dbPath
+	settings.BirdNET.Latitude = freshInstallLatitude
+	settings.BirdNET.Longitude = freshInstallLongitude
+	return settings
+}
 
 func TestInitializeFreshInstall_SQLite(t *testing.T) {
 	// Reset database mode for test isolation
@@ -24,9 +46,7 @@ func TestInitializeFreshInstall_SQLite(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "birdnet.db")
 
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = dbPath
+	settings := freshInstallSettings(dbPath)
 
 	ds, err := InitializeFreshInstall(settings, nil, nil)
 	require.NoError(t, err)
@@ -43,6 +63,46 @@ func TestInitializeFreshInstall_SQLite(t *testing.T) {
 
 	// Verify enhanced database mode was set
 	assert.True(t, v2.IsEnhancedDatabase(), "enhanced database flag should be set")
+
+	// A fresh install has nothing to migrate and records that.
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if sqlDB, dbErr := db.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	state, err := v2.NewStateManager(db).GetState()
+	require.NoError(t, err)
+	assert.Equal(t, entities.AuxiliaryDataStatusNotRequired, state.AuxiliaryDataOutcome())
+
+	t.Run("MigrationStateCompleted", func(t *testing.T) {
+		// Check the migration state by re-checking startup state
+		// The state should be COMPLETED
+		startup := v2.CheckMigrationStateBeforeStartup(settings)
+		assert.Equal(t, entities.MigrationStatusCompleted, startup.MigrationStatus,
+			"migration status should be COMPLETED for fresh install")
+		assert.True(t, startup.V2Available, "v2 should be available")
+		assert.False(t, startup.LegacyRequired, "legacy should not be required")
+		assert.False(t, startup.FreshInstall, "should not be detected as fresh install after initialization")
+	})
+
+	t.Run("CanSaveAndRetrieve", func(t *testing.T) {
+		// Save a detection
+		note := &datastore.Note{
+			Date:           "2024-01-26",
+			Time:           "12:00:00",
+			ScientificName: "Turdus merula",
+			Confidence:     0.95,
+		}
+		require.NoError(t, ds.Save(note, nil))
+
+		// Retrieve it
+		retrieved, err := ds.GetLastDetections(1)
+		require.NoError(t, err)
+		require.Len(t, retrieved, 1)
+		assert.Equal(t, "Turdus merula", retrieved[0].ScientificName)
+	})
 }
 
 func TestInitializeFreshInstall_SQLite_CustomPath(t *testing.T) {
@@ -52,9 +112,7 @@ func TestInitializeFreshInstall_SQLite_CustomPath(t *testing.T) {
 	tmpDir := t.TempDir()
 	customPath := filepath.Join(tmpDir, "custom", "birds", "detections.db")
 
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = customPath
+	settings := freshInstallSettings(customPath)
 
 	ds, err := InitializeFreshInstall(settings, nil, nil)
 	require.NoError(t, err)
@@ -68,63 +126,6 @@ func TestInitializeFreshInstall_SQLite_CustomPath(t *testing.T) {
 	dirInfo, err := os.Stat(filepath.Dir(customPath))
 	require.NoError(t, err)
 	assert.True(t, dirInfo.IsDir())
-}
-
-func TestInitializeFreshInstall_MigrationStateCompleted(t *testing.T) {
-	v2.ResetDatabaseMode()
-	defer v2.ResetDatabaseMode()
-
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "birdnet.db")
-
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = dbPath
-
-	ds, err := InitializeFreshInstall(settings, nil, nil)
-	require.NoError(t, err)
-	defer func() { _ = ds.Close() }()
-
-	// Check the migration state by re-checking startup state
-	// The state should be COMPLETED
-	state := v2.CheckMigrationStateBeforeStartup(settings)
-	assert.Equal(t, entities.MigrationStatusCompleted, state.MigrationStatus,
-		"migration status should be COMPLETED for fresh install")
-	assert.True(t, state.V2Available, "v2 should be available")
-	assert.False(t, state.LegacyRequired, "legacy should not be required")
-	assert.False(t, state.FreshInstall, "should not be detected as fresh install after initialization")
-}
-
-func TestInitializeFreshInstall_CanSaveAndRetrieve(t *testing.T) {
-	v2.ResetDatabaseMode()
-	defer v2.ResetDatabaseMode()
-
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "birdnet.db")
-
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = dbPath
-
-	ds, err := InitializeFreshInstall(settings, nil, nil)
-	require.NoError(t, err)
-	defer func() { _ = ds.Close() }()
-
-	// Save a detection
-	note := &datastore.Note{
-		Date:           "2024-01-26",
-		Time:           "12:00:00",
-		ScientificName: "Turdus merula",
-		Confidence:     0.95,
-	}
-	err = ds.Save(note, nil)
-	require.NoError(t, err)
-
-	// Retrieve it
-	retrieved, err := ds.GetLastDetections(1)
-	require.NoError(t, err)
-	require.Len(t, retrieved, 1)
-	assert.Equal(t, "Turdus merula", retrieved[0].ScientificName)
 }
 
 func TestInitializeFreshInstall_NoDatabase(t *testing.T) {
@@ -209,18 +210,12 @@ func TestInitializeFreshInstall_ConfiguresSunCalc(t *testing.T) {
 	t.Cleanup(v2.ResetDatabaseMode)
 
 	const (
-		// Mid-latitude station: civil dawn is defined on every day of the year.
-		stationLatitude  = 50.0
-		stationLongitude = 10.0
-		onsetDate        = "2026-05-15"
-		minuteStep       = 5
+		// Civil dawn is defined on this date at the shared station latitude.
+		onsetDate  = "2026-05-15"
+		minuteStep = 5
 	)
 
-	settings := &conf.Settings{}
-	settings.Output.SQLite.Enabled = true
-	settings.Output.SQLite.Path = filepath.Join(t.TempDir(), "birdnet.db")
-	settings.BirdNET.Latitude = stationLatitude
-	settings.BirdNET.Longitude = stationLongitude
+	settings := freshInstallSettings(filepath.Join(t.TempDir(), "birdnet.db"))
 
 	// The sun calculator reads the published settings snapshot, so publish this test's settings
 	// (and restore the previous snapshot) rather than depend on whatever another test left.

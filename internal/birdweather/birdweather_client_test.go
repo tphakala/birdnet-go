@@ -3,6 +3,7 @@ package birdweather
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,7 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/datastore"
+	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/logger"
+	"github.com/tphakala/birdnet-go/internal/testutil"
+	"github.com/tphakala/go-audio-dsp/loudnorm"
 )
 
 // Test constants
@@ -227,12 +231,10 @@ func TestUploadSoundscape(t *testing.T) {
 		server: server,
 	}
 
-	// Create test PCM data (create FLAC data using PCM)
-	pcmData := make([]byte, 48000*2) // 1 second of 48kHz mono audio (2 bytes per sample)
 	timestamp := testTimestamp
 
 	// Call the method under test
-	soundscapeID, err := client.UploadSoundscape(timestamp, pcmData)
+	soundscapeID, err := client.UploadSoundscape(timestamp, testSoundscape())
 
 	// Check results
 	require.NoError(t, err, "UploadSoundscape failed")
@@ -268,7 +270,7 @@ func TestUploadSoundscape_EmptyData(t *testing.T) {
 	client, _ := New(MockSettings())
 
 	// Test with empty PCM data
-	_, err := client.UploadSoundscape(testTimestamp, []byte{})
+	_, err := client.UploadSoundscape(testTimestamp, Soundscape{SampleRate: conf.SampleRate})
 
 	require.Error(t, err, "Expected error with empty pcmData")
 	assert.Equal(t, "pcmData is empty", err.Error())
@@ -292,12 +294,10 @@ func TestUploadSoundscape_ServerError(t *testing.T) {
 		server: server,
 	}
 
-	// Create test PCM data
-	pcmData := make([]byte, 48000*2) // 2 bytes per sample for 16-bit
 	timestamp := testTimestamp
 
 	// Call the method under test
-	_, err := client.UploadSoundscape(timestamp, pcmData)
+	_, err := client.UploadSoundscape(timestamp, testSoundscape())
 
 	// Check results
 	require.Error(t, err, "Expected error from server error response")
@@ -355,14 +355,14 @@ func TestPostDetection(t *testing.T) {
 	confidence := 0.95
 
 	// Call the method under test
-	err := client.PostDetection(soundscapeID, timestamp, commonName, scientificName, confidence)
+	err := client.PostDetection(soundscapeID, timestamp, commonName, scientificName, confidence, testSoundscapeDuration)
 
 	// Check result
 	require.NoError(t, err, "PostDetection failed")
 }
 
 func TestPostDetection_InvalidInput(t *testing.T) {
-	client, _ := New(MockSettings())
+	client := newTestClient(t, refusingTransport(t))
 
 	// Test cases with invalid inputs
 	testCases := []struct {
@@ -372,6 +372,7 @@ func TestPostDetection_InvalidInput(t *testing.T) {
 		commonName     string
 		scientificName string
 		confidence     float64
+		duration       time.Duration
 	}{
 		{
 			name:           "Empty soundscapeID",
@@ -380,6 +381,7 @@ func TestPostDetection_InvalidInput(t *testing.T) {
 			commonName:     "American Robin",
 			scientificName: "Turdus migratorius",
 			confidence:     0.95,
+			duration:       testSoundscapeDuration,
 		},
 		{
 			name:           "Empty timestamp",
@@ -388,6 +390,7 @@ func TestPostDetection_InvalidInput(t *testing.T) {
 			commonName:     "American Robin",
 			scientificName: "Turdus migratorius",
 			confidence:     0.95,
+			duration:       testSoundscapeDuration,
 		},
 		{
 			name:           "Empty commonName",
@@ -396,6 +399,7 @@ func TestPostDetection_InvalidInput(t *testing.T) {
 			commonName:     "",
 			scientificName: "Turdus migratorius",
 			confidence:     0.95,
+			duration:       testSoundscapeDuration,
 		},
 		{
 			name:           "Empty scientificName",
@@ -404,13 +408,23 @@ func TestPostDetection_InvalidInput(t *testing.T) {
 			commonName:     "American Robin",
 			scientificName: "",
 			confidence:     0.95,
+			duration:       testSoundscapeDuration,
+		},
+		{
+			name:           "Zero duration",
+			soundscapeID:   "12345",
+			timestamp:      testTimestamp,
+			commonName:     "American Robin",
+			scientificName: "Turdus migratorius",
+			confidence:     0.95,
+			duration:       0,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := client.PostDetection(
-				tc.soundscapeID, tc.timestamp, tc.commonName, tc.scientificName, tc.confidence)
+				tc.soundscapeID, tc.timestamp, tc.commonName, tc.scientificName, tc.confidence, tc.duration)
 
 			require.Error(t, err, "Expected error with invalid input")
 			assert.Contains(t, err.Error(), "invalid input")
@@ -470,60 +484,219 @@ func TestPublish(t *testing.T) {
 		server: server,
 	}
 
-	// Create test note and PCM data
+	// Create test note
 	note := &datastore.Note{
-		Date:           "2023-01-01",
-		Time:           "12:00:00",
 		CommonName:     "American Robin",
 		ScientificName: "Turdus migratorius",
 		Confidence:     0.95,
 	}
 
-	pcmData := make([]byte, 48000*2) // 1 second of 48kHz mono audio (2 bytes per sample)
-
 	// Call the method under test
-	err := client.Publish(note, pcmData)
+	err := client.Publish(note, time.Date(2023, 1, 1, 12, 0, 0, 0, time.UTC), testSoundscape())
 
 	// Check result
 	require.NoError(t, err, "Publish failed")
+}
+
+// TestPublish_SendsDetectionInstant verifies that both the soundscape upload and the
+// detection post carry the detection's own instant, including the offset, for each
+// occurrence of a wall time that repeats when clocks fall back. The expected strings
+// are fixed UTC offsets, not computed from the code under test.
+func TestPublish_SendsDetectionInstant(t *testing.T) {
+	zones := testutil.ToolchainZones(t)
+	newYork := zones["America/New_York"]
+	helsinki := zones["Europe/Helsinki"]
+	require.NotNil(t, newYork)
+	require.NotNil(t, helsinki)
+
+	tests := []struct {
+		name string
+		loc  *time.Location
+		// instant is the detection's own instant.
+		instant time.Time
+		want    string
+	}{
+		{"new york first occurrence", newYork, time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC), "2026-11-01T01:30:00.000-0400"},
+		{"new york second occurrence", newYork, time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC), "2026-11-01T01:30:00.000-0500"},
+		{"helsinki first occurrence", helsinki, time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC), "2026-10-25T03:30:00.000+0300"},
+		{"helsinki second occurrence", helsinki, time.Date(2026, 10, 25, 1, 30, 0, 0, time.UTC), "2026-10-25T03:30:00.000+0200"},
+		{"new york second occurrence with milliseconds", newYork, time.Date(2026, 11, 1, 6, 30, 30, 417*int(time.Millisecond), time.UTC), "2026-11-01T01:30:30.000-0500"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var uploadTimestamp, postTimestamp, postSoundscapeStart string
+			transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if isSoundscapeUpload(req) {
+					uploadTimestamp = req.URL.Query().Get("timestamp")
+				} else {
+					var posted struct {
+						Timestamp           string `json:"timestamp"`
+						SoundscapeStartTime string `json:"soundscapeStartTime"`
+					}
+					raw, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					require.NoError(t, json.Unmarshal(raw, &posted))
+					postTimestamp = posted.Timestamp
+					postSoundscapeStart = posted.SoundscapeStartTime
+				}
+				return acceptedResponse(req), nil
+			})
+
+			client := newTestClient(t, transport)
+
+			note := &datastore.Note{
+				CommonName:     "American Robin",
+				ScientificName: "Turdus migratorius",
+				Confidence:     0.95,
+			}
+
+			require.NoError(t, client.Publish(note, tt.instant.In(tt.loc), testSoundscape()))
+			assert.Equal(t, tt.want, uploadTimestamp, "soundscape upload timestamp")
+			assert.Equal(t, tt.want, postTimestamp, "detection post timestamp")
+			assert.Equal(t, tt.want, postSoundscapeStart, "detection post soundscape start")
+		})
+	}
+}
+
+// TestPublish_SoundscapeMatchesAudio verifies that the FLAC header, the loudness gain,
+// the posted end time and the debug metadata all describe the audio that was passed in,
+// for each rate and window size the models use.
+// Not parallel: it changes the working directory, where the debug files go.
+func TestPublish_SoundscapeMatchesAudio(t *testing.T) {
+	tests := []struct {
+		name         string
+		sampleRate   int
+		samples      int
+		wantEnd      string
+		wantDuration string
+		wantDebugEnd string
+	}{
+		{"48 kHz 3 s", 48000, 144000, "2026-01-01T12:00:03.000+0000", "3s", "2026-01-01T12:00:03Z"},
+		{"32 kHz 5 s", 32000, 160000, "2026-01-01T12:00:05.000+0000", "5s", "2026-01-01T12:00:05Z"},
+		{"256 kHz 562.5 ms", 256000, 144000, "2026-01-01T12:00:00.562+0000", "562.5ms", "2026-01-01T12:00:00.5625Z"},
+		{"384 kHz 1.02 s", 384000, 393472, "2026-01-01T12:00:01.024+0000", "1.024666666s", "2026-01-01T12:00:01.024666666Z"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			var uploaded []byte
+			var posted struct {
+				SoundscapeStartTime string `json:"soundscapeStartTime"`
+				SoundscapeEndTime   string `json:"soundscapeEndTime"`
+			}
+			client := newTestClient(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				raw, err := io.ReadAll(req.Body)
+				require.NoError(t, err)
+				if isSoundscapeUpload(req) {
+					uploaded = raw
+				} else {
+					require.NoError(t, json.Unmarshal(raw, &posted))
+				}
+				return acceptedResponse(req), nil
+			}))
+			client.Settings.Realtime.Birdweather.Debug = true
+
+			require.NoError(t, client.Publish(createTestNote(), time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
+				sineSoundscape(tt.sampleRate, tt.samples, -30)))
+
+			headerRate, totalSamples := flacStreamInfo(t, uploaded)
+			assert.Equal(t, uint64(tt.sampleRate), headerRate, "FLAC header sample rate")
+			assert.Equal(t, uint64(tt.samples), totalSamples, "FLAC header total samples")
+
+			meas, err := loudnorm.MeasureInt16(decodeToInt16(t, uploaded), tt.sampleRate, conf.NumChannels)
+			require.NoError(t, err)
+			assert.InDelta(t, -23.0, meas.IntegratedLUFS, 0.3, "loudness of the uploaded audio")
+
+			assert.Equal(t, "2026-01-01T12:00:00.000+0000", posted.SoundscapeStartTime)
+			assert.Equal(t, tt.wantEnd, posted.SoundscapeEndTime)
+
+			meta, err := os.ReadFile("debug/birdweather/flac/bw_debug_20260101_120000.txt")
+			require.NoError(t, err)
+			assert.Contains(t, string(meta), fmt.Sprintf("Sample Rate: %d Hz\n", tt.sampleRate))
+			assert.Contains(t, string(meta), "Duration: "+tt.wantDuration+"\n")
+			assert.Contains(t, string(meta), "End Time: "+tt.wantDebugEnd+"\n")
+		})
+	}
+}
+
+// TestPublish_InvalidSampleRate verifies that audio without a usable sample rate is
+// rejected as a validation error before anything is sent, by Publish and by
+// UploadSoundscape on its own.
+func TestPublish_InvalidSampleRate(t *testing.T) {
+	for _, rate := range []int{0, -1} {
+		t.Run(fmt.Sprintf("%d Hz", rate), func(t *testing.T) {
+			client := newTestClient(t, refusingTransport(t))
+			soundscape := testSoundscape()
+			soundscape.SampleRate = rate
+
+			// The exact text: a wrapped message would mean Publish did not check it.
+			err := client.Publish(createTestNote(), time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), soundscape)
+			require.EqualError(t, err, fmt.Sprintf("soundscape sample rate must be positive, got %d Hz", rate))
+			assert.True(t, errors.IsCategory(err, errors.CategoryValidation))
+
+			_, err = client.UploadSoundscape(testTimestamp, soundscape)
+			require.Error(t, err)
+			assert.True(t, errors.IsCategory(err, errors.CategoryValidation))
+
+			assert.Zero(t, soundscape.Duration())
+		})
+	}
 }
 
 func TestPublish_EmptyData(t *testing.T) {
 	client, _ := New(MockSettings())
 
 	note := &datastore.Note{
-		Date:           "2023-01-01",
-		Time:           "12:00:00",
 		CommonName:     "American Robin",
 		ScientificName: "Turdus migratorius",
 		Confidence:     0.95,
 	}
 
 	// Test with empty PCM data
-	err := client.Publish(note, []byte{})
+	err := client.Publish(note, time.Date(2023, 1, 1, 12, 0, 0, 0, time.UTC), Soundscape{SampleRate: conf.SampleRate})
 
 	require.Error(t, err, "Expected error with empty pcmData")
 	assert.Equal(t, "pcmData is empty", err.Error())
 }
 
+// TestPublish_ZeroInstant verifies that an unset detection instant is rejected
+// before anything is sent to BirdWeather.
+func TestPublish_ZeroInstant(t *testing.T) {
+	client := newTestClient(t, refusingTransport(t))
+
+	note := &datastore.Note{CommonName: "American Robin", ScientificName: "Turdus migratorius", Confidence: 0.95}
+	err := client.Publish(note, time.Time{}, testSoundscape())
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "detection time is not set")
+}
+
+// closeRecordingTransport counts CloseIdleConnections calls and refuses every request.
+type closeRecordingTransport struct {
+	closed int
+}
+
+// RoundTrip refuses the request.
+func (c *closeRecordingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("request refused")
+}
+
+// CloseIdleConnections records the call.
+func (c *closeRecordingTransport) CloseIdleConnections() { c.closed++ }
+
+// TestClose verifies that Close releases the idle connections of the client's own
+// transport, and that an upload after it still returns the transport's error, since
+// uploads already running keep using the client.
 func TestClose(t *testing.T) {
-	// Create a mock client for testing
-	settings := MockSettings()
-	client, _ := New(settings)
+	transport := &closeRecordingTransport{}
+	client := newTestClient(t, transport)
 
-	// Create a custom mock HTTP client that we can check after Close
-	mockClient := &http.Client{}
-	client.HTTPClient = mockClient
-
-	// Call Close
 	client.Close()
+	assert.Equal(t, 1, transport.closed, "idle connections closed")
 
-	// Check if the client was properly closed
-	// Note: In the actual implementation, Close() might not set HTTPClient to nil
-	// but instead just call CloseIdleConnections(). We're testing the behavior
-	// as implemented, not enforcing a specific implementation.
-
-	// Attempt operations after Close to ensure they fail gracefully
-	_, err := client.UploadSoundscape(testTimestamp, []byte{1, 2, 3, 4})
-	require.Error(t, err, "Expected error when using client after Close")
+	_, err := client.UploadSoundscape(testTimestamp, testSoundscape())
+	require.ErrorContains(t, err, "request refused")
 }

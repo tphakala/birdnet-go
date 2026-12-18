@@ -12,41 +12,47 @@ import (
 // 64 KiB token cap, used by the label-scanner regression tests in this package.
 const longLabelTestBytes = 70 * 1024
 
+// TestParsePerchLabels covers the label file layout: the dataset marker line is
+// skipped, blank lines are skipped, and a file with no labels yields none.
 func TestParsePerchLabels(t *testing.T) {
 	t.Parallel()
 
-	input := "inat2024_fsd50k\nAbavorana luctuosa\nAbeillia abeillei\nAcanthis flammea\n"
-	labels, err := ParsePerchLabels([]byte(input))
-	require.NoError(t, err)
-	assert.Len(t, labels, 3)
-	assert.Equal(t, "Abavorana luctuosa", labels[0])
-	assert.Equal(t, "Abeillia abeillei", labels[1])
-	assert.Equal(t, "Acanthis flammea", labels[2])
-}
+	tests := []struct {
+		name  string
+		input string
+		want  []string
+	}{
+		{
+			name:  "skips the dataset marker and keeps order",
+			input: perchDatasetMarker + "\nAbavorana luctuosa\nAbeillia abeillei\nAcanthis flammea\n",
+			want:  []string{"Abavorana luctuosa", "Abeillia abeillei", "Acanthis flammea"},
+		},
+		{
+			name:  "skips empty lines",
+			input: perchDatasetMarker + "\nAbavorana luctuosa\n\nAbeillia abeillei\n",
+			want:  []string{"Abavorana luctuosa", "Abeillia abeillei"},
+		},
+		{
+			name:  "empty input",
+			input: "",
+		},
+		{
+			name:  "marker line only",
+			input: perchDatasetMarker + "\n",
+		},
+	}
 
-func TestParsePerchLabels_SkipsEmptyLines(t *testing.T) {
-	t.Parallel()
-
-	input := "inat2024_fsd50k\nAbavorana luctuosa\n\nAbeillia abeillei\n"
-	labels, err := ParsePerchLabels([]byte(input))
-	require.NoError(t, err)
-	assert.Len(t, labels, 2)
-}
-
-func TestParsePerchLabels_EmptyInput(t *testing.T) {
-	t.Parallel()
-
-	labels, err := ParsePerchLabels([]byte(""))
-	require.NoError(t, err)
-	assert.Empty(t, labels)
-}
-
-func TestParsePerchLabels_HeaderOnly(t *testing.T) {
-	t.Parallel()
-
-	labels, err := ParsePerchLabels([]byte(perchDatasetMarker + "\n"))
-	require.NoError(t, err)
-	assert.Empty(t, labels)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			labels, err := ParsePerchLabels([]byte(tt.input))
+			require.NoError(t, err)
+			require.Len(t, labels, len(tt.want))
+			for i, want := range tt.want {
+				assert.Equal(t, want, labels[i])
+			}
+		})
+	}
 }
 
 // TestParsePerchLabels_LongLine guards against the default bufio.Scanner 64 KiB

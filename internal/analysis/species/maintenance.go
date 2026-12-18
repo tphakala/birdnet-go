@@ -8,6 +8,7 @@ import (
 
 	"github.com/tphakala/birdnet-go/internal/datastore"
 	"github.com/tphakala/birdnet-go/internal/logger"
+	"github.com/tphakala/birdnet-go/internal/wallclock"
 )
 
 // SyncIfNeeded checks if a database sync is needed and performs it
@@ -110,20 +111,17 @@ func (t *SpeciesTracker) pruneYearlyEntriesLocked(now time.Time) int {
 		return 0
 	}
 
-	currentYearStart := time.Date(now.Year(), time.Month(t.resetMonth), t.resetDay, 0, 0, 0, 0, now.Location())
-	if now.Before(currentYearStart) {
-		currentYearStart = currentYearStart.AddDate(-1, 0, 0)
-	}
+	currentYearStart := t.resetDate(t.getTrackingYear(now))
 
 	pruned := 0
 	for scientificName, firstSeen := range t.speciesThisYear {
-		if dateOnlyBefore(firstSeen, currentYearStart) {
+		if wallclock.DateOf(firstSeen).Compare(currentYearStart) < 0 {
 			delete(t.speciesThisYear, scientificName)
 			pruned++
 			getLog().Debug("Pruned old yearly entry",
 				logger.String("species", scientificName),
 				logger.String("first_seen", firstSeen.Format(time.DateOnly)),
-				logger.String("year_start", currentYearStart.Format(time.DateOnly)))
+				logger.String("year_start", currentYearStart.String()))
 		}
 	}
 	return pruned
@@ -304,53 +302,6 @@ func (t *SpeciesTracker) RecordNotificationSent(scientificName string, sentTime 
 	}
 }
 
-// CleanupOldNotificationRecords removes notification records older than the suppression window
-// to prevent unbounded memory growth.
-// BG-17 fix: Also cleans up expired records from database
-func (t *SpeciesTracker) CleanupOldNotificationRecords(currentTime time.Time) int {
-	// Early return if suppression is disabled (0 window)
-	if t.notificationSuppressionWindow <= 0 {
-		return 0
-	}
-
-	// Clean up in-memory records (removes entries older than currentTime - suppressionWindow)
-	t.mu.Lock()
-	cleaned := t.cleanupOldNotificationRecordsLocked(currentTime)
-	t.mu.Unlock()
-
-	if cleaned > 0 {
-		// Log the actual cutoff used by cleanupOldNotificationRecordsLocked
-		cutoffTime := currentTime.Add(-t.notificationSuppressionWindow)
-		getLog().Debug("Cleaned up old notification records from memory",
-			logger.Int("removed_count", cleaned),
-			logger.String("cutoff_time", cutoffTime.Format(time.DateTime)))
-	}
-
-	// Clean up database records asynchronously (BG-17 fix)
-	// Deletes records where ExpiresAt < currentTime (i.e., suppression has expired).
-	// Runs under a bounded context so a stuck delete cannot leak this goroutine.
-	if t.ds != nil {
-		t.asyncOpsWg.Go(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), notificationPersistTimeout)
-			defer cancel()
-
-			// Delete records that have expired (ExpiresAt < now)
-			deletedCount, err := t.ds.DeleteExpiredNotificationHistory(ctx, currentTime)
-			if err != nil {
-				getLog().Error("Failed to cleanup expired notification history from database",
-					logger.Error(err),
-					logger.String("current_time", currentTime.Format(time.DateTime)))
-			} else if deletedCount > 0 {
-				getLog().Debug("Cleaned up expired notification history from database",
-					logger.Int64("deleted_count", deletedCount),
-					logger.String("current_time", currentTime.Format(time.DateTime)))
-			}
-		})
-	}
-
-	return cleaned
-}
-
 // Close releases resources associated with the species tracker.
 // This should be called during application shutdown or when the tracker is no longer needed.
 // It waits for any in-flight async database operations to complete before returning.
@@ -362,7 +313,8 @@ func (t *SpeciesTracker) Close() error {
 		(*cancel)()
 	}
 
-	// Wait for any in-flight async database operations (notification persistence/cleanup)
+	// Wait for any in-flight async database work (notification-history saves and
+	// the background historical load)
 	// This prevents goroutine leaks and ensures data is persisted before shutdown
 	t.asyncOpsWg.Wait()
 

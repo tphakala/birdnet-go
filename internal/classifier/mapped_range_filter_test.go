@@ -70,6 +70,29 @@ func TestBuildSpeciesMapping_TaxonomicAlias(t *testing.T) {
 	assert.Equal(t, 0, mapping[0], "legacy classifier name should map to the geomodel's canonical synonym")
 }
 
+func TestBuildSpeciesMapping_RenamedModelLabels(t *testing.T) {
+	t.Parallel()
+
+	// BirdNET+ labels carry a newer name than the geomodel for some species; the
+	// alias map points them at the geomodel's name. The unrenamed forms (preview3.1
+	// labels and bare Perch binomials) must keep resolving to the same rows.
+	classifierLabels := []string{
+		"Nannus troglodytes_Eurasian Wren",
+		"Schoeniclus schoeniclus_Reed Bunting",
+		"Troglodytes troglodytes_Eurasian Wren",
+		"Troglodytes troglodytes",
+		"Emberiza schoeniclus",
+	}
+	geomodelLabels := []string{
+		"Troglodytes troglodytes_Eurasian Wren",
+		"Emberiza schoeniclus_Reed Bunting",
+	}
+
+	mapping := buildSpeciesMapping(classifierLabels, geomodelLabels)
+
+	assert.Equal(t, []int{0, 1, 0, 0, 1}, mapping)
+}
+
 func TestBuildSpeciesMapping_EmptyInputs(t *testing.T) {
 	t.Parallel()
 
@@ -182,23 +205,6 @@ func TestMappedRangeFilter_Close(t *testing.T) {
 
 	mapped.Close()
 	assert.True(t, inner.closed, "Close should delegate to inner filter")
-}
-
-func TestMappedRangeFilter_GeomodelLabelsStored(t *testing.T) {
-	t.Parallel()
-
-	geomodelLabels := []string{
-		"Parus major_Great Tit",
-		"Turdus merula_Amsel",
-		"Corvus corax_Northern Raven",
-		"Erithacus rubecula_Robin",
-	}
-
-	inner := &fakeRangeFilter{scores: make([]float32, len(geomodelLabels))}
-	mapped := newMappedRangeFilter(inner, []string{"Parus major_Great Tit"}, geomodelLabels, 0.0)
-
-	require.Len(t, mapped.geomodelLabels, len(geomodelLabels), "geomodelLabels field should be populated with all geomodel labels")
-	assert.Equal(t, geomodelLabels, mapped.geomodelLabels)
 }
 
 func TestMappedRangeFilter_PredictSpeciesScores(t *testing.T) {

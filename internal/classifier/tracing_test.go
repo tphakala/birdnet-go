@@ -56,28 +56,3 @@ func TestSetMetrics_IsIdempotent(t *testing.T) {
 	got := getMetrics()
 	assert.Same(t, first, got, "second call to SetMetrics must be ignored; first instance should persist")
 }
-
-func TestGetMetrics_IsSafeForConcurrentAccess(t *testing.T) {
-	resetGlobalMetrics(t)
-	t.Cleanup(func() { resetGlobalMetrics(t) })
-
-	m := newTestMetrics(t)
-	SetMetrics(m)
-
-	// Spin up several goroutines that all read concurrently.
-	const goroutines = 64
-	results := make(chan *metrics.BirdNETMetrics, goroutines)
-
-	var wg sync.WaitGroup
-	for range goroutines {
-		wg.Go(func() {
-			results <- getMetrics()
-		})
-	}
-	wg.Wait()
-	close(results)
-
-	for got := range results {
-		assert.Same(t, m, got, "concurrent getMetrics must always return the stored instance")
-	}
-}

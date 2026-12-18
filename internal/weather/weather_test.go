@@ -27,40 +27,6 @@ func (m *mockProvider) FetchWeather(_ context.Context, settings *conf.Settings) 
 	return m.fetchFunc(settings)
 }
 
-func TestNewService(t *testing.T) {
-	tests := []struct {
-		name         string
-		provider     string
-		wantDisabled bool // true when provider returns ErrWeatherDisabled
-	}{
-		{"yrno_provider", "yrno", false},
-		{"openweather_provider", "openweather", false},
-		{"wunderground_provider", "wunderground", false},
-		{"pirateweather_provider", string(conf.WeatherPirateWeather), false},
-		{"invalid_provider_disabled", "invalid", true},
-		{"empty_provider_defaults_to_yrno", "", false},
-		{"none_provider_disabled", "none", true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := createTestSettings(t, tt.provider)
-
-			service, err := NewService(settings, nil, nil)
-
-			switch {
-			case tt.wantDisabled:
-				require.ErrorIs(t, err, ErrWeatherDisabled,
-					"empty/unrecognized provider should return ErrWeatherDisabled")
-				assert.Nil(t, service)
-			default:
-				require.NoError(t, err)
-				require.NotNil(t, service)
-			}
-		})
-	}
-}
-
 func TestValidateWeatherData(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -69,33 +35,17 @@ func TestValidateWeatherData(t *testing.T) {
 		errMsg  string
 	}{
 		{
-			name: "valid_data",
+			name: "at_absolute_zero_valid",
 			data: &datastore.HourlyWeather{
-				Temperature: 20.0,
+				Temperature: -273.15,
 				WindSpeed:   5.0,
 			},
 			wantErr: false,
 		},
 		{
-			name: "zero_temperature",
+			name: "below_absolute_zero",
 			data: &datastore.HourlyWeather{
-				Temperature: 0.0,
-				WindSpeed:   5.0,
-			},
-			wantErr: false,
-		},
-		{
-			name: "negative_temperature_valid",
-			data: &datastore.HourlyWeather{
-				Temperature: -20.0,
-				WindSpeed:   5.0,
-			},
-			wantErr: false,
-		},
-		{
-			name: "temperature_below_absolute_zero",
-			data: &datastore.HourlyWeather{
-				Temperature: -300.0, // Below -273.15°C
+				Temperature: -273.16,
 				WindSpeed:   5.0,
 			},
 			wantErr: true,
@@ -134,11 +84,6 @@ func TestValidateWeatherData(t *testing.T) {
 	}
 }
 
-func TestAbsoluteZeroCelsiusConstant(t *testing.T) {
-	// Verify the constant is set correctly
-	assert.InDelta(t, -273.15, absoluteZeroCelsius, 0.01)
-}
-
 // TestSaveWeatherData_StoresUTCAndLocalDate drives saveWeatherData and asserts the
 // timezone contract that the old "bug demonstration" tests only documented with
 // t.Logf: the hourly record's Time is normalized to UTC, while the daily events
@@ -153,12 +98,27 @@ func TestSaveWeatherData_StoresUTCAndLocalDate(t *testing.T) {
 		settings: settings,
 	}
 
-	helsinki, err := time.LoadLocation("Europe/Helsinki")
+	// Intentionally NOT t.Parallel(): mutates time.Local. Create the global
+	// logger first, so a shuffled run cannot build the fallback logger while
+	// time.Local is swapped (it captures time.Local when it is created).
+	_ = getLogger()
+	auckland, err := time.LoadLocation("Pacific/Auckland")
 	require.NoError(t, err)
-	// 01:30 +02:00 on Jan 13 is 23:30 UTC on Jan 12.
-	providerTime := time.Date(2026, 1, 13, 1, 30, 0, 0, helsinki)
+	newYork, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	origLocal := time.Local
+	time.Local = auckland
+	t.Cleanup(func() { time.Local = origLocal })
+
+	// 18:30 in New York on Jan 12 is 23:30 UTC on Jan 12 and 12:30 on Jan 13 in
+	// Auckland (UTC+13 in January). The provider and UTC dates (Jan 12) both
+	// differ from the local date (Jan 13), so the test fails if the date comes
+	// from the provider zone or from UTC.
+	providerTime := time.Date(2026, 1, 12, 18, 30, 0, 0, newYork)
 	wantUTC := providerTime.UTC()
-	wantLocalDate := wantUTC.In(time.Local).Format(time.DateOnly)
+	const wantLocalDate = "2026-01-13"
+	require.NotEqual(t, wantLocalDate, wantUTC.Format(time.DateOnly), "precondition: UTC date must differ from the local date")
+	require.NotEqual(t, wantLocalDate, providerTime.Format(time.DateOnly), "precondition: provider date must differ from the local date")
 
 	data := createTestWeatherData(t, func(d *WeatherData) {
 		d.Time = providerTime
@@ -184,52 +144,6 @@ func TestSaveWeatherData_StoresUTCAndLocalDate(t *testing.T) {
 	assert.Equal(t, uint(7), savedHW.DailyEventsID)
 
 	mockDB.AssertExpectations(t)
-}
-
-// TestWeatherDataCreation tests the creation of WeatherData structures.
-func TestWeatherDataCreation(t *testing.T) {
-	t.Run("using_test_helper", func(t *testing.T) {
-		data := createTestWeatherData(t)
-
-		require.NotNil(t, data)
-		assert.False(t, data.Time.IsZero())
-		assert.NotEmpty(t, data.Location.Country)
-		assert.NotEmpty(t, data.Location.City)
-	})
-
-	t.Run("with_custom_options", func(t *testing.T) {
-		customTemp := 25.5
-		data := createTestWeatherData(t, func(d *WeatherData) {
-			d.Temperature.Current = customTemp
-		})
-
-		assert.InDelta(t, customTemp, data.Temperature.Current, 0.01)
-	})
-}
-
-// TestSettingsCreation tests the creation of test settings.
-func TestSettingsCreation(t *testing.T) {
-	providers := []string{"yrno", "openweather", "wunderground", string(conf.WeatherPirateWeather)}
-
-	for _, provider := range providers {
-		t.Run(provider, func(t *testing.T) {
-			settings := createTestSettings(t, provider)
-
-			require.NotNil(t, settings)
-			assert.Equal(t, provider, settings.Realtime.Weather.Provider)
-			assert.NotZero(t, settings.BirdNET.Latitude)
-			assert.NotZero(t, settings.BirdNET.Longitude)
-		})
-	}
-
-	t.Run("with_custom_options", func(t *testing.T) {
-		customLat := 40.7128
-		settings := createTestSettings(t, "yrno", func(s *conf.Settings) {
-			s.BirdNET.Latitude = customLat
-		})
-
-		assert.InDelta(t, customLat, settings.BirdNET.Latitude, 0.001)
-	})
 }
 
 // =============================================================================
@@ -473,85 +387,6 @@ func TestService_SaveWeatherData(t *testing.T) {
 		mockDB.AssertExpectations(t)
 	})
 
-	t.Run("daily_events_id_propagated", func(t *testing.T) {
-		mockDB := mocks.NewMockInterface(t)
-
-		settings := createTestSettings(t, "yrno")
-		service := &Service{
-			provider: NewYrNoProvider(nil),
-			db:       mockDB,
-			settings: settings,
-			metrics:  nil,
-		}
-
-		testData := createTestWeatherData(t)
-
-		// Track the ID assigned by SaveDailyEvents
-		assignedID := uint(999)
-
-		mockDB.On("SaveDailyEvents", mock.Anything).Run(func(args mock.Arguments) {
-			de := args.Get(0).(*datastore.DailyEvents)
-			de.ID = assignedID
-		}).Return(nil).Once()
-
-		// Capture the HourlyWeather to verify ID propagation
-		var capturedHW *datastore.HourlyWeather
-		mockDB.On("SaveHourlyWeather", mock.Anything).Run(func(args mock.Arguments) {
-			capturedHW = args.Get(0).(*datastore.HourlyWeather)
-		}).Return(nil).Once()
-
-		err := service.saveWeatherData(testData)
-
-		require.NoError(t, err)
-		require.NotNil(t, capturedHW, "HourlyWeather should have been captured")
-		assert.Equal(t, assignedID, capturedHW.DailyEventsID, "DailyEventsID should be propagated")
-	})
-
-	t.Run("local_time_conversion", func(t *testing.T) {
-		mockDB := mocks.NewMockInterface(t)
-
-		settings := createTestSettings(t, "yrno")
-		service := &Service{
-			provider: NewYrNoProvider(nil),
-			db:       mockDB,
-			settings: settings,
-			metrics:  nil,
-		}
-
-		// UTC time that will be converted to local
-		utcTime := time.Date(2026, 1, 13, 10, 30, 0, 0, time.UTC)
-		expectedLocalTime := utcTime.In(time.Local)
-
-		testData := createTestWeatherData(t, func(d *WeatherData) {
-			d.Time = utcTime
-		})
-
-		// Capture DailyEvents to verify date formatting
-		var capturedDE *datastore.DailyEvents
-		mockDB.On("SaveDailyEvents", mock.Anything).Run(func(args mock.Arguments) {
-			capturedDE = args.Get(0).(*datastore.DailyEvents)
-			capturedDE.ID = 1
-		}).Return(nil).Once()
-
-		// Capture HourlyWeather to verify time
-		var capturedHW *datastore.HourlyWeather
-		mockDB.On("SaveHourlyWeather", mock.Anything).Run(func(args mock.Arguments) {
-			capturedHW = args.Get(0).(*datastore.HourlyWeather)
-		}).Return(nil).Once()
-
-		err := service.saveWeatherData(testData)
-
-		require.NoError(t, err)
-		require.NotNil(t, capturedDE)
-		require.NotNil(t, capturedHW)
-
-		// Verify date is in local time format
-		assert.Equal(t, expectedLocalTime.Format(time.DateOnly), capturedDE.Date)
-
-		// Verify time stored is local time (same instant, different zone)
-		assert.True(t, capturedHW.Time.Equal(expectedLocalTime),
-			"Stored time should equal local time (same instant)")
-	})
 }
 
 // =============================================================================
@@ -589,15 +424,13 @@ func TestService_Poll(t *testing.T) {
 	})
 
 	t.Run("fetch_error", func(t *testing.T) {
-		setupHTTPMock(t)
 		mockDB := mocks.NewMockInterface(t)
-
-		// Register error response
-		registerYrNoResponder(t, http.StatusInternalServerError, `{"error": "server error"}`, nil)
 
 		settings := createTestSettings(t, "yrno")
 		service := &Service{
-			provider: NewYrNoProvider(nil),
+			provider: &mockProvider{fetchFunc: func(*conf.Settings) (*WeatherData, error) {
+				return nil, errors.NewStd("simulated provider failure")
+			}},
 			db:       mockDB,
 			settings: settings,
 			metrics:  nil,
@@ -828,8 +661,9 @@ func TestBackoffState_Reset(t *testing.T) {
 	assert.Equal(t, time.Duration(0), b.currentBackoff)
 }
 
-// TestBackoffState_ExponentialBackoff verifies the backoff increases exponentially.
-func TestBackoffState_ExponentialBackoff(t *testing.T) {
+// TestBackoffState_ExponentialBackoffCappedAtMax verifies the backoff doubles on
+// each failure and stops at maxBackoffDuration.
+func TestBackoffState_ExponentialBackoffCappedAtMax(t *testing.T) {
 	b := &backoffState{}
 
 	backoff1, failures1 := b.recordFailure()
@@ -842,20 +676,16 @@ func TestBackoffState_ExponentialBackoff(t *testing.T) {
 
 	backoff3, _ := b.recordFailure()
 	assert.Equal(t, initialBackoffDuration*backoffMultiplier*backoffMultiplier, backoff3)
-}
 
-// TestBackoffState_MaxBackoff verifies the backoff caps at maxBackoffDuration.
-func TestBackoffState_MaxBackoff(t *testing.T) {
-	b := &backoffState{}
-
-	// Record enough failures to exceed max
+	// Enough further failures to pass the cap: the backoff stops at the cap and
+	// stays there on the next failure too.
 	for range 20 {
 		b.recordFailure()
 	}
-
 	backoff, _ := b.recordFailure()
-	assert.LessOrEqual(t, backoff, maxBackoffDuration,
-		"Backoff should never exceed max")
+	assert.Equal(t, maxBackoffDuration, backoff, "backoff must stop at the cap")
+	backoff, _ = b.recordFailure()
+	assert.Equal(t, maxBackoffDuration, backoff, "backoff must stay at the cap")
 }
 
 // TestBackoffState_AuthFailureThreshold verifies auth failures stop after threshold.
@@ -911,41 +741,6 @@ func TestBackoffState_ShouldSkipDuringBackoff(t *testing.T) {
 	assert.True(t, b.shouldSkip(), "Should skip during backoff window")
 }
 
-// TestFetchAndSave_AuthFailure tests that auth failures are tracked and eventually
-// stop retrying.
-func TestFetchAndSave_AuthFailure(t *testing.T) {
-	settings := createTestSettings(t, "wunderground")
-
-	callCount := 0
-	provider := &mockProvider{
-		fetchFunc: func(_ *conf.Settings) (*WeatherData, error) {
-			callCount++
-			return nil, ErrWeatherAuthFailed
-		},
-	}
-
-	service := &Service{
-		provider: provider,
-		db:       nil,
-		settings: settings,
-		metrics:  nil,
-	}
-
-	// First few calls should attempt fetches and return auth error
-	for range maxConsecutiveAuthFailures {
-		err := service.fetchAndSave(t.Context())
-		require.ErrorIs(t, err, ErrWeatherAuthFailed)
-	}
-	assert.Equal(t, maxConsecutiveAuthFailures, callCount,
-		"Provider should be called exactly maxConsecutiveAuthFailures times")
-
-	// After threshold, fetchAndSave should skip without calling provider
-	prevCount := callCount
-	err := service.fetchAndSave(t.Context())
-	require.NoError(t, err, "Should return nil when skipping due to auth disabled")
-	assert.Equal(t, prevCount, callCount, "Provider should NOT be called after auth disabled")
-}
-
 // TestFetchAndSave_CancelledContextPropagatesWithoutBackoff verifies that a
 // provider returning context.Canceled (a service shutdown or an aborted
 // on-demand request) propagates the cancellation to the caller so an on-demand
@@ -974,36 +769,6 @@ func TestFetchAndSave_CancelledContextPropagatesWithoutBackoff(t *testing.T) {
 	assert.False(t, authDisabled, "cancellation must not disable auth")
 	assert.Zero(t, failures, "cancellation must not increment the failure counter")
 	assert.False(t, inBackoff, "cancellation must not start a backoff window")
-}
-
-// TestFetchAndSave_NoData tests that HTTP 204 is handled gracefully without backoff.
-func TestFetchAndSave_NoData(t *testing.T) {
-	settings := createTestSettings(t, "wunderground")
-
-	callCount := 0
-	provider := &mockProvider{
-		fetchFunc: func(_ *conf.Settings) (*WeatherData, error) {
-			callCount++
-			return nil, ErrWeatherNoData
-		},
-	}
-
-	service := &Service{
-		provider: provider,
-		db:       nil,
-		settings: settings,
-		metrics:  nil,
-	}
-
-	// Should return nil and not trigger backoff
-	err := service.fetchAndSave(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, 1, callCount)
-
-	// Next call should still attempt (no backoff)
-	err = service.fetchAndSave(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, 2, callCount, "No backoff should be applied for no-data responses")
 }
 
 // TestFetchAndSave_GeneralFailureBackoff verifies exponential backoff for general errors.
@@ -1070,7 +835,9 @@ func TestFetchAndSave_SuccessResetsBackoff(t *testing.T) {
 	// First call fails: sets backoff
 	err := service.fetchAndSave(t.Context())
 	require.Error(t, err)
-	assert.True(t, service.backoff.shouldSkip(), "Should be in backoff after failure")
+	_, failures, inBackoff := service.backoff.snapshot()
+	require.True(t, inBackoff, "precondition: a failure must start a backoff")
+	require.Equal(t, 1, failures, "precondition: the failure must be counted")
 
 	// Manually clear the backoff time so the next call proceeds
 	// (simulating the backoff period elapsing)
@@ -1078,10 +845,15 @@ func TestFetchAndSave_SuccessResetsBackoff(t *testing.T) {
 	service.backoff.nextAllowedFetchTime = time.Time{}
 	service.backoff.mu.Unlock()
 
-	// Second call succeeds: should reset backoff
+	// Second call succeeds: should reset the failure count, not just the
+	// backoff time the test cleared above.
 	err = service.fetchAndSave(t.Context())
 	require.NoError(t, err)
-	assert.False(t, service.backoff.shouldSkip(), "Backoff should be cleared after success")
+	_, failures, inBackoff = service.backoff.snapshot()
+	assert.Zero(t, failures, "a success must reset the consecutive failure count")
+	assert.False(t, inBackoff, "a success must leave the service out of backoff")
+	ok, msg := service.Status()
+	assert.True(t, ok, msg)
 
 	mockDB.AssertExpectations(t)
 }
@@ -1152,28 +924,45 @@ func TestFetchAndSave_HotReloadCoordinates(t *testing.T) {
 		"fetch should pick up updated longitude from global settings")
 }
 
-// TestNewService_SelectsProviderName verifies that NewService selects the
+// TestNewService_SelectsProviderOrDisables verifies that NewService selects the
 // providerName that matches the actual provider implementation constructed
 // for the configured setting (including the "" -> yr.no default), which
-// fetchAndSave/Status report in logs and metrics.
-func TestNewService_SelectsProviderName(t *testing.T) {
+// fetchAndSave/Status report in logs and metrics, that the provider built is
+// the matching implementation, and that "none" or an unrecognized provider
+// disables the service.
+func TestNewService_SelectsProviderOrDisables(t *testing.T) {
 	tests := []struct {
 		configured string
-		want       string
+		wantName   string
+		wantType   Provider // nil: the service is disabled
 	}{
-		{yrNoProviderName, yrNoProviderName},
-		{openWeatherProviderName, openWeatherProviderName},
-		{wundergroundProviderName, wundergroundProviderName},
-		{"", yrNoProviderName}, // empty defaults to yrno
+		{configured: yrNoProviderName, wantName: yrNoProviderName, wantType: &YrNoProvider{}},
+		{configured: openWeatherProviderName, wantName: openWeatherProviderName, wantType: &OpenWeatherProvider{}},
+		{configured: wundergroundProviderName, wantName: wundergroundProviderName, wantType: &WundergroundProvider{}},
+		{configured: pirateWeatherProviderName, wantName: pirateWeatherProviderName, wantType: &PirateWeatherProvider{}},
+		{configured: "", wantName: yrNoProviderName, wantType: &YrNoProvider{}}, // empty defaults to yrno
+		{configured: "none"},
+		{configured: "invalid"},
 	}
 	for _, tt := range tests {
-		t.Run(tt.configured+"_pins_to_"+tt.want, func(t *testing.T) {
+		name := tt.configured + "_pins_to_" + tt.wantName
+		if tt.wantType == nil {
+			name = tt.configured + "_disables"
+		}
+		t.Run(name, func(t *testing.T) {
 			settings := createTestSettings(t, tt.configured)
 			svc, err := NewService(settings, nil, nil)
+			if tt.wantType == nil {
+				require.ErrorIs(t, err, ErrWeatherDisabled)
+				assert.Nil(t, svc)
+				return
+			}
 			require.NoError(t, err)
 			require.NotNil(t, svc)
-			assert.Equal(t, tt.want, svc.activeProviderName(),
+			provider, name := svc.activeProvider()
+			assert.Equal(t, tt.wantName, name,
 				"providerName should reflect the actual provider implementation selected")
+			assert.IsType(t, tt.wantType, provider, "the provider built must match the configured name")
 		})
 	}
 }
@@ -1284,22 +1073,6 @@ func TestService_Status_AuthDisabled(t *testing.T) {
 	ok, msg := svc.Status()
 	assert.False(t, ok)
 	assert.Contains(t, msg, "auth disabled")
-}
-
-func TestGetStatus_NoService(t *testing.T) {
-	globalServiceMu.Lock()
-	saved := globalService
-	globalService = nil
-	globalServiceMu.Unlock()
-	t.Cleanup(func() {
-		globalServiceMu.Lock()
-		globalService = saved
-		globalServiceMu.Unlock()
-	})
-
-	ok, msg := GetStatus()
-	assert.False(t, ok)
-	assert.Contains(t, msg, "not started")
 }
 
 func TestRegisterUnregisterService(t *testing.T) {

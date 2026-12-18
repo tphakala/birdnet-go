@@ -13,14 +13,14 @@ import (
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/datastore"
 	"github.com/tphakala/birdnet-go/internal/logger"
+	"github.com/tphakala/birdnet-go/internal/wallclock"
 )
 
 // Constants for better maintainability and avoiding magic numbers
 const (
 	// Cache configuration
-	defaultCacheTTL        = 30 * time.Second // Status cache TTL
-	defaultSeasonCacheTTL  = time.Hour        // Season cache TTL
-	defaultCacheExpiredAge = -time.Hour       // Age for marking cache as expired
+	defaultCacheTTL       = 30 * time.Second // Status cache TTL
+	defaultSeasonCacheTTL = time.Hour        // Season cache TTL
 
 	// Capacity hints for map allocations
 	initialSpeciesCapacity = 100 // Initial capacity for species maps
@@ -34,8 +34,8 @@ const (
 	speciesTrackerInitTimeout = 5 * time.Minute
 
 	// notificationPersistTimeout bounds the fire-and-forget notification-history
-	// writes (save/cleanup) so a stuck SQLite write cannot leak a goroutine
-	// indefinitely. These are small local upsert/delete operations.
+	// saves so a stuck SQLite write cannot leak a goroutine indefinitely. These
+	// are small local upserts.
 	notificationPersistTimeout = 30 * time.Second
 
 	// Time calculations
@@ -76,9 +76,8 @@ const (
 	inactiveNoveltyValue        = -1    // Sentinel used when no novelty episode is active
 
 	// Cache management
-	maxStatusCacheSize           = 1000 // Maximum number of species to cache
-	targetCacheSize              = 800  // Target size after cleanup (80% of max)
-	cacheCleanupIntervalMultiple = 10   // Cleanup runs every cacheTTL * this multiplier
+	targetCacheSize              = 800 // Cache size LRU eviction trims down to
+	cacheCleanupIntervalMultiple = 10  // Cleanup runs every cacheTTL * this multiplier
 
 	// Retention periods
 	lifetimeRetentionYears = 10 // How long to keep lifetime data
@@ -121,7 +120,7 @@ type SpeciesStatus struct {
 	DaysSinceLastSeen int // Days since the previous detection before a return episode; -1 if first-ever / unknown
 
 	// Multi-period tracking
-	FirstThisYear   *time.Time // First detection this calendar year
+	FirstThisYear   *time.Time // First detection this tracking year
 	FirstThisSeason *time.Time // First detection this season
 	CurrentSeason   string     // Current season name
 
@@ -167,9 +166,16 @@ type SpeciesTracker struct {
 	// Multi-period tracking
 	speciesThisYear map[string]time.Time            // scientificName -> first detection this year
 	speciesBySeason map[string]map[string]time.Time // season -> scientificName -> first detection time
-	currentYear     int
+	currentYear     int                             // tracking year: the year whose reset date starts the current yearly period; 0 means unset
 	currentSeason   string
 	seasons         map[string]seasonDates // season name -> start dates
+
+	// Season carry-over: species detected within the seasonal window before
+	// seasonCarryoverStart. They were already present when the season began, so
+	// they are not "new this season". seasonCarryoverStart is the (date-only)
+	// start of the season the set describes; zero until first computed.
+	seasonCarryover      map[string]struct{}
+	seasonCarryoverStart wallclock.Date
 
 	// Configuration
 	ds                 SpeciesDatastore
@@ -206,7 +212,8 @@ type SpeciesTracker struct {
 	cachedSeasonOrder []string
 
 	// Goroutine lifecycle management for graceful shutdown
-	// Tracks in-flight async database operations (notification persistence/cleanup)
+	// Tracks in-flight async database work (notification-history saves and the
+	// background historical load)
 	asyncOpsWg sync.WaitGroup
 
 	// warming is true while the background historical load started by
@@ -219,9 +226,9 @@ type SpeciesTracker struct {
 	//
 	// Guarded methods (suppress while warming): GetSpeciesStatus,
 	// GetBatchSpeciesStatus, UpdateSpecies, IsNewSpecies, CheckAndUpdateSpecies,
-	// CheckAndUpdateSpeciesWithNovelty, GetSpeciesCount. The notification
-	// helpers (ShouldSuppressNotification, RecordNotificationSent) are
-	// intentionally NOT guarded: they are only reached from the new-species
+	// CheckAndUpdateSpeciesWithNovelty. The notification helpers
+	// (ShouldSuppressNotification, RecordNotificationSent) are intentionally
+	// NOT guarded: they are only reached from the new-species
 	// notification branch, which the suppressed isNew already prevents during
 	// warm-up, so they cannot run mid-load.
 	warming atomic.Bool
@@ -242,8 +249,13 @@ type seasonDates struct {
 // NewTrackerFromSettings creates a tracker from configuration settings
 // Note: All time calculations use the system's local timezone via time.Now()
 func NewTrackerFromSettings(ds SpeciesDatastore, settings *conf.SpeciesTrackingSettings) *SpeciesTracker {
-	now := time.Now() // Uses system local timezone
+	return newTrackerFromSettingsAt(ds, settings, time.Now()) // Uses system local timezone
+}
 
+// newTrackerFromSettingsAt builds a tracker as if it were created at now.
+// It is the clock seam for NewTrackerFromSettings; the database load has its
+// own seam, InitFromDatabaseAt.
+func newTrackerFromSettingsAt(ds SpeciesDatastore, settings *conf.SpeciesTrackingSettings, now time.Time) *SpeciesTracker {
 	// Log initialization
 	getLog().Debug("Creating new species tracker",
 		logger.Bool("enabled", settings.Enabled),
@@ -264,7 +276,6 @@ func NewTrackerFromSettings(ds SpeciesDatastore, settings *conf.SpeciesTrackingS
 		// Multi-period tracking
 		speciesThisYear: make(map[string]time.Time, initialSpeciesCapacity),
 		speciesBySeason: make(map[string]map[string]time.Time),
-		currentYear:     now.Year(),
 		seasons:         make(map[string]seasonDates),
 
 		// Configuration
@@ -320,6 +331,7 @@ func NewTrackerFromSettings(ds SpeciesDatastore, settings *conf.SpeciesTrackingS
 	}
 
 	tracker.currentSeason = tracker.getCurrentSeason(now)
+	tracker.currentYear = tracker.getTrackingYear(now)
 
 	getLog().Debug("Species tracker initialized",
 		logger.String("current_season", tracker.currentSeason),
@@ -335,31 +347,6 @@ func NewTrackerFromSettings(ds SpeciesDatastore, settings *conf.SpeciesTrackingS
 	}
 
 	return tracker
-}
-
-// GetWindowDays returns the configured window for new species
-func (t *SpeciesTracker) GetWindowDays() int {
-	return t.windowDays
-}
-
-// GetSpeciesCount returns the number of tracked species
-func (t *SpeciesTracker) GetSpeciesCount() int {
-	// During the background warm-up load the maps are still being populated and
-	// the background goroutine holds t.mu; report 0 without blocking.
-	if t.warming.Load() {
-		return 0
-	}
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return len(t.speciesFirstSeen)
-}
-
-// IsWarming reports whether the background historical load started by
-// InitFromDatabaseAsync is still in flight. While warming, new-species status is
-// suppressed so the tracker never reports a spurious "new species" from an
-// not-yet-populated database load. Intended for tests and diagnostics.
-func (t *SpeciesTracker) IsWarming() bool {
-	return t.warming.Load()
 }
 
 // InitFromDatabaseAsync runs the historical load in the background so it does not
@@ -389,7 +376,7 @@ func (t *SpeciesTracker) InitFromDatabaseAsync() {
 	t.asyncOpsWg.Go(func() {
 		defer t.warming.Store(false)
 		defer cancel()
-		if err := t.initFromDatabaseContext(ctx); err != nil {
+		if err := t.initFromDatabaseContext(ctx, time.Now()); err != nil {
 			getLog().Error("species tracker background initialization failed; continuing with live detections",
 				logger.Error(err),
 				logger.String("operation", "species_tracker_async_init"),

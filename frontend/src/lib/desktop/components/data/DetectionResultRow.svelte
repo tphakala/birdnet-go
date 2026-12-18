@@ -17,11 +17,11 @@
   Props: see the Props interface below.
 -->
 <script lang="ts">
-  import TimeOfDayIcon from '$lib/desktop/components/ui/TimeOfDayIcon.svelte';
+  import TimeOfDayIcon, { isTimeOfDay } from '$lib/desktop/components/ui/TimeOfDayIcon.svelte';
   import { handleBirdImageError } from '$lib/desktop/components/ui/image-utils';
   import SourceBadge from '$lib/desktop/features/dashboard/components/SourceBadge.svelte';
   import { getLocale, t } from '$lib/i18n';
-  import type { SourceInfo, TimeOfDayValue } from '$lib/types/detection.types';
+  import type { SourceInfo } from '$lib/types/detection.types';
   import { parseLocalDateString } from '$lib/utils/date';
   import { buildAppUrl } from '$lib/utils/urlHelpers';
   import { ChevronDown, Eye } from '@lucide/svelte';
@@ -101,7 +101,7 @@
   <td>
     <div class="flex items-center">
       <TimeOfDayIcon
-        timeOfDay={timeOfDay as TimeOfDayValue | undefined}
+        timeOfDay={isTimeOfDay(timeOfDay) ? timeOfDay : undefined}
         datetime={timestamp}
         className="mr-1"
       />

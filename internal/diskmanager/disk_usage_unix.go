@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux || darwin || freebsd
 
 package diskmanager
 
@@ -10,30 +10,6 @@ import (
 	"github.com/tphakala/birdnet-go/internal/errors"
 )
 
-// GetDiskUsage returns the disk usage percentage for the given path
-func GetDiskUsage(path string) (float64, error) {
-	startTime := time.Now()
-	var stat syscall.Statfs_t
-	err := syscall.Statfs(path, &stat)
-	if err != nil {
-		descriptiveErr := errors.Newf("diskmanager: failed to get disk usage statistics: %w", err).
-			Component("diskmanager").
-			Category(errors.CategoryDiskUsage).
-			Context("path", path).
-			Timing("disk_usage_check", time.Since(startTime)).
-			Build()
-		return 0, descriptiveErr
-	}
-
-	// Calculate disk usage percentage
-	totalBlocks := stat.Blocks
-	freeBlocks := stat.Bfree
-	usedBlocks := totalBlocks - freeBlocks
-	usagePercent := float64(usedBlocks) / float64(totalBlocks) * 100.0
-
-	return usagePercent, nil
-}
-
 // GetAvailableSpace returns the available disk space in bytes
 func GetAvailableSpace(baseDir string) (uint64, error) {
 	var stat syscall.Statfs_t
@@ -42,15 +18,15 @@ func GetAvailableSpace(baseDir string) (uint64, error) {
 		return 0, err
 	}
 
-	// Validate that Bsize is positive to avoid overflow when converting to uint64
-	if stat.Bsize <= 0 {
-		return 0, fmt.Errorf("diskmanager: invalid block size %d from filesystem", stat.Bsize)
+	// Validate that the block size is positive to avoid overflow when converting to uint64
+	if blockSize := statfsBlockSize(&stat); blockSize <= 0 {
+		return 0, fmt.Errorf("diskmanager: invalid block size %d from filesystem", blockSize)
 	}
-	bsize := uint64(stat.Bsize) // Bsize validated as positive, safe conversion
-	return stat.Bavail * bsize, nil
+	info := diskSpaceInfoFromStatfs(&stat)
+	return info.TotalBytes - info.UsedBytes, nil
 }
 
-// GetDetailedDiskUsage returns the total and used disk space in bytes for the filesystem containing the given path.
+// GetDetailedDiskUsage returns the used and usable disk space, see DiskSpaceInfo, of the filesystem containing path.
 func GetDetailedDiskUsage(path string) (DiskSpaceInfo, error) {
 	startTime := time.Now()
 	defer func() {
@@ -66,31 +42,36 @@ func GetDetailedDiskUsage(path string) (DiskSpaceInfo, error) {
 		descriptiveErr := errors.Newf("diskmanager: failed to get detailed disk statistics: %w", err).
 			Component("diskmanager").
 			Category(errors.CategoryDiskUsage).
-			Context("path", path).
 			Timing("detailed_disk_usage_check", time.Since(startTime)).
 			Build()
 		return DiskSpaceInfo{}, descriptiveErr
 	}
 
-	// Validate that Bsize is positive to avoid overflow when converting to uint64
-	if stat.Bsize <= 0 {
-		descriptiveErr := errors.Newf("diskmanager: invalid block size %d from filesystem", stat.Bsize).
+	// Validate that the block size is positive to avoid overflow when converting to uint64
+	if blockSize := statfsBlockSize(&stat); blockSize <= 0 {
+		descriptiveErr := errors.Newf("diskmanager: invalid block size %d from filesystem", blockSize).
 			Component("diskmanager").
 			Category(errors.CategoryDiskUsage).
-			Context("path", path).
-			Context("bsize", stat.Bsize).
+			Context("bsize", blockSize).
 			Timing("detailed_disk_usage_check", time.Since(startTime)).
 			Build()
 		return DiskSpaceInfo{}, descriptiveErr
 	}
 
-	bsize := uint64(stat.Bsize) // Bsize validated as positive, safe conversion
-	totalBytes := stat.Blocks * bsize
-	freeBytes := stat.Bavail * bsize // Available to non-root user
-	usedBytes := totalBytes - freeBytes
+	return diskSpaceInfoFromStatfs(&stat), nil
+}
 
-	return DiskSpaceInfo{
-		TotalBytes: totalBytes,
-		UsedBytes:  usedBytes,
-	}, nil
+// diskSpaceInfoFromStatfs converts block counts to bytes. The total is used plus
+// available space, the sum df divides by for its Use% column, not the size of the
+// filesystem. Blocks that are neither used nor available, such as the ext4 root reserve
+// or the unpaired part of an uneven btrfs RAID1, are left out, so usage reaches 100%
+// when a non-root process runs out of space. statfsBlockSize(stat) must be positive.
+func diskSpaceInfoFromStatfs(stat *syscall.Statfs_t) DiskSpaceInfo {
+	blockSize := uint64(statfsBlockSize(stat))
+	// Some filesystems report more free blocks than blocks; used must not wrap around.
+	usedBytes := (stat.Blocks - min(stat.Bfree, stat.Blocks)) * blockSize
+	// Bavail is signed on FreeBSD and goes negative once usage enters the root reserve.
+	// Converting it then would wrap to a huge free space value, so count none instead.
+	availableBytes := uint64(max(stat.Bavail, 0)) * blockSize //nolint:unconvert // stat.Bavail is int64 on FreeBSD
+	return DiskSpaceInfo{TotalBytes: usedBytes + availableBytes, UsedBytes: usedBytes}
 }

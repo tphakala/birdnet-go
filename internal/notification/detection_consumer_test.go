@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"log/slog"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf/conftest"
 	"github.com/tphakala/birdnet-go/internal/events"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 	"go.uber.org/goleak"
 )
 
@@ -436,6 +438,47 @@ func TestDetectionNotificationConsumer_ConfidenceThreshold(t *testing.T) {
 	assert.Len(t, notifications, 2, "Detection at threshold should create notification")
 }
 
+// TestDetectionNotificationConsumer_AlertEngineActiveSkipsLegacyFilters verifies
+// that while the alert engine is active the legacy consumer creates no detection
+// notification at all, so the Minimum Confidence and Species Cooldown push
+// filters have no effect. The Notifications settings page hides those inputs on
+// that premise.
+func TestDetectionNotificationConsumer_AlertEngineActiveSkipsLegacyFilters(t *testing.T) {
+	// Note: Cannot use t.Parallel() because tests share global settingsInstance and
+	// the process-global alert engine flag
+
+	settings := conftest.GetTestSettings()
+	settings.Notification.Push.MinConfidenceThreshold = 0.5
+	settings.Notification.Push.SpeciesCooldownMinutes = 5
+	conftest.SetTestSettings(settings)
+	defer conftest.SetTestSettings(nil) // Clean up
+
+	SetAlertEngineActive(true)
+	t.Cleanup(func() { SetAlertEngineActive(false) })
+
+	service, consumer, cleanup := setupTestServiceAndConsumer(t)
+	defer cleanup()
+
+	// One new-species event that passes the legacy confidence threshold and one
+	// that does not; neither may produce a notification while the engine is active.
+	for _, confidence := range []float64{0.92, 0.30} {
+		event, err := events.NewDetectionEvent(
+			"American Robin",
+			"Turdus migratorius",
+			confidence,
+			"backyard-camera",
+			true,
+			0,
+		)
+		require.NoError(t, err)
+		require.NoError(t, consumer.ProcessDetectionEvent(event))
+	}
+
+	notifications, err := service.List(&FilterOptions{Types: []Type{TypeDetection}, Limit: 10})
+	require.NoError(t, err)
+	assert.Empty(t, notifications, "legacy consumer must defer to the alert engine")
+}
+
 // TestDetectionNotificationConsumer_SpeciesCooldown verifies that the same species
 // doesn't trigger multiple notifications within the cooldown period.
 //
@@ -613,4 +656,40 @@ func TestDetectionNotificationConsumer_DisabledFiltering(t *testing.T) {
 	notifications, err = service.List(&FilterOptions{Types: []Type{TypeDetection}, Limit: 10})
 	require.NoError(t, err)
 	assert.Len(t, notifications, 2, "Same species should pass when cooldown is 0")
+}
+
+// The per-event receipt and the two skip lines of ProcessDetectionEvent are
+// Trace lines, so a Debug capture must not see them for an event that is
+// skipped either because the alert engine is active or because the species is
+// not new.
+func TestDetectionNotificationConsumer_SkippedEventLinesAreNotDebug(t *testing.T) {
+	// Not parallel: logtest.CaptureBufferAt swaps the process-global logger and
+	// the alert engine flag is process-global.
+	tests := []struct {
+		name        string
+		alertActive bool
+		isNew       bool
+		skipLine    string
+	}{
+		{name: "alert engine active", alertActive: true, isNew: true, skipLine: "skipping detection: alert engine is active"},
+		{name: "not a new species", alertActive: false, isNew: false, skipLine: "skipping detection: not a new species"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			SetAlertEngineActive(tt.alertActive)
+			t.Cleanup(func() { SetAlertEngineActive(false) })
+
+			buf := logtest.CaptureBufferAt(t, slog.LevelDebug)
+			_, consumer, cleanup := setupTestServiceAndConsumer(t)
+			defer cleanup()
+
+			event, err := events.NewDetectionEvent("American Robin", "Turdus migratorius", 0.9, "backyard-camera", tt.isNew, 3)
+			require.NoError(t, err)
+			require.NoError(t, consumer.ProcessDetectionEvent(event))
+
+			assert.NotContains(t, buf.String(), "processing detection event")
+			assert.NotContains(t, buf.String(), tt.skipLine)
+		})
+	}
 }

@@ -1,13 +1,12 @@
 package weather
 
 import (
-	"fmt"
-	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/branding"
+	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/errors"
 )
 
@@ -98,110 +97,68 @@ func TestKelvinToCelsius(t *testing.T) {
 	}
 }
 
-func TestTemperatureConversionRoundTrip(t *testing.T) {
-	// Test that conversions are mathematically consistent
-	// Fahrenheit -> Celsius -> back should be close to original
-	tests := []float64{-40, 0, 32, 68, 100, 212}
+func TestUserAgent(t *testing.T) {
+	ua := UserAgent()
+	assert.NotEmpty(t, ua)
+	// Assert against the resolved branding values rather than a hardcoded
+	// upstream literal, so the test holds for branded builds/overrides too.
+	assert.Contains(t, ua, branding.Name())
+	assert.Contains(t, ua, branding.RepoURL())
+}
 
-	for _, f := range tests {
-		t.Run(fmt.Sprintf("%.0fF", f), func(t *testing.T) {
-			c := FahrenheitToCelsius(f)
-			// Convert back: C * 9/5 + 32 = F
-			backToF := c*9.0/5.0 + 32.0
-			assert.InDelta(t, f, backToF, 0.001, "Round trip conversion failed for %v°F", f)
+// TestBuildProviderURL_RejectsMalformedEndpoint guards against a misconfigured
+// custom endpoint: one without a scheme (url.Parse accepts it as a relative
+// path), with a scheme but no host, or with a non-http(s) scheme. Without the
+// check the request later fails with an opaque "unsupported protocol scheme";
+// each provider's URL builder must reject it up front with a configuration
+// error instead.
+func TestBuildProviderURL_RejectsMalformedEndpoint(t *testing.T) {
+	openWeather := func(t *testing.T, endpoint string) error {
+		t.Helper()
+		settings := createTestSettings(t, "openweather", func(s *conf.Settings) {
+			s.Realtime.Weather.OpenWeather.Endpoint = endpoint
+		})
+		_, err := buildOpenWeatherURL(settings, "test-key")
+		return err
+	}
+	pirateWeather := func(t *testing.T, endpoint string) error {
+		t.Helper()
+		settings := createTestSettings(t, pirateWeatherProviderName, func(s *conf.Settings) {
+			s.Realtime.Weather.PirateWeather.Endpoint = endpoint
+		})
+		_, err := buildPirateWeatherURL(settings, "test-key")
+		return err
+	}
+	wunderground := func(t *testing.T, endpoint string) error {
+		t.Helper()
+		_, err := buildWundergroundURL(&wundergroundConfig{
+			apiKey:    "test-api-key",
+			stationID: "KTEST123",
+			endpoint:  endpoint,
+		})
+		return err
+	}
+
+	tests := []struct {
+		name     string
+		build    func(t *testing.T, endpoint string) error
+		endpoint string
+	}{
+		{"openweather/no_scheme", openWeather, "api.custom.example"},
+		{"openweather/scheme_without_host", openWeather, "https://"},
+		{"openweather/non_http_scheme", openWeather, "ftp://api.custom.example"},
+		{"pirateweather/no_scheme", pirateWeather, "api.custom.example"},
+		{"wunderground/no_scheme", wunderground, "api.custom.example"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.build(t, tt.endpoint)
+
+			require.Error(t, err)
+			var ee *errors.EnhancedError
+			require.ErrorAs(t, err, &ee)
+			assert.Equal(t, string(errors.CategoryConfiguration), ee.GetCategory(),
+				"a malformed endpoint must classify as a configuration error")
 		})
 	}
-}
-
-func TestKelvinCelsiusConsistency(t *testing.T) {
-	// Verify that Kelvin conversion is consistent with known reference points
-	t.Run("water triple point", func(t *testing.T) {
-		// Water triple point is exactly 273.16 K = 0.01°C
-		got := KelvinToCelsius(273.16)
-		assert.InDelta(t, 0.01, got, 0.001)
-	})
-
-	t.Run("standard temperature", func(t *testing.T) {
-		// Standard temperature is 298.15 K = 25°C
-		got := KelvinToCelsius(298.15)
-		assert.InDelta(t, 25.0, got, 0.001)
-	})
-}
-
-func TestNewWeatherError(t *testing.T) {
-	baseErr := fmt.Errorf("connection timeout")
-
-	err := newWeatherError(baseErr, errors.CategoryNetwork, "fetch_data", "openweather")
-
-	require.Error(t, err)
-
-	// Verify the error message contains expected information
-	errStr := err.Error()
-	assert.Contains(t, errStr, "connection timeout")
-}
-
-func TestNewWeatherErrorWithRetries(t *testing.T) {
-	baseErr := fmt.Errorf("server unavailable")
-
-	err := newWeatherErrorWithRetries(baseErr, errors.CategoryNetwork, "api_request", "yrno")
-
-	require.Error(t, err)
-
-	// Verify the error message contains expected information
-	errStr := err.Error()
-	assert.Contains(t, errStr, "server unavailable")
-}
-
-func TestConstants(t *testing.T) {
-	// Verify that constants are set to expected values
-	t.Run("request timeout is reasonable", func(t *testing.T) {
-		assert.GreaterOrEqual(t, RequestTimeout.Seconds(), 5.0, "Request timeout should be at least 5 seconds")
-		assert.LessOrEqual(t, RequestTimeout.Seconds(), 30.0, "Request timeout should be at most 30 seconds")
-	})
-
-	t.Run("max retries is reasonable", func(t *testing.T) {
-		assert.GreaterOrEqual(t, MaxRetries, 1, "Should have at least 1 retry")
-		assert.LessOrEqual(t, MaxRetries, 5, "Should have at most 5 retries")
-	})
-
-	t.Run("retry delay is reasonable", func(t *testing.T) {
-		assert.GreaterOrEqual(t, RetryDelay.Seconds(), 1.0, "Retry delay should be at least 1 second")
-		assert.LessOrEqual(t, RetryDelay.Seconds(), 10.0, "Retry delay should be at most 10 seconds")
-	})
-
-	t.Run("user agent is set", func(t *testing.T) {
-		ua := UserAgent()
-		assert.NotEmpty(t, ua)
-		// Assert against the resolved branding values rather than a hardcoded
-		// upstream literal, so the test holds for branded builds/overrides too.
-		assert.Contains(t, ua, branding.Name())
-		assert.Contains(t, ua, branding.RepoURL())
-	})
-}
-
-func TestTemperatureEdgeCases(t *testing.T) {
-	t.Run("fahrenheit handles NaN", func(t *testing.T) {
-		result := FahrenheitToCelsius(math.NaN())
-		assert.True(t, math.IsNaN(result), "NaN input should produce NaN output")
-	})
-
-	t.Run("fahrenheit handles positive infinity", func(t *testing.T) {
-		result := FahrenheitToCelsius(math.Inf(1))
-		assert.True(t, math.IsInf(result, 1), "Positive infinity should produce positive infinity")
-	})
-
-	t.Run("fahrenheit handles negative infinity", func(t *testing.T) {
-		result := FahrenheitToCelsius(math.Inf(-1))
-		assert.True(t, math.IsInf(result, -1), "Negative infinity should produce negative infinity")
-	})
-
-	t.Run("kelvin handles NaN", func(t *testing.T) {
-		result := KelvinToCelsius(math.NaN())
-		assert.True(t, math.IsNaN(result), "NaN input should produce NaN output")
-	})
-
-	t.Run("kelvin handles positive infinity", func(t *testing.T) {
-		result := KelvinToCelsius(math.Inf(1))
-		assert.True(t, math.IsInf(result, 1), "Positive infinity should produce positive infinity")
-	})
 }

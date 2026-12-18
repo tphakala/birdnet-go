@@ -15,21 +15,40 @@ privacy-filter speech gate. Unmodified, byte-identical to upstream.
 License: https://github.com/snakers4/silero-vad/blob/master/LICENSE
 Source: MIT
 
+## Derived Code
+
+### SoX spectrogram effect
+
+Palette, colour mapping and axis layout in internal/spectrogram/soxchrome are derived from
+SoX src/spectrogram.c, (c) 2008-9 robs@users.sourceforge.net. That package is licensed under
+the GNU LGPL 2.1 or later (internal/spectrogram/soxchrome/LICENSE).
+
+License: https://sourceforge.net/p/sox/code/ci/master/tree/LICENSE.LGPL
+Source: LGPL-2.1-or-later
+
+### Go fonts
+
+Go Mono from golang.org/x/image/font/gofont, (c) 2016 Bigelow & Holmes Inc., draws
+spectrogram axis text.
+
+License: https://cs.opensource.google/go/x/image/+/v0.47.0:font/gofont/ttfs/README
+Source: BSD-3-Clause
+
 ## Dependencies
 
 ### cloud.google.com/go/auth
 
-License: https://github.com/googleapis/google-cloud-go/blob/auth/v0.23.2/auth/LICENSE
+License: https://github.com/googleapis/google-cloud-go/blob/auth/v0.24.4/auth/LICENSE
 Source: Apache-2.0
 
 ### cloud.google.com/go/auth/oauth2adapt
 
-License: https://github.com/googleapis/google-cloud-go/blob/auth/oauth2adapt/v0.2.8/auth/oauth2adapt/LICENSE
+License: https://github.com/googleapis/google-cloud-go/blob/auth/oauth2adapt/v0.3.1/auth/oauth2adapt/LICENSE
 Source: Apache-2.0
 
 ### cloud.google.com/go/compute/metadata
 
-License: https://github.com/googleapis/google-cloud-go/blob/compute/metadata/v0.9.0/compute/metadata/LICENSE
+License: https://github.com/googleapis/google-cloud-go/blob/compute/metadata/v0.10.0/compute/metadata/LICENSE
 Source: Apache-2.0
 
 ### filippo.io/edwards25519
@@ -89,12 +108,12 @@ Source: Unlicense
 
 ### github.com/getsentry/sentry-go
 
-License: https://github.com/getsentry/sentry-go/blob/v0.49.0/LICENSE
+License: https://github.com/getsentry/sentry-go/blob/v0.50.0/LICENSE
 Source: MIT
 
 ### github.com/go-chi/chi/v5
 
-License: https://github.com/go-chi/chi/blob/v5.3.2/LICENSE
+License: https://github.com/go-chi/chi/blob/v5.5.0/LICENSE
 Source: MIT
 
 ### github.com/go-logr/logr
@@ -109,7 +128,7 @@ Source: Apache-2.0
 
 ### github.com/go-sql-driver/mysql
 
-License: https://github.com/go-sql-driver/mysql/blob/v1.10.1/LICENSE
+License: https://github.com/go-sql-driver/mysql/blob/v1.10.2/LICENSE
 Source: MPL-2.0
 
 ### github.com/go-viper/mapstructure/v2
@@ -124,7 +143,7 @@ Source: MIT
 
 ### github.com/google/s2a-go
 
-License: https://github.com/google/s2a-go/blob/v0.1.9/LICENSE.md
+License: https://github.com/google/s2a-go/blob/v0.1.11/LICENSE.md
 Source: Apache-2.0
 
 ### github.com/google/uuid
@@ -134,12 +153,12 @@ Source: BSD-3-Clause
 
 ### github.com/googleapis/enterprise-certificate-proxy/client
 
-License: https://github.com/googleapis/enterprise-certificate-proxy/blob/v0.3.21/LICENSE
+License: https://github.com/googleapis/enterprise-certificate-proxy/blob/v0.3.25/LICENSE
 Source: Apache-2.0
 
 ### github.com/googleapis/gax-go/v2
 
-License: https://github.com/googleapis/gax-go/blob/v2.24.0/v2/LICENSE
+License: https://github.com/googleapis/gax-go/blob/v2.27.0/v2/LICENSE
 Source: BSD-3-Clause
 
 ### github.com/gorilla/mux
@@ -184,7 +203,7 @@ Source: ISC
 
 ### github.com/klauspost/cpuid/v2
 
-License: https://github.com/klauspost/cpuid/blob/v2.4.0/LICENSE
+License: https://github.com/klauspost/cpuid/blob/v2.4.2/LICENSE
 Source: MIT
 
 ### github.com/kr/fs
@@ -194,7 +213,7 @@ Source: BSD-3-Clause
 
 ### github.com/labstack/echo/v4
 
-License: https://github.com/labstack/echo/blob/v4.15.4/LICENSE
+License: https://github.com/labstack/echo/blob/v4.16.6/LICENSE
 Source: MIT
 
 ### github.com/labstack/gommon
@@ -209,12 +228,12 @@ Source: MIT
 
 ### github.com/markbates/goth
 
-License: https://github.com/tphakala/goth/blob/08c3db6a364a/LICENSE.txt
+License: https://github.com/tphakala/goth/blob/6aa0c19a04c2/LICENSE.txt
 Source: MIT
 
 ### github.com/mattn/go-colorable
 
-License: https://github.com/mattn/go-colorable/blob/v0.1.15/LICENSE
+License: https://github.com/mattn/go-colorable/blob/v0.1.16/LICENSE
 Source: MIT
 
 ### github.com/mattn/go-isatty
@@ -224,7 +243,7 @@ Source: MIT
 
 ### github.com/mattn/go-sqlite3
 
-License: https://github.com/mattn/go-sqlite3/blob/v1.14.52/LICENSE
+License: https://github.com/mattn/go-sqlite3/blob/v1.14.53/LICENSE
 Source: MIT
 
 ### github.com/munnerz/goautoneg
@@ -234,22 +253,27 @@ Source: BSD-3-Clause
 
 ### github.com/nicholas-fedor/shoutrrr
 
-License: https://github.com/nicholas-fedor/shoutrrr/blob/v0.20.0/LICENSE.md
+License: https://github.com/nicholas-fedor/shoutrrr/blob/v0.24.0/LICENSE.md
 Source: MIT
 
 ### github.com/nicholas-fedor/shoutrrr/pkg/color
 
-License: https://github.com/nicholas-fedor/shoutrrr/blob/v0.20.0/pkg/color/LICENSE.md
+License: https://github.com/nicholas-fedor/shoutrrr/blob/v0.24.0/pkg/color/LICENSE.md
 Source: MIT
 
-### github.com/patrickmn/go-cache
+### github.com/pandatix/go-abnf
 
-License: https://github.com/patrickmn/go-cache/blob/v2.1.0/LICENSE
+License: https://github.com/pandatix/go-abnf/blob/v0.5.5/LICENSE
 Source: MIT
+
+### github.com/pb33f/go-yaml
+
+License: https://github.com/pb33f/go-yaml/blob/v0.2.0/LICENSE
+Source: Apache-2.0
 
 ### github.com/pb33f/ordered-map/v2
 
-License: https://github.com/pb33f/ordered-map/blob/v2.3.1/LICENSE
+License: https://github.com/pb33f/ordered-map/blob/v2.3.2/LICENSE
 Source: Apache-2.0
 
 ### github.com/pelletier/go-toml/v2
@@ -259,12 +283,12 @@ Source: MIT
 
 ### github.com/pkg/sftp
 
-License: https://github.com/pkg/sftp/blob/v1.13.11/LICENSE
+License: https://github.com/pkg/sftp/blob/v1.13.12/LICENSE
 Source: BSD-2-Clause
 
 ### github.com/prometheus/client_golang/prometheus
 
-License: https://github.com/prometheus/client_golang/blob/v1.24.1/LICENSE
+License: https://github.com/prometheus/client_golang/blob/v1.25.0/LICENSE
 Source: Apache-2.0
 
 ### github.com/prometheus/client_model/go
@@ -274,12 +298,12 @@ Source: Apache-2.0
 
 ### github.com/prometheus/common
 
-License: https://github.com/prometheus/common/blob/v0.70.1/LICENSE
+License: https://github.com/prometheus/common/blob/v0.74.0/LICENSE
 Source: Apache-2.0
 
 ### github.com/prometheus/procfs
 
-License: https://github.com/prometheus/procfs/blob/v0.21.1/LICENSE
+License: https://github.com/prometheus/procfs/blob/v0.23.0/LICENSE
 Source: Apache-2.0
 
 ### github.com/ringsaturn/orb
@@ -314,7 +338,7 @@ Source: Apache-2.0
 
 ### github.com/smallnest/ringbuffer
 
-License: https://github.com/smallnest/ringbuffer/blob/v0.1.1/LICENSE
+License: https://github.com/smallnest/ringbuffer/blob/v0.2.1/LICENSE
 Source: MIT
 
 ### github.com/spf13/afero
@@ -334,7 +358,7 @@ Source: Apache-2.0
 
 ### github.com/spf13/pflag
 
-License: https://github.com/spf13/pflag/blob/v1.0.10/LICENSE
+License: https://github.com/spf13/pflag/blob/v1.1.0/LICENSE
 Source: BSD-3-Clause
 
 ### github.com/spf13/viper
@@ -344,7 +368,7 @@ Source: MIT
 
 ### github.com/stretchr/objx
 
-License: https://github.com/stretchr/objx/blob/v0.5.3/LICENSE
+License: https://github.com/stretchr/objx/blob/v0.8.0/LICENSE
 Source: MIT
 
 ### github.com/stretchr/testify
@@ -414,22 +438,27 @@ Source: Unknown
 
 ### github.com/tphakala/go-aac
 
-License: https://github.com/tphakala/go-aac/blob/v0.7.0/LICENSE
+License: https://github.com/tphakala/go-aac/blob/v0.7.2/LICENSE
 Source: LGPL-2.1
+
+### github.com/tphakala/go-audio-dsp
+
+License: https://github.com/tphakala/go-audio-dsp/blob/v0.12.0/LICENSE
+Source: Apache-2.0
 
 ### github.com/tphakala/go-audio-resampler
 
-License: https://github.com/tphakala/go-audio-resampler/blob/v1.7.0/LICENSE
+License: https://github.com/tphakala/go-audio-resampler/blob/v1.9.0/LICENSE
 Source: LGPL-2.1
 
 ### github.com/tphakala/go-audio-stream
 
-License: https://github.com/tphakala/go-audio-stream/blob/v0.5.0/LICENSE
+License: https://github.com/tphakala/go-audio-stream/blob/v0.6.0/LICENSE
 Source: MIT
 
 ### github.com/tphakala/go-flac
 
-License: https://github.com/tphakala/go-flac/blob/v1.1.0/LICENSE
+License: https://github.com/tphakala/go-flac/blob/v1.4.0/LICENSE
 Source: MIT
 
 ### github.com/tphakala/go-hls
@@ -439,17 +468,17 @@ Source: MIT
 
 ### github.com/tphakala/go-m4a
 
-License: https://github.com/tphakala/go-m4a/blob/v0.5.0/LICENSE
+License: https://github.com/tphakala/go-m4a/blob/v0.9.0/LICENSE
 Source: MIT
 
 ### github.com/tphakala/go-mp3
 
-License: https://github.com/tphakala/go-mp3/blob/v0.1.0/LICENSE
+License: https://github.com/tphakala/go-mp3/blob/v0.4.0/LICENSE
 Source: MIT
 
 ### github.com/tphakala/go-opus
 
-License: https://github.com/tphakala/go-opus/blob/v1.1.0/LICENSE
+License: https://github.com/tphakala/go-opus/blob/v1.4.0/LICENSE
 Source: BSD-3-Clause
 
 ### github.com/tphakala/go-tflite
@@ -459,12 +488,12 @@ Source: MIT
 
 ### github.com/tphakala/go-wav
 
-License: https://github.com/tphakala/go-wav/blob/v1.1.0/LICENSE
+License: https://github.com/tphakala/go-wav/blob/v1.1.1/LICENSE
 Source: MIT
 
 ### github.com/tphakala/simd
 
-License: https://github.com/tphakala/simd/blob/v1.10.0/LICENSE
+License: https://github.com/tphakala/simd/blob/v1.16.0/LICENSE
 Source: MIT
 
 ### github.com/valyala/bytebufferpool
@@ -479,32 +508,37 @@ Source: MIT
 
 ### github.com/yalue/onnxruntime_go
 
-License: https://github.com/yalue/onnxruntime_go/blob/v1.30.1/LICENSE
+License: https://github.com/yalue/onnxruntime_go/blob/v1.38.0/LICENSE
 Source: MIT
 
 ### go.opentelemetry.io/auto/sdk
 
-License: https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.1/sdk/LICENSE
+License: https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.2/sdk/LICENSE
 Source: Apache-2.0
 
 ### go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp
 
-License: https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/net/http/otelhttp/v0.70.0/instrumentation/net/http/otelhttp/LICENSE
+License: https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/net/http/otelhttp/v0.72.0/instrumentation/net/http/otelhttp/LICENSE
 Source: Apache-2.0
 
 ### go.opentelemetry.io/otel
 
-License: https://github.com/open-telemetry/opentelemetry-go/blob/v1.45.0/LICENSE
+License: https://github.com/open-telemetry/opentelemetry-go/blob/v1.47.0/LICENSE
+Source: Apache-2.0
+
+### go.opentelemetry.io/otel/log
+
+License: https://github.com/open-telemetry/opentelemetry-go/blob/log/v1.47.0/log/LICENSE
 Source: Apache-2.0
 
 ### go.opentelemetry.io/otel/metric
 
-License: https://github.com/open-telemetry/opentelemetry-go/blob/metric/v1.45.0/metric/LICENSE
+License: https://github.com/open-telemetry/opentelemetry-go/blob/metric/v1.47.0/metric/LICENSE
 Source: Apache-2.0
 
 ### go.opentelemetry.io/otel/trace
 
-License: https://github.com/open-telemetry/opentelemetry-go/blob/trace/v1.45.0/trace/LICENSE
+License: https://github.com/open-telemetry/opentelemetry-go/blob/trace/v1.47.0/trace/LICENSE
 Source: Apache-2.0
 
 ### go.uber.org/goleak
@@ -514,47 +548,47 @@ Source: MIT
 
 ### go.yaml.in/yaml/v3
 
-License: https://github.com/yaml/go-yaml/blob/v3.0.5/LICENSE
+License: https://github.com/yaml/go-yaml/blob/v3.0.6/LICENSE
 Source: MIT
-
-### go.yaml.in/yaml/v4
-
-License: https://github.com/yaml/go-yaml/blob/v4.0.0-rc.6/LICENSE
-Source: Apache-2.0
 
 ### golang.org/x/crypto
 
-License: https://cs.opensource.google/go/x/crypto/+/v0.57.0:LICENSE
+License: https://cs.opensource.google/go/x/crypto/+/v0.59.0:LICENSE
+Source: BSD-3-Clause
+
+### golang.org/x/image
+
+License: https://cs.opensource.google/go/x/image/+/v0.48.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/net
 
-License: https://cs.opensource.google/go/x/net/+/v0.59.0:LICENSE
+License: https://cs.opensource.google/go/x/net/+/v0.63.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/oauth2
 
-License: https://cs.opensource.google/go/x/oauth2/+/v0.37.0:LICENSE
+License: https://cs.opensource.google/go/x/oauth2/+/v0.38.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/sync
 
-License: https://cs.opensource.google/go/x/sync/+/v0.23.0:LICENSE
+License: https://cs.opensource.google/go/x/sync/+/v0.25.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/sys
 
-License: https://cs.opensource.google/go/x/sys/+/v0.48.0:LICENSE
+License: https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/term
 
-License: https://cs.opensource.google/go/x/term/+/v0.46.0:LICENSE
+License: https://cs.opensource.google/go/x/term/+/v0.48.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/text
 
-License: https://cs.opensource.google/go/x/text/+/v0.42.0:LICENSE
+License: https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/time/rate
@@ -564,17 +598,17 @@ Source: BSD-3-Clause
 
 ### google.golang.org/api
 
-License: https://github.com/googleapis/google-api-go-client/blob/v0.297.0/LICENSE
+License: https://github.com/googleapis/google-api-go-client/blob/v0.316.0/LICENSE
 Source: BSD-3-Clause
 
 ### google.golang.org/genproto/googleapis/rpc
 
-License: https://github.com/googleapis/go-genproto/blob/08b0e4226688/googleapis/rpc/LICENSE
+License: https://github.com/googleapis/go-genproto/blob/c8830f628b3f/googleapis/rpc/LICENSE
 Source: Apache-2.0
 
 ### google.golang.org/grpc
 
-License: https://github.com/grpc/grpc-go/blob/v1.83.2/LICENSE
+License: https://github.com/grpc/grpc-go/blob/v1.85.0/LICENSE
 Source: Apache-2.0
 
 ### google.golang.org/protobuf
@@ -601,4 +635,24 @@ Source: MIT
 
 License: https://github.com/go-gorm/gorm/blob/v1.31.2/LICENSE
 Source: MIT
+
+### mellium.im/reader
+
+License: 
+Source: BSD-2-Clause
+
+### mellium.im/sasl
+
+License: 
+Source: BSD-2-Clause
+
+### mellium.im/xmlstream
+
+License: 
+Source: BSD-2-Clause
+
+### mellium.im/xmpp
+
+License: 
+Source: BSD-2-Clause
 

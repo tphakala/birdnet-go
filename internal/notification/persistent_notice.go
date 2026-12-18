@@ -12,6 +12,19 @@ import (
 // inference failures, ONNX Runtime availability).
 const ComponentClassifier = "classifier"
 
+// ComponentAnalysis is the notification component for notices raised by the
+// audio analysis pipeline (the analysis cadence notice).
+const ComponentAnalysis = "analysis"
+
+// ComponentStorage is the notification component for notices about where the
+// application keeps its data (paths lost when a container is recreated).
+const ComponentStorage = "storage"
+
+// ComponentDatabase is the notification component for notices about the
+// database and its migration. It equals the literal "database" the migration
+// notices already use, so users' push component filters keep matching.
+const ComponentDatabase = "database"
+
 // Persistent-notice retry bounds. A create can fail transiently, most often on
 // the shared notification rate limit (DefaultRateLimitMaxEvents per minute) at a
 // busy startup, so a failed raise is retried a bounded number of times with a
@@ -27,6 +40,17 @@ const (
 type NoticeService interface {
 	CreateWithMetadata(notif *Notification) error
 	Delete(id string) error
+}
+
+// DefaultNoticeService returns the process-wide notification service as a
+// NoticeService, or a nil interface while it is not initialized. Boxing a nil
+// *Service would yield a non-nil interface that defeats the caller's nil check
+// and panics on the first call.
+func DefaultNoticeService() NoticeService {
+	if svc := GetService(); svc != nil {
+		return svc
+	}
+	return nil
 }
 
 // PersistentNotice latches one persistent bell notice keyed by a signature: the
@@ -63,6 +87,16 @@ func (p *PersistentNotice) SetRetry(fn func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.retry = fn
+}
+
+// SetRetryDelay sets the base delay before the first retry; later retries
+// double it. A zero or negative d restores the default of one minute. Production
+// code keeps the default; it exists so tests outside this package can shorten
+// the wait.
+func (p *PersistentNotice) SetRetryDelay(d time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.retryDelay = d
 }
 
 // Reconcile computes the desired signature and applies it. compute runs under

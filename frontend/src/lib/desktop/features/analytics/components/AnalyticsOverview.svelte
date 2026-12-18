@@ -24,7 +24,7 @@
   import { handleBirdImageError } from '$lib/desktop/components/ui/image-utils';
   import LoadingSpinner from '$lib/desktop/components/ui/LoadingSpinner.svelte';
   import ActionMenu from '$lib/desktop/components/ui/ActionMenu.svelte';
-  import TimeOfDayIcon from '$lib/desktop/components/ui/TimeOfDayIcon.svelte';
+  import TimeOfDayIcon, { isTimeOfDay } from '$lib/desktop/components/ui/TimeOfDayIcon.svelte';
   import DetectionExpandedPanel from '$lib/desktop/components/data/DetectionExpandedPanel.svelte';
   import DetectionResultRow from '$lib/desktop/components/data/DetectionResultRow.svelte';
   import MobileAudioPlayer from '$lib/desktop/components/media/MobileAudioPlayer.svelte';
@@ -37,7 +37,7 @@
     hydrateExcludedSpecies,
   } from '$lib/stores/excludedSpecies.svelte';
   import { navigation } from '$lib/stores/navigation.svelte';
-  import type { Detection, TimeOfDayValue } from '$lib/types/detection.types';
+  import type { Detection } from '$lib/types/detection.types';
 
   import StatCard from './ui/StatCard.svelte';
   import BarChart from './charts/d3/BarChart.svelte';
@@ -505,7 +505,7 @@
       {#snippet icon()}
         <svg
           xmlns="http://www.w3.org/2000/svg"
-          class="h-6 w-6 text-[var(--color-primary)]"
+          class="h-6 w-6 text-[var(--text-primary)]"
           viewBox="0 0 921.998 921.998"
           fill="currentColor"
           aria-hidden="true"
@@ -596,7 +596,7 @@
       {#snippet icon()}
         <svg
           xmlns="http://www.w3.org/2000/svg"
-          class="h-6 w-6 text-[var(--color-success)]"
+          class="h-6 w-6 text-[var(--text-success)]"
           viewBox="0 0 20 20"
           fill="currentColor"
           aria-hidden="true"
@@ -740,8 +740,10 @@
                           commonName={detection.commonName}
                           {displayName}
                           hasAudio={Boolean(detection.clipName)}
+                          spectrogramOnly={detection.spectrogramOnly}
                           timestamp={detection.timestamp}
                           modelType={detection.modelType}
+                          clipSampleRate={detection.clipSampleRate}
                           rowId="analytics-expanded-row-{detection.id}"
                           onCollapse={() => toggleExpand(detection.id)}
                         />
@@ -767,7 +769,7 @@
                 <div class="w-16 shrink-0 text-sm opacity-80">
                   <div class="flex items-center gap-1">
                     <TimeOfDayIcon
-                      timeOfDay={detection.timeOfDay as TimeOfDayValue | undefined}
+                      timeOfDay={isTimeOfDay(detection.timeOfDay) ? detection.timeOfDay : undefined}
                       datetime={detection.timestamp}
                       className="size-4"
                     />

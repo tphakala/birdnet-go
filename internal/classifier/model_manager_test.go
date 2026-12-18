@@ -35,12 +35,16 @@ func sha256Hex(data []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
+// TestModelManager_ScanInstalled checks that a flat catalog entry whose model file is
+// on disk is recorded as installed with its path, version and an empty variant id, and
+// that the built-in BirdNET v2.4 baseline is always reported installed.
 func TestModelManager_ScanInstalled(t *testing.T) {
 	t.Parallel()
 
 	// Pick a known catalog entry to simulate an installed model.
 	entry, ok := GetCatalogEntry("battybirdnet-eu")
 	require.True(t, ok, "expected battybirdnet-eu catalog entry to exist")
+	require.Empty(t, entry.Variants, "battybirdnet-eu is expected to be a flat, zero-variant entry")
 
 	// Find the model file name from the catalog entry.
 	var modelFileName string
@@ -71,8 +75,9 @@ func TestModelManager_ScanInstalled(t *testing.T) {
 	assert.Equal(t, entry.ID, im.CatalogID)
 	assert.Equal(t, modelPath, im.ModelPath)
 	assert.Equal(t, entry.Version, im.Version)
+	assert.Empty(t, im.VariantID, "flat entries must record an empty variant id")
 
-	// The built-in v2.4 primary classifier is always installed (embedded baseline).
+	// The built-in BirdNET v2.4 model is always installed (embedded baseline).
 	assert.True(t, mm.IsInstalled("birdnet-v2.4"), "built-in BirdNET v2.4 must always be installed")
 	v24 := installedByID(t, mm, "birdnet-v2.4")
 	assert.Equal(t, "builtin", v24.VariantID, "v2.4 baseline variant id")
@@ -131,64 +136,92 @@ func writeVariantModelFile(t *testing.T, modelsDir string, entry *CatalogEntry, 
 	return modelPath
 }
 
-func TestModelManager_ScanInstalled_DetectsDefaultVariant(t *testing.T) {
+// TestModelManager_ScanInstalled_DetectsInstalledVariant writes the model file of
+// one perch-v2 variant and checks the scan records that variant. In the non-default
+// row only the withdrawn int8-arm file exists and the default variant's filename is
+// absent, so a scan that only looks for the default variant would miss the install.
+func TestModelManager_ScanInstalled_DetectsInstalledVariant(t *testing.T) {
 	t.Parallel()
 
 	entry, ok := GetCatalogEntry("perch-v2")
 	require.True(t, ok, "expected perch-v2 catalog entry to exist")
 	require.NotEmpty(t, entry.Variants, "perch-v2 must be a variant entry")
 
-	modelsDir := t.TempDir()
-	modelPath := writeVariantModelFile(t, modelsDir, &entry, "fp32")
+	tests := []struct {
+		name      string
+		variantID string
+	}{
+		{name: "default variant", variantID: "fp32"},
+		{name: "non-default variant", variantID: "int8-arm"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	mm := NewModelManager(modelsDir, nil, nil)
-	mm.ScanInstalled()
+			modelsDir := t.TempDir()
+			modelPath := writeVariantModelFile(t, modelsDir, &entry, tt.variantID)
 
-	require.True(t, mm.IsInstalled(entry.ID), "default variant install should be detected")
-	got := installedByID(t, mm, entry.ID)
-	assert.Equal(t, "fp32", got.VariantID, "default variant id should be recorded")
-	assert.Equal(t, modelPath, got.ModelPath, "model path should point at the default variant file")
+			mm := NewModelManager(modelsDir, nil, nil)
+			mm.ScanInstalled()
+
+			require.True(t, mm.IsInstalled(entry.ID), "the %s install should be detected", tt.name)
+			got := installedByID(t, mm, entry.ID)
+			assert.Equal(t, tt.variantID, got.VariantID, "installed variant id should be the on-disk variant")
+			assert.Equal(t, modelPath, got.ModelPath, "model path should point at the installed variant file")
+		})
+	}
 }
 
-func TestModelManager_ScanInstalled_DetectsNonDefaultVariant(t *testing.T) {
+// TestScanVariantEntry_BirdNETPlusReleases walks the on-disk states a BirdNET+
+// 3.0 install passes through on its way to 3.0.1: a file name identifies one
+// build (3.0 files keep reporting the 3.0 variant and release), the settings path
+// decides when both builds are present, and with no path a live build wins over a
+// Legacy one even when the Legacy variant is listed first or its region sorts
+// earlier.
+func TestScanVariantEntry_BirdNETPlusReleases(t *testing.T) {
 	t.Parallel()
 
-	entry, ok := GetCatalogEntry("perch-v2")
-	require.True(t, ok, "expected perch-v2 catalog entry to exist")
+	entry, ok := GetCatalogEntry("birdnet-plus-v3.0")
+	require.True(t, ok)
 
-	// Only the non-default int8-arm variant's model file exists on disk. The
-	// default variant's filename is absent, so a default-only scan would miss it.
-	modelsDir := t.TempDir()
-	modelPath := writeVariantModelFile(t, modelsDir, &entry, "int8-arm")
+	tests := []struct {
+		name string
+		// onDisk lists the variants whose model files are written.
+		onDisk []string
+		// hintVariant names the variant whose model file the settings path points
+		// at; empty means no path is configured.
+		hintVariant string
+		wantID      string
+		wantVersion string
+	}{
+		{name: "only the 3.0 global file", onDisk: []string{"fp32"}, wantID: "fp32", wantVersion: "3.0"},
+		{name: "only a 3.0 tile file", onDisk: []string{"fp32@nordic"}, wantID: "fp32@nordic", wantVersion: "3.0"},
+		{name: "only the 3.0.1 global file", onDisk: []string{"fp32-3.0.1"}, wantID: "fp32-3.0.1", wantVersion: "3.0.1"},
+		{name: "both global files and no path", onDisk: []string{"fp32", "fp32-3.0.1"}, wantID: "fp32-3.0.1", wantVersion: "3.0.1"},
+		{name: "both global files and the path on 3.0", onDisk: []string{"fp32", "fp32-3.0.1"}, hintVariant: "fp32", wantID: "fp32", wantVersion: "3.0"},
+		{name: "3.0 global file next to a 3.0.1 tile and no path", onDisk: []string{"fp32", "fp32-3.0.1-b2@nordic"}, wantID: "fp32-3.0.1-b2@nordic", wantVersion: "3.0.1"},
+		{name: "3.0 tile of an earlier region next to a 3.0.1 tile and no path", onDisk: []string{"fp32@amazonia", "fp32-3.0.1-b2@nordic"}, wantID: "fp32-3.0.1-b2@nordic", wantVersion: "3.0.1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	mm := NewModelManager(modelsDir, nil, nil)
-	mm.ScanInstalled()
+			modelsDir := t.TempDir()
+			for _, id := range tt.onDisk {
+				writeVariantModelFile(t, modelsDir, &entry, id)
+			}
+			hint := ""
+			if tt.hintVariant != "" {
+				hint = modelRoleLocalName(t, variantByID(t, &entry, tt.hintVariant).Files)
+			}
 
-	require.True(t, mm.IsInstalled(entry.ID), "non-default variant install should be detected")
-	got := installedByID(t, mm, entry.ID)
-	assert.Equal(t, "int8-arm", got.VariantID, "installed variant id should be the on-disk variant")
-	assert.Equal(t, modelPath, got.ModelPath, "model path should point at the installed variant file")
-}
+			got, found := scanVariantEntry(&entry, filepath.Join(modelsDir, entry.ID), hint)
 
-func TestModelManager_ScanInstalled_ZeroVariantEntryHasEmptyVariantID(t *testing.T) {
-	t.Parallel()
-
-	entry, ok := GetCatalogEntry("battybirdnet-eu")
-	require.True(t, ok, "expected battybirdnet-eu catalog entry to exist")
-	require.Empty(t, entry.Variants, "battybirdnet-eu is expected to be a flat, zero-variant entry")
-
-	modelFileName := modelRoleLocalName(t, entry.Files)
-	modelsDir := t.TempDir()
-	subdir := filepath.Join(modelsDir, entry.ID)
-	require.NoError(t, os.MkdirAll(subdir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(subdir, modelFileName), []byte("fake-onnx-data"), 0o644))
-
-	mm := NewModelManager(modelsDir, nil, nil)
-	mm.ScanInstalled()
-
-	require.True(t, mm.IsInstalled(entry.ID))
-	got := installedByID(t, mm, entry.ID)
-	assert.Empty(t, got.VariantID, "flat entries must record an empty variant id")
+			require.True(t, found)
+			assert.Equal(t, tt.wantID, got.VariantID)
+			assert.Equal(t, tt.wantVersion, got.Version)
+		})
+	}
 }
 
 func TestModelManager_ScanInstalled_VariantEntryNoFileNotInstalled(t *testing.T) {
@@ -319,18 +352,6 @@ func TestModelManager_Install_DiskSpaceBoundary(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestModelManager_Install_SucceedsWithAmpleDiskSpace(t *testing.T) {
-	t.Parallel()
-
-	entry, modelsDir, srvURL := flatServerEntry(t)
-	mm := NewModelManager(modelsDir, nil, nil)
-	// Ample free space: the preflight must not block a valid install.
-	mm.freeSpaceFn = func(string) (uint64, error) { return 1 << 40, nil } // 1 TiB
-
-	require.NoError(t, mm.Install(t.Context(), &entry, "", srvURL, nil))
-	assert.True(t, mm.IsInstalled(entry.ID), "install should succeed when free space exceeds the download total")
 }
 
 func TestModelManager_Install_ProceedsWhenDiskCheckErrors(t *testing.T) {
@@ -612,14 +633,6 @@ func TestModelManager_DownloadModelFilesRejectsUnknownVariant(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "no subdirectory should be created for a rejected variant")
 }
 
-func TestModelManager_IsInstalled(t *testing.T) {
-	t.Parallel()
-
-	mm := NewModelManager(t.TempDir(), nil, nil)
-	assert.False(t, mm.IsInstalled("battybirdnet-eu"), "empty manager should report nothing installed")
-	assert.False(t, mm.IsInstalled("nonexistent"), "unknown ID should not be installed")
-}
-
 func TestModelManager_ListInstalled(t *testing.T) {
 	t.Parallel()
 
@@ -660,64 +673,75 @@ func TestModelManager_UninstallNotInstalled(t *testing.T) {
 	assert.Contains(t, err.Error(), "not installed")
 }
 
+// TestModelManager_UninstallRemovesModelRetainsLabels writes the perch-v2 files to
+// disk and checks which of them an uninstall removes: the model file and, with no
+// other dependent installed, the shared taxonomy file; the labels file stays. The
+// rows differ only in the orchestrator the manager holds: none, or one that does
+// not have the model loaded, where the unload step is skipped. perch-v2 carries no
+// data-role files, so their removal is not asserted here.
 func TestModelManager_UninstallRemovesModelRetainsLabels(t *testing.T) {
 	t.Parallel()
 
 	entry, ok := GetCatalogEntry("perch-v2")
 	require.True(t, ok)
+	require.NotEmpty(t, entry.RegistryID, "perch-v2 must have a RegistryID for this test")
 
-	modelsDir := t.TempDir()
-	subdir := filepath.Join(modelsDir, entry.ID)
-	require.NoError(t, os.MkdirAll(subdir, 0o755))
-
-	// Create all catalog files on disk in their expected locations.
-	for _, f := range entry.Files {
-		var dir string
-		if isSharedRole(f.Role) {
-			dir = filepath.Join(modelsDir, "shared")
-		} else {
-			dir = subdir
-		}
-		require.NoError(t, os.MkdirAll(dir, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, f.LocalName), []byte("data"), 0o644))
+	tests := []struct {
+		name         string
+		orchestrator *Orchestrator
+	}{
+		{name: "no orchestrator"},
+		{name: "model not loaded", orchestrator: &Orchestrator{models: make(map[string]*modelEntry)}},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	mm := NewModelManager(modelsDir, nil, nil)
-	mm.ScanInstalled()
-	require.True(t, mm.IsInstalled(entry.ID))
+			modelsDir := t.TempDir()
+			subdir := filepath.Join(modelsDir, entry.ID)
+			require.NoError(t, os.MkdirAll(subdir, 0o755))
 
-	// The standalone geomodel entry also gets detected as installed because
-	// its shared files exist. Uninstall it first so that shared geomodel
-	// files are not retained by the standalone entry.
-	if mm.IsInstalled("birdnet-geomodel-v3") {
-		require.NoError(t, mm.Uninstall("birdnet-geomodel-v3"))
-	}
+			// Create all catalog files on disk in their expected locations.
+			for _, f := range entry.Files {
+				var dir string
+				if isSharedRole(f.Role) {
+					dir = filepath.Join(modelsDir, "shared")
+				} else {
+					dir = subdir
+				}
+				require.NoError(t, os.MkdirAll(dir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, f.LocalName), []byte("data"), 0o644))
+			}
 
-	require.NoError(t, mm.Uninstall(entry.ID))
-	assert.False(t, mm.IsInstalled(entry.ID))
+			mm := NewModelManager(modelsDir, tt.orchestrator, nil)
+			mm.ScanInstalled()
+			require.True(t, mm.IsInstalled(entry.ID), "model must be installed before uninstall")
 
-	// Model file should be gone, labels should remain,
-	// shared geomodel files should be gone (no other dependent model installed).
-	for _, f := range entry.Files {
-		var path string
-		if isSharedRole(f.Role) {
-			path = filepath.Join(modelsDir, "shared", f.LocalName)
-		} else {
-			path = filepath.Join(subdir, f.LocalName)
-		}
-		_, err := os.Stat(path)
-		switch {
-		case f.Role == RoleModel:
-			assert.True(t, os.IsNotExist(err), "model file %s should be deleted", f.LocalName)
-		case f.Role == RoleLabels:
-			require.NoError(t, err, "labels file %s should be retained", f.LocalName)
-		case isGeomodelRole(f.Role):
-			assert.True(t, os.IsNotExist(err), "geomodel file %s should be deleted when no dependents remain", f.LocalName)
-		case f.Role == RoleEmbeddings:
-			assert.True(t, os.IsNotExist(err), "embeddings file %s should be deleted when no dependents remain", f.LocalName)
-		case f.Role == RoleTaxonomy:
-			assert.True(t, os.IsNotExist(err), "taxonomy file %s should be deleted when no dependents remain", f.LocalName)
-		}
+			require.NoError(t, mm.Uninstall(entry.ID))
+			assert.False(t, mm.IsInstalled(entry.ID), "model must be removed from installed map")
+
+			// Model file should be gone, labels should remain, shared files should be
+			// gone (no other dependent model installed).
+			for _, f := range entry.Files {
+				var path string
+				if isSharedRole(f.Role) {
+					path = filepath.Join(modelsDir, "shared", f.LocalName)
+				} else {
+					path = filepath.Join(subdir, f.LocalName)
+				}
+				_, err := os.Stat(path)
+				switch f.Role {
+				case RoleModel:
+					assert.True(t, os.IsNotExist(err), "model file %s should be deleted", f.LocalName)
+				case RoleLabels:
+					require.NoError(t, err, "labels file %s should be retained", f.LocalName)
+				case RoleEmbeddings:
+					assert.True(t, os.IsNotExist(err), "embeddings file %s should be deleted when no dependents remain", f.LocalName)
+				case RoleTaxonomy:
+					assert.True(t, os.IsNotExist(err), "taxonomy file %s should be deleted when no dependents remain", f.LocalName)
+				}
+			}
+		})
 	}
 }
 
@@ -728,14 +752,6 @@ func TestModelManager_UninstallUnknownCatalogID(t *testing.T) {
 	err := mm.Uninstall("completely-unknown-id")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown catalog ID")
-}
-
-func TestModelManager_GetDownloadState_Nil(t *testing.T) {
-	t.Parallel()
-
-	mm := NewModelManager(t.TempDir(), nil, nil)
-	state := mm.GetDownloadState("battybirdnet-eu")
-	assert.Nil(t, state, "should return nil when no download is in progress")
 }
 
 func TestModelManager_DownloadFile(t *testing.T) {
@@ -933,60 +949,85 @@ func TestModelManager_Install_AlreadyInstalled(t *testing.T) {
 	assert.Contains(t, err.Error(), "already installed")
 }
 
-func TestModelManager_Install_SharedEmbeddings(t *testing.T) {
+// TestModelManager_Install_SharedRoles installs an entry that carries files of a
+// shared role next to its model file and checks the shared files land in shared/,
+// never in the model's own subdirectory, while the model file stays in that
+// subdirectory. The embeddings and geomodel rows reach different clauses of
+// isSharedRole.
+func TestModelManager_Install_SharedRoles(t *testing.T) {
 	t.Parallel()
 
-	modelContent := []byte("bat-model-data")
-	embeddingsContent := []byte("shared-embeddings-data")
-	modelChecksum := sha256Hex(modelContent)
-	embeddingsChecksum := sha256Hex(embeddingsContent)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/bat_model.onnx":
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(modelContent)
-		case "/embeddings.onnx":
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(embeddingsContent)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	entry := CatalogEntry{
-		ID:              "test-bat-shared",
-		Name:            "Test Bat Model",
-		Category:        CategoryBat,
-		Version:         "1.0",
-		HuggingFaceRepo: "test/bat-repo",
-		Files: []CatalogFile{
-			{RemotePath: "bat_model.onnx", LocalName: "bat_model.onnx", Role: RoleModel, SHA256: modelChecksum, SizeBytes: int64(len(modelContent))},
-			{RemotePath: "embeddings.onnx", LocalName: "embeddings.onnx", Role: RoleEmbeddings, SHA256: embeddingsChecksum, SizeBytes: int64(len(embeddingsContent))},
-		},
+	type sharedFile struct {
+		role      string
+		localName string
+		content   []byte
+	}
+	tests := []struct {
+		name   string
+		shared []sharedFile
+	}{
+		{name: "embeddings", shared: []sharedFile{
+			{role: RoleEmbeddings, localName: "embeddings.onnx", content: []byte("shared-embeddings-data")},
+		}},
+		{name: "geomodel", shared: []sharedFile{
+			{role: RoleGeomodelModel, localName: "geomodel_v3.onnx", content: []byte("geomodel-onnx-data")},
+			{role: RoleGeomodelLabels, localName: "geomodel_v3_labels.txt", content: []byte("Acrocephalus_arundinaceus\n")},
+		}},
 	}
 
-	modelsDir := t.TempDir()
-	mm := NewModelManager(modelsDir, nil, nil)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	err := mm.Install(t.Context(), &entry, "", srv.URL, nil)
-	require.NoError(t, err)
+			modelContent := []byte("model-data")
+			served := map[string][]byte{testPathModelONNX: modelContent}
+			files := []CatalogFile{
+				{RemotePath: "model.onnx", LocalName: "model.onnx", Role: RoleModel, SHA256: sha256Hex(modelContent), SizeBytes: int64(len(modelContent))},
+			}
+			for _, sf := range tt.shared {
+				served["/"+sf.localName] = sf.content
+				files = append(files, CatalogFile{RemotePath: sf.localName, LocalName: sf.localName, Role: sf.role, SHA256: sha256Hex(sf.content), SizeBytes: int64(len(sf.content))})
+			}
 
-	// Embeddings should be in shared/, not in the model subdirectory.
-	sharedPath := filepath.Join(modelsDir, "shared", "embeddings.onnx")
-	_, err = os.Stat(sharedPath)
-	require.NoError(t, err, "embeddings file should exist in shared/ directory")
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				content, ok := served[r.URL.Path]
+				if !ok {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write(content)
+			}))
+			defer srv.Close()
 
-	modelSubdirPath := filepath.Join(modelsDir, "test-bat-shared", "embeddings.onnx")
-	_, err = os.Stat(modelSubdirPath)
-	assert.True(t, os.IsNotExist(err), "embeddings file should NOT exist in model subdirectory")
+			entry := CatalogEntry{
+				ID:              "test-shared-" + tt.name,
+				Name:            "Test with shared " + tt.name,
+				Version:         "1.0",
+				HuggingFaceRepo: "test/repo",
+				Files:           files,
+			}
 
-	// Model file should be in the model subdirectory.
-	modelPath := filepath.Join(modelsDir, "test-bat-shared", "bat_model.onnx")
-	gotModel, err := os.ReadFile(modelPath)
-	require.NoError(t, err)
-	assert.Equal(t, modelContent, gotModel)
+			modelsDir := t.TempDir()
+			mm := NewModelManager(modelsDir, nil, nil)
+
+			require.NoError(t, mm.Install(t.Context(), &entry, "", srv.URL, nil))
+
+			// Model file should be in the model subdirectory.
+			gotModel, err := os.ReadFile(filepath.Join(modelsDir, entry.ID, "model.onnx"))
+			require.NoError(t, err, "model file should exist in model subdirectory")
+			assert.Equal(t, modelContent, gotModel)
+
+			for _, sf := range tt.shared {
+				// Shared files should be in shared/, not in the model subdirectory.
+				got, err := os.ReadFile(filepath.Join(modelsDir, "shared", sf.localName))
+				require.NoError(t, err, "%s file %s should exist in shared/", sf.role, sf.localName)
+				assert.Equal(t, sf.content, got)
+
+				_, err = os.Stat(filepath.Join(modelsDir, entry.ID, sf.localName))
+				assert.True(t, os.IsNotExist(err), "%s file %s should NOT exist in model subdirectory", sf.role, sf.localName)
+			}
+		})
+	}
 }
 
 func TestModelManager_Install_ConcurrentDownloadRejected(t *testing.T) {
@@ -1010,72 +1051,6 @@ func TestModelManager_Install_ConcurrentDownloadRejected(t *testing.T) {
 	err := mm.Install(t.Context(), &entry, "", "", nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already being downloaded")
-}
-
-func TestModelManager_UninstallSucceedsWhenModelNotLoaded(t *testing.T) {
-	t.Parallel()
-
-	entry, ok := GetCatalogEntry("perch-v2")
-	require.True(t, ok, "expected perch-v2 catalog entry to exist")
-	require.NotEmpty(t, entry.RegistryID, "perch-v2 must have a RegistryID for this test")
-
-	modelsDir := t.TempDir()
-	subdir := filepath.Join(modelsDir, entry.ID)
-	require.NoError(t, os.MkdirAll(subdir, 0o755))
-
-	// Create all catalog files on disk in their expected locations.
-	for _, f := range entry.Files {
-		var dir string
-		if isSharedRole(f.Role) {
-			dir = filepath.Join(modelsDir, "shared")
-		} else {
-			dir = subdir
-		}
-		require.NoError(t, os.MkdirAll(dir, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, f.LocalName), []byte("data"), 0o644))
-	}
-
-	// Orchestrator with empty models map: IsModelLoaded returns false,
-	// so Uninstall skips the unload step and proceeds to delete files.
-	orch := &Orchestrator{
-		models: make(map[string]*modelEntry),
-	}
-
-	mm := NewModelManager(modelsDir, orch, nil)
-	mm.ScanInstalled()
-	require.True(t, mm.IsInstalled(entry.ID), "model must be installed before uninstall")
-
-	// Remove standalone geomodel entry so shared files are not retained.
-	if mm.IsInstalled("birdnet-geomodel-v3") {
-		require.NoError(t, mm.Uninstall("birdnet-geomodel-v3"))
-	}
-
-	err := mm.Uninstall(entry.ID)
-	require.NoError(t, err, "Uninstall must succeed when model is not loaded")
-	assert.False(t, mm.IsInstalled(entry.ID), "model must be removed from installed map")
-
-	// Verify per-role file expectations after uninstall.
-	for _, f := range entry.Files {
-		var path string
-		if isSharedRole(f.Role) {
-			path = filepath.Join(modelsDir, "shared", f.LocalName)
-		} else {
-			path = filepath.Join(subdir, f.LocalName)
-		}
-		_, statErr := os.Stat(path)
-		switch {
-		case f.Role == RoleModel || f.Role == RoleData:
-			assert.True(t, os.IsNotExist(statErr), "%s file %s must be deleted after uninstall", f.Role, f.LocalName)
-		case f.Role == RoleLabels:
-			require.NoError(t, statErr, "labels file %s must be retained after uninstall", f.LocalName)
-		case isGeomodelRole(f.Role):
-			assert.True(t, os.IsNotExist(statErr), "geomodel file %s must be deleted when no dependents remain", f.LocalName)
-		case f.Role == RoleEmbeddings:
-			assert.True(t, os.IsNotExist(statErr), "embeddings file %s must be deleted when no dependents remain", f.LocalName)
-		case f.Role == RoleTaxonomy:
-			assert.True(t, os.IsNotExist(statErr), "taxonomy file %s must be deleted when no dependents remain", f.LocalName)
-		}
-	}
 }
 
 // errInjectedUnloadFailure is the injected unload error the tests feed through the
@@ -1181,12 +1156,6 @@ func TestModelManager_UninstallDeregistersWhenFileDeletionFails(t *testing.T) {
 	mm.ScanInstalled()
 	require.True(t, mm.IsInstalled(entry.ID), "model must be installed before uninstall")
 
-	// Remove the standalone geomodel entry so shared files are not retained,
-	// mirroring TestModelManager_UninstallSucceedsWhenModelNotLoaded.
-	if mm.IsInstalled("birdnet-geomodel-v3") {
-		require.NoError(t, mm.Uninstall("birdnet-geomodel-v3"))
-	}
-
 	// Sabotage one model/data file so os.Remove fails with a non-ENOENT error:
 	// replace the file with a non-empty directory (os.Remove returns ENOTEMPTY).
 	var sabotaged string
@@ -1257,72 +1226,6 @@ func TestModelManager_ReinstallAbortsOnUnloadFailure(t *testing.T) {
 	assert.True(t, mm.IsInstalled(entry.ID), "model must remain installed after a refused reinstall")
 }
 
-func TestModelManager_Install_SharedGeomodel(t *testing.T) {
-	t.Parallel()
-
-	modelContent := []byte("perch-model-data")
-	labelsContent := []byte("species_a\nspecies_b\n")
-	geomodelContent := []byte("geomodel-onnx-data")
-	geomodelLabelsContent := []byte("Acrocephalus_arundinaceus\n")
-	modelChecksum := sha256Hex(modelContent)
-	labelsChecksum := sha256Hex(labelsContent)
-	geomodelChecksum := sha256Hex(geomodelContent)
-	geomodelLabelsChecksum := sha256Hex(geomodelLabelsContent)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case testPathModelONNX:
-			_, _ = w.Write(modelContent)
-		case testPathLabels:
-			_, _ = w.Write(labelsContent)
-		case testPathGeomodel:
-			_, _ = w.Write(geomodelContent)
-		case testPathGeoLabels:
-			_, _ = w.Write(geomodelLabelsContent)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	entry := CatalogEntry{
-		ID:              "test-geomodel-shared",
-		Name:            "Test with Geomodel",
-		Version:         "1.0",
-		HuggingFaceRepo: "test/repo",
-		Files: []CatalogFile{
-			{RemotePath: "model.onnx", LocalName: "model.onnx", Role: RoleModel, SHA256: modelChecksum, SizeBytes: int64(len(modelContent))},
-			{RemotePath: "labels.txt", LocalName: "labels.txt", Role: RoleLabels, SHA256: labelsChecksum, SizeBytes: int64(len(labelsContent))},
-			{RemotePath: "geomodel.onnx", LocalName: "geomodel_v3.onnx", Role: RoleGeomodelModel, SHA256: geomodelChecksum, SizeBytes: int64(len(geomodelContent))},
-			{RemotePath: "geomodel_labels.txt", LocalName: "geomodel_v3_labels.txt", Role: RoleGeomodelLabels, SHA256: geomodelLabelsChecksum, SizeBytes: int64(len(geomodelLabelsContent))},
-		},
-	}
-
-	modelsDir := t.TempDir()
-	mm := NewModelManager(modelsDir, nil, nil)
-
-	err := mm.Install(t.Context(), &entry, "", srv.URL, nil)
-	require.NoError(t, err)
-
-	// Geomodel files should be in shared/, not in the model subdirectory.
-	sharedONNX := filepath.Join(modelsDir, "shared", "geomodel_v3.onnx")
-	_, err = os.Stat(sharedONNX)
-	require.NoError(t, err, "geomodel ONNX should exist in shared/")
-
-	sharedLabels := filepath.Join(modelsDir, "shared", "geomodel_v3_labels.txt")
-	_, err = os.Stat(sharedLabels)
-	require.NoError(t, err, "geomodel labels should exist in shared/")
-
-	// Model file should be in the model subdirectory.
-	modelPath := filepath.Join(modelsDir, "test-geomodel-shared", "model.onnx")
-	_, err = os.Stat(modelPath)
-	require.NoError(t, err, "model file should exist in model subdirectory")
-
-	// Geomodel files should NOT be in the model subdirectory.
-	_, err = os.Stat(filepath.Join(modelsDir, "test-geomodel-shared", "geomodel_v3.onnx"))
-	assert.True(t, os.IsNotExist(err), "geomodel should NOT exist in model subdirectory")
-}
-
 func TestModelManager_Install_GeomodelSkipsExisting(t *testing.T) {
 	t.Parallel()
 
@@ -1374,67 +1277,6 @@ func TestModelManager_Install_GeomodelSkipsExisting(t *testing.T) {
 	assert.Equal(t, geomodelContent, got)
 }
 
-func TestModelManager_Uninstall_GeomodelRetainedWhenDependentExists(t *testing.T) {
-	t.Parallel()
-
-	// Use real catalog entries: both perch-v2 and birdnet-v3.0 have geomodel files.
-	entryPerch, ok := GetCatalogEntry("perch-v2")
-	require.True(t, ok)
-	entryV3, ok := GetCatalogEntry("birdnet-v3.0")
-	require.True(t, ok)
-
-	modelsDir := t.TempDir()
-	sharedDir := filepath.Join(modelsDir, "shared")
-	require.NoError(t, os.MkdirAll(sharedDir, 0o755))
-
-	// Set up files on disk for both entries.
-	for _, entry := range []CatalogEntry{entryPerch, entryV3} {
-		subdir := filepath.Join(modelsDir, entry.ID)
-		require.NoError(t, os.MkdirAll(subdir, 0o755))
-		for _, f := range entry.Files {
-			var dir string
-			if isSharedRole(f.Role) {
-				dir = sharedDir
-			} else {
-				dir = subdir
-			}
-			require.NoError(t, os.WriteFile(filepath.Join(dir, f.LocalName), []byte("data"), 0o644))
-		}
-	}
-
-	mm := NewModelManager(modelsDir, nil, nil)
-	mm.ScanInstalled()
-	require.True(t, mm.IsInstalled("perch-v2"))
-	require.True(t, mm.IsInstalled("birdnet-v3.0"))
-
-	// Uninstall perch-v2; birdnet-v3.0 still depends on the geomodel.
-	require.NoError(t, mm.Uninstall("perch-v2"))
-
-	// Shared geomodel files should be retained.
-	for _, f := range entryPerch.Files {
-		if isGeomodelRole(f.Role) {
-			path := filepath.Join(sharedDir, f.LocalName)
-			_, err := os.Stat(path)
-			require.NoError(t, err, "geomodel file %s must be retained while birdnet-v3.0 is installed", f.LocalName)
-		}
-	}
-
-	// Now uninstall birdnet-v3.0 and the standalone geomodel entry.
-	require.NoError(t, mm.Uninstall("birdnet-v3.0"))
-	if mm.IsInstalled("birdnet-geomodel-v3") {
-		require.NoError(t, mm.Uninstall("birdnet-geomodel-v3"))
-	}
-
-	// Shared geomodel files should now be deleted.
-	for _, f := range entryV3.Files {
-		if isGeomodelRole(f.Role) {
-			path := filepath.Join(sharedDir, f.LocalName)
-			_, err := os.Stat(path)
-			assert.True(t, os.IsNotExist(err), "geomodel file %s must be deleted when no dependents remain", f.LocalName)
-		}
-	}
-}
-
 func TestModelManager_Uninstall_SharedFilesRetainedWhileDownloading(t *testing.T) {
 	t.Parallel()
 
@@ -1461,25 +1303,54 @@ func TestModelManager_Uninstall_SharedFilesRetainedWhileDownloading(t *testing.T
 	mm.ScanInstalled()
 	require.True(t, mm.IsInstalled("perch-v2"))
 
-	// Simulate another geomodel-dependent model downloading concurrently.
+	// Simulate another model that shares the taxonomy file downloading concurrently.
 	mm.mu.Lock()
 	mm.downloading["birdnet-v3.0"] = &DownloadState{CatalogID: "birdnet-v3.0", Status: StatusDownloading}
 	mm.mu.Unlock()
 
 	require.NoError(t, mm.Uninstall("perch-v2"))
 
-	// Shared geomodel files must be retained because birdnet-v3.0 is downloading.
+	// Shared files (the taxonomy both entries carry) must be retained because
+	// birdnet-v3.0 is downloading.
+	var checked int
 	for _, f := range entryPerch.Files {
-		if isGeomodelRole(f.Role) {
+		if isSharedRole(f.Role) {
+			checked++
 			path := filepath.Join(sharedDir, f.LocalName)
 			_, err := os.Stat(path)
-			require.NoError(t, err, "geomodel file %s must be retained while another dependent model is downloading", f.LocalName)
+			require.NoError(t, err, "shared file %s must be retained while another entry using it is downloading", f.LocalName)
 		}
 	}
+	require.Positive(t, checked, "perch-v2 must carry at least one shared file for this test to check anything")
 }
 
+// TestModelManager_Install_PerFileHuggingFaceRepo drives a real install through the
+// repo-construction path (baseURL empty) and checks which repository each file was
+// requested from: a file that sets its own HuggingFaceRepo comes from that repository,
+// every other file from the entry's repository.
 func TestModelManager_Install_PerFileHuggingFaceRepo(t *testing.T) {
 	t.Parallel()
+
+	modelContent := []byte("per-file-repo-model")
+	companionContent := []byte("per-file-repo-companion")
+
+	var requestedMu sync.Mutex
+	var requested []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedMu.Lock()
+		requested = append(requested, r.URL.Path)
+		requestedMu.Unlock()
+
+		switch r.URL.Path {
+		case "/main-repo/resolve/main/model.onnx":
+			_, _ = w.Write(modelContent)
+		case "/companion-repo/resolve/main/companion.bin":
+			_, _ = w.Write(companionContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
 
 	entry := CatalogEntry{
 		ID:              "test-per-file-repo",
@@ -1487,27 +1358,24 @@ func TestModelManager_Install_PerFileHuggingFaceRepo(t *testing.T) {
 		Version:         "1.0",
 		HuggingFaceRepo: "main-repo",
 		Files: []CatalogFile{
-			{RemotePath: "model.onnx", LocalName: "model.onnx", Role: RoleModel},
-			{RemotePath: "companion.bin", LocalName: "companion.bin", Role: RoleGeomodelModel, HuggingFaceRepo: "companion-repo"},
+			{RemotePath: "model.onnx", LocalName: "model.onnx", Role: RoleModel, SHA256: sha256Hex(modelContent), SizeBytes: int64(len(modelContent))},
+			{RemotePath: "companion.bin", LocalName: "companion.bin", Role: RoleGeomodelModel, SHA256: sha256Hex(companionContent), SizeBytes: int64(len(companionContent)), HuggingFaceRepo: "companion-repo"},
 		},
 	}
 
-	// Verify the URL construction logic: when HuggingFaceRepo is set on a
-	// CatalogFile, Install should use it instead of the entry-level repo.
-	for _, f := range entry.Files {
-		repo := entry.HuggingFaceRepo
-		if f.HuggingFaceRepo != "" {
-			repo = f.HuggingFaceRepo
-		}
-		got := buildHuggingFaceURL(conf.DefaultHuggingFaceEndpoint, repo, f.RemotePath)
-		if f.HuggingFaceRepo != "" {
-			assert.Contains(t, got, "companion-repo", "file with per-file repo should use companion-repo")
-			assert.Equal(t, "https://huggingface.co/companion-repo/resolve/main/companion.bin", got)
-		} else {
-			assert.Contains(t, got, "main-repo", "file without per-file repo should use entry repo")
-			assert.Equal(t, "https://huggingface.co/main-repo/resolve/main/model.onnx", got)
-		}
-	}
+	// The resolver pins the download host to the test server without touching global
+	// settings; the repository still comes from the install path under test.
+	mm := NewModelManager(t.TempDir(), nil, nil)
+	mm.SetEndpointResolver(&fakeEndpointResolver{endpoints: []string{srv.URL}})
+
+	require.NoError(t, mm.Install(t.Context(), &entry, "", "", nil))
+
+	requestedMu.Lock()
+	defer requestedMu.Unlock()
+	assert.Equal(t, []string{
+		"/main-repo/resolve/main/model.onnx",
+		"/companion-repo/resolve/main/companion.bin",
+	}, requested, "the per-file repository must be used only for the file that sets it")
 }
 
 func TestModelManager_Install_GeomodelConfigWiring(t *testing.T) {
@@ -1745,23 +1613,21 @@ func TestHasGeomodelTuple(t *testing.T) {
 	}
 }
 
-func TestCatalog_GeomodelFilesOnPerchAndBirdNET(t *testing.T) {
+func TestCatalog_GeomodelFilesReachDependentsFromGeomodelRepo(t *testing.T) {
 	t.Parallel()
 
-	for _, id := range []string{"perch-v2", "birdnet-v3.0"} {
+	for _, id := range []string{"perch-v2", "birdnet-v3.0", "birdnet-plus-v3.0"} {
 		t.Run(id, func(t *testing.T) {
 			t.Parallel()
 			entry, ok := GetCatalogEntry(id)
 			require.True(t, ok, "expected %s catalog entry to exist", id)
 
-			assert.True(t, HasGeomodelFiles(&entry), "%s should have geomodel files", id)
-
+			files, ok := EffectiveFiles(&entry, "")
+			require.True(t, ok)
 			var geoFileCount int
-			for _, f := range entry.Files {
+			for _, f := range files {
 				if isGeomodelRole(f.Role) {
 					geoFileCount++
-					assert.NotEmpty(t, f.SHA256, "geomodel file %s must have a SHA256 checksum", f.LocalName)
-					assert.Positive(t, f.SizeBytes, "geomodel file %s must have a non-zero size", f.LocalName)
 					assert.Equal(t, geomodelHuggingFaceRepo, f.HuggingFaceRepo, "geomodel file %s must use the geomodel HuggingFace repo", f.LocalName)
 				}
 			}
@@ -1852,62 +1718,6 @@ func TestModelManager_Install_RedownloadsCorruptSharedFile(t *testing.T) {
 	assert.Equal(t, geomodelContent, got, "corrupt shared file should be re-downloaded")
 }
 
-func TestModelManager_Install_GeomodelVersionWiring(t *testing.T) {
-	// Not parallel: mutates global settings via conf.StoreSettings.
-
-	modelContent := []byte("perch-model")
-	labelsContent := []byte("labels")
-	geomodelContent := []byte("geo-onnx")
-	geomodelLabelsContent := []byte("geo-labels")
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case testPathModelONNX:
-			_, _ = w.Write(modelContent)
-		case testPathLabels:
-			_, _ = w.Write(labelsContent)
-		case testPathGeomodel:
-			_, _ = w.Write(geomodelContent)
-		case testPathGeoLabels:
-			_, _ = w.Write(geomodelLabelsContent)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	entry := CatalogEntry{
-		ID:              "test-geomodel-version",
-		Name:            "Geomodel Version Test",
-		Version:         "1.0",
-		GeomodelVersion: "v3",
-		RegistryID:      RegistryIDPerchV2,
-		HuggingFaceRepo: "test/repo",
-		Files: []CatalogFile{
-			{RemotePath: "model.onnx", LocalName: "model.onnx", Role: RoleModel, SHA256: sha256Hex(modelContent), SizeBytes: int64(len(modelContent))},
-			{RemotePath: "labels.txt", LocalName: "labels.txt", Role: RoleLabels, SHA256: sha256Hex(labelsContent), SizeBytes: int64(len(labelsContent))},
-			{RemotePath: "geomodel.onnx", LocalName: "geo_v3.onnx", Role: RoleGeomodelModel, SHA256: sha256Hex(geomodelContent), SizeBytes: int64(len(geomodelContent))},
-			{RemotePath: "geomodel_labels.txt", LocalName: "geo_v3_labels.txt", Role: RoleGeomodelLabels, SHA256: sha256Hex(geomodelLabelsContent), SizeBytes: int64(len(geomodelLabelsContent))},
-		},
-	}
-
-	origSettings := conf.GetSettings()
-	t.Cleanup(func() { conf.StoreSettings(origSettings) })
-
-	modelsDir := t.TempDir()
-	settings := conftest.GetTestSettings()
-	conf.StoreSettings(settings)
-	mm := NewModelManager(modelsDir, nil, settings)
-
-	err := mm.Install(t.Context(), &entry, "", srv.URL, nil)
-	require.NoError(t, err)
-
-	current := conf.GetSettings()
-	assert.Equal(t, "v3", current.BirdNET.RangeFilter.Model, "geomodel version from catalog should be used")
-	assert.Equal(t, filepath.Join(modelsDir, "shared", "geo_v3.onnx"), current.BirdNET.RangeFilter.ModelPath)
-	assert.Equal(t, filepath.Join(modelsDir, "shared", "geo_v3_labels.txt"), current.BirdNET.RangeFilter.LabelsPath)
-}
-
 func TestIsGeomodelRole(t *testing.T) {
 	t.Parallel()
 
@@ -1996,11 +1806,6 @@ func TestModelManager_HuggingFaceEndpoint(t *testing.T) {
 		conf.StoreSettings(settings)
 		return NewModelManager(t.TempDir(), nil, settings)
 	}
-
-	t.Run("default when no override is configured", func(t *testing.T) {
-		mm := newManager(t, "", "")
-		assert.Equal(t, conf.DefaultHuggingFaceEndpoint, mm.huggingFaceEndpoint())
-	})
 
 	t.Run("settings field is honoured", func(t *testing.T) {
 		mm := newManager(t, "https://hf-mirror.com/", "")

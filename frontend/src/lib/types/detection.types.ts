@@ -11,13 +11,12 @@ export interface SourceInfo {
   displayName?: string;
 }
 
-/**
- * The time-of-day categories the backend classifier emits (see
- * `internal/suncalc.ClassifyTimeOfDay`) and that TimeOfDayIcon renders.
- * Detections carry `timeOfDay` as a plain string because the API models it as
- * one, so narrowing to this union is what the icon's prop expects.
- */
-export type TimeOfDayValue = 'day' | 'night' | 'sunrise' | 'sunset' | 'dawn' | 'dusk';
+/** The species the model itself picked for a detection. */
+export interface OriginalSpecies {
+  scientificName: string;
+  commonName: string;
+  speciesCode: string;
+}
 
 export interface Detection {
   id: number;
@@ -32,11 +31,13 @@ export interface Detection {
   commonName: string;
   confidence: number;
   modelType?: string; // AI model type (e.g. 'bird', 'bat'); drives the spectrogram frequency range
+  clipSampleRate?: number; // Sample rate of the saved clip in Hz; omitted by the API when unknown
   verified: 'correct' | 'false_positive' | 'unverified';
   locked: boolean;
   unlikely?: boolean;
   comments?: Comment[];
   clipName?: string;
+  spectrogramOnly?: boolean; // audio removed by retention, spectrogram image kept
   weather?: Weather;
   timeOfDay?: string;
   // Species tracking metadata
@@ -48,6 +49,8 @@ export interface Detection {
   daysThisYear?: number; // Days since first this year
   daysThisSeason?: number; // Days since first this season
   currentSeason?: string; // Current season name
+  // The model's own pick, present once a reviewer changed the species (kept after a change back)
+  originalSpecies?: OriginalSpecies;
 }
 
 export interface PaginatedDetectionResponse {

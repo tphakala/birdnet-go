@@ -16,13 +16,19 @@ import (
 
 const bufferMonitorDebugEveryTicks = 300
 
+// bufferMonitorPollInterval is how often an analysis buffer monitor polls its
+// buffer. The monitor reads at most one window per poll, so an analysis step
+// shorter than two polls cannot be consumed without loss (see
+// conf.MinBSGBatStepFrames).
+const bufferMonitorPollInterval = 100 * time.Millisecond
+
 // bufferAllocGraceTicks bounds how long a monitor tolerates a missing analysis
 // buffer before it is (re)allocated. The buffer is transiently absent on every
 // source (re)start (the stream-reset callback starts the monitor before
 // registerConsumersForSources allocates the buffer) and across a kept-source
 // reconfigure (ReconfigureSource deallocates the buffer before
 // registerConsumersForSources reallocates it). Polling through this grace
-// (pollInterval each) keeps the monitor alive across that window instead of
+// (bufferMonitorPollInterval each) keeps the monitor alive across that window instead of
 // dropping it, while a model that is not a target for the source (no buffer ever
 // appears) still stops once the grace elapses. Genuine (source, model) removal is
 // handled separately by closing the monitor's quit channel, so the grace never
@@ -42,7 +48,7 @@ type monitorConfig struct {
 	sourceID    string
 	modelID     string
 	spec        classifier.ModelSpec
-	readSize    int // bytes = ClipLength * SampleRate * bytesPerSample
+	readSize    int // bytes = spec.ClipSizeBytes(), the whole analysis window
 	overlapSize int // bytes, scaled from user config, PCM-aligned
 }
 
@@ -62,6 +68,45 @@ type monitorTickState struct {
 	// the buffer is found again. hasReadBuffer flips when AnalysisBuffer first
 	// succeeds (the buffer is found), before any window is read.
 	notFoundTicks int
+	// keepUp evaluates whether analysis keeps up with the audio arriving in the
+	// analysis buffer (see keepUpState).
+	keepUp keepUpState
+
+	// lastWindowAnalyzed records that the previous window read was handed to
+	// ProcessData and processed without error; false until then, so a window read
+	// but skipped or failed (and the first window) makes the next one report a gap.
+	lastWindowAnalyzed bool
+}
+
+// windowAudio places the window just read on its source's audio timeline. Call it
+// once per window read, right after ReadWindow.
+//
+// The analysis ring is FIFO, so a lagging monitor reads old audio: the newest
+// unread byte was written at info.LastWriteAt, and the window ends the unread
+// backlog earlier. That write is read under the same lock as the window, so it
+// is the latest write at the moment of the read.
+//
+// Gap is the buffer's own gap flag (a splice at or inside the window's fresh
+// part: the first window of a buffer, overwrite-mode loss, a refused write, a
+// Reset) or a previous window that was read but not analyzed (skipped, failed or
+// its result dropped by a full queue). ContiguousBytes, the stream positions and
+// the generation come from the buffer unchanged. The analyzed latch is cleared
+// here and set again once ProcessData succeeds.
+func (s *monitorTickState) windowAudio(info buffer.WindowInfo, bytesPerSecond int) classifier.AudioTiming {
+	gap := info.Gap || !s.lastWindowAnalyzed
+	s.lastWindowAnalyzed = false
+	endAt := info.LastWriteAt
+	if bytesPerSecond > 0 {
+		endAt = endAt.Add(-time.Duration(info.Backlog) * time.Second / time.Duration(bytesPerSecond))
+	}
+	return classifier.AudioTiming{
+		EndAt:           endAt,
+		Gap:             gap,
+		FreshBytes:      info.FreshBytes,
+		ContiguousBytes: info.ContiguousBytes,
+		EndPos:          info.EndPos,
+		Generation:      info.Generation,
+	}
 }
 
 // classifierBackend is the analysis package's view of *classifier.Orchestrator:
@@ -77,16 +122,16 @@ type classifierBackend interface {
 	IsModelActive(modelID string) bool
 	ModelInfos() []classifier.ModelInfo
 	DefaultTargets() []classifier.ModelInfo
-	PredictModel(ctx context.Context, modelID string, sample [][]float32) ([]datastore.Results, error)
+	PredictModelTimed(ctx context.Context, modelID string, sample [][]float32) ([]datastore.Results, classifier.PredictTiming, error)
 	CurrentSettings() *conf.Settings
+	EffectiveBaseOverlap() time.Duration
 	ModelSpecFor(modelID string) (classifier.ModelSpec, bool)
 }
 
-// defaultTargetIDs returns the registry IDs of DefaultTargets() in order: the set a
-// source with no resolvable model list is analyzed with. Nil at N = 0 or when no
-// default target is loaded.
-func defaultTargetIDs(bn classifierBackend) []string {
-	targets := bn.DefaultTargets()
+// defaultTargetIDs returns the registry IDs of the default targets in order: the
+// set a source with no resolvable model list is analyzed with. Nil at N = 0 or
+// when no default target is loaded.
+func defaultTargetIDs(targets []classifier.ModelInfo) []string {
 	if len(targets) == 0 {
 		return nil
 	}
@@ -462,13 +507,12 @@ func (m *BufferManager) UpdateMonitors(sourceModels map[string][]monitorConfig) 
 // audio chunks to the BirdNET analysis pipeline.
 func (m *BufferManager) analysisBufferMonitor(quitChan chan struct{}, cfg *monitorConfig) {
 	detectionOffset := cfg.spec.ClipLength
-	const pollInterval = 100 * time.Millisecond
 
 	analysisWindowBytes := cfg.readSize
 	var state monitorTickState
 	var tickCount int64
 
-	ticker := time.NewTicker(pollInterval)
+	ticker := time.NewTicker(bufferMonitorPollInterval)
 	defer ticker.Stop()
 
 	for {
@@ -497,6 +541,15 @@ func (m *BufferManager) analysisBufferMonitor(quitChan chan struct{}, cfg *monit
 // per-monitor state (see monitorTickState) is updated in place across ticks so the
 // caller can toggle its "once seen, log on later loss" log-level preference and hold
 // the model-not-loaded warn-once latch and the not-found grace counter.
+//
+// Each full window is stamped with its backlog-corrected audio end, a gap flag
+// and the exact count of fresh bytes it carries (see monitorTickState.windowAudio
+// and buffer.WindowInfo), which ProcessData passes on to the results consumer; a
+// window read but not analyzed, including one whose result the full results
+// queue dropped (ProcessData returns ErrResultsDropped, logged where it happens),
+// makes the next one report a gap. A window whose genuine tail is shorter than the
+// window is not dispatched at all when the model's spec sets
+// RequireContiguousWindow.
 //
 // The window's backing slice is always returned to its pool via a
 // "defer release()" immediately after Read, so every exit path including the
@@ -546,7 +599,11 @@ func (m *BufferManager) processMonitorTick(
 	state.hasReadBuffer = true
 	state.notFoundTicks = 0
 
-	data, release, readErr := ab.Read()
+	// Judge keep-up on every tick, including not-loaded, inactive and partial
+	// window ticks, so lost audio is seen whatever the tick does afterwards.
+	m.observeKeepUp(cfg, ab, &state.keepUp, time.Now())
+
+	data, info, release, readErr := ab.ReadWindow()
 	defer release()
 	if readErr != nil {
 		m.logger.Error("buffer read error",
@@ -562,6 +619,10 @@ func (m *BufferManager) processMonitorTick(
 	}
 
 	if len(data) != analysisWindowBytes {
+		if len(data) > 0 {
+			// A window was consumed but cannot be analyzed.
+			state.lastWindowAnalyzed = false
+		}
 		if tickCount%bufferMonitorDebugEveryTicks == 0 {
 			m.logger.Debug("buffer monitor polling",
 				logger.String("source_id", cfg.sourceID),
@@ -569,6 +630,17 @@ func (m *BufferManager) processMonitorTick(
 				logger.Int("data_len", len(data)),
 				logger.Int("expected", analysisWindowBytes))
 		}
+		return true
+	}
+
+	audio := state.windowAudio(info,
+		cfg.spec.EffectiveSampleRate()*conf.BytesPerSample*conf.NumChannels)
+
+	// A model that requires a contiguous window is not scored on one whose genuine
+	// tail is shorter than the window (a zero-filled head after a start, reset or
+	// overwrite loss). The window is released by the defer above; lastWindowAnalyzed
+	// stays false, so the next window reports the gap.
+	if cfg.spec.RequireContiguousWindow && audio.ContiguousBytes < analysisWindowBytes {
 		return true
 	}
 
@@ -613,22 +685,24 @@ func (m *BufferManager) processMonitorTick(
 		return true
 	}
 
-	m.logger.Debug("buffer monitor dispatching to ProcessData",
-		logger.String("source_id", cfg.sourceID),
-		logger.String("model_id", cfg.modelID),
-		logger.Int("window_bytes", len(data)))
-
 	audioCapturedAt := time.Now()
 	beginTimeOffset := time.Duration(conf.Setting().Realtime.Audio.Export.PreCapture)*time.Second + detectionOffset
 	startTime := time.Now().Add(-beginTimeOffset)
 
-	if processErr := ProcessData(context.Background(), m.bn, m.bufferMgr, &ProcessRequest{
+	switch processErr := ProcessData(context.Background(), m.bn, m.bufferMgr, &ProcessRequest{
 		Data:            data,
 		StartTime:       startTime,
 		AudioCapturedAt: audioCapturedAt,
 		Source:          cfg.sourceID,
 		ModelID:         cfg.modelID,
-	}); processErr != nil {
+		Audio:           audio,
+	}); {
+	case processErr == nil:
+		state.lastWindowAnalyzed = true
+	case errors.Is(processErr, ErrResultsDropped):
+		// Already logged and counted at the drop; the window stays unanalyzed so
+		// the next one reports a gap.
+	default:
 		m.logger.Error("error processing data",
 			logger.String("source_id", cfg.sourceID),
 			logger.String("model_id", cfg.modelID),

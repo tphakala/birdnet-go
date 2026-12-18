@@ -227,6 +227,10 @@ var PirateWeatherToIcon = map[string]IconCode{
 	"thunderstorm":        IconThunderstorm,
 }
 
+// unknownIconDescription is the description for IconUnknown and for any code
+// without an entry in IconDescription.
+const unknownIconDescription = "Unknown"
+
 // IconDescription maps standardized icon codes to human-readable descriptions
 var IconDescription = map[IconCode]string{
 	IconClearSky:     "Clear Sky",
@@ -239,7 +243,15 @@ var IconDescription = map[IconCode]string{
 	IconSleet:        "Sleet",
 	IconSnow:         "Snow",
 	IconFog:          "Fog",
-	IconUnknown:      "Unknown", // Added description for unknown
+	IconUnknown:      unknownIconDescription,
+}
+
+// GetIconDescription returns a human-readable description for a weather icon code
+func GetIconDescription(code IconCode) string {
+	if desc, ok := IconDescription[code]; ok {
+		return desc
+	}
+	return unknownIconDescription
 }
 
 // GetStandardIconCode converts provider-specific weather codes to our standard icon codes.

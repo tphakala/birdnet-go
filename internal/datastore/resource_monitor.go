@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tphakala/birdnet-go/internal/datastore/dbfailure"
 	"github.com/tphakala/birdnet-go/internal/diskmanager"
 	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/logger"
@@ -289,7 +290,7 @@ type ProcessMemoryUsage struct {
 // The returned error includes:
 //   - Available disk space in MB
 //   - Required minimum (1024MB)
-//   - Total disk space
+//   - Used plus available disk space
 //   - Database path
 //   - Critical priority flag
 //
@@ -316,15 +317,15 @@ func ValidateStartupDiskSpace(dbPath string) error {
 	// Require minimum 1GB disk space for startup to ensure safe operation
 	// This accounts for: database growth, migrations, backups, WAL files, and temp space
 	if availableMB < MinDiskSpaceStartup {
-		// Get total disk space for better error message
+		// Get used plus available disk space for a better error message
 		var totalMB uint64
 		if diskInfo, diskErr := diskmanager.GetDetailedDiskUsage(dir); diskErr == nil {
 			totalMB = diskInfo.TotalBytes / 1024 / 1024
 		}
 		// totalMB will be 0 if GetDetailedDiskUsage fails, which is acceptable for error context
 
-		return errors.Newf("insufficient disk space to start application: %dMB available (minimum: %dMB required)",
-			availableMB, MinDiskSpaceStartup).
+		return errors.Newf("%w: %dMB available (minimum: %dMB required)",
+			dbfailure.ErrInsufficientDiskSpace, availableMB, MinDiskSpaceStartup).
 			Component("datastore").
 			Category(errors.CategorySystem).
 			Context("operation", "startup_validation").

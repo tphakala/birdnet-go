@@ -8,13 +8,13 @@ The `jobqueue` package provides a job queue implementation with the following ke
 
 - **Configurable Retry Policies**: Exponential backoff with jitter for failed jobs
 - **Rate Limiting**: Control the maximum number of jobs in the queue
-- **Job Prioritization**: Ability to drop oldest jobs when the queue is full
+- **Job Prioritization**: Ability to drop oldest jobs when the queue is full; an action that implements `DropHandler` is told when its job is dropped
 - **Graceful Shutdown**: Wait for in-progress jobs to complete
 - **Panic Recovery**: Automatically recover from panics in job execution
 - **Comprehensive Statistics**: Track success, failure, and retry metrics per action type
 - **Type-Safe API**: Generic implementation for type safety
 - **Context Support**: Cancel jobs via context cancellation
-- **Timeout Handling**: Automatically timeout hanging jobs
+- **Timeout Handling**: Automatically timeout hanging jobs. A job never has two attempts running at once: an attempt that ignores its timeout is waited for before the next one starts, a late success completes the job while a retry is still pending (a timeout on the last allowed attempt fails the job at once), and a job whose attempt has not returned after 10 minutes fails without another attempt
 - **Action Description Tracking**: Track statistics based on both action type and description
 - **Unique Job IDs**: Uses UUID v4 (truncated to 12 characters) for job identifiers
 
@@ -139,6 +139,10 @@ config := jobqueue.RetryConfig{
     InitialDelay: 5 * time.Second,
     MaxDelay:     1 * time.Minute,
     Multiplier:   2.0,
+    // Optional: return false to fail the job at once, even though attempts
+    // remain. It is called with the queue lock held, so it must not block.
+    // Nil means every error may be retried.
+    Retryable: func(err error) bool { return !errors.Is(err, errPermanent) },
 }
 
 // Enqueue a job with the custom retry configuration
@@ -170,7 +174,7 @@ queue.Stop()
 
 1. **Idempotency**: Design jobs to be idempotent so they can be safely retried
 2. **Statelessness**: Jobs should not rely on external state that might change between retries
-3. **Timeout Awareness**: Jobs should respect context cancellation and timeouts
+3. **Timeout Awareness**: Jobs should respect context cancellation and timeouts. An attempt that ignores cancellation keeps running after its timeout and its goroutine lives until `Execute` returns; the queue starts no further attempt of that job in the meantime
 4. **Error Handling**: Return meaningful errors that help diagnose issues
 5. **Descriptive Actions**: Provide meaningful descriptions for actions to aid in monitoring and debugging
 
@@ -198,10 +202,12 @@ The job queue uses a mutex (`sync.Mutex`) to protect shared state and ensure thr
 Failed jobs are retried with exponential backoff and jitter to prevent thundering herd problems:
 
 ```go
-backoff := initialDelay * math.Pow(multiplier, attemptNum)
+backoff := initialDelay * math.Pow(multiplier, retryNumber-1)
 jitterFactor := 0.9 + 0.2*rand
 backoff *= jitterFactor
 ```
+
+The first retry waits InitialDelay, the second InitialDelay*Multiplier, and so on, capped at MaxDelay.
 
 ### Memory Management
 
@@ -209,7 +215,7 @@ The queue implements several mechanisms to manage memory:
 
 1. **Maximum Queue Size**: Limits the number of pending jobs
 2. **Completed-Job Discard**: Completed and failed jobs are dropped from the active queue on the next cleanup tick, making their Action payloads eligible for garbage collection
-3. **Job Dropping**: Can drop oldest jobs when the queue is full
+3. **Job Dropping**: Can drop the oldest pending job when the queue is full; an action that implements `DropHandler` gets `OnDropped` after the queue lock is released
 
 ### Panic Recovery
 

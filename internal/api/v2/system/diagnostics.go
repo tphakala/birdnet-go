@@ -20,6 +20,7 @@ import (
 	"github.com/tphakala/birdnet-go/internal/classifier/inferencestats"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/datastore"
+	"github.com/tphakala/birdnet-go/internal/datastore/dbserver"
 	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/health"
 	"github.com/tphakala/birdnet-go/internal/health/checks"
@@ -29,6 +30,7 @@ import (
 	"github.com/tphakala/birdnet-go/internal/observability"
 	"github.com/tphakala/birdnet-go/internal/privacy"
 	"github.com/tphakala/birdnet-go/internal/weather"
+	"gorm.io/gorm"
 )
 
 // diagnosticsStatusResponse is the quick health summary returned by GET /status.
@@ -93,6 +95,23 @@ func (c *Handler) HealthMetricsStore() *observability.HealthMetricsStore {
 // so recorded counters can also surface as recent events on the System Health page.
 func (c *Handler) HealthEventBuffer() *observability.HealthEventBuffer {
 	return c.healthEvents
+}
+
+// errDatabaseSizeNoMySQLHandle is reported by the database size check when
+// settings select MySQL or MariaDB but there is no v2 manager to query.
+var errDatabaseSizeNoMySQLHandle = errors.NewStd("no MySQL connection is available")
+
+// mysqlServerDB returns the v2 manager's handle when the database is MySQL or
+// MariaDB, and nil otherwise (SQLite, or no v2 manager). It is read on every
+// check run, so nothing is captured at startup. The v2 manager is used because
+// it exists in legacy and v2-only mode alike and points at the same server and
+// schema as the legacy store.
+func (c *Handler) mysqlServerDB() *gorm.DB {
+	mgr := c.V2Manager
+	if mgr == nil || !mgr.IsMySQL() {
+		return nil
+	}
+	return mgr.DB()
 }
 
 // registerHealthChecks registers all health checks with dependency injection closures.
@@ -169,21 +188,7 @@ func (c *Handler) registerHealthChecks() {
 			status := inference.CheckOpenVINOAvailability()
 			return status.Supported, status.Active
 		}),
-		checks.NewRangeFilterCheck(func() checks.RangeFilterStatusInfo {
-			orch, err := c.GetBirdNETInstance()
-			if err != nil || orch == nil {
-				return checks.RangeFilterStatusInfo{}
-			}
-			st := orch.RangeFilterStatus()
-			return checks.RangeFilterStatusInfo{
-				ParticipantsLoaded: st.ParticipantsLoaded,
-				LocationConfigured: st.LocationConfigured,
-				Active:             st.Active,
-				FellBack:           st.FellBack,
-				GeomodelActive:     st.Geomodel != nil,
-				MappedSpecies:      st.MappedSpecies,
-			}
-		}),
+		checks.NewRangeFilterCheck(c.buildRangeFilterStatusProvider()),
 
 		// Stream checks
 		checks.NewStreamConnectivityCheck(getStreamHealthInfos),
@@ -193,6 +198,18 @@ func (c *Handler) registerHealthChecks() {
 		// Database checks
 		checks.NewDatabaseSizeCheck(func() string {
 			return c.CurrentSettings().Output.SQLite.Path
+		}, func(ctx context.Context) (int64, bool, error) {
+			db := c.mysqlServerDB()
+			if db == nil {
+				// Without a v2 manager the dialect is unknown; settings say MySQL,
+				// so do not fall back to a SQLite file that may be a leftover.
+				if c.V2Manager == nil && c.CurrentSettings().Output.MySQL.Enabled {
+					return 0, true, errDatabaseSizeNoMySQLHandle
+				}
+				return 0, false, nil
+			}
+			size, err := dbserver.QuerySchemaSize(ctx, db)
+			return size, true, err
 		}),
 		checks.NewMigrationStatusCheck(func() (bool, string, error) {
 			if c.DS == nil {
@@ -224,6 +241,22 @@ func (c *Handler) registerHealthChecks() {
 				return ir.IntegrityResult()
 			}
 			return "", false
+		}),
+		checks.NewDatabaseServerVersionCheck(func(ctx context.Context) (string, bool, error) {
+			db := c.mysqlServerDB()
+			if db == nil {
+				return "", false, nil
+			}
+			raw, err := dbserver.QueryVersion(ctx, db)
+			return raw, true, err
+		}),
+		checks.NewDatabaseCharsetCheck(func(ctx context.Context) (dbserver.CharsetReport, bool, error) {
+			db := c.mysqlServerDB()
+			if db == nil {
+				return dbserver.CharsetReport{}, false, nil
+			}
+			report, err := dbserver.QueryCharset(ctx, db)
+			return report, true, err
 		}),
 
 		// Network checks
@@ -289,21 +322,21 @@ func (c *Handler) registerHealthChecks() {
 
 		// Config checks
 		checks.NewToolAvailabilityCheck(func() []checks.ToolInfo {
-			s := c.CurrentSettings()
-			return []checks.ToolInfo{
-				{
-					Name:    "FFmpeg",
-					Path:    s.Realtime.Audio.FfmpegPath,
-					Version: s.Realtime.Audio.FfmpegVersion,
-				},
-				{
-					Name: "Sox",
-					Path: s.Realtime.Audio.SoxPath,
-				},
-			}
+			return requiredTools(c.CurrentSettings())
 		}),
 		checks.NewPathAccessCheck(map[string]string{
 			"data": filepath.Dir(c.CurrentSettings().Output.SQLite.Path),
+		}),
+		checks.NewStoragePersistenceCheck(c.storagePersistenceReport),
+		checks.NewAudioExportFormatCheck(func() checks.AudioExportFormat {
+			s := c.CurrentSettings()
+			if s == nil {
+				return checks.AudioExportFormat{}
+			}
+			return checks.AudioExportFormat{
+				Enabled: s.Realtime.Audio.Export.Enabled,
+				Format:  s.Realtime.Audio.Export.Type,
+			}
 		}),
 		checks.NewConfigConsistencyCheck(func() []string { return nil }),
 		checks.NewDiskBudgetCheck(
@@ -316,6 +349,59 @@ func (c *Handler) registerHealthChecks() {
 		checks.NewErrorTrendCheck(c.healthErrors),
 		checks.NewCriticalEventsCheck(c.healthErrors),
 	)
+}
+
+// buildRangeFilterStatusProvider returns a closure that reads the orchestrator's range
+// filter status for the health check. It returns the zero value (Available false) when the
+// analysis engine is not reachable, which the check reports as skipped.
+func (c *Handler) buildRangeFilterStatusProvider() func() checks.RangeFilterStatusInfo {
+	return func() checks.RangeFilterStatusInfo {
+		orch, err := c.GetBirdNETInstance()
+		if err != nil || orch == nil {
+			return checks.RangeFilterStatusInfo{}
+		}
+		st := orch.RangeFilterStatus()
+		return rangeFilterStatusInfoFrom(&st)
+	}
+}
+
+// rangeFilterStatusInfoFrom maps the classifier's range filter status to the health
+// check's snapshot, listing the loaded models the active backend does not cover.
+func rangeFilterStatusInfoFrom(st *classifier.RangeFilterStatusResponse) checks.RangeFilterStatusInfo {
+	var uncovered []string
+	for i := range st.Classifiers {
+		if !st.Classifiers[i].CoveredByBackend {
+			uncovered = append(uncovered, st.Classifiers[i].Name)
+		}
+	}
+	return checks.RangeFilterStatusInfo{
+		Available:          true,
+		ParticipantsLoaded: st.ParticipantsLoaded,
+		LocationConfigured: st.LocationConfigured,
+		Active:             st.Active,
+		FellBack:           st.FellBack,
+		GeomodelActive:     st.Geomodel != nil,
+		MappedSpecies:      st.MappedSpecies,
+		GeomodelIssue:      healthGeomodelIssue(st.GeomodelIssue),
+		UncoveredModels:    uncovered,
+		ReloadFailed:       st.ReloadFailed,
+		Backend:            st.Backend,
+	}
+}
+
+// healthGeomodelIssue maps a classifier geomodel issue to the health package's type.
+// There is no default arm, so the exhaustive linter flags a future unmapped value.
+func healthGeomodelIssue(issue classifier.GeomodelIssue) checks.GeomodelIssue {
+	switch issue {
+	case classifier.GeomodelIssueNotInstalled:
+		return checks.GeomodelIssueNotInstalled
+	case classifier.GeomodelIssueNotSelected:
+		return checks.GeomodelIssueNotSelected
+	case classifier.GeomodelIssueLoadFailed:
+		return checks.GeomodelIssueLoadFailed
+	case classifier.GeomodelIssueNone:
+	}
+	return ""
 }
 
 // buildModelLoadInfoProvider returns a closure that queries the orchestrator for
@@ -416,7 +502,8 @@ func (c *Handler) buildInferenceFailuresProvider() func() []checks.ModelInferenc
 // buildPerModelInferenceProvider returns a closure that queries per-model
 // inference counters and model specs to produce per-model latency stats.
 // Each model's analysis window is derived from its own BufferInterval
-// (ClipLength - resolved overlap; the bat model stays fixed at 50%).
+// (ClipLength - resolved overlap, or the spec's fixed StepSamples; the bat
+// model stays fixed at 50%).
 func (c *Handler) buildPerModelInferenceProvider() func() []checks.ModelInferenceInfo {
 	return func() []checks.ModelInferenceInfo {
 		p := c.Processor
@@ -838,4 +925,16 @@ func (c *Handler) GetRecentErrors(ctx echo.Context) error {
 
 	entries := c.healthErrors.Recent(limit)
 	return ctx.JSON(http.StatusOK, entries)
+}
+
+// requiredTools lists the external binaries the health check expects: FFmpeg,
+// used for network stream capture.
+func requiredTools(s *conf.Settings) []checks.ToolInfo {
+	return []checks.ToolInfo{
+		{
+			Name:    "FFmpeg",
+			Path:    s.Realtime.Audio.FfmpegPath,
+			Version: s.Realtime.Audio.FfmpegVersion,
+		},
+	}
 }

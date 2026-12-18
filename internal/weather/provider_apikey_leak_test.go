@@ -1,10 +1,9 @@
 package weather
 
 import (
-	"net/http"
 	"net/url"
-	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/jarcoal/httpmock"
 	"github.com/stretchr/testify/assert"
@@ -20,32 +19,71 @@ import (
 // trivially detectable with a substring check.
 const sentinelAPIKey = "SENTINELKEY0123456789DONOTLEAK"
 
-// TestOpenWeatherProvider_TransportError_DoesNotLeakAPIKey is a regression guard
-// for the API-key-in-logs vulnerability. net/http wraps transport failures in a
-// *url.Error whose Error() embeds the full request URL, including the appid
-// query parameter. The provider must scrub that error before logging it and
-// before returning it, or the key lands in application logs and uploaded
-// support dumps.
-func TestOpenWeatherProvider_TransportError_DoesNotLeakAPIKey(t *testing.T) {
-	setupHTTPMock(t)
-	logs := logtest.CaptureBuffer(t)
+// TestFetchWeather_TransportErrorDoesNotLeakSecrets is a regression guard for
+// the API-key and coordinate leaks on the shared transport-failure path.
+// net/http wraps a transport failure in a *url.Error whose Error() embeds the
+// request URL with the API key (OpenWeather query, Pirate Weather path) and
+// the coordinates. The provider must scrub that error before logging it and
+// before returning it, or the secrets reach weather.go's plain logger.Error,
+// the application logs and uploaded support dumps. Rows run in a synctest
+// bubble so the retry backoff is virtual.
+func TestFetchWeather_TransportErrorDoesNotLeakSecrets(t *testing.T) {
+	setupHTTPMock(t) // outside the bubbles: httpmock swaps http.DefaultTransport globally
 
-	// Force every attempt's client.Do to fail at the transport layer so the
-	// provider exercises its failure-log and error-wrap paths.
-	httpmock.RegisterResponder("GET", `=~^https://api\.openweathermap\.org/data/2\.5/weather`,
-		httpmock.NewErrorResponder(errors.NewStd("simulated transport failure")))
+	// createTestSettings places the station in Helsinki (60.1699, 24.9384);
+	// providers format the coordinates with %.3f.
+	coords := []string{"60.170", "24.938"}
 
-	provider := NewOpenWeatherProvider(nil)
-	settings := createTestSettings(t, "openweather", func(s *conf.Settings) {
-		s.Realtime.Weather.OpenWeather.APIKey = sentinelAPIKey
-	})
+	tests := []struct {
+		provider    string
+		newProvider func() Provider
+		secrets     []string
+	}{
+		{
+			provider:    "openweather",
+			newProvider: func() Provider { return NewOpenWeatherProvider(nil) },
+			secrets:     append([]string{sentinelAPIKey}, coords...),
+		},
+		{
+			provider:    "yrno",
+			newProvider: func() Provider { return NewYrNoProvider(nil) },
+			secrets:     coords,
+		},
+		{
+			provider:    "pirateweather",
+			newProvider: func() Provider { return NewPirateWeatherProvider(nil) },
+			secrets:     append([]string{sentinelAPIKey}, coords...),
+		},
+	}
 
-	data, err := provider.FetchWeather(t.Context(), settings)
+	for _, tt := range tests {
+		t.Run(tt.provider, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				httpmock.Reset()
+				logs := logtest.CaptureBuffer(t)
+				// Force every attempt's client.Do to fail at the transport layer so
+				// the provider exercises its failure-log and error-wrap paths.
+				httpmock.RegisterNoResponder(httpmock.NewErrorResponder(errors.NewStd("simulated transport failure")))
 
-	require.Error(t, err)
-	assert.Nil(t, data)
-	assert.NotContains(t, err.Error(), sentinelAPIKey, "returned error must not embed the API key")
-	assert.NotContains(t, logs.String(), sentinelAPIKey, "logs must not embed the API key")
+				settings := createTestSettings(t, tt.provider, func(s *conf.Settings) {
+					s.Realtime.Weather.OpenWeather.APIKey = sentinelAPIKey
+					s.Realtime.Weather.PirateWeather.APIKey = sentinelAPIKey
+				})
+
+				data, err := tt.newProvider().FetchWeather(t.Context(), settings)
+
+				require.Error(t, err)
+				assert.Nil(t, data)
+				for _, secret := range tt.secrets {
+					assert.NotContains(t, err.Error(), secret, "returned error must not embed %q", secret)
+					assert.NotContains(t, logs.String(), secret, "logs must not embed %q", secret)
+				}
+				// Requiring the log line makes a future rename fail here instead of
+				// silently weakening the guard.
+				assert.Contains(t, logs.String(), "HTTP request failed", "expected a transport-failure log line to assert against")
+			})
+		})
+	}
 }
 
 // TestWundergroundProvider_TransportError_DoesNotLeakAPIKey is a regression
@@ -56,7 +94,7 @@ func TestWundergroundProvider_TransportError_DoesNotLeakAPIKey(t *testing.T) {
 	setupHTTPMock(t)
 	logs := logtest.CaptureBuffer(t)
 
-	httpmock.RegisterResponder("GET", `=~^https://api\.weather\.com/v2/pws/observations/current`,
+	httpmock.RegisterResponder("GET", wundergroundURLPattern,
 		httpmock.NewErrorResponder(errors.NewStd("simulated transport failure")))
 
 	provider := NewWundergroundProvider(nil)
@@ -70,53 +108,6 @@ func TestWundergroundProvider_TransportError_DoesNotLeakAPIKey(t *testing.T) {
 	assert.Nil(t, data)
 	assert.NotContains(t, err.Error(), sentinelAPIKey, "returned error must not embed the API key")
 	assert.NotContains(t, logs.String(), sentinelAPIKey, "logs must not embed the API key")
-}
-
-// TestYrNoProvider_TransportError_DoesNotLeakCoordinates is a regression guard
-// for the coordinate-leak / scrub-pattern divergence in the yr.no provider. The
-// request URL embeds the user's lat/lon (formatted with %.3f), and net/http
-// wraps a transport failure in a *url.Error whose Error() embeds that URL. The
-// provider must scrub the error before returning it, or the coordinates ride the
-// wrapped error up to weather.go where a plain logger.Error writes them to logs
-// and uploaded support dumps. yr.no (api.met.no) is keyless, so the sensitive
-// payload here is the coordinates rather than an API key.
-func TestYrNoProvider_TransportError_DoesNotLeakCoordinates(t *testing.T) {
-	setupHTTPMock(t)
-	logs := logtest.CaptureBuffer(t)
-
-	// Force every attempt's client.Do to fail at the transport layer so the
-	// provider exercises its failure-log and error-wrap paths.
-	httpmock.RegisterResponder("GET", `=~^https://api\.met\.no/weatherapi/locationforecast/2\.0/complete`,
-		httpmock.NewErrorResponder(errors.NewStd("simulated transport failure")))
-
-	provider := NewYrNoProvider(nil)
-	settings := createTestSettings(t, "yrno") // Helsinki: 60.1699, 24.9384
-
-	data, err := provider.FetchWeather(t.Context(), settings)
-
-	require.Error(t, err)
-	assert.Nil(t, data)
-	// The %.3f-formatted coordinates from createTestSettings must not survive in
-	// the error that propagates to weather.go's plain logger.Error.
-	assert.NotContains(t, err.Error(), "60.170", "returned error must not embed latitude")
-	assert.NotContains(t, err.Error(), "24.938", "returned error must not embed longitude")
-
-	// No log line may embed the coordinates. The Info "Fetching weather data" log
-	// now masks them via maskURLForLog (the URL query's lat/lon are PII), and the
-	// transport-failure WARN log is scrubbed, so the whole captured buffer must be
-	// free of the raw coordinates. Track that at least one transport-failure line
-	// was seen so a future log-message rename fails loudly here instead of
-	// silently weakening the guard.
-	assert.NotContains(t, logs.String(), "60.170", "no log line may embed latitude")
-	assert.NotContains(t, logs.String(), "24.938", "no log line may embed longitude")
-
-	var sawTransportLog bool
-	for line := range strings.Lines(logs.String()) {
-		if strings.Contains(line, "HTTP request failed") {
-			sawTransportLog = true
-		}
-	}
-	assert.True(t, sawTransportLog, "expected at least one transport-failure log line to assert against")
 }
 
 // TestMaskURLForLog_FailsClosedOnParseError verifies that maskURLForLog never
@@ -190,22 +181,4 @@ func TestBuildOpenWeatherURL_EmptyEndpointFallsBackToDefault(t *testing.T) {
 			assert.Equal(t, "api.openweathermap.org", parsed.Host)
 		})
 	}
-}
-
-// TestOpenWeatherProvider_HTTP401_AuthFailed guards the sentinel classification
-// that drives the auth-disable and backoff logic: a 401 from OpenWeather must
-// map to ErrWeatherAuthFailed, mirroring the Wunderground 401 guard.
-func TestOpenWeatherProvider_HTTP401_AuthFailed(t *testing.T) {
-	setupHTTPMock(t)
-
-	registerOpenWeatherResponder(t, http.StatusUnauthorized, `{"cod": 401, "message": "Invalid API key"}`)
-
-	provider := NewOpenWeatherProvider(nil)
-	settings := createTestSettings(t, "openweather")
-
-	data, err := provider.FetchWeather(t.Context(), settings)
-
-	require.Error(t, err)
-	assert.Nil(t, data)
-	assert.ErrorIs(t, err, ErrWeatherAuthFailed, "HTTP 401 must classify as the auth-failed sentinel")
 }

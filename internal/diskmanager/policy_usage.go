@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/logger"
 )
 
@@ -27,17 +28,15 @@ const (
 	usageOutcomeLocked   = "locked"
 	usageOutcomeMinClips = "min_clips"
 	usageOutcomeDeleted  = "deleted"
+	// usageOutcomeAlreadyGone means the audio file no longer existed when the
+	// loop reached it; nothing was written.
+	usageOutcomeAlreadyGone = "already_gone"
 )
 
-// Reasons the usage-cleanup loop stops iterating before exhausting the file
-// list. Only usageStopBelowThreshold means the remaining, unvisited files are
-// genuinely not needed (usage already satisfied); the others are a run-scoped
-// limit or interruption, not a statement about those files' eligibility.
-const (
-	usageStopNone           = ""
-	usageStopBelowThreshold = "below_threshold"
-	usageStopMaxDeletions   = "max_deletions"
-)
+// usageRefreshEveryDeletions is how often (in deletions) the loop replaces its
+// estimate of used bytes with a real disk usage reading. A clip found already
+// gone also triggers a reading (see updateUsageAfterVanishedFile).
+const usageRefreshEveryDeletions = 50
 
 // UsageBasedCleanup removes clips from the filesystem based on disk usage and the number of clips per species.
 // This policy activates when disk usage exceeds a configured threshold percentage.
@@ -46,23 +45,24 @@ const (
 // 2. Species with most occurrences in their subdirectory (maintaining diversity)
 // 3. Lowest confidence files as a tie-breaker
 // This function ensures minimum counts per species are preserved to maintain diversity.
-// Returns a CleanupResult containing error, number of clips removed, and current disk utilization percentage.
+// Deletion is paced and done in batches, and one run ends after at most maxCleanupRunDuration.
+// Returns a CleanupResult containing error, number of clips removed, current disk utilization percentage,
+// and whether a follow-up run should start soon (MoreWork).
 func UsageBasedCleanup(quit <-chan struct{}, db Interface) CleanupResult {
+	return usageBasedCleanup(quit, db, GetDetailedDiskUsage)
+}
+
+// usageBasedCleanup implements UsageBasedCleanup. readDiskUsage takes every disk reading of
+// the run; it is a parameter so tests can fake it.
+func usageBasedCleanup(quit <-chan struct{}, db Interface, readDiskUsage func(path string) (DiskSpaceInfo, error)) CleanupResult {
 	// Log the start of the cleanup run with structured logger
 	GetLogger().Info("Usage-based cleanup run started",
 		logger.String("policy", "usage"))
 
 	// Perform initial setup (get files, settings, check if proceed)
-	files, baseDir, retention, proceed, initialResult := prepareInitialCleanup(db)
+	files, baseDir, retention, proceed, initialResult := prepareInitialCleanup(quit, db, readDiskUsage)
 	if !proceed {
-		GetLogger().Info("Usage-based cleanup run completed",
-			logger.String("policy", "usage"),
-			logger.String("result", "no action needed"),
-			logger.Int("files_removed", 0),
-			logger.Int("disk_utilization", initialResult.DiskUtilization),
-			logger.String("timestamp", time.Now().Format(time.RFC3339)),
-			logger.Int64("duration_ms", 0))
-		return initialResult
+		return initialResult // prepareInitialCleanup logged the reason
 	}
 
 	startTime := time.Now() // Track cleanup duration
@@ -77,7 +77,7 @@ func UsageBasedCleanup(quit <-chan struct{}, db Interface) CleanupResult {
 
 	// Convert usage threshold string (e.g., "80%") to float64
 	// This determines at what disk usage percentage the cleanup should activate
-	usageThresholdFloat, err := conf.ParsePercentage(usageThresholdSetting, configKeyRetentionMaxUsage)
+	usageThreshold, err := conf.ParsePercentage(usageThresholdSetting, configKeyRetentionMaxUsage)
 	if err != nil {
 		// Use the utilization from the initial result if available
 		GetLogger().Error("Usage-based cleanup failed",
@@ -90,35 +90,37 @@ func UsageBasedCleanup(quit <-chan struct{}, db Interface) CleanupResult {
 			logger.Int64("duration_ms", time.Since(startTime).Milliseconds()))
 		return CleanupResult{Err: fmt.Errorf("failed to parse usage threshold '%s': %w", usageThresholdSetting, err), ClipsRemoved: 0, DiskUtilization: initialResult.DiskUtilization}
 	}
-	usageThreshold := int(usageThresholdFloat)
 
 	GetLogger().Debug("Starting usage-based cleanup",
 		logger.String("policy", "usage"),
 		logger.String("base_dir", baseDir),
-		logger.Int("usage_threshold", usageThreshold))
+		logger.Float64("usage_threshold", usageThreshold))
 
 	// Get initial detailed disk usage and check if cleanup is needed *now*
-	// Only proceed if current usage is above the threshold
-	initialUsagePercent, diskInfo, proceedAfterUsageCheck, err := checkInitialUsage(baseDir, usageThreshold)
+	// Only proceed if current usage is at or above the threshold
+	initialUsagePercent, diskInfo, proceedAfterUsageCheck, err := checkInitialUsage(baseDir, usageThreshold, readDiskUsage)
+	if err != nil {
+		GetLogger().Error("Usage-based cleanup failed",
+			logger.String("policy", "usage"),
+			logger.Error(err),
+			logger.Int("files_removed", 0),
+			logger.String("timestamp", time.Now().Format(time.RFC3339)),
+			logger.Int64("duration_ms", time.Since(startTime).Milliseconds()))
+		return CleanupResult{Err: err}
+	}
 	if !proceedAfterUsageCheck {
-		// If checkInitialUsage returned an error, use that. Otherwise, use the initial result's utilization.
-		finalUtilization := initialResult.DiskUtilization
-		if err == nil { // If no error from checkInitialUsage, it means usage was below threshold
-			finalUtilization = initialUsagePercent
-		}
-
 		// Early completion - disk usage already below threshold
 		duration := time.Since(startTime)
 		GetLogger().Info("Usage-based cleanup run completed",
 			logger.String("policy", "usage"),
 			logger.String("result", "usage below threshold"),
 			logger.Int("files_removed", 0),
-			logger.Int("disk_utilization", finalUtilization),
-			logger.Int("usage_threshold", usageThreshold),
+			logger.Int("disk_utilization", int(initialUsagePercent)),
+			logger.Float64("usage_threshold", usageThreshold),
 			logger.String("timestamp", time.Now().Format(time.RFC3339)),
 			logger.Int64("duration_ms", duration.Milliseconds()))
 
-		return CleanupResult{Err: err, ClipsRemoved: 0, DiskUtilization: finalUtilization}
+		return CleanupResult{Err: nil, ClipsRemoved: 0, DiskUtilization: int(initialUsagePercent)}
 	}
 
 	// Create a map to keep track of the number of files per species per subdirectory (Month folder)
@@ -132,23 +134,26 @@ func UsageBasedCleanup(quit <-chan struct{}, db Interface) CleanupResult {
 
 	// --- Run the main processing loop ---
 	loopParams := &usageLoopParams{
-		diskInfo:            diskInfo,
-		initialUsagePercent: initialUsagePercent,
-		usageThreshold:      usageThreshold,
-		minClipsPerSpecies:  minClipsPerSpecies,
-		maxDeletions:        maxDeletionsPerRun, // Use package-level constant
-		refreshInterval:     50,                 // Refresh actual disk usage every N deletions
-		keepSpectrograms:    keepSpectrograms,
+		diskInfo:           diskInfo,
+		usageThreshold:     usageThreshold,
+		minClipsPerSpecies: minClipsPerSpecies,
+		refreshInterval:    usageRefreshEveryDeletions,
+		keepSpectrograms:   keepSpectrograms,
+		readDiskUsage:      readDiskUsage,
 	}
-	deletedCount, deletedNames, lastKnownGoodUsagePercent, stats, loopErr := processUsageDeletionLoop(files, speciesMonthCount,
+	startSnapshot := newRetentionSnapshot(baseDir, &retention)
+	run := newDeletionRun("usage", quit, db, baseDir, keepSpectrograms, &startSnapshot)
+	deletedCount, _, lastKnownGoodUsagePercent, stats, loopErr := processUsageDeletionLoop(files, speciesMonthCount,
 		loopParams, baseDir, // Pass the struct pointer and baseDir
-		quit)
+		run)
 
-	// Clear clip_name references in the database for deleted files
-	clearDeletedClipPaths(db, deletedNames, baseDir, "usage")
+	// Release the clip_name references of the last, partial batch; earlier
+	// batches were released at their boundaries.
+	run.finish()
+	stats.addRunTotals(run)
 
 	// --- Calculate Final Usage & Return ---
-	finalUsagePercent := getFinalUsagePercent(baseDir, lastKnownGoodUsagePercent)
+	finalUsagePercent := getFinalUsagePercent(baseDir, lastKnownGoodUsagePercent, readDiskUsage)
 
 	// Log completion with results
 	duration := time.Since(startTime)
@@ -163,7 +168,6 @@ func UsageBasedCleanup(quit <-chan struct{}, db Interface) CleanupResult {
 		stats:            stats,
 		duration:         duration,
 		keepSpectrograms: keepSpectrograms,
-		maxDeletions:     maxDeletionsPerRun,
 		usageBefore:      initialUsagePercent,
 		usageAfter:       finalUsagePercent,
 		usageThreshold:   usageThreshold,
@@ -172,209 +176,270 @@ func UsageBasedCleanup(quit <-chan struct{}, db Interface) CleanupResult {
 		GetLogger().Error("Usage-based cleanup run completed with errors",
 			logger.String("policy", "usage"),
 			logger.Int("files_removed", deletedCount),
-			logger.Int("disk_utilization", finalUsagePercent),
+			logger.Float64("disk_utilization", finalUsagePercent),
 			logger.Error(loopErr),
 			logger.Duration("duration", duration))
 	} else {
 		GetLogger().Info("Usage-based cleanup run completed",
 			logger.String("policy", "usage"),
 			logger.Int("files_removed", deletedCount),
-			logger.Int("disk_utilization", finalUsagePercent),
-			logger.Int("usage_threshold", usageThreshold),
+			logger.Float64("disk_utilization", finalUsagePercent),
+			logger.Float64("usage_threshold", usageThreshold),
 			logger.Duration("duration", duration))
 	}
 
-	return CleanupResult{Err: loopErr, ClipsRemoved: deletedCount, DiskUtilization: finalUsagePercent}
+	return CleanupResult{Err: loopErr, ClipsRemoved: deletedCount, DiskUtilization: int(finalUsagePercent), MoreWork: stats.MoreWork}
 }
 
 // usageLoopParams holds the parameters for the usage-based deletion loop.
 // This struct helps organize parameters and makes function signatures cleaner.
 type usageLoopParams struct {
-	diskInfo            DiskSpaceInfo // Holds total/used/free disk space
-	initialUsagePercent int           // Starting disk usage percentage
-	usageThreshold      int           // Target usage percentage (cleanup stops when below this)
-	minClipsPerSpecies  int           // Minimum number of clips to preserve per species per directory
-	maxDeletions        int           // Maximum number of files to delete in one run
-	refreshInterval     int           // How often to refresh actual disk usage (every N deletions)
-	keepSpectrograms    bool          // Whether to keep spectrograms when deleting audio files
+	diskInfo           DiskSpaceInfo // Last disk reading; the loop lowers UsedBytes by the size of each deleted clip
+	usageThreshold     float64       // Target usage percentage (cleanup stops when below this)
+	minClipsPerSpecies int           // Minimum number of clips to preserve per species per directory
+	refreshInterval    int           // How often to refresh actual disk usage (every N deletions)
+	keepSpectrograms   bool          // Whether to keep spectrograms when deleting audio files
+	rechecked          bool          // Whether recheckEstimate ran (see adoptReading)
+
+	// readDiskUsage takes a real disk reading. It is a field so tests can fake it.
+	readDiskUsage func(path string) (DiskSpaceInfo, error)
 }
 
-// calculateUsagePercent computes the current estimated disk usage percentage.
-// Returns the calculated percentage and updates lastKnownGoodUsagePercent if valid.
-func calculateUsagePercent(estimatedUsedBytes, totalBytes uint64) int {
-	if totalBytes > 0 {
-		return int((estimatedUsedBytes * 100) / totalBytes) // #nosec G115 -- percentage calculation, result bounded by 100
-	}
-	return 0
-}
-
-// updateUsageStateAfterDeletion updates tracking state after a successful file deletion.
-// Returns the updated estimatedUsedBytes value.
-func updateUsageStateAfterDeletion(file *FileInfo, speciesMonthCount map[string]map[string]int,
-	estimatedUsedBytes, totalBytes uint64) uint64 {
-	_ = totalBytes // unused but kept for API stability
-	// Track which directory the file is in (typically month-based)
+// decrementSpeciesMonthCount lowers the remaining-clip count of the file's species
+// in the file's directory (typically month-based) by one, never below zero.
+func decrementSpeciesMonthCount(file *FileInfo, speciesMonthCount map[string]map[string]int) {
 	subDir := filepath.Dir(file.Path)
-	// Decrement the count for this species in this subdirectory
 	speciesMonthCount[file.Species][subDir]--
 	if speciesMonthCount[file.Species][subDir] < 0 {
 		speciesMonthCount[file.Species][subDir] = 0
 	}
-	// Update our estimate of used bytes based on the deleted file's size
-	// Check before subtraction to prevent underflow
+}
+
+// subtractFromEstimate lowers the used bytes estimate by the size of a clip that is gone.
+func (p *usageLoopParams) subtractFromEstimate(file *FileInfo) {
 	fileSize := uint64(file.Size) // #nosec G115 -- file size conversion safe
-	if fileSize > estimatedUsedBytes {
-		estimatedUsedBytes = 0
-	} else {
-		estimatedUsedBytes -= fileSize
+	p.diskInfo.UsedBytes -= min(fileSize, p.diskInfo.UsedBytes)
+}
+
+// adoptReading replaces the estimate with a real disk reading and reports whether it did.
+// After recheckEstimate it takes only a reading below the threshold, which ends the run: on
+// a filesystem whose available space never grows, the others would keep the run going until
+// no clip is left.
+func (p *usageLoopParams) adoptReading(info DiskSpaceInfo) bool {
+	updateDiskUsageMetrics(info)
+	if p.rechecked && info.usagePercent() >= p.usageThreshold {
+		return false
 	}
-	return estimatedUsedBytes
+	p.diskInfo = info
+	return true
+}
+
+// updateUsageAfterVanishedFile updates params.diskInfo after a scanned file turned
+// out to be already gone. Its space is already free, but whether the current
+// estimate still counts it depends on when the last disk reading was taken, so it
+// takes a fresh reading: keeping the old estimate would let the run over-delete,
+// and subtracting the size could count the file twice and stop the run early. When
+// the reading fails, or adoptReading does not take it, it subtracts the size, which
+// errs on the side of keeping clips.
+func updateUsageAfterVanishedFile(file *FileInfo, baseDir string, params *usageLoopParams) {
+	info, err := params.readDiskUsage(baseDir)
+	if err != nil {
+		GetLogger().Debug("Failed to read disk usage after a vanished clip, subtracting its size",
+			logger.String("policy", "usage"),
+			logger.Error(err))
+	} else if params.adoptReading(info) {
+		return
+	}
+	params.subtractFromEstimate(file)
+}
+
+// recheckEstimate corrects the estimate in params.diskInfo with a fresh disk reading before
+// the loop stops on it. Freed space does not always become available: while root has used
+// part of the reserve, freed blocks refill the reserve first. The estimate does not know
+// that, but the total of a reading, used plus available space, shrinks with it.
+//
+// The used bytes of the reading count only when they are below the estimate. A higher value
+// can mean that the filesystem does not show the freed space yet, or that a snapshot holds
+// it, and trusting it would delete clips that need not go. When the reading fails the
+// estimate stands.
+func recheckEstimate(baseDir string, params *usageLoopParams) {
+	params.rechecked = true
+	info, err := params.readDiskUsage(baseDir)
+	if err != nil {
+		GetLogger().Warn("Failed to check disk usage before ending cleanup, using the estimated usage",
+			logger.String("policy", "usage"),
+			logger.Error(err))
+		return
+	}
+	updateDiskUsageMetrics(info)
+	params.diskInfo = DiskSpaceInfo{
+		TotalBytes: info.TotalBytes,
+		UsedBytes:  min(info.UsedBytes, params.diskInfo.UsedBytes),
+	}
 }
 
 // processUsageDeletionLoop contains the core logic for iterating through files and deleting based on usage.
-// It continues until one of these conditions is met:
-// 1. Disk usage falls below the threshold
-// 2. Maximum number of deletions is reached
-// 3. All eligible files have been processed
-// 4. A quit signal is received
+// It continues until one of these conditions is met (stats.StopReason names it):
+//  1. Disk usage falls below the threshold (stopBelowThreshold)
+//  2. All files have been processed (stopExhausted)
+//  3. The run's time budget is spent (stopTimeBudget)
+//  4. The retention settings changed (stopSettingsChanged)
+//  5. The locked clip list could not be refreshed (stopLockRefreshFailed)
+//  6. A quit signal is received (stopQuit)
+//  7. Too many deletion errors occurred (stopTooManyErrors)
+//
+// A run that stops at 4 sets stats.MoreWork, and one that stops at 3 does when it
+// deleted something and usage is still at or above the threshold.
 func processUsageDeletionLoop(files []FileInfo, speciesMonthCount map[string]map[string]int,
 	params *usageLoopParams, baseDir string,
-	quit <-chan struct{}) (deletedCount int, deletedNames []string, lastKnownGoodUsagePercent int, stats cleanupStats, loopErr error) {
+	run *deletionRun) (deletedCount int, deletedNames []string, lastKnownGoodUsagePercent float64, stats cleanupStats, loopErr error) {
 
 	deletedCount = 0
 	errorCount := 0
-	estimatedUsedBytes := params.diskInfo.UsedBytes
-	lastKnownGoodUsagePercent = params.initialUsagePercent
+	lastKnownGoodUsagePercent = params.diskInfo.usagePercent()
 
 	log := GetLogger()
 
+	if !run.begin() {
+		stats.StopReason = run.stopReason
+		stats.MoreWork = run.moreWork(false)
+		return deletedCount, deletedNames, lastKnownGoodUsagePercent, stats, nil
+	}
+
 	for i := range files {
 		select {
-		case <-quit:
+		case <-run.quit:
 			log.Info("Usage-based cleanup loop interrupted by quit signal",
 				logger.String("policy", "usage"),
 				logger.Int("files_deleted", deletedCount))
+			stats.StopReason = stopQuit
 			return deletedCount, deletedNames, lastKnownGoodUsagePercent, stats, loopErr
 		default:
-			params.diskInfo, estimatedUsedBytes = refreshUsageDataIfNeeded(deletedCount, params.refreshInterval, baseDir, params.diskInfo, estimatedUsedBytes)
-
-			currentUsagePercent := calculateUsagePercent(estimatedUsedBytes, params.diskInfo.TotalBytes)
-			if params.diskInfo.TotalBytes > 0 {
-				lastKnownGoodUsagePercent = currentUsagePercent
-			}
-
-			if stop, stopReason := shouldStopUsageCleanup(currentUsagePercent, params.usageThreshold, deletedCount, params.maxDeletions); stop {
-				// Files never reached by the loop because usage already fell
-				// below threshold are genuinely not needed; a max-deletions
-				// stop is a run-scoped rate limit, not a statement about the
-				// remaining files, so it is not counted here.
-				if stopReason == usageStopBelowThreshold {
-					stats.NotEligible += len(files) - i
-				}
-				if stopReason == usageStopMaxDeletions {
-					// Rate-limited: reached the per-run deletion cap before usage
-					// fell under target and before examining all files. Flag it
-					// for the summary WARN.
-					stats.CapHit = true
-				}
-				return deletedCount, deletedNames, lastKnownGoodUsagePercent, stats, loopErr
-			}
-
-			file := &files[i]
-			stats.Scanned++
-			outcome, deletionErr := handleUsageDeletionIteration(file, speciesMonthCount, params.minClipsPerSpecies, params.keepSpectrograms, currentUsagePercent, params.usageThreshold)
-
-			if deletionErr != nil {
-				stats.Errors++
-				shouldStop, loopErrTmp := handleDeletionErrorInLoop(file.Path, deletionErr, &errorCount, 10, "usage")
-				if shouldStop {
-					return deletedCount, deletedNames, lastKnownGoodUsagePercent, stats, loopErrTmp
-				}
-				continue
-			}
-
-			switch outcome {
-			case usageOutcomeDeleted:
-				stats.Deleted++
-				stats.BytesFreed += file.Size
-				estimatedUsedBytes = updateUsageStateAfterDeletion(file, speciesMonthCount, estimatedUsedBytes, params.diskInfo.TotalBytes)
-				deletedNames = append(deletedNames, file.Path)
-				deletedCount++
-			case usageOutcomeLocked:
-				stats.LockedSkipped++
-			case usageOutcomeMinClips:
-				stats.MinClipsBlocked++
-			}
-
-			runtime.Gosched()
 		}
+
+		// The recheck comes first: a periodic reading would replace an estimate that is already
+		// below the threshold, and the run could go past its first stop more than once.
+		if params.diskInfo.usagePercent() < params.usageThreshold && !params.rechecked {
+			recheckEstimate(baseDir, params)
+		} else {
+			refreshUsageDataIfNeeded(deletedCount, baseDir, params)
+		}
+		currentUsagePercent := params.diskInfo.usagePercent()
+		if params.diskInfo.TotalBytes > 0 {
+			lastKnownGoodUsagePercent = currentUsagePercent
+		}
+
+		if shouldStopUsageCleanup(currentUsagePercent, params.usageThreshold) {
+			// Files never reached by the loop because usage already fell
+			// below threshold are genuinely not needed.
+			stats.NotEligible += len(files) - i
+			stats.StopReason = stopBelowThreshold
+			return deletedCount, deletedNames, lastKnownGoodUsagePercent, stats, loopErr
+		}
+
+		if run.boundaryDue() && !run.endBatch() {
+			stats.StopReason = run.stopReason
+			stats.MoreWork = run.moreWork(true) // usage is still at or above the threshold here
+			log.Debug("Usage-based cleanup run stopped at a batch boundary",
+				logger.String("policy", "usage"),
+				logger.String("stop_reason", stats.StopReason),
+				logger.Bool("more_work", stats.MoreWork))
+			return deletedCount, deletedNames, lastKnownGoodUsagePercent, stats, loopErr
+		}
+
+		file := &files[i]
+		run.markLocked(file)
+		stats.Scanned++
+		outcome, latency, deletionErr := handleUsageDeletionIteration(file, speciesMonthCount, params.minClipsPerSpecies, params.keepSpectrograms, currentUsagePercent, params.usageThreshold, run.now, &run.renderDirs)
+
+		if deletionErr != nil {
+			stats.Errors++
+			shouldStop, loopErrTmp := handleDeletionErrorInLoop(file.Path, deletionErr, &errorCount, 10, "usage")
+			if shouldStop {
+				stats.StopReason = stopTooManyErrors
+				return deletedCount, deletedNames, lastKnownGoodUsagePercent, stats, loopErrTmp
+			}
+			if !run.afterDeletionAttempt(file.Path, false, latency) {
+				stats.StopReason = run.stopReason
+				return deletedCount, deletedNames, lastKnownGoodUsagePercent, stats, nil
+			}
+			continue
+		}
+
+		switch outcome {
+		case usageOutcomeDeleted:
+			stats.Deleted++
+			stats.BytesFreed += file.Size
+			decrementSpeciesMonthCount(file, speciesMonthCount)
+			params.subtractFromEstimate(file)
+			deletedNames = append(deletedNames, file.Path)
+			deletedCount++
+			if !run.afterDeletionAttempt(file.Path, true, latency) {
+				stats.StopReason = run.stopReason
+				return deletedCount, deletedNames, lastKnownGoodUsagePercent, stats, nil
+			}
+		case usageOutcomeAlreadyGone:
+			// Removed elsewhere since the scan. Nothing was written, so no
+			// pacing wait.
+			stats.AlreadyGone++
+			decrementSpeciesMonthCount(file, speciesMonthCount)
+			updateUsageAfterVanishedFile(file, baseDir, params)
+		case usageOutcomeLocked:
+			stats.LockedSkipped++
+		case usageOutcomeMinClips:
+			stats.MinClipsBlocked++
+		}
+
+		runtime.Gosched()
 	}
+	stats.StopReason = stopExhausted
 	return deletedCount, deletedNames, lastKnownGoodUsagePercent, stats, loopErr
 }
 
 // getFinalUsagePercent calculates the final disk usage percentage, falling back if necessary.
 // This provides an accurate final measurement after cleanup has completed.
-func getFinalUsagePercent(baseDir string, lastKnownGoodUsagePercent int) int {
+func getFinalUsagePercent(baseDir string, lastKnownGoodUsagePercent float64, readDiskUsage func(path string) (DiskSpaceInfo, error)) float64 {
 	log := GetLogger()
 
-	finalDiskInfo, finalDiskErr := GetDetailedDiskUsage(baseDir)
+	finalDiskInfo, finalDiskErr := readDiskUsage(baseDir)
 	if finalDiskErr != nil {
 		log.Warn("Failed to get final accurate disk usage after cleanup, using last known value",
 			logger.String("policy", "usage"),
 			logger.Error(finalDiskErr),
-			logger.Int("last_known_usage", lastKnownGoodUsagePercent))
+			logger.Int("last_known_usage", int(lastKnownGoodUsagePercent)))
 		return lastKnownGoodUsagePercent // Use fallback
 	}
 
 	if finalDiskInfo.TotalBytes > 0 {
-		finalUsagePercent := int((finalDiskInfo.UsedBytes * 100) / finalDiskInfo.TotalBytes) // #nosec G115 -- percentage calculation, result bounded by 100
+		finalUsagePercent := finalDiskInfo.usagePercent()
 		log.Debug("Final accurate disk usage calculated",
 			logger.String("policy", "usage"),
-			logger.Int("final_usage", finalUsagePercent))
+			logger.Int("final_usage", int(finalUsagePercent)))
 		return finalUsagePercent
 	}
 
 	// Fallback if total bytes is 0 (should be rare)
 	log.Warn("Final disk info reported zero total bytes, using last known value",
 		logger.String("policy", "usage"),
-		logger.Int("last_known_usage", lastKnownGoodUsagePercent))
+		logger.Int("last_known_usage", int(lastKnownGoodUsagePercent)))
 	return lastKnownGoodUsagePercent
 }
 
 // checkInitialUsage performs the initial disk usage check and determines if cleanup should proceed.
-// Usage-based cleanup only starts if current usage is above threshold.
+// Usage-based cleanup only starts if current usage is at or above the threshold.
+// readDiskUsage takes the disk reading.
 // Returns:
 // - initialUsagePercent: current disk usage percentage
 // - diskInfo: detailed disk space information
 // - proceed: whether cleanup should proceed based on usage
 // - err: any error encountered getting disk info
-func checkInitialUsage(baseDir string, usageThreshold int) (initialUsagePercent int, diskInfo DiskSpaceInfo, proceed bool, err error) {
-	// Try to get detailed disk usage info first
-	diskInfo, err = GetDetailedDiskUsage(baseDir)
+func checkInitialUsage(baseDir string, usageThreshold float64, readDiskUsage func(path string) (DiskSpaceInfo, error)) (initialUsagePercent float64, diskInfo DiskSpaceInfo, proceed bool, err error) {
+	diskInfo, err = readDiskUsage(baseDir)
 	if err != nil {
-		// Try fallback to percentage-only method if detailed info fails
-		initialUsagePercentFloat, fallbackErr := GetDiskUsage(baseDir)
-		if fallbackErr != nil {
-			err = fmt.Errorf("failed to get initial disk usage (both detailed and percentage): %w, %w", err, fallbackErr)
-			return 0, DiskSpaceInfo{}, false, err
-		}
-		initialUsagePercent = int(initialUsagePercentFloat)
-		if initialUsagePercent < usageThreshold {
-			GetLogger().Debug("Initial disk usage (fallback) below threshold, no cleanup needed",
-				logger.String("policy", "usage"),
-				logger.Int("initial_usage", initialUsagePercent),
-				logger.Int("threshold", usageThreshold))
-			return initialUsagePercent, DiskSpaceInfo{}, false, nil // No error, just don't proceed
-		}
-		// Fallback succeeded, but usage is high. Cannot proceed reliably without detailed info.
-		err = fmt.Errorf("failed to get initial detailed disk usage (%w), cannot proceed reliably", err)
-		return initialUsagePercent, DiskSpaceInfo{}, false, err
+		return 0, DiskSpaceInfo{}, false, fmt.Errorf("failed to get initial disk usage: %w", err)
 	}
 
-	// Detailed usage obtained successfully
-	if diskInfo.TotalBytes > 0 {
-		initialUsagePercent = int((diskInfo.UsedBytes * 100) / diskInfo.TotalBytes) // #nosec G115 -- percentage calculation, result bounded by 100
-	}
+	initialUsagePercent = diskInfo.usagePercent()
 
 	// Update disk usage metrics
 	updateDiskUsageMetrics(diskInfo)
@@ -382,8 +447,8 @@ func checkInitialUsage(baseDir string, usageThreshold int) (initialUsagePercent 
 	if initialUsagePercent < usageThreshold {
 		GetLogger().Debug("Initial disk usage below threshold, no cleanup needed",
 			logger.String("policy", "usage"),
-			logger.Int("initial_usage", initialUsagePercent),
-			logger.Int("threshold", usageThreshold))
+			logger.Int("initial_usage", int(initialUsagePercent)),
+			logger.Float64("threshold", usageThreshold))
 		return initialUsagePercent, diskInfo, false, nil // No error, just don't proceed
 	}
 
@@ -393,31 +458,38 @@ func checkInitialUsage(baseDir string, usageThreshold int) (initialUsagePercent 
 
 // handleUsageDeletionIteration processes a single file for potential deletion based on usage policy rules.
 // It returns the outcome classification (usageOutcomeDeleted means the file was deleted; see the
-// usageOutcome* constants for cleanupStats tallying) and any critical error encountered during deletion.
-func handleUsageDeletionIteration(file *FileInfo, speciesMonthCount map[string]map[string]int, minClipsPerSpecies int, keepSpectrograms bool, currentUsagePercent, usageThreshold int) (outcome string, deletionErr error) {
+// usageOutcome* constants for cleanupStats tallying), how long the deletion took (zero when no
+// deletion was attempted), and any critical error encountered during deletion.
+func handleUsageDeletionIteration(file *FileInfo, speciesMonthCount map[string]map[string]int, minClipsPerSpecies int, keepSpectrograms bool, currentUsagePercent, usageThreshold float64, now func() time.Time, dirs *renderDirCache) (outcome string, latency time.Duration, deletionErr error) {
 	// Check if locked
 	if checkLocked(file) {
-		return usageOutcomeLocked, nil
+		return usageOutcomeLocked, 0, nil
 	}
 
 	// Check minimum clips constraint (per species per month dir)
 	// This differs from age-based policy by preserving diversity within each time period (directory)
 	subDir := filepath.Dir(file.Path)
 	if !checkMinClips(file, subDir, speciesMonthCount, minClipsPerSpecies, "usage") {
-		return usageOutcomeMinClips, nil
+		return usageOutcomeMinClips, 0, nil
 	}
 
 	// Reason for deletion (used in logging)
-	reason := fmt.Sprintf("usage %d%% >= threshold %d%%", currentUsagePercent, usageThreshold)
+	reason := fmt.Sprintf("usage %.1f%% >= threshold %.1f%%", currentUsagePercent, usageThreshold)
 
 	// Call the common deletion function
-	if delErr := deleteFileAndOptionalSpectrogram(file, reason, keepSpectrograms, "usage"); delErr != nil {
+	start := now()
+	delErr := deleteFileAndOptionalSpectrogram(file, reason, keepSpectrograms, "usage", dirs)
+	latency = now().Sub(start)
+	if errors.Is(delErr, errFileAlreadyGone) {
+		return usageOutcomeAlreadyGone, latency, nil
+	}
+	if delErr != nil {
 		// Return the error to be handled by the main loop (e.g., increment error count)
-		return "", delErr
+		return "", latency, delErr
 	}
 
 	// Deletion successful
-	return usageOutcomeDeleted, nil
+	return usageOutcomeDeleted, latency, nil
 }
 
 // sortFilesForUsage sorts files specifically for the usage-based policy.
@@ -472,56 +544,36 @@ func sortFilesForUsage(files []FileInfo, speciesMonthCount map[string]map[string
 		logger.String("policy", "usage"))
 }
 
-// refreshUsageDataIfNeeded periodically refreshes the disk usage information.
-// It returns the potentially updated DiskSpaceInfo and estimatedUsedBytes.
-func refreshUsageDataIfNeeded(deletedCount, refreshInterval int, baseDir string, currentDiskInfo DiskSpaceInfo, currentEstimatedUsedBytes uint64) (updatedDiskInfo DiskSpaceInfo, updatedEstimatedUsedBytes uint64) {
-	log := GetLogger()
-
-	// Only refresh every refreshInterval deletions to minimize I/O impact
-	if deletedCount > 0 && deletedCount%refreshInterval == 0 && baseDir != "" {
-		refreshedDiskInfo, refreshErr := GetDetailedDiskUsage(baseDir)
-		if refreshErr != nil {
-			log.Warn("Failed to refresh disk usage during cleanup, continuing with estimated usage",
-				logger.String("policy", "usage"),
-				logger.Error(refreshErr))
-			// Keep using the old info and estimate
-			return currentDiskInfo, currentEstimatedUsedBytes
-		}
-		log.Debug("Refreshed disk usage",
-			logger.String("policy", "usage"),
-			logger.Uint64("total_bytes", refreshedDiskInfo.TotalBytes),
-			logger.Uint64("used_bytes", refreshedDiskInfo.UsedBytes))
-		// Update disk usage metrics
-		updateDiskUsageMetrics(refreshedDiskInfo)
-		// Return updated info and reset estimate to actual
-		return refreshedDiskInfo, refreshedDiskInfo.UsedBytes
+// refreshUsageDataIfNeeded replaces the estimate in params.diskInfo with a real disk reading
+// every params.refreshInterval deletions, which limits the I/O impact (see also adoptReading).
+func refreshUsageDataIfNeeded(deletedCount int, baseDir string, params *usageLoopParams) {
+	if deletedCount == 0 || deletedCount%params.refreshInterval != 0 {
+		return
 	}
-	// No refresh needed or possible, return current values
-	return currentDiskInfo, currentEstimatedUsedBytes
+	log := GetLogger()
+	info, err := params.readDiskUsage(baseDir)
+	if err != nil {
+		log.Warn("Failed to refresh disk usage during cleanup, continuing with estimated usage",
+			logger.String("policy", "usage"),
+			logger.Error(err))
+		return
+	}
+	log.Debug("Refreshed disk usage",
+		logger.String("policy", "usage"),
+		logger.Uint64("total_bytes", info.TotalBytes),
+		logger.Uint64("used_bytes", info.UsedBytes))
+	params.adoptReading(info)
 }
 
-// shouldStopUsageCleanup checks if the cleanup loop should terminate based on usage threshold or max deletions.
-// Returns whether cleanup should stop, and why (see usageStop* constants) so the caller can
-// tell "usage already satisfied" apart from a run-scoped rate limit for cleanupStats tallying.
-func shouldStopUsageCleanup(currentUsagePercent, usageThreshold, deletedCount, maxDeletions int) (stop bool, reason string) {
-	log := GetLogger()
-
-	// Check if usage is still above threshold
+// shouldStopUsageCleanup reports whether the cleanup loop should stop because
+// disk usage is already below the threshold.
+func shouldStopUsageCleanup(currentUsagePercent, usageThreshold float64) bool {
 	if currentUsagePercent < usageThreshold {
-		log.Debug("Disk usage now below threshold, stopping cleanup",
+		GetLogger().Debug("Disk usage now below threshold, stopping cleanup",
 			logger.String("policy", "usage"),
-			logger.Int("current_usage", currentUsagePercent),
-			logger.Int("threshold", usageThreshold))
-		return true, usageStopBelowThreshold // Stop deleting files
+			logger.Int("current_usage", int(currentUsagePercent)),
+			logger.Float64("threshold", usageThreshold))
+		return true
 	}
-
-	// Check if max deletions reached
-	if deletedCount >= maxDeletions {
-		log.Debug("Reached maximum number of deletions for usage-based cleanup",
-			logger.String("policy", "usage"),
-			logger.Int("max_deletions", maxDeletions))
-		return true, usageStopMaxDeletions // Stop deleting files
-	}
-
-	return false, usageStopNone // Continue cleanup
+	return false
 }

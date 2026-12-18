@@ -33,10 +33,6 @@ func GetLogger() logger.Logger {
 	return logger.Global().Module("birdweather")
 }
 
-// targetIntegratedLoudnessLUFS defines the target loudness for normalization.
-// EBU R128 standard target is -23 LUFS.
-const targetIntegratedLoudnessLUFS = -23.0
-
 // HTTP and timeout constants
 const (
 	// httpClientTimeout is the default timeout for HTTP requests
@@ -44,9 +40,10 @@ const (
 
 	// encodingTimeout bounds the native go-flac encode of a soundscape upload so a
 	// slow host (Raspberry Pi, Home Assistant add-on, tired SD card) cannot hang the
-	// upload. The audionorm loudness measurement is pure in-memory CPU work; only the
-	// encode pass runs under this budget. 60s leaves ample room, and the upload runs
-	// in a background worker, so a slow encode never blocks the analysis pipeline or UI.
+	// upload. The loudnorm measurement and the encode pass both run under this
+	// budget (loudnorm.PlanBytes stops on its deadline). 60s leaves ample room,
+	// and the upload runs in a background worker, so a slow encode never blocks
+	// the analysis pipeline or UI.
 	encodingTimeout = 60 * time.Second
 
 	// http2SendPingTimeout and http2PingTimeout enable HTTP/2 connection health
@@ -58,9 +55,6 @@ const (
 	// http2PingTimeout, so a dead connection is never reused for an upload.
 	http2SendPingTimeout = 15 * time.Second
 	http2PingTimeout     = 5 * time.Second
-
-	// detectionDurationSeconds is the duration added to timestamp for end time
-	detectionDurationSeconds = 3
 )
 
 // BirdNET algorithm constants
@@ -196,9 +190,9 @@ func (b *BwClient) Status() (connected bool, msg string) {
 
 // BirdweatherClientInterface defines what methods a BirdweatherClient must have
 type Interface interface {
-	Publish(note *datastore.Note, pcmData []byte) error
-	UploadSoundscape(timestamp string, pcmData []byte) (soundscapeID string, err error)
-	PostDetection(soundscapeID, timestamp, commonName, scientificName string, confidence float64) error
+	Publish(note *datastore.Note, detectedAt time.Time, soundscape Soundscape) error
+	UploadSoundscape(timestamp string, soundscape Soundscape) (soundscapeID string, err error)
+	PostDetection(soundscapeID, timestamp, commonName, scientificName string, confidence float64, duration time.Duration) error
 	TestConnection(ctx context.Context, resultChan chan<- TestResult)
 	Close()
 }
@@ -496,7 +490,7 @@ func handleHTTPResponse(resp *http.Response, expectedStatus int, operation, mask
 
 // UploadSoundscape uploads a soundscape file to the Birdweather API and returns the soundscape ID if successful.
 // It handles the PCM to FLAC conversion and manages HTTP request creation and response handling safely.
-func (b *BwClient) UploadSoundscape(timestamp string, pcmData []byte) (soundscapeID string, err error) {
+func (b *BwClient) UploadSoundscape(timestamp string, soundscape Soundscape) (soundscapeID string, err error) {
 	log := GetLogger()
 
 	// Track performance timing for telemetry
@@ -509,8 +503,8 @@ func (b *BwClient) UploadSoundscape(timestamp string, pcmData []byte) (soundscap
 	log.Info("Starting soundscape upload", logger.String("timestamp", timestamp))
 
 	// Validate input
-	if len(pcmData) == 0 {
-		return "", errors.Newf("pcmData is empty").
+	if err := soundscape.validate(); err != nil {
+		return "", errors.New(err).
 			Component("birdweather").
 			Category(errors.CategoryValidation).
 			Context("timestamp", timestamp).
@@ -518,7 +512,7 @@ func (b *BwClient) UploadSoundscape(timestamp string, pcmData []byte) (soundscap
 	}
 
 	// Encode PCM data to FLAC using the native go-flac encoder
-	encodingResult, err := b.encodeAudioForUpload(pcmData, timestamp)
+	encodingResult, err := b.encodeAudioForUpload(soundscape, timestamp)
 	if err != nil {
 		return "", errors.New(err).
 			Component("birdweather").
@@ -531,7 +525,7 @@ func (b *BwClient) UploadSoundscape(timestamp string, pcmData []byte) (soundscap
 
 	// If debug is enabled, save the audio file locally
 	if b.Settings.Realtime.Birdweather.Debug {
-		saveDebugAudioFile(audioBuffer, audioExt, timestamp)
+		saveDebugAudioFile(audioBuffer, audioExt, timestamp, soundscape)
 	}
 
 	// Create and execute the POST request
@@ -643,7 +637,8 @@ func (b *BwClient) UploadSoundscape(timestamp string, pcmData []byte) (soundscap
 }
 
 // PostDetection posts a detection to the Birdweather API matching the specified soundscape ID.
-func (b *BwClient) PostDetection(soundscapeID, timestamp, commonName, scientificName string, confidence float64) (err error) {
+// duration is the length of the uploaded soundscape; it sets the posted end time.
+func (b *BwClient) PostDetection(soundscapeID, timestamp, commonName, scientificName string, confidence float64, duration time.Duration) (err error) {
 	log := GetLogger()
 
 	// Track performance timing for telemetry
@@ -657,20 +652,22 @@ func (b *BwClient) PostDetection(soundscapeID, timestamp, commonName, scientific
 		logger.Float64("confidence", confidence))
 
 	// Simple input validation
-	if soundscapeID == "" || timestamp == "" || commonName == "" || scientificName == "" {
-		enhancedErr := errors.Newf("invalid input: all string parameters must be non-empty").
+	if soundscapeID == "" || timestamp == "" || commonName == "" || scientificName == "" || duration <= 0 {
+		enhancedErr := errors.Newf("invalid input: all string parameters must be non-empty and the duration positive").
 			Component("birdweather").
 			Category(errors.CategoryValidation).
 			Context("soundscape_id", soundscapeID).
 			Context("timestamp", timestamp).
 			Context("common_name", commonName).
 			Context("scientific_name", scientificName).
+			Context("duration", duration).
 			Build()
 		log.Error("Detection post failed: Invalid input",
 			logger.String("soundscape_id", soundscapeID),
 			logger.String("timestamp", timestamp),
 			logger.String("common_name", commonName),
 			logger.String("scientific_name", scientificName),
+			logger.Duration("duration", duration),
 			logger.Error(enhancedErr))
 		return enhancedErr
 	}
@@ -689,7 +686,7 @@ func (b *BwClient) PostDetection(soundscapeID, timestamp, commonName, scientific
 			logger.Error(err))
 		return fmt.Errorf("failed to parse timestamp: %w", err)
 	}
-	endTime := parsedTime.Add(detectionDurationSeconds * time.Second).Format("2006-01-02T15:04:05.000-0700") // Add detection duration to timestamp for endTime
+	endTime := parsedTime.Add(duration).Format("2006-01-02T15:04:05.000-0700") // Add soundscape duration to timestamp for endTime
 	log.Debug("Calculated detection time range",
 		logger.String("start_time", timestamp),
 		logger.String("end_time", endTime))
@@ -712,7 +709,7 @@ func (b *BwClient) PostDetection(soundscapeID, timestamp, commonName, scientific
 		Longitude:           fuzzedLongitude,
 		SoundscapeID:        soundscapeID,
 		SoundscapeStartTime: timestamp, // Assuming detection aligns with soundscape start
-		SoundscapeEndTime:   endTime,   // Soundscape is 3s, so end time matches
+		SoundscapeEndTime:   endTime,   // End of the uploaded soundscape
 		CommonName:          commonName,
 		ScientificName:      scientificName,
 		Algorithm:           birdnetAlgorithmVersion,
@@ -811,23 +808,27 @@ func (b *BwClient) PostDetection(soundscapeID, timestamp, commonName, scientific
 }
 
 // Publish function handles the uploading of detected clips and their details to Birdweather.
-// It first parses the timestamp from the note, then uploads the soundscape, and finally posts the detection.
-func (b *BwClient) Publish(note *datastore.Note, pcmData []byte) (err error) {
+// It formats detectedAt, the detection's own instant, as the upload timestamp (note.Date and
+// note.Time are wall-clock strings that cannot tell the two occurrences of a repeated hour
+// apart, so they are not used for it), then uploads the soundscape, and finally posts the detection.
+// The instant is truncated to whole seconds, the precision BirdWeather has always received.
+// It returns a validation error, without sending anything, when the soundscape has no audio
+// or no positive sample rate, or when detectedAt is zero.
+func (b *BwClient) Publish(note *datastore.Note, detectedAt time.Time, soundscape Soundscape) (err error) {
 	log := GetLogger()
 
 	// Track performance timing for telemetry
 	defer trackOperationTiming(&err, "publish", time.Now(), "common_name", note.CommonName, "scientific_name", note.ScientificName)()
 
 	log.Info("Starting publish process",
-		logger.String("date", note.Date),
-		logger.String("time", note.Time),
+		logger.Time("detected_at", detectedAt),
 		logger.String("common_name", note.CommonName),
 		logger.String("scientific_name", note.ScientificName),
 		logger.Float64("confidence", note.Confidence))
 
 	// Validate input
-	if len(pcmData) == 0 {
-		return errors.Newf("pcmData is empty").
+	if err := soundscape.validate(); err != nil {
+		return errors.New(err).
 			Component("birdweather").
 			Category(errors.CategoryValidation).
 			Context("common_name", note.CommonName).
@@ -835,31 +836,28 @@ func (b *BwClient) Publish(note *datastore.Note, pcmData []byte) (err error) {
 			Build()
 	}
 
-	// Use system's local timezone for timestamp parsing
-	loc := time.Local
-
-	// Combine date and time from note to form a full timestamp string
-	dateTimeString := fmt.Sprintf("%sT%s", note.Date, note.Time)
-
-	// Parse the timestamp using the given format and the system's local timezone
-	parsedTime, err := time.ParseInLocation("2006-01-02T15:04:05", dateTimeString, loc)
-	if err != nil {
-		log.Error("Error parsing date/time for publish",
-			logger.String("date", note.Date),
-			logger.String("time", note.Time),
-			logger.Error(err))
-		return fmt.Errorf("error parsing date: %w", err)
+	if detectedAt.IsZero() {
+		return errors.Newf("detection time is not set").
+			Component("birdweather").
+			Category(errors.CategoryValidation).
+			Context("common_name", note.CommonName).
+			Context("scientific_name", note.ScientificName).
+			Build()
 	}
 
-	// Format the parsed time to the required timestamp format with timezone information
-	timestamp := parsedTime.Format("2006-01-02T15:04:05.000-0700")
+	// Whole seconds only: the upload format always carried ".000" and the soundscape end is
+	// derived from this value. Truncating an instant to the second does not touch the zone.
+	detectedAt = detectedAt.Truncate(time.Second)
+
+	// Format the instant to the required timestamp format with timezone information
+	timestamp := detectedAt.Format("2006-01-02T15:04:05.000-0700")
 	log.Debug("Formatted timestamp for publish", logger.String("timestamp", timestamp))
 
 	// If debug is enabled, save the raw PCM data to help diagnose issues
 	if b.Settings.Realtime.Birdweather.Debug {
 		debugDir := filepath.Join("debug", "birdweather", "pcm")
 		debugFilename := filepath.Join(debugDir, fmt.Sprintf("bw_pcm_debug_%s.raw",
-			parsedTime.Format("20060102_150405")))
+			detectedAt.Format("20060102_150405")))
 
 		// Create directory if it doesn't exist
 		if err := createDebugDirectory(debugDir); err != nil {
@@ -868,19 +866,22 @@ func (b *BwClient) Publish(note *datastore.Note, pcmData []byte) (err error) {
 				logger.Error(err))
 		} else {
 			// Save raw PCM data
-			if err := os.WriteFile(debugFilename, pcmData, filePermission); err != nil {
+			if err := os.WriteFile(debugFilename, soundscape.PCMData, filePermission); err != nil {
 				log.Warn("Could not save debug PCM file",
 					logger.String("filename", debugFilename),
 					logger.Error(err))
 			} else {
-				log.Debug("Saved debug PCM file", logger.String("filename", debugFilename))
+				// The raw file has no header, so log the rate needed to read it.
+				log.Debug("Saved debug PCM file",
+					logger.String("filename", debugFilename),
+					logger.Int("sample_rate", soundscape.SampleRate))
 			}
 		}
 	}
 
 	// Upload the soundscape to Birdweather and retrieve the soundscape ID
 	log.Debug("Calling UploadSoundscape", logger.String("timestamp", timestamp))
-	soundscapeID, err := b.UploadSoundscape(timestamp, pcmData)
+	soundscapeID, err := b.UploadSoundscape(timestamp, soundscape)
 	if err != nil {
 		switch {
 		case isCircuitBreakerOpen(err):
@@ -921,7 +922,7 @@ func (b *BwClient) Publish(note *datastore.Note, pcmData []byte) (err error) {
 		logger.String("soundscape_id", soundscapeID),
 		logger.String("timestamp", timestamp),
 		logger.Any("note", note))
-	err = b.PostDetection(soundscapeID, timestamp, note.CommonName, note.ScientificName, note.Confidence)
+	err = b.PostDetection(soundscapeID, timestamp, note.CommonName, note.ScientificName, note.Confidence, soundscape.Duration())
 	if err != nil {
 		switch {
 		case errors.IsNotFound(err):
@@ -1021,12 +1022,12 @@ type audioEncodingResult struct {
 }
 
 // encodeAudioForUpload encodes the PCM soundscape to FLAC for upload using the
-// native go-flac encoder with audionorm EBU R128 loudness normalization. FFmpeg is
+// native go-flac encoder with loudnorm EBU R128 loudness normalization. FFmpeg is
 // neither used nor required; BirdWeather's FLAC-only API is served entirely in Go.
-func (b *BwClient) encodeAudioForUpload(pcmData []byte, timestamp string) (*audioEncodingResult, error) {
+func (b *BwClient) encodeAudioForUpload(soundscape Soundscape, timestamp string) (*audioEncodingResult, error) {
 	GetLogger().Debug("Encoding BirdWeather upload with native go-flac encoder",
 		logger.String("timestamp", timestamp))
-	return b.encodeWithNativeFLAC(pcmData, timestamp)
+	return b.encodeWithNativeFLAC(soundscape, timestamp)
 }
 
 // logFLACEncodingError logs the appropriate message for FLAC encoding failures
@@ -1049,7 +1050,7 @@ func logFLACEncodingError(err error) {
 }
 
 // saveDebugAudioFile saves audio buffer to a debug file if debug mode is enabled
-func saveDebugAudioFile(audioBuffer *bytes.Buffer, audioExt, timestamp string) {
+func saveDebugAudioFile(audioBuffer *bytes.Buffer, audioExt, timestamp string, soundscape Soundscape) {
 	log := GetLogger()
 
 	parsedTime, parseErr := time.Parse("2006-01-02T15:04:05.000-0700", timestamp)
@@ -1063,10 +1064,10 @@ func saveDebugAudioFile(audioBuffer *bytes.Buffer, audioExt, timestamp string) {
 
 	debugDir := filepath.Join("debug", "birdweather", audioExt)
 	debugFilename := filepath.Join(debugDir, fmt.Sprintf("bw_debug_%s.%s", parsedTime.Format("20060102_150405"), audioExt))
-	endTime := parsedTime.Add(detectionDurationSeconds * time.Second)
+	endTime := parsedTime.Add(soundscape.Duration())
 
 	audioCopy := bytes.NewBuffer(audioBuffer.Bytes())
-	if saveErr := saveBufferToFile(audioCopy, debugFilename, parsedTime, endTime); saveErr != nil {
+	if saveErr := saveBufferToFile(audioCopy, debugFilename, parsedTime, endTime, soundscape.SampleRate); saveErr != nil {
 		log.Warn("Could not save debug file",
 			logger.String("filename", debugFilename),
 			logger.Error(saveErr))

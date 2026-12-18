@@ -11,14 +11,17 @@
   - scientificName / commonName: species names as stored (English common name)
   - displayName: localized common name shown to the user
   - hasAudio: whether a clip exists for this detection
+  - spectrogramOnly: retention removed the clip but kept its spectrogram image
   - timestamp: detection timestamp, used to label extracted clips
   - modelType: model that produced the detection, forwarded to the audio player
+  - clipSampleRate: sample rate of the saved clip, forwarded to the audio player
   - rowId: id of the expanded <tr>, referenced by the image's aria-controls
   - onCollapse: called when the image is activated, collapsing the row again
 -->
 <script lang="ts">
   import WeatherInfo from '$lib/desktop/components/data/WeatherInfo.svelte';
   import AudioPlayer from '$lib/desktop/components/media/AudioPlayer.svelte';
+  import SpectrogramImage from '$lib/desktop/components/media/SpectrogramImage.svelte';
   import { handleBirdImageError } from '$lib/desktop/components/ui/image-utils';
   import { getLocale, t } from '$lib/i18n';
   import { dashboardSettings } from '$lib/stores/settings';
@@ -39,8 +42,10 @@
     commonName: string;
     displayName: string;
     hasAudio: boolean;
+    spectrogramOnly?: boolean;
     timestamp?: string;
     modelType?: string;
+    clipSampleRate?: number;
     rowId: string;
     onCollapse: () => void;
   }
@@ -51,8 +56,10 @@
     commonName,
     displayName,
     hasAudio,
+    spectrogramOnly = false,
     timestamp,
     modelType,
+    clipSampleRate,
     rowId,
     onCollapse,
   }: Props = $props();
@@ -176,7 +183,13 @@
         enableClipExtraction={clipExtractionEnabled}
         clipLabel={`${commonName}_${(timestamp ?? '').replace(/[: ]/g, '-')}`}
         {modelType}
+        {clipSampleRate}
       />
+    </div>
+  {:else if spectrogramOnly}
+    <!-- Retention removed the audio but kept the image: no player. -->
+    <div class="bg-[var(--color-base-200)] rounded-box p-4 min-w-0">
+      <SpectrogramImage detectionId={id} size="md" raw={false} />
     </div>
   {/if}
 </div>

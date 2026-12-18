@@ -7,28 +7,27 @@
   Features:
   - Tabbed interface: General, Location, Database
   - Node identification and settings
-  - Interactive map for station location (lazy loaded)
+  - Interactive map for station location (shared LocationMap component)
   - Database type selection (SQLite/MySQL)
 
   Props: None - This is a page component that uses global settings stores
 
   Performance Optimizations:
-  - Map lazy loading - only initialized when Location tab is active
+  - Map lazy loading - LocationMap is mounted with the Location tab and loads MapLibre on first use
   - Cached CSRF token with $derived to avoid repeated DOM queries
   - Reactive computed properties for change detection
 
   @component
 -->
 <script lang="ts">
-  import { tick } from 'svelte';
   import NumberField from '$lib/desktop/components/forms/NumberField.svelte';
-  import Checkbox from '$lib/desktop/components/forms/Checkbox.svelte';
+  import LocationMap from '$lib/desktop/components/forms/LocationMap.svelte';
+  import ToggleField from '$lib/desktop/components/forms/ToggleField.svelte';
   import SelectDropdown from '$lib/desktop/components/forms/SelectDropdown.svelte';
   import type { SelectOption } from '$lib/desktop/components/forms/SelectDropdown.types';
   import WeatherIcon, { type WeatherProvider } from '$lib/desktop/components/ui/WeatherIcon.svelte';
   import DatabaseIcon, { type DatabaseType } from '$lib/desktop/components/ui/DatabaseIcon.svelte';
   import TextInput from '$lib/desktop/components/forms/TextInput.svelte';
-  import { cn } from '$lib/utils/cn.js';
   import PasswordField from '$lib/desktop/components/forms/PasswordField.svelte';
   import MultiStageOperation from '$lib/desktop/components/ui/MultiStageOperation.svelte';
   import type { Stage } from '$lib/desktop/components/ui/MultiStageOperation.types';
@@ -48,25 +47,26 @@
   import type { TabDefinition } from '$lib/desktop/features/settings/components/SettingsTabs.svelte';
   import SettingsSection from '$lib/desktop/features/settings/components/SettingsSection.svelte';
   import SettingsNote from '$lib/desktop/features/settings/components/SettingsNote.svelte';
-  import { api, ApiError, getCsrfToken } from '$lib/utils/api';
+  import { getCsrfToken } from '$lib/utils/api';
   import { buildAppUrl } from '$lib/utils/urlHelpers';
-  import { toastActions } from '$lib/stores/toast';
-  import { formatNumber } from '$lib/utils/formatters';
-  import { Settings, MapPin, Database, XCircle, X, Maximize2, RefreshCw } from '@lucide/svelte';
+  import { SYSTEM_ROUTES } from '$lib/utils/settingsRoutes';
+  import { handleAppLinkClick } from '$lib/stores/navigation.svelte';
+  import {
+    Settings,
+    MapPin,
+    Database,
+    SlidersHorizontal,
+    Activity,
+    CloudSun,
+  } from '@lucide/svelte';
   import { t } from '$lib/i18n';
   import { loggers } from '$lib/utils/logger';
   import { safeArrayAccess } from '$lib/utils/security';
-  import { formatBytes } from '$lib/utils/formatters';
   import {
     wundergroundDefaults,
     pirateWeatherDefaults,
     weatherDefaults,
   } from '$lib/utils/weatherDefaults';
-  import {
-    MAP_CONFIG,
-    createMapStyle as createMapStyleFromConfig,
-    getInitialZoom,
-  } from '../utils/mapConfig';
 
   const logger = loggers.settings;
 
@@ -181,362 +181,6 @@
     showSuccessNote: false,
   });
 
-  // Database stats interface and state
-  interface DatabaseStats {
-    type: DatabaseType;
-    size_bytes: number;
-    total_detections: number;
-    connected: boolean;
-    location: string;
-  }
-
-  let databaseStats = $state<{
-    loading: boolean;
-    error: string | null;
-    data: DatabaseStats | null;
-  }>({
-    loading: false,
-    error: null,
-    data: null,
-  });
-
-  // Map state - LAZY LOADED when Location tab is active
-  let mapElement: HTMLElement | undefined = $state();
-  let modalMapElement: HTMLElement | undefined = $state();
-  let maplibregl: typeof import('maplibre-gl') | null = null;
-  let map: import('maplibre-gl').Map | null = $state(null);
-  let modalMap: import('maplibre-gl').Map | null = $state(null);
-  let marker: import('maplibre-gl').Marker | null = null;
-  let modalMarker: import('maplibre-gl').Marker | null = null;
-  let mapModalOpen = $state(false);
-  let mapInitialized = $state(false);
-  // mapLoadError sticks during the current Location tab visit after a hard
-  // failure (dynamic import network error, MapLibre constructor throw) so the
-  // effect below does NOT infinite-retry on every reactive cycle. The flag is
-  // automatically reset when the user leaves the Location tab so the next
-  // visit gets a fresh attempt — making transient failures user-recoverable
-  // by toggling away and back, instead of permanently stuck until reload.
-  // Recoverable failures (container detached during import) intentionally do
-  // NOT set this and naturally retry on the next reactive cycle.
-  let mapLoadError = $state(false);
-  let mapLibraryLoading = $state(false);
-
-  // LAZY LOADING: Initialize map only when Location tab becomes active.
-  // The Location tab panel is conditionally rendered via `{#if isActive}` in
-  // SettingsTabs.svelte, so the `bind:this={mapElement}` target may not be
-  // attached to the DOM in the same reactive round that flips `activeTab`.
-  // Await a tick so the DOM settles, then double-check the container is
-  // actually connected before handing it to MapLibre — otherwise MapLibre's
-  // internal `_resolveContainer` throws on a null/undefined element.
-  $effect(() => {
-    const isLocationTab = activeTab === 'location';
-
-    // Reset the sticky error flag when leaving the Location tab so the next
-    // visit gets a fresh init attempt. This makes a hard failure (e.g., a
-    // transient network error during the maplibre-gl import) recoverable
-    // by toggling away from the tab and back, rather than permanently
-    // blocking the map until full page reload.
-    if (!isLocationTab) {
-      if (mapLoadError) {
-        mapLoadError = false;
-      }
-      return;
-    }
-
-    const hasActualCoordinates =
-      $birdnetSettings &&
-      $birdnetSettings.latitude !== undefined &&
-      $birdnetSettings.longitude !== undefined;
-
-    // Include `mapLibraryLoading` in the guard so a reactive cycle that
-    // fires while the dynamic `import('maplibre-gl')` is in flight does NOT
-    // kick off a second concurrent `initializeMap()` call.
-    if (
-      store.isLoading ||
-      mapInitialized ||
-      mapLoadError ||
-      mapLibraryLoading ||
-      !hasActualCoordinates
-    ) {
-      return;
-    }
-
-    // Synchronous read so Svelte tracks `mapElement` as a reactive dependency
-    // of this effect. Without this, the `mapElement` access inside the
-    // `tick().then(...)` microtask callback below is NOT tracked — effects
-    // only pick up dependencies read synchronously during the effect body —
-    // and the effect would never re-run when `bind:this` populates
-    // `mapElement` after the conditional `{#if isActive}` mounts the tab.
-    const el = mapElement;
-    if (!el) return;
-
-    void tick().then(() => {
-      if (!el.isConnected) return;
-      logger.debug('Location tab active - initializing map lazily');
-      // initializeMap() owns the `mapInitialized = true` flip after the
-      // MapLibre constructor returns successfully. Setting it here would
-      // mark the map as initialized even when initializeMap() aborts later
-      // (e.g., the tab unmounted during the dynamic import), permanently
-      // blocking future re-init attempts.
-      void initializeMap();
-    });
-  });
-
-  let initialLoadComplete = $state(false);
-
-  $effect(() => {
-    if (!store.isLoading && mapInitialized && !initialLoadComplete) {
-      initialLoadComplete = true;
-    }
-  });
-
-  // Update map when coordinates change via input fields
-  let coordinateUpdateTimer: ReturnType<typeof setTimeout> | undefined;
-
-  $effect(() => {
-    if (initialLoadComplete && map && !mapModalOpen) {
-      const lat = settings.birdnet.latitude;
-      const lng = settings.birdnet.longitude;
-
-      clearTimeout(coordinateUpdateTimer);
-      coordinateUpdateTimer = setTimeout(() => {
-        if (lat !== undefined && lng !== undefined && !isNaN(lat) && !isNaN(lng)) {
-          const currentZoom = map!.getZoom();
-          map!.easeTo({
-            center: [lng, lat],
-            zoom: currentZoom,
-            duration: 300,
-          });
-
-          if (marker) {
-            marker.setLngLat([lng, lat]);
-          } else if (maplibregl && settings.birdnet.locationConfigured) {
-            marker = new maplibregl.Marker({ draggable: true }).setLngLat([lng, lat]).addTo(map!);
-            marker.on('dragend', () => {
-              const lngLat = marker!.getLngLat();
-              updateMarker(lngLat.lat, lngLat.lng);
-            });
-          }
-        }
-      }, 500);
-    }
-
-    return () => {
-      clearTimeout(coordinateUpdateTimer);
-    };
-  });
-
-  // Cleanup map on component unmount
-  $effect(() => {
-    return () => {
-      if (map) {
-        map.remove();
-        map = null;
-        marker = null;
-        mapInitialized = false;
-      }
-    };
-  });
-
-  // Clean up map when switching away from Location tab
-  // This ensures the map reinitializes when returning to the tab
-  $effect(() => {
-    const isLocationTab = activeTab === 'location';
-
-    if (!isLocationTab && map) {
-      logger.debug('Leaving Location tab - cleaning up map');
-      map.remove();
-      map = null;
-      marker = null;
-      mapInitialized = false;
-    }
-  });
-
-  // Modal map lifecycle
-  $effect(() => {
-    let cleanup: (() => void) | undefined;
-    let cancelled = false;
-
-    if (mapModalOpen && modalMapElement && initialLoadComplete) {
-      const el = modalMapElement;
-
-      void tick().then(() => {
-        if (cancelled || !el.isConnected) return;
-        initializeModalMap().then(cleanupFn => {
-          if (cancelled) {
-            cleanupFn?.();
-            return;
-          }
-          cleanup = cleanupFn;
-        });
-      });
-    }
-
-    return () => {
-      cancelled = true;
-      if (cleanup) {
-        cleanup();
-      }
-      if (!mapModalOpen && modalMap) {
-        modalMap = null;
-        modalMarker = null;
-      }
-    };
-  });
-
-  // Load database statistics from the API
-  async function loadDatabaseStats() {
-    databaseStats.loading = true;
-    databaseStats.error = null;
-
-    try {
-      const stats = await api.get<DatabaseStats>('/api/v2/system/database/stats');
-      databaseStats.data = stats;
-    } catch (error) {
-      if (error instanceof ApiError) {
-        databaseStats.error = error.message;
-      } else if (error instanceof Error) {
-        databaseStats.error = error.message;
-      } else {
-        databaseStats.error = t('settings.errors.databaseStatsFailed');
-      }
-      logger.error('Failed to load database stats:', error);
-    } finally {
-      databaseStats.loading = false;
-    }
-  }
-
-  // Load database stats when database tab becomes active (only on first load, not after errors)
-  $effect(() => {
-    if (
-      activeTab === 'database' &&
-      !databaseStats.data &&
-      !databaseStats.loading &&
-      !databaseStats.error
-    ) {
-      loadDatabaseStats();
-    }
-  });
-
-  const createMapStyle = createMapStyleFromConfig;
-
-  async function initializeMap() {
-    // Belt-and-suspenders guard: the effect above already waits for a tick
-    // and checks `mapElement.isConnected`, but keep a local check so any
-    // future caller fails cleanly instead of crashing inside MapLibre's
-    // `_resolveContainer` when the container is null/undefined/detached.
-    if (!mapElement || !mapElement.isConnected) {
-      logger.warn('initializeMap called without a bound container');
-      return;
-    }
-    if (mapInitialized || mapLoadError) return;
-
-    try {
-      if (!maplibregl) {
-        mapLibraryLoading = true;
-        try {
-          const [maplibreModule] = await Promise.all([
-            import('maplibre-gl'),
-            import('maplibre-gl/dist/maplibre-gl.css'),
-          ]);
-          maplibregl = maplibreModule;
-          mapLibraryLoading = false;
-        } catch (importError) {
-          mapLibraryLoading = false;
-          logger.error('Failed to load MapLibre GL JS:', importError);
-          toastActions.error(t('settings.main.errors.mapLibraryLoadFailed'));
-          // Hard failure: stick the error flag so the effect does NOT retry
-          // on every reactive cycle (each retry would re-import and re-toast).
-          mapLoadError = true;
-          return;
-        }
-
-        // Re-verify the container is still connected after the dynamic
-        // import. The user may have switched away from the Location tab
-        // while MapLibre was being imported, which unmounts `mapElement`
-        // (the tab panel is conditionally rendered via `{#if isActive}`).
-        // Without this check we'd hand a detached node to MapLibre and
-        // `_resolveContainer` would throw or create a zombie map.
-        if (!mapElement || !mapElement.isConnected) {
-          logger.warn('initializeMap aborted: container detached during import');
-          return;
-        }
-      }
-
-      const initialLat = $birdnetSettings?.latitude ?? 0;
-      const initialLng = $birdnetSettings?.longitude ?? 0;
-      const initialZoom = getInitialZoom(initialLat, initialLng);
-
-      map = new maplibregl.Map({
-        container: mapElement,
-        style: createMapStyle(),
-        center: [initialLng, initialLat],
-        zoom: initialZoom,
-        scrollZoom: MAP_CONFIG.SCROLL_ZOOM,
-        keyboard: MAP_CONFIG.KEYBOARD_NAV,
-        fadeDuration: MAP_CONFIG.FADE_DURATION,
-        pitchWithRotate: MAP_CONFIG.PITCH_WITH_ROTATE,
-        touchZoomRotate: MAP_CONFIG.TOUCH_ZOOM_ROTATE,
-      });
-
-      // Map construction succeeded - flip the flag here, AFTER the
-      // constructor returns. The previous design set this from the effect
-      // before initializeMap() ran, so an abort partway through (e.g., the
-      // post-import isConnected check above) would leave map=null but
-      // mapInitialized=true, permanently blocking re-init.
-      mapInitialized = true;
-
-      map.on('load', () => {
-        if (map) {
-          map.resize();
-        }
-      });
-
-      const handleWheel = (e: globalThis.WheelEvent) => {
-        if ((e.ctrlKey || e.metaKey) && map) {
-          e.preventDefault();
-          if (e.deltaY > 0) {
-            map.zoomOut({ duration: 300 });
-          } else {
-            map.zoomIn({ duration: 300 });
-          }
-        }
-      };
-      mapElement.addEventListener('wheel', handleWheel as globalThis.EventListener, false);
-
-      if ($birdnetSettings?.locationConfigured && maplibregl) {
-        marker = new maplibregl.Marker({ draggable: true })
-          .setLngLat([initialLng, initialLat])
-          .addTo(map);
-
-        marker.on('dragend', () => {
-          const lngLat = marker!.getLngLat();
-          updateMarker(lngLat.lat, lngLat.lng);
-        });
-      }
-
-      if (map) {
-        map.on('click', (e: import('maplibre-gl').MapMouseEvent) => {
-          const lngLat = e.lngLat;
-          updateMarker(lngLat.lat, lngLat.lng);
-          const currentZoom = map?.getZoom();
-          map?.easeTo({
-            center: [lngLat.lng, lngLat.lat],
-            zoom: currentZoom,
-            duration: MAP_CONFIG.ANIMATION_DURATION,
-          });
-        });
-      }
-    } catch (error) {
-      logger.error('Failed to initialize map:', error);
-      toastActions.error(t('settings.main.errors.mapLoadFailed'));
-      // Hard failure: stick the error flag so the effect does NOT retry on
-      // every reactive cycle. mapInitialized was not yet set so we don't
-      // need to reset it.
-      mapLoadError = true;
-    }
-  }
-
   // Every user-initiated coordinate update advances this version, including a
   // map action whose rounded values equal the current coordinates. Track raw
   // input separately so pending browser results also cannot overwrite text
@@ -562,192 +206,6 @@
 
   function advanceCoordinateIntentVersion() {
     coordinateIntentVersion += 1;
-  }
-
-  function updateMarker(lat: number, lng: number) {
-    if (!map) return;
-
-    const roundedLat = parseFloat(lat.toFixed(3));
-    const roundedLng = parseFloat(lng.toFixed(3));
-
-    updateLocationSettings(roundedLat, roundedLng);
-
-    updateMapView(roundedLat, roundedLng);
-  }
-
-  function updateMapView(lat: number, lng: number) {
-    if (!map) return;
-
-    const currentZoom = map.getZoom();
-    map.easeTo({
-      center: [lng, lat],
-      zoom: currentZoom,
-      duration: MAP_CONFIG.ANIMATION_DURATION,
-    });
-
-    if (marker) {
-      marker.setLngLat([lng, lat]);
-    } else if (maplibregl) {
-      marker = new maplibregl.Marker({ draggable: true }).setLngLat([lng, lat]).addTo(map);
-      marker.on('dragend', () => {
-        const lngLat = marker!.getLngLat();
-        updateMarker(lngLat.lat, lngLat.lng);
-      });
-    }
-
-    if (modalMap) {
-      const modalCurrentZoom = modalMap.getZoom();
-      modalMap.easeTo({
-        center: [lng, lat],
-        zoom: modalCurrentZoom,
-        duration: MAP_CONFIG.ANIMATION_DURATION,
-      });
-      if (modalMarker) {
-        modalMarker.setLngLat([lng, lat]);
-      } else if (maplibregl) {
-        modalMarker = new maplibregl.Marker({ draggable: true })
-          .setLngLat([lng, lat])
-          .addTo(modalMap);
-
-        modalMarker.on('dragend', () => {
-          const lngLat = modalMarker!.getLngLat();
-          const roundedLat = parseFloat(lngLat.lat.toFixed(3));
-          const roundedLng = parseFloat(lngLat.lng.toFixed(3));
-
-          updateLocationSettings(roundedLat, roundedLng);
-
-          if (map) {
-            const mainCurrentZoom = map.getZoom();
-            map.easeTo({
-              center: [roundedLng, roundedLat],
-              zoom: mainCurrentZoom,
-              duration: MAP_CONFIG.ANIMATION_DURATION,
-            });
-            if (marker) {
-              marker.setLngLat([roundedLng, roundedLat]);
-            }
-          }
-        });
-      }
-    }
-  }
-
-  async function initializeModalMap() {
-    if (!modalMapElement || !modalMapElement.isConnected || modalMap || !maplibregl) return;
-
-    const handleModalWheel = (e: globalThis.WheelEvent) => {
-      if (modalMap) {
-        e.preventDefault();
-        if (e.deltaY > 0) {
-          modalMap.zoomOut({ duration: 300 });
-        } else {
-          modalMap.zoomIn({ duration: 300 });
-        }
-      }
-    };
-
-    try {
-      const currentLat = $birdnetSettings?.latitude ?? 0;
-      const currentLng = $birdnetSettings?.longitude ?? 0;
-      const currentZoom = map?.getZoom() || getInitialZoom(currentLat, currentLng);
-
-      modalMap = new maplibregl.Map({
-        container: modalMapElement,
-        style: createMapStyle(),
-        center: [currentLng, currentLat],
-        zoom: currentZoom,
-        scrollZoom: MAP_CONFIG.SCROLL_ZOOM,
-        keyboard: MAP_CONFIG.KEYBOARD_NAV,
-        fadeDuration: MAP_CONFIG.FADE_DURATION,
-        pitchWithRotate: MAP_CONFIG.PITCH_WITH_ROTATE,
-        touchZoomRotate: MAP_CONFIG.TOUCH_ZOOM_ROTATE,
-      });
-
-      if (modalMap) {
-        modalMap.scrollZoom.enable();
-      }
-      modalMapElement.addEventListener(
-        'wheel',
-        handleModalWheel as globalThis.EventListener,
-        false
-      );
-
-      if ($birdnetSettings?.locationConfigured) {
-        modalMarker = new maplibregl!.Marker({ draggable: true })
-          .setLngLat([currentLng, currentLat])
-          .addTo(modalMap);
-
-        modalMarker.on('dragend', () => {
-          const lngLat = modalMarker!.getLngLat();
-          const roundedLat = parseFloat(lngLat.lat.toFixed(3));
-          const roundedLng = parseFloat(lngLat.lng.toFixed(3));
-
-          updateLocationSettings(roundedLat, roundedLng);
-
-          if (map) {
-            const mainCurrentZoom = map.getZoom();
-            map.easeTo({
-              center: [roundedLng, roundedLat],
-              zoom: mainCurrentZoom,
-              duration: MAP_CONFIG.ANIMATION_DURATION,
-            });
-            if (marker) {
-              marker.setLngLat([roundedLng, roundedLat]);
-            }
-          }
-        });
-      }
-
-      if (modalMap) {
-        modalMap.on('click', (e: import('maplibre-gl').MapMouseEvent) => {
-          const lngLat = e.lngLat;
-          const roundedLat = parseFloat(lngLat.lat.toFixed(3));
-          const roundedLng = parseFloat(lngLat.lng.toFixed(3));
-
-          updateLocationSettings(roundedLat, roundedLng);
-
-          if (modalMarker) {
-            modalMarker.setLngLat([roundedLng, roundedLat]);
-          }
-
-          if (map) {
-            const mainCurrentZoom = map.getZoom();
-            map.easeTo({
-              center: [roundedLng, roundedLat],
-              zoom: mainCurrentZoom,
-              duration: MAP_CONFIG.ANIMATION_DURATION,
-            });
-            if (marker) {
-              marker.setLngLat([roundedLng, roundedLat]);
-            }
-          }
-        });
-      }
-    } catch (error) {
-      logger.error('Failed to initialize modal map:', error);
-      toastActions.error(t('settings.main.errors.modalMapLoadFailed'));
-      mapModalOpen = false;
-      return () => {};
-    }
-
-    return () => {
-      modalMapElement?.removeEventListener(
-        'wheel',
-        handleModalWheel as globalThis.EventListener,
-        false
-      );
-      if (modalMap) {
-        modalMap.remove();
-      }
-    };
-  }
-
-  function openMapModal() {
-    mapModalOpen = true;
-  }
-
-  function closeMapModal() {
-    mapModalOpen = false;
   }
 
   // Update handlers
@@ -1022,6 +480,7 @@
     <!-- Node Identity Card -->
     <SettingsSection
       title={t('settings.main.sections.main.title')}
+      icon={SlidersHorizontal}
       description={t('settings.main.sections.main.description')}
       originalData={store.originalData.main}
       currentData={store.formData.main}
@@ -1040,6 +499,7 @@
     <!-- Privacy & Telemetry Card -->
     <SettingsSection
       title={t('settings.support.sections.telemetry.title')}
+      icon={Activity}
       description={t('settings.support.sections.telemetry.description')}
       originalData={store.originalData.sentry}
       currentData={store.formData.sentry}
@@ -1060,11 +520,11 @@
         </div>
 
         <!-- Enable Error Tracking -->
-        <Checkbox
-          checked={settings.sentry.enabled}
+        <ToggleField
+          value={settings.sentry.enabled}
           label={t('settings.support.telemetry.enableTracking')}
           disabled={store.isLoading || store.isSaving}
-          onchange={enabled => updateTelemetryEnabled(enabled)}
+          onUpdate={enabled => updateTelemetryEnabled(enabled)}
         />
       </div>
     </SettingsSection>
@@ -1076,6 +536,7 @@
     <!-- Station Location Card -->
     <SettingsSection
       title={t('settings.main.sections.rangeFilter.stationLocation.label')}
+      icon={MapPin}
       description={t('settings.main.sections.rangeFilter.stationLocation.helpText')}
       originalData={{
         latitude: store.originalData.birdnet?.latitude,
@@ -1127,84 +588,23 @@
       </div>
 
       <!-- Map -->
-      <div>
-        {#if mapLoadError}
-          <div
-            class="h-[350px] rounded-xl border border-[var(--border-200)] flex items-center justify-center bg-[var(--color-base-200)]"
-          >
-            <div class="text-center px-6">
-              <MapPin
-                class="size-8 mx-auto mb-2 text-[var(--color-base-content)]/40"
-                aria-hidden="true"
-              />
-              <p class="text-sm text-[var(--color-base-content)]/60">
-                {t('settings.main.errors.mapUnavailable')}
-              </p>
-            </div>
-          </div>
-        {:else}
-          <div
-            bind:this={mapElement}
-            id="location-map"
-            class="h-[350px] rounded-xl border border-[var(--border-200)] relative overflow-hidden"
-            role="application"
-            aria-label="Map for selecting station location"
-          >
-            {#if mapLibraryLoading}
-              <div
-                class="absolute inset-0 flex items-center justify-center bg-[var(--color-base-100)]/75 rounded-xl"
-              >
-                <div class="flex flex-col items-center gap-2">
-                  <span
-                    class="inline-block w-8 h-8 border-4 border-[var(--color-base-300)] border-t-[var(--color-primary)] rounded-full animate-spin"
-                    aria-hidden="true"
-                  ></span>
-                  <span class="text-sm text-[var(--color-base-content)]"
-                    >{t('common.ui.loadingMap')}</span
-                  >
-                </div>
-              </div>
-            {/if}
-          </div>
-          <div class="flex gap-2 mt-3">
-            <button
-              type="button"
-              class="inline-flex items-center justify-center w-8 h-8 text-sm font-medium rounded-full bg-[var(--color-base-300)] hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              aria-label="Zoom in"
-              disabled={!map || mapLibraryLoading}
-              onclick={() => map?.zoomIn({ duration: 300 })}
-            >
-              +
-            </button>
-            <button
-              type="button"
-              class="inline-flex items-center justify-center w-8 h-8 text-sm font-medium rounded-full bg-[var(--color-base-300)] hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              aria-label="Zoom out"
-              disabled={!map || mapLibraryLoading}
-              onclick={() => map?.zoomOut({ duration: 300 })}
-            >
-              -
-            </button>
-            <button
-              type="button"
-              class="inline-flex items-center justify-center w-8 h-8 text-sm font-medium rounded-full bg-[var(--color-base-300)] hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              aria-label="Expand map to full screen"
-              disabled={!map || mapLibraryLoading}
-              onclick={openMapModal}
-            >
-              <Maximize2 class="size-4" />
-            </button>
-          </div>
-          <p class="text-xs text-[var(--color-info)] mt-2">
-            {t('common.ui.mapZoomHelp')}
-          </p>
-        {/if}
-      </div>
+      <LocationMap
+        latitude={settings.birdnet.latitude}
+        longitude={settings.birdnet.longitude}
+        locationSet={!!settings.birdnet.locationConfigured}
+        ready={!store.isLoading &&
+          $birdnetSettings?.latitude !== undefined &&
+          $birdnetSettings?.longitude !== undefined}
+        title={t('settings.main.sections.rangeFilter.stationLocation.label')}
+        onLocationChange={updateLocationSettings}
+        placeSearch
+      />
     </SettingsSection>
 
     <!-- Weather Provider Card -->
     <SettingsSection
       title={t('settings.integration.weather.title')}
+      icon={CloudSun}
       description={t('settings.integration.weather.description')}
       originalData={store.originalData.realtime?.weather}
       currentData={store.formData.realtime?.weather}
@@ -1407,6 +807,7 @@
     <!-- Database Settings Card -->
     <SettingsSection
       title={t('settings.main.sections.database.title')}
+      icon={Database}
       description={t('settings.main.sections.database.description')}
       originalData={store.originalData.output}
       currentData={store.formData.output}
@@ -1517,120 +918,17 @@
             />
           </div>
         {/if}
-      </div>
-    </SettingsSection>
-
-    <!-- Database Statistics Section -->
-    <SettingsSection
-      title={t('settings.main.sections.database.stats.title')}
-      description={t('settings.main.sections.database.stats.description')}
-    >
-      <div class="space-y-4">
-        {#if databaseStats.loading}
-          <div
-            class="flex items-center gap-2 text-[var(--color-base-content)]/60"
-            role="status"
-            aria-live="polite"
+        <!-- Database statistics live on the System page -->
+        <SettingsNote>
+          <span>{t('settings.main.sections.database.statsMoved.text')}</span>
+          <a
+            href={buildAppUrl(SYSTEM_ROUTES.database)}
+            class="underline font-medium ml-1 hover:decoration-2"
+            onclick={handleAppLinkClick}
           >
-            <span
-              class="inline-block w-4 h-4 border-2 border-[var(--color-base-300)] border-t-current rounded-full animate-spin"
-            ></span>
-            <span>{t('settings.main.sections.database.stats.loading')}</span>
-          </div>
-        {:else if databaseStats.error}
-          <div
-            class="flex items-start gap-3 p-4 rounded-lg bg-[color-mix(in_srgb,var(--color-error)_15%,transparent)] text-[var(--color-error)]"
-            role="alert"
-          >
-            <XCircle class="size-5" />
-            <span>{databaseStats.error}</span>
-            <button
-              type="button"
-              class="inline-flex items-center justify-center h-8 px-3 text-sm font-medium rounded-lg bg-transparent hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-              onclick={() => loadDatabaseStats()}
-            >
-              {t('settings.main.sections.database.stats.retry')}
-            </button>
-          </div>
-        {:else if databaseStats.data}
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <!-- Database Type -->
-            <div class="bg-[var(--color-base-200)] rounded-xl p-4">
-              <div class="text-xs text-[var(--color-base-content)]/60">
-                {t('settings.main.sections.database.stats.type')}
-              </div>
-              <div class="text-lg font-semibold flex items-center gap-2 mt-1">
-                <DatabaseIcon database={databaseStats.data.type} className="size-5" />
-                <span class="capitalize">{databaseStats.data.type}</span>
-              </div>
-            </div>
-
-            <!-- Connection Status -->
-            <div class="bg-[var(--color-base-200)] rounded-xl p-4">
-              <div class="text-xs text-[var(--color-base-content)]/60">
-                {t('settings.main.sections.database.stats.status')}
-              </div>
-              <div class="text-lg font-semibold mt-1">
-                {#if databaseStats.data.connected}
-                  <span class="text-[var(--color-success)] flex items-center gap-2">
-                    <span class="w-2 h-2 rounded-full bg-[var(--color-success)]"></span>
-                    {t('settings.main.sections.database.stats.connected')}
-                  </span>
-                {:else}
-                  <span class="text-[var(--color-error)] flex items-center gap-2">
-                    <span class="w-2 h-2 rounded-full bg-[var(--color-error)]"></span>
-                    {t('settings.main.sections.database.stats.disconnected')}
-                  </span>
-                {/if}
-              </div>
-            </div>
-
-            <!-- Database Size -->
-            <div class="bg-[var(--color-base-200)] rounded-xl p-4">
-              <div class="text-xs text-[var(--color-base-content)]/60">
-                {t('settings.main.sections.database.stats.size')}
-              </div>
-              <div class="text-lg font-semibold mt-1">
-                {formatBytes(databaseStats.data.size_bytes)}
-              </div>
-            </div>
-
-            <!-- Total Detections -->
-            <div class="bg-[var(--color-base-200)] rounded-xl p-4">
-              <div class="text-xs text-[var(--color-base-content)]/60">
-                {t('settings.main.sections.database.stats.totalDetections')}
-              </div>
-              <div class="text-lg font-semibold mt-1">
-                {formatNumber(databaseStats.data.total_detections)}
-              </div>
-            </div>
-          </div>
-
-          <!-- Location/Path -->
-          <div class="bg-[var(--color-base-200)] rounded-xl p-4">
-            <div class="text-xs text-[var(--color-base-content)]/60 mb-1">
-              {t('settings.main.sections.database.stats.location')}
-            </div>
-            <div class="font-mono text-sm break-all">{databaseStats.data.location}</div>
-          </div>
-
-          <!-- Refresh Button -->
-          <div class="flex justify-end">
-            <button
-              type="button"
-              class="inline-flex items-center justify-center gap-2 h-8 px-3 text-sm font-medium rounded-lg bg-transparent hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-base-content)] focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              onclick={() => loadDatabaseStats()}
-              disabled={databaseStats.loading}
-            >
-              <RefreshCw class={cn('size-4', databaseStats.loading && 'animate-spin')} />
-              {t('settings.main.sections.database.stats.refresh')}
-            </button>
-          </div>
-        {:else}
-          <div class="text-[var(--color-base-content)]/60">
-            {t('settings.main.sections.database.stats.noData')}
-          </div>
-        {/if}
+            {t('settings.main.sections.database.statsMoved.link')}
+          </a>
+        </SettingsNote>
       </div>
     </SettingsSection>
   </div>
@@ -1640,113 +938,3 @@
 <main class="settings-page-content" aria-label="Main settings configuration">
   <SettingsTabs {tabs} bind:activeTab onReset={advanceCoordinateIntentVersion} />
 </main>
-
-<!-- Map Modal -->
-{#if mapModalOpen}
-  <div
-    class="fixed inset-0 bg-black/50 flex items-center justify-center backdrop-blur-sm"
-    style:z-index="9999"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="map-modal-title"
-    tabindex="-1"
-    onclick={e => e.target === e.currentTarget && closeMapModal()}
-    onkeydown={e => e.key === 'Escape' && closeMapModal()}
-  >
-    <div
-      class="bg-[var(--color-base-100)] rounded-2xl p-6 max-w-[95vw] max-h-[95vh] w-full h-full md:max-w-[90vw] md:max-h-[90vh] overflow-hidden flex flex-col shadow-2xl"
-      role="document"
-    >
-      <div class="flex justify-between items-center mb-4">
-        <h3 id="map-modal-title" class="text-xl font-semibold">
-          {t('settings.main.sections.rangeFilter.stationLocation.label')}
-        </h3>
-        <button
-          type="button"
-          class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-transparent hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-          aria-label="Close modal"
-          onclick={closeMapModal}
-        >
-          <X class="size-5" />
-        </button>
-      </div>
-
-      <div class="mb-4 p-3 bg-[var(--color-base-200)]/50 rounded-lg">
-        <div class="grid grid-cols-2 gap-4 text-sm">
-          <div>
-            <span class="text-[var(--color-base-content)] opacity-60"
-              >{t('settings.main.sections.rangeFilter.latitude.label')}</span
-            >
-            <span class="font-medium ml-2">{settings.birdnet.latitude}</span>
-          </div>
-          <div>
-            <span class="text-[var(--color-base-content)] opacity-60"
-              >{t('settings.main.sections.rangeFilter.longitude.label')}</span
-            >
-            <span class="font-medium ml-2">{settings.birdnet.longitude}</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="flex-1 min-h-0">
-        <div
-          bind:this={modalMapElement}
-          class="w-full h-full rounded-xl border border-[var(--border-200)] relative overflow-hidden"
-          role="application"
-          aria-label="Full screen map for selecting station location"
-        >
-          {#if mapLibraryLoading}
-            <div
-              class="absolute inset-0 flex items-center justify-center bg-[var(--color-base-100)]/75 rounded-xl"
-            >
-              <div class="flex flex-col items-center gap-2">
-                <span
-                  class="inline-block w-8 h-8 border-4 border-[var(--color-base-300)] border-t-[var(--color-primary)] rounded-full animate-spin"
-                  aria-hidden="true"
-                ></span>
-                <span class="text-sm text-[var(--color-base-content)]"
-                  >{t('common.ui.loadingMap')}</span
-                >
-              </div>
-            </div>
-          {/if}
-        </div>
-      </div>
-
-      <div
-        class="flex justify-between items-center mt-4 pt-4 border-t border-[var(--color-base-200)]"
-      >
-        <div class="flex gap-2">
-          <button
-            type="button"
-            class="inline-flex items-center justify-center w-8 h-8 text-sm font-medium rounded-full bg-[var(--color-base-200)] hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            aria-label="Zoom in"
-            disabled={!modalMap || mapLibraryLoading}
-            onclick={() => modalMap?.zoomIn({ duration: 300 })}
-          >
-            +
-          </button>
-          <button
-            type="button"
-            class="inline-flex items-center justify-center w-8 h-8 text-sm font-medium rounded-full bg-[var(--color-base-200)] hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            aria-label="Zoom out"
-            disabled={!modalMap || mapLibraryLoading}
-            onclick={() => modalMap?.zoomOut({ duration: 300 })}
-          >
-            -
-          </button>
-        </div>
-        <p class="text-sm text-[var(--color-base-content)] opacity-60">
-          {t('common.ui.mapSetLocationHelp')}
-        </p>
-        <button
-          type="button"
-          class="inline-flex items-center justify-center h-10 px-4 text-sm font-medium rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-content)] hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 transition-colors"
-          onclick={closeMapModal}
-        >
-          {t('common.done')}
-        </button>
-      </div>
-    </div>
-  </div>
-{/if}

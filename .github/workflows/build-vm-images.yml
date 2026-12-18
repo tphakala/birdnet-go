@@ -58,20 +58,20 @@ jobs:
           echo "📦 Building VM images for version: $VERSION"
 
       - name: Install build dependencies
-        # Route through the shared composite for the continue-on-error +
-        # outcome-checked reinstall fallback, so a corrupt apt cache (tar exit 2)
-        # cannot hard-fail this build. execute-install-scripts: 'false' preserves
-        # the prior behavior (qemu binfmt is set up explicitly below).
         uses: ./.github/actions/setup-apt-packages
         with:
-          packages: qemu-kvm qemu-utils qemu-system-x86 qemu-system-arm libvirt-daemon-system libvirt-clients bridge-utils virt-manager ovmf qemu-efi-aarch64 zstd
-          cache-version: '1.0'
-          execute-install-scripts: 'false'
+          packages: qemu-utils qemu-system-x86 qemu-system-arm libvirt-daemon-system libvirt-clients bridge-utils virt-manager ovmf qemu-efi-aarch64 zstd
       - name: Verify QEMU
         run: |
+          # Packer looks up these binaries before it builds anything.
           echo "Available QEMU components:"
-          echo "  AMD64: $(qemu-system-x86_64 --version | head -1)"
-          echo "  ARM64: $(qemu-system-aarch64 --version | head -1)"
+          for bin in qemu-system-x86_64 qemu-system-aarch64 qemu-img; do
+            if ! ver="$("$bin" --version 2>&1)"; then
+              echo "::error::$bin is missing or cannot run after installing build dependencies"
+              exit 1
+            fi
+            echo "  $bin: ${ver%%$'\n'*}"
+          done
 
       - name: Setup Packer
         uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
@@ -80,15 +80,9 @@ jobs:
 
       - name: Install QEMU cross-platform support
         if: matrix.arch == 'arm64'
-        # Route through the shared composite for the continue-on-error +
-        # outcome-checked reinstall fallback, so a corrupt apt cache (tar exit 2)
-        # cannot hard-fail this build. execute-install-scripts: 'false' preserves
-        # the prior behavior (qemu binfmt is reset explicitly below).
         uses: ./.github/actions/setup-apt-packages
         with:
           packages: qemu-user-static binfmt-support
-          cache-version: '1.0'
-          execute-install-scripts: 'false'
       - name: Setup QEMU binfmt
         if: matrix.arch == 'arm64'
         run: docker run --rm --privileged multiarch/qemu-user-static --reset -p yes

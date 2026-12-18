@@ -96,12 +96,17 @@ func (bn *BirdNET) Predict(ctx context.Context, sample [][]float32) ([]datastore
 	// Use optimized sigmoid function with buffer reuse
 	confidence := applySigmoidToPredictionsReuse(predictions, settings.BirdNET.Sensitivity, bn.confidenceBuffer)
 
+	// Pair with the labels this instance loaded and validated at construction (read
+	// under bn.mu). The published snapshot lacks them after a late load and lags
+	// after a locale or label-file reload. Sensitivity stays live from settings.
+	labels := bn.Settings.BirdNET.Labels
+
 	// Use the pre-allocated buffer to reduce memory allocations
-	results, err := pairLabelsAndConfidenceReuse(settings.BirdNET.Labels, confidence, bn.resultsBuffer)
+	results, err := pairLabelsAndConfidenceReuse(labels, confidence, bn.resultsBuffer)
 	if err != nil {
 		err = errors.New(err).
 			Category(errors.CategoryValidation).
-			Context("label_count", len(settings.BirdNET.Labels)).
+			Context("label_count", len(labels)).
 			Context("confidence_count", len(confidence)).
 			Timing("prediction-total", time.Since(start)).
 			Build()
@@ -275,14 +280,6 @@ func applySigmoidToPredictionsReuse(predictions []float32, sensitivity float64, 
 		buffer[i] = float32(customSigmoid(float64(pred), sensitivity))
 	}
 	return buffer
-}
-
-// trimResultsToMax trims the results to a maximum specified count.
-func trimResultsToMax(results []datastore.Results, maxResults int) []datastore.Results {
-	if len(results) > maxResults {
-		return results[:maxResults]
-	}
-	return results
 }
 
 // getTopKResults returns the top k results without fully sorting the array.

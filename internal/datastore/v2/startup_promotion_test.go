@@ -29,9 +29,16 @@ func openTempIDTable(t *testing.T, path, table string, ids []uint) *gorm.DB {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	require.NoError(t, db.Exec("CREATE TABLE "+table+" (id INTEGER PRIMARY KEY)").Error)
-	for _, id := range ids {
-		require.NoError(t, db.Exec("INSERT INTO "+table+" (id) VALUES (?)", id).Error)
-	}
+	// Insert in one transaction: outside one, each insert autocommits, and on a file
+	// database each autocommit is its own commit.
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		for _, id := range ids {
+			if err := tx.Exec("INSERT INTO "+table+" (id) VALUES (?)", id).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
 	return db
 }
 
@@ -125,6 +132,13 @@ func TestLegacyTailMissingFromV2(t *testing.T) {
 			wantMissing:    true,
 		},
 		{
+			name:           "every tail record absent from v2",
+			notes:          seq(1, 15),
+			detections:     nil,
+			lastMigratedID: 10,
+			wantMissing:    true,
+		},
+		{
 			name:           "no tail beyond watermark",
 			notes:          seq(1, 10),
 			detections:     nil,
@@ -175,7 +189,9 @@ func TestLegacyTailReconciledInV2(t *testing.T) {
 		v2DB := openTempIDTable(t, filepath.Join(dir, "v2.db"), "detections", seq(1, 15))
 		require.NoError(t, v2DB.Exec("CREATE TABLE migration_dirty_ids (detection_id INTEGER PRIMARY KEY, created_at INTEGER)").Error)
 
-		assert.True(t, legacyTailReconciledInV2(legacyDB, v2DB, 10, "notes", "detections", "migration_dirty_ids", testStartupLogger()))
+		reconciled, err := legacyTailReconciledInV2(legacyDB, v2DB, 10, "notes", "detections", "migration_dirty_ids", testStartupLogger())
+		require.NoError(t, err)
+		assert.True(t, reconciled)
 	})
 
 	t.Run("dirty IDs defer even when tail is present", func(t *testing.T) {
@@ -185,7 +201,9 @@ func TestLegacyTailReconciledInV2(t *testing.T) {
 		require.NoError(t, v2DB.Exec("CREATE TABLE migration_dirty_ids (detection_id INTEGER PRIMARY KEY, created_at INTEGER)").Error)
 		require.NoError(t, v2DB.Exec("INSERT INTO migration_dirty_ids (detection_id, created_at) VALUES (7, 0)").Error)
 
-		assert.False(t, legacyTailReconciledInV2(legacyDB, v2DB, 10, "notes", "detections", "migration_dirty_ids", testStartupLogger()))
+		reconciled, err := legacyTailReconciledInV2(legacyDB, v2DB, 10, "notes", "detections", "migration_dirty_ids", testStartupLogger())
+		require.NoError(t, err)
+		assert.False(t, reconciled)
 	})
 
 	t.Run("missing tail record defers", func(t *testing.T) {
@@ -194,7 +212,9 @@ func TestLegacyTailReconciledInV2(t *testing.T) {
 		v2DB := openTempIDTable(t, filepath.Join(dir, "v2.db"), "detections", seq(1, 13)) // 14,15 absent
 		require.NoError(t, v2DB.Exec("CREATE TABLE migration_dirty_ids (detection_id INTEGER PRIMARY KEY, created_at INTEGER)").Error)
 
-		assert.False(t, legacyTailReconciledInV2(legacyDB, v2DB, 10, "notes", "detections", "migration_dirty_ids", testStartupLogger()))
+		reconciled, err := legacyTailReconciledInV2(legacyDB, v2DB, 10, "notes", "detections", "migration_dirty_ids", testStartupLogger())
+		require.NoError(t, err)
+		assert.False(t, reconciled)
 	})
 
 	t.Run("empty dirty table name skips dirty check", func(t *testing.T) {
@@ -202,7 +222,29 @@ func TestLegacyTailReconciledInV2(t *testing.T) {
 		legacyDB := openTempIDTable(t, filepath.Join(dir, "legacy.db"), "notes", seq(1, 15))
 		v2DB := openTempIDTable(t, filepath.Join(dir, "v2.db"), "detections", seq(1, 15))
 
-		assert.True(t, legacyTailReconciledInV2(legacyDB, v2DB, 10, "notes", "detections", "", testStartupLogger()))
+		reconciled, err := legacyTailReconciledInV2(legacyDB, v2DB, 10, "notes", "detections", "", testStartupLogger())
+		require.NoError(t, err)
+		assert.True(t, reconciled)
+	})
+
+	t.Run("a failed dirty count is an error", func(t *testing.T) {
+		dir := t.TempDir()
+		legacyDB := openTempIDTable(t, filepath.Join(dir, "legacy.db"), "notes", seq(1, 15))
+		v2DB := openTempIDTable(t, filepath.Join(dir, "v2.db"), "detections", seq(1, 15))
+
+		reconciled, err := legacyTailReconciledInV2(legacyDB, v2DB, 10, "notes", "detections", "no_such_dirty_table", testStartupLogger())
+		require.Error(t, err)
+		assert.False(t, reconciled)
+	})
+
+	t.Run("a failed tail scan is an error", func(t *testing.T) {
+		dir := t.TempDir()
+		legacyDB := openTempIDTable(t, filepath.Join(dir, "legacy.db"), "notes", seq(1, 15))
+		v2DB := openTempIDTable(t, filepath.Join(dir, "v2.db"), "other_table", nil)
+
+		reconciled, err := legacyTailReconciledInV2(legacyDB, v2DB, 10, "notes", "detections", "", testStartupLogger())
+		require.Error(t, err)
+		assert.False(t, reconciled)
 	})
 
 	// MySQL uses ONE database handle for both the legacy notes and the prefixed
@@ -218,7 +260,9 @@ func TestLegacyTailReconciledInV2(t *testing.T) {
 		}
 		require.NoError(t, db.Exec("CREATE TABLE migration_dirty_ids (detection_id INTEGER PRIMARY KEY, created_at INTEGER)").Error)
 
-		assert.True(t, legacyTailReconciledInV2(db, db, 10, "notes", "v2_detections", "migration_dirty_ids", testStartupLogger()))
+		reconciled, err := legacyTailReconciledInV2(db, db, 10, "notes", "v2_detections", "migration_dirty_ids", testStartupLogger())
+		require.NoError(t, err)
+		assert.True(t, reconciled)
 	})
 
 	t.Run("MySQL single-handle shape: missing tail record defers", func(t *testing.T) {
@@ -230,7 +274,9 @@ func TestLegacyTailReconciledInV2(t *testing.T) {
 		}
 		require.NoError(t, db.Exec("CREATE TABLE migration_dirty_ids (detection_id INTEGER PRIMARY KEY, created_at INTEGER)").Error)
 
-		assert.False(t, legacyTailReconciledInV2(db, db, 10, "notes", "v2_detections", "migration_dirty_ids", testStartupLogger()))
+		reconciled, err := legacyTailReconciledInV2(db, db, 10, "notes", "v2_detections", "migration_dirty_ids", testStartupLogger())
+		require.NoError(t, err)
+		assert.False(t, reconciled)
 	})
 }
 
@@ -256,7 +302,8 @@ func TestHasUnmigratedLegacyRecords_DualWriteResidueAllInV2(t *testing.T) {
 	createCompletedV2MigrationDB(t, tmpDir, 10)
 	insertV2DetectionIDs(t, V2MigrationPathFromConfigured(legacyPath), []uint{11, 12, 13})
 
-	hasUnmigrated := HasUnmigratedLegacyRecords(sqliteSettings(legacyPath), testStartupLogger())
+	hasUnmigrated, err := HasUnmigratedLegacyRecords(sqliteSettings(legacyPath), testStartupLogger())
+	require.NoError(t, err)
 	assert.False(t, hasUnmigrated,
 		"dual-write residue already present in v2 must not block promotion (#3991)")
 }
@@ -272,7 +319,8 @@ func TestHasUnmigratedLegacyRecords_PartialStragglers(t *testing.T) {
 	createCompletedV2MigrationDB(t, tmpDir, 10)
 	insertV2DetectionIDs(t, V2MigrationPathFromConfigured(legacyPath), []uint{11, 12, 13})
 
-	hasUnmigrated := HasUnmigratedLegacyRecords(sqliteSettings(legacyPath), testStartupLogger())
+	hasUnmigrated, err := HasUnmigratedLegacyRecords(sqliteSettings(legacyPath), testStartupLogger())
+	require.NoError(t, err)
 	assert.True(t, hasUnmigrated,
 		"records present in legacy but absent from v2 must defer promotion")
 }
@@ -291,7 +339,8 @@ func TestHasUnmigratedLegacyRecords_DirtyIDDefers(t *testing.T) {
 	insertV2DetectionIDs(t, sidecar, []uint{11, 12, 13})
 	insertV2DirtyIDs(t, sidecar, []uint{7}) // an unreconciled dual-write below the watermark
 
-	hasUnmigrated := HasUnmigratedLegacyRecords(sqliteSettings(legacyPath), testStartupLogger())
+	hasUnmigrated, err := HasUnmigratedLegacyRecords(sqliteSettings(legacyPath), testStartupLogger())
+	require.NoError(t, err)
 	assert.True(t, hasUnmigrated,
 		"an outstanding dirty ID must defer promotion")
 }
@@ -523,6 +572,11 @@ func TestResumeConsolidation_PreservesUncheckpointedV2WAL(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, resumed, "an interrupted step-8 consolidation must resume")
 	assert.Equal(t, configuredPath, newPath)
+
+	// The sidecar was renamed to the configured path and the state file was cleaned up.
+	assert.FileExists(t, configuredPath)
+	assert.NoFileExists(t, v2Path)
+	assert.NoFileExists(t, filepath.Join(tmpDir, StateFileName))
 
 	promoted, err := gorm.Open(sqlite.Open(readOnlyDSN(configuredPath)), &gorm.Config{
 		Logger: gormlogger.Default.LogMode(gormlogger.Silent),

@@ -335,12 +335,16 @@ func TestReplaceVariant_LoadedSecondaryConcurrentPredictNoGap(t *testing.T) {
 	assert.Same(t, ModelInstance(newInst), o.models[gaplessSecondaryID].instance, "the new instance must be swapped in")
 }
 
-// TestReplaceVariant_LoadedSecondaryGeomodelReloadsRangeFilter drives a gapless swap of a
-// geomodel-carrying secondary and pins the post-swap geomodel wiring: applyConfigForInstall
-// re-points the range-filter config, and the HasGeomodelFiles branch's ReloadRangeFilter
-// runs (nil-safe on the fake orchestrator). This is the branch the other gapless tests do
-// not exercise (twoVariantServerEntry carries no geomodel files).
-func TestReplaceVariant_LoadedSecondaryGeomodelReloadsRangeFilter(t *testing.T) {
+// TestReplaceVariant_LoadedModelWithInlineGeomodelReloadsRangeFilter drives a gapless swap
+// of a loaded model, other than the BirdNET v2.4 anchor, whose target variant carries
+// geomodel files inline and pins the post-swap geomodel wiring: the range-filter config is
+// re-pointed at the entry's shared geomodel files, and the range filter is reloaded exactly
+// once, after both the config write and the swap. The reload is observed through the
+// manager's reloadRangeFilterFn seam. This is the
+// path the other gapless tests do not exercise (twoVariantServerEntry carries no geomodel
+// files); the dependency-provided geomodel is covered by
+// TestReplaceVariant_LoadedSecondaryWithDependencyReloadsRangeFilter.
+func TestReplaceVariant_LoadedModelWithInlineGeomodelReloadsRangeFilter(t *testing.T) {
 	// Not parallel: registers a global builder, mutates global settings and the config path.
 	geo, geoLabels := []byte("geo-model"), []byte("geo-labels")
 	v1, v2 := []byte("model-one"), []byte("model-two")
@@ -394,6 +398,15 @@ func TestReplaceVariant_LoadedSecondaryGeomodelReloadsRangeFilter(t *testing.T) 
 	})
 
 	mm := NewModelManager(modelsDir, o, settings) // real settings: config is persisted
+	// Capture what the reload would see: the persisted range-filter config and the
+	// serving instance, so a reload moved ahead of the config write or the swap fails.
+	var atReload []conf.RangeFilterSettings
+	var servingAtReload []ModelInstance
+	mm.reloadRangeFilterFn = func() error {
+		atReload = append(atReload, *conf.GetSettings().RangeFilterConfig())
+		servingAtReload = append(servingAtReload, o.models[gaplessSecondaryID].instance)
+		return nil
+	}
 	mm.mu.Lock()
 	mm.downloading[entry.ID] = &DownloadState{CatalogID: entry.ID, Status: StatusDownloading}
 	mm.mu.Unlock()
@@ -402,10 +415,13 @@ func TestReplaceVariant_LoadedSecondaryGeomodelReloadsRangeFilter(t *testing.T) 
 	require.NoError(t, mm.replaceVariant(t.Context(), &entry, old0, "v2", srv.URL, nil))
 
 	assert.Same(t, ModelInstance(newInst), o.models[gaplessSecondaryID].instance, "the new instance must be swapped in gaplessly")
-	// The geomodel branch ran: applyConfigForInstall re-pointed the range-filter config to
-	// this entry's shared geomodel files.
-	rf := conf.GetSettings().RangeFilterConfig()
-	assert.Equal(t, "v3", rf.Model, "the geomodel version must be persisted to the range-filter config")
-	assert.Equal(t, filepath.Join(modelsDir, sharedDirName, "geo.onnx"), rf.ModelPath, "the geomodel model path must be re-pointed")
-	assert.Equal(t, filepath.Join(modelsDir, sharedDirName, "geo.txt"), rf.LabelsPath, "the geomodel labels path must be re-pointed")
+	require.Len(t, atReload, 1, "a swap that supplies a geomodel must reload the range filter exactly once")
+	assert.Same(t, ModelInstance(newInst), servingAtReload[0], "the range filter must reload after the new instance is swapped in")
+	// applyConfigForInstall re-pointed the range-filter config to this entry's shared
+	// geomodel files before the reload, and the config stays that way afterwards.
+	for _, rf := range []conf.RangeFilterSettings{atReload[0], *conf.GetSettings().RangeFilterConfig()} {
+		assert.Equal(t, "v3", rf.Model, "the geomodel version must be persisted to the range-filter config")
+		assert.Equal(t, filepath.Join(modelsDir, sharedDirName, "geo.onnx"), rf.ModelPath, "the geomodel model path must be re-pointed")
+		assert.Equal(t, filepath.Join(modelsDir, sharedDirName, "geo.txt"), rf.LabelsPath, "the geomodel labels path must be re-pointed")
+	}
 }

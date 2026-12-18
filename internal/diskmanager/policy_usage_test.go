@@ -11,7 +11,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/conf/conftest"
 	mock_diskmanager "github.com/tphakala/birdnet-go/internal/diskmanager/mocks"
+	"github.com/tphakala/birdnet-go/internal/errors"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 )
 
 // MockFileInfo implements os.FileInfo for testing
@@ -1061,22 +1064,23 @@ func makeUsageTestFile(t *testing.T, dir, species string, size int64, locked boo
 
 // newUsageLoopTestParams builds a *usageLoopParams for the stats tests below,
 // keeping the required fields explicit at each call site.
-func newUsageLoopTestParams(totalBytes, usedBytes uint64, threshold, minClips, maxDeletions int) *usageLoopParams {
+func newUsageLoopTestParams(totalBytes, usedBytes uint64, threshold float64, minClips int) *usageLoopParams {
 	return &usageLoopParams{
-		diskInfo:            DiskSpaceInfo{TotalBytes: totalBytes, UsedBytes: usedBytes},
-		initialUsagePercent: calculateUsagePercent(usedBytes, totalBytes),
-		usageThreshold:      threshold,
-		minClipsPerSpecies:  minClips,
-		maxDeletions:        maxDeletions,
-		refreshInterval:     50, // large enough that these small tests never trigger a real disk refresh
-		keepSpectrograms:    true,
+		diskInfo:           DiskSpaceInfo{TotalBytes: totalBytes, UsedBytes: usedBytes},
+		usageThreshold:     threshold,
+		minClipsPerSpecies: minClips,
+		refreshInterval:    50, // large enough that these small tests never reach the periodic reading
+		keepSpectrograms:   true,
+		readDiskUsage: func(string) (DiskSpaceInfo, error) {
+			return DiskSpaceInfo{}, errors.NewStd("no real disk reading in tests")
+		},
 	}
 }
 
 // TestProcessUsageDeletionLoopStats verifies that the per-run cleanupStats
 // summary (added for GitHub #3892 / #4059 diagnosability) correctly tallies
 // every outcome bucket, including the two distinct reasons the loop can stop
-// early (usage satisfied vs. max-deletions-per-run reached), without changing
+// early (usage satisfied vs. run time budget spent), without changing
 // which files get deleted.
 func TestProcessUsageDeletionLoopStats(t *testing.T) {
 	t.Parallel()
@@ -1093,9 +1097,9 @@ func TestProcessUsageDeletionLoopStats(t *testing.T) {
 		files := []FileInfo{file1, file2, file3}
 		speciesMonthCount := buildSpeciesSubDirCountMap(files)
 
-		params := newUsageLoopTestParams(1000, 900, 80, 0, maxDeletionsPerRun)
-		quitChan := make(chan struct{})
-		deletedCount, deletedNames, _, stats, loopErr := processUsageDeletionLoop(files, speciesMonthCount, params, testDir, quitChan)
+		params := newUsageLoopTestParams(1000, 900, 80, 0)
+		run, _ := newTestRun(t)
+		deletedCount, deletedNames, _, stats, loopErr := processUsageDeletionLoop(files, speciesMonthCount, params, testDir, run)
 
 		require.NoError(t, loopErr)
 		assert.Equal(t, 1, deletedCount)
@@ -1108,10 +1112,31 @@ func TestProcessUsageDeletionLoopStats(t *testing.T) {
 			NotEligible:     2,
 			Errors:          0,
 			BytesFreed:      150, // the one deleted file's size
+			StopReason:      stopBelowThreshold,
 		}, stats)
 	})
 
-	t.Run("max deletions stop does not tally remaining files", func(t *testing.T) {
+	t.Run("a failed periodic reading keeps the estimate", func(t *testing.T) {
+		t.Parallel()
+		testDir := t.TempDir()
+		files := []FileInfo{
+			makeUsageTestFile(t, testDir, "species_a", 100, false),
+			makeUsageTestFile(t, testDir, "species_b", 100, false),
+			makeUsageTestFile(t, testDir, "species_c", 100, false),
+		}
+
+		// The estimate goes from 95% to 85% and 75%, and every reading fails.
+		params := newUsageLoopTestParams(1000, 950, 80, 0)
+		params.refreshInterval = 1
+		run, _ := newTestRun(t)
+		deletedCount, _, _, stats, loopErr := processUsageDeletionLoop(files, buildSpeciesSubDirCountMap(files), params, testDir, run)
+
+		require.NoError(t, loopErr)
+		assert.Equal(t, 2, deletedCount)
+		assert.Equal(t, stopBelowThreshold, stats.StopReason)
+	})
+
+	t.Run("time budget stop does not tally remaining files", func(t *testing.T) {
 		t.Parallel()
 		testDir := t.TempDir()
 
@@ -1120,11 +1145,15 @@ func TestProcessUsageDeletionLoopStats(t *testing.T) {
 		files := []FileInfo{file1, file2}
 		speciesMonthCount := buildSpeciesSubDirCountMap(files)
 
-		// Threshold 0 means usage can never fall "below" it, so the loop only
-		// stops because maxDeletions (1) is reached after the first file.
-		params := newUsageLoopTestParams(1000, 500, 0, 0, 1)
-		quitChan := make(chan struct{})
-		deletedCount, deletedNames, _, stats, loopErr := processUsageDeletionLoop(files, speciesMonthCount, params, testDir, quitChan)
+		// Threshold 0 means usage can never fall "below" it. A batch of one and
+		// a run budget shorter than the pacing wait make the run stop at the
+		// first boundary, after file1, on the time budget.
+		params := newUsageLoopTestParams(1000, 500, 0, 0)
+		run, _ := newTestRun(t, func(_ *drainTestEnv, r *deletionRun) {
+			r.cfg.batchSize = 1
+			r.cfg.runBudget = minDeletionInterval
+		})
+		deletedCount, deletedNames, _, stats, loopErr := processUsageDeletionLoop(files, speciesMonthCount, params, testDir, run)
 
 		require.NoError(t, loopErr)
 		assert.Equal(t, 1, deletedCount)
@@ -1134,11 +1163,13 @@ func TestProcessUsageDeletionLoopStats(t *testing.T) {
 			Deleted:         1,
 			LockedSkipped:   0,
 			MinClipsBlocked: 0,
-			NotEligible:     0, // file2 was never evaluated; a rate limit is not "not eligible"
+			NotEligible:     0, // file2 was never evaluated; a time budget stop is not "not eligible"
 			Errors:          0,
-			BytesFreed:      10,   // the one deleted file's size
-			CapHit:          true, // stopped at maxDeletions (1) with file2 still remaining
+			BytesFreed:      10, // the one deleted file's size
+			StopReason:      stopTimeBudget,
+			MoreWork:        true, // file1 deleted, usage still at or above target
 		}, stats)
+		assert.FileExists(t, file2.Path)
 	})
 
 	t.Run("locked and min-clips-blocked files are tallied", func(t *testing.T) {
@@ -1154,9 +1185,9 @@ func TestProcessUsageDeletionLoopStats(t *testing.T) {
 
 		// Threshold 0 keeps the loop running for the whole file list.
 		const minClipsPerSpecies = 1
-		params := newUsageLoopTestParams(1000, 500, 0, minClipsPerSpecies, maxDeletionsPerRun)
-		quitChan := make(chan struct{})
-		deletedCount, deletedNames, _, stats, loopErr := processUsageDeletionLoop(files, speciesMonthCount, params, testDir, quitChan)
+		params := newUsageLoopTestParams(1000, 500, 0, minClipsPerSpecies)
+		run, _ := newTestRun(t)
+		deletedCount, deletedNames, _, stats, loopErr := processUsageDeletionLoop(files, speciesMonthCount, params, testDir, run)
 
 		require.NoError(t, loopErr)
 		assert.Equal(t, 1, deletedCount, "only the first sp_del file should clear the min-clips guard")
@@ -1169,6 +1200,7 @@ func TestProcessUsageDeletionLoopStats(t *testing.T) {
 			NotEligible:     0,
 			Errors:          0,
 			BytesFreed:      10, // the one deleted file's size
+			StopReason:      stopExhausted,
 		}, stats)
 	})
 
@@ -1176,31 +1208,396 @@ func TestProcessUsageDeletionLoopStats(t *testing.T) {
 		t.Parallel()
 		testDir := t.TempDir()
 
-		// missingFile references a path never created on disk, so os.Remove
-		// fails inside deleteFileAndOptionalSpectrogram.
-		missingFile := FileInfo{
-			Path:    filepath.Join(testDir, "ghost_species_80p_5.wav"),
-			Species: "ghost_species",
+		// blockedFile is a non-empty directory named like a clip: os.Remove
+		// fails on it (the path exists, so it is a real error, not a vanished
+		// file) inside deleteFileAndOptionalSpectrogram.
+		blockedPath := filepath.Join(testDir, "blocked_species_80p_5.wav")
+		require.NoError(t, os.MkdirAll(blockedPath, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(blockedPath, "inner"), []byte("x"), 0o644)) //nolint:gosec // G306: test file
+		blockedFile := FileInfo{
+			Path:    blockedPath,
+			Species: "blocked_species",
 			Size:    5,
 			Locked:  false,
 		}
-		files := []FileInfo{missingFile}
+		files := []FileInfo{blockedFile}
 		speciesMonthCount := buildSpeciesSubDirCountMap(files)
 
-		params := newUsageLoopTestParams(1000, 900, 80, 0, maxDeletionsPerRun)
-		quitChan := make(chan struct{})
-		deletedCount, deletedNames, _, stats, loopErr := processUsageDeletionLoop(files, speciesMonthCount, params, testDir, quitChan)
+		params := newUsageLoopTestParams(1000, 900, 80, 0)
+		run, env := newTestRun(t)
+		deletedCount, deletedNames, _, stats, loopErr := processUsageDeletionLoop(files, speciesMonthCount, params, testDir, run)
 
 		require.NoError(t, loopErr, "a single deletion error stays below the stop threshold")
 		assert.Equal(t, 0, deletedCount)
 		assert.Empty(t, deletedNames)
 		assert.Equal(t, cleanupStats{
-			Scanned:         1,
-			Deleted:         0,
-			LockedSkipped:   0,
-			MinClipsBlocked: 0,
-			NotEligible:     0,
-			Errors:          1,
+			Scanned:    1,
+			Errors:     1,
+			StopReason: stopExhausted,
 		}, stats)
+		assert.Len(t, env.sleeps, 1, "a failed attempt is paced too")
 	})
+
+	t.Run("a file already gone is tallied and is not an error", func(t *testing.T) {
+		t.Parallel()
+		testDir := t.TempDir()
+
+		ghost := FileInfo{
+			Path:    filepath.Join(testDir, "species_a_80p_5.wav"),
+			Species: "species_a",
+			Size:    5,
+		}
+		files := []FileInfo{ghost}
+		speciesMonthCount := buildSpeciesSubDirCountMap(files)
+
+		params := newUsageLoopTestParams(1000, 900, 80, 0)
+		run, env := newTestRun(t)
+		deletedCount, _, _, stats, loopErr := processUsageDeletionLoop(files, speciesMonthCount, params, testDir, run)
+
+		require.NoError(t, loopErr)
+		assert.Equal(t, 0, deletedCount)
+		assert.Equal(t, cleanupStats{
+			Scanned:     1,
+			AlreadyGone: 1,
+			StopReason:  stopExhausted,
+		}, stats)
+		assert.Equal(t, 0, speciesMonthCount["species_a"][testDir], "the vanished clip no longer counts toward its species and month")
+		assert.Empty(t, env.sleeps, "nothing was written, so no pacing wait")
+	})
+
+	// vanishedRun runs a ghost clip (200 of 1000 bytes, usage starting at 90%
+	// against an 80% target) followed by one real clip, with readDiskUsage
+	// faked by read, and returns the deleted count, the last usage percent and
+	// the run stats.
+	vanishedRun := func(t *testing.T, read func(string) (DiskSpaceInfo, error)) (deleted int, lastUsagePct float64, stats cleanupStats) {
+		t.Helper()
+		testDir := t.TempDir()
+		ghost := FileInfo{
+			Path:    filepath.Join(testDir, drainTestSpecies+"_80p_ghost.wav"),
+			Species: drainTestSpecies,
+			Size:    200,
+		}
+		files := append([]FileInfo{ghost}, makeDrainFiles(t, testDir, 1)...)
+
+		params := newUsageLoopTestParams(1000, 900, 80, 0)
+		params.readDiskUsage = read
+		run, _ := newTestRun(t)
+		deletedCount, _, lastUsagePct, stats, loopErr := processUsageDeletionLoop(files, buildSpeciesSubDirCountMap(files), params, testDir, run)
+		require.NoError(t, loopErr)
+		assert.Equal(t, 1, stats.AlreadyGone)
+		return deletedCount, lastUsagePct, stats
+	}
+
+	t.Run("a vanished file lowers usage to a fresh reading", func(t *testing.T) {
+		t.Parallel()
+		// The reading taken after the ghost shows usage at 75%, which differs
+		// from the 70% that subtracting its size would give.
+		deleted, lastUsagePct, stats := vanishedRun(t, func(string) (DiskSpaceInfo, error) {
+			return DiskSpaceInfo{TotalBytes: 1000, UsedBytes: 750}, nil
+		})
+		assert.Equal(t, 0, deleted, "usage already fell below the target")
+		assert.Equal(t, stopBelowThreshold, stats.StopReason)
+		assert.InDelta(t, 75, lastUsagePct, 1e-9, "the usage comes from the fresh reading")
+	})
+
+	t.Run("a vanished file already counted by a reading is not credited twice", func(t *testing.T) {
+		t.Parallel()
+		// The initial reading was taken after the ghost was removed, so usage
+		// really is 90%; subtracting its size again would stop at 70%.
+		deleted, _, stats := vanishedRun(t, func(string) (DiskSpaceInfo, error) {
+			return DiskSpaceInfo{TotalBytes: 1000, UsedBytes: 900}, nil
+		})
+		assert.Equal(t, 1, deleted, "usage is still over the target, so cleanup continues")
+		assert.Equal(t, stopExhausted, stats.StopReason)
+	})
+
+	t.Run("a vanished file subtracts its size when the reading fails", func(t *testing.T) {
+		t.Parallel()
+		deleted, lastUsagePct, stats := vanishedRun(t, func(string) (DiskSpaceInfo, error) {
+			return DiskSpaceInfo{}, errors.NewStd("statfs failed")
+		})
+		assert.Equal(t, 0, deleted, "the fallback errs on the side of keeping clips")
+		assert.Equal(t, stopBelowThreshold, stats.StopReason)
+		assert.InDelta(t, 70, lastUsagePct, 1e-9, "the fallback subtracts the clip's size")
+	})
+}
+
+// TestUsageThresholdDecisionsAgree verifies that the skip check, the start of a run, the end
+// of the deletion loop and the over-target warning draw the line at the same usage. If they
+// disagree, a pass scans every clip and deletes nothing, or deletes below the target.
+func TestUsageThresholdDecisionsAgree(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		maxUsage  string
+		usedBytes uint64 // of 1000
+		wantOver  bool
+	}{
+		{"exactly at a whole threshold", "95%", 950, true},
+		{"just below a whole threshold", "95%", 949, false},
+		{"exactly at a fractional threshold", "95.5%", 955, true},
+		{"just below a fractional threshold", "95.5%", 954, false},
+		// 0.57*100 is just below 57 in floating point, which truncates to 56.
+		{"just below a threshold written as a fraction", "0.57", 569, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			reading := DiskSpaceInfo{TotalBytes: 1000, UsedBytes: tt.usedBytes}
+			read := func(string) (DiskSpaceInfo, error) { return reading, nil }
+			threshold, err := conf.ParsePercentage(tt.maxUsage, configKeyRetentionMaxUsage)
+			require.NoError(t, err)
+
+			skip, _, err := shouldSkipUsageBasedCleanup(&conf.RetentionSettings{MaxUsage: tt.maxUsage}, "clips", read)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantOver, !skip, "skip check")
+
+			_, _, proceed, err := checkInitialUsage("clips", threshold, read)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantOver, proceed, "start of the run")
+
+			// A locked clip keeps the loop from deleting anything.
+			params := newUsageLoopTestParams(reading.TotalBytes, reading.UsedBytes, threshold, 0)
+			params.readDiskUsage = read
+			run, _ := newTestRun(t)
+			files := []FileInfo{{Path: "clips/a.wav", Species: "a", Size: 1, Locked: true}}
+			_, _, usageAfter, stats, err := processUsageDeletionLoop(files, buildSpeciesSubDirCountMap(files), params, "clips", run)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantOver, stats.StopReason != stopBelowThreshold, "end of the loop")
+
+			summary := cleanupSummary{usageAfter: usageAfter, usageThreshold: threshold}
+			assert.Equal(t, tt.wantOver, summary.usageStillOverTarget(), "over-target warning")
+		})
+	}
+
+	t.Run("read error", func(t *testing.T) {
+		t.Parallel()
+		errRead := errors.NewStd("statfs failed")
+		_, _, proceed, err := checkInitialUsage("clips", 80, func(string) (DiskSpaceInfo, error) {
+			return DiskSpaceInfo{}, errRead
+		})
+		require.ErrorIs(t, err, errRead)
+		assert.False(t, proceed)
+	})
+}
+
+// TestUsageCleanupReportsFailedReading verifies that a run whose disk reading fails is
+// logged as failed, not as a run that found usage below the threshold. Not parallel: it
+// replaces the global settings snapshot and logger.
+func TestUsageCleanupReportsFailedReading(t *testing.T) {
+	baseDir := t.TempDir()
+	settings := conftest.NewTestSettings().WithAudioExport(baseDir, "wav", "96k").Apply()
+	t.Cleanup(func() { conftest.NewTestSettings().Apply() })
+	retention := &settings.Realtime.Audio.Export.Retention
+	retention.Policy = "usage"
+	writeFileIn(t, baseDir, "2020/01/bubo_bubo_80p_20200101T000000Z.wav", "audio")
+
+	errRead := errors.NewStd("statfs failed")
+	var result CleanupResult
+	out := logtest.Capture(t, func() {
+		result = usageBasedCleanup(make(chan struct{}), &MockDB{}, func(string) (DiskSpaceInfo, error) {
+			return DiskSpaceInfo{}, errRead
+		})
+	})
+
+	require.ErrorIs(t, result.Err, errRead)
+	assert.NotContains(t, out, "usage below threshold")
+	assert.Regexp(t, `level=ERROR .*Usage-based cleanup failed.*statfs failed`, out)
+}
+
+// TestUsageCleanupStopsAtFractionalThreshold verifies that a whole run deletes down to a
+// fractional threshold, not to the whole percent below or above it. Not parallel: it
+// replaces the global settings snapshot.
+func TestUsageCleanupStopsAtFractionalThreshold(t *testing.T) {
+	baseDir := t.TempDir()
+	settings := conftest.NewTestSettings().WithAudioExport(baseDir, "wav", "96k").Build()
+	retention := &settings.Realtime.Audio.Export.Retention
+	retention.Policy = "usage"
+	retention.MaxUsage = "95.5%"
+	retention.MinClips = 0
+	conftest.SetTestSettings(settings)
+	t.Cleanup(func() { conftest.NewTestSettings().Apply() })
+	const content = "audio"
+	for day := 1; day <= 4; day++ {
+		writeFileIn(t, baseDir, fmt.Sprintf("2020/01/bubo_bubo_80p_2020010%dT000000Z.wav", day), content)
+	}
+
+	// Usage is 96.2% with four clips left, then 95.7%, 95.2% and 94.7%.
+	result := usageBasedCleanup(make(chan struct{}), &MockDB{}, func(string) (DiskSpaceInfo, error) {
+		left, err := os.ReadDir(filepath.Join(baseDir, "2020", "01"))
+		return DiskSpaceInfo{TotalBytes: 1000, UsedBytes: uint64(942 + len(left)*len(content))}, err
+	})
+
+	require.NoError(t, result.Err)
+	assert.Equal(t, 2, result.ClipsRemoved)
+	assert.Equal(t, 95, result.DiskUtilization)
+}
+
+// TestUsageLoopRechecksBeforeStopping verifies when the deletion loop trusts a disk reading
+// over its estimate. Every case starts at 1000 bytes used with clips of 10 bytes.
+func TestUsageLoopRechecksBeforeStopping(t *testing.T) {
+	t.Parallel()
+
+	const (
+		clipSize  = 10
+		clipCount = 30
+		usedBytes = 1000
+		maxUsage  = "95%"
+	)
+	// neverGrows reads 100% whatever is deleted: without a limit every clip would go.
+	neverGrows := func(freed uint64) DiskSpaceInfo {
+		return DiskSpaceInfo{TotalBytes: usedBytes - freed, UsedBytes: usedBytes - freed}
+	}
+	// freedElsewhere reads the same until 80 bytes are freed, and 50% after that.
+	freedElsewhere := func(freed uint64) DiskSpaceInfo {
+		if freed < 80 {
+			return neverGrows(freed)
+		}
+		return DiskSpaceInfo{TotalBytes: usedBytes, UsedBytes: usedBytes / 2}
+	}
+	tests := []struct {
+		name            string
+		availableBytes  uint64
+		refreshInterval int
+		vanishedClip    int // index of a clip removed after the scan; 0 for none
+		reading         func(freed uint64) DiskSpaceInfo
+		wantDeleted     int
+		wantReadings    int
+		wantSkipNext    bool // the next pass finds usage below the threshold
+	}{
+		{
+			// Root has used 50 bytes of the reserve, so the first 50 freed bytes do not
+			// become available. The estimate alone stops after 6 clips, at 99% real usage.
+			name: "freed space refills the reserve first", refreshInterval: 50,
+			reading: func(freed uint64) DiskSpaceInfo {
+				used := usedBytes - freed
+				return DiskSpaceInfo{TotalBytes: used + freed - min(freed, 50), UsedBytes: used}
+			},
+			wantDeleted: 10, wantReadings: 1, wantSkipNext: true,
+		},
+		{
+			name: "freed space does not show in the reading", availableBytes: 50, refreshInterval: 50,
+			reading:     func(uint64) DiskSpaceInfo { return DiskSpaceInfo{TotalBytes: usedBytes + 50, UsedBytes: usedBytes} },
+			wantDeleted: 1, wantReadings: 1,
+		},
+		{
+			// The run goes on once. The periodic reading after that must not keep it going.
+			name: "available space never grows", refreshInterval: 8, reading: neverGrows,
+			wantDeleted: 11, wantReadings: 2,
+		},
+		{
+			name: "space freed elsewhere after the recheck", refreshInterval: 8, reading: freedElsewhere,
+			wantDeleted: 8, wantReadings: 2, wantSkipNext: true,
+		},
+		{
+			// The estimate falls below the target with the 6th clip, when a periodic reading is due.
+			name: "the first stop falls on a periodic reading", refreshInterval: 6, reading: neverGrows,
+			wantDeleted: 11, wantReadings: 1,
+		},
+		{
+			name: "a clip found gone after the recheck", refreshInterval: 50, vanishedClip: 8, reading: neverGrows,
+			wantDeleted: 10, wantReadings: 2,
+		},
+		{
+			name: "a clip found gone with space freed elsewhere", refreshInterval: 50, vanishedClip: 8, reading: freedElsewhere,
+			wantDeleted: 8, wantReadings: 2, wantSkipNext: true,
+		},
+		{
+			// New clips take the space the run frees. The periodic reading must count them. With
+			// 40 bytes available, one clip does not bring the estimate below the target.
+			name: "clips written during the run", availableBytes: 40, refreshInterval: 1,
+			reading:     func(uint64) DiskSpaceInfo { return DiskSpaceInfo{TotalBytes: usedBytes + 40, UsedBytes: usedBytes} },
+			wantDeleted: clipCount, wantReadings: clipCount - 1,
+		},
+		{
+			// 200 bytes are freed elsewhere. A periodic reading is real, so it needs no recheck.
+			name: "a periodic reading below the target", refreshInterval: 3,
+			reading: func(freed uint64) DiskSpaceInfo {
+				return DiskSpaceInfo{TotalBytes: usedBytes, UsedBytes: usedBytes - freed - 200}
+			},
+			wantDeleted: 3, wantReadings: 1, wantSkipNext: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			files := makeDrainFiles(t, dir, clipCount)
+			for i := range files {
+				files[i].Size = clipSize
+			}
+			if tt.vanishedClip > 0 {
+				require.NoError(t, os.Remove(files[tt.vanishedClip].Path))
+			}
+			readings := 0
+			read := func(string) (DiskSpaceInfo, error) {
+				readings++
+				left, err := os.ReadDir(dir)
+				return tt.reading(uint64(clipCount-len(left)) * clipSize), err
+			}
+			threshold, err := conf.ParsePercentage(maxUsage, configKeyRetentionMaxUsage)
+			require.NoError(t, err)
+			params := newUsageLoopTestParams(usedBytes+tt.availableBytes, usedBytes, threshold, 0)
+			params.refreshInterval = tt.refreshInterval
+			params.readDiskUsage = read
+			run, _ := newTestRun(t)
+
+			deleted, _, _, _, err := processUsageDeletionLoop(files, buildSpeciesSubDirCountMap(files), params, dir, run)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantDeleted, deleted)
+			assert.Equal(t, tt.wantReadings, readings)
+			skip, _, err := shouldSkipUsageBasedCleanup(&conf.RetentionSettings{MaxUsage: maxUsage}, dir, read)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantSkipNext, skip, "next pass")
+		})
+	}
+}
+
+// TestUnfinishedScanIsNotLoggedAsCompleted verifies that neither policy reports a completed
+// run when the clip scan failed or was interrupted. Not parallel: it replaces the global
+// settings snapshot and logger.
+func TestUnfinishedScanIsNotLoggedAsCompleted(t *testing.T) {
+	for _, policy := range cleanupPolicies {
+		for _, quitDuringScan := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/quit %t", policy.name, quitDuringScan), func(t *testing.T) {
+				baseDir := t.TempDir()
+				settings := conftest.NewTestSettings().WithAudioExport(baseDir, "wav", "96k").Build()
+				settings.Realtime.Audio.Export.Retention.Policy = policy.name
+				settings.Realtime.Audio.Export.Retention.MaxUsage = "0%" // the skip check never ends the run before the scan
+				conftest.SetTestSettings(settings)
+				t.Cleanup(func() { conftest.NewTestSettings().Apply() })
+				// The confidence does not parse, and a scan without any valid clip fails.
+				writeFileIn(t, baseDir, "2020/01/bubo_bubo_xxp_20200101T000000Z.wav", "audio")
+				quit := make(chan struct{})
+				if quitDuringScan {
+					close(quit)
+				}
+
+				var result CleanupResult
+				out := logtest.Capture(t, func() { result = policy.run(quit, &MockDB{}) })
+
+				assert.Equal(t, quitDuringScan, result.Err == nil)
+				assert.NotContains(t, out, "cleanup run completed")
+			})
+		}
+	}
+}
+
+// TestNoClipsWithFailedReadingIsAnError verifies that a run without clips does not report an
+// empty disk when the disk reading fails. Not parallel: it replaces the global settings
+// snapshot.
+func TestNoClipsWithFailedReadingIsAnError(t *testing.T) {
+	settings := conftest.NewTestSettings().WithAudioExport(t.TempDir(), "wav", "96k").Build()
+	settings.Realtime.Audio.Export.Retention.Policy = "age"
+	conftest.SetTestSettings(settings)
+	t.Cleanup(func() { conftest.NewTestSettings().Apply() })
+
+	errRead := errors.NewStd("statfs failed")
+	_, _, _, proceed, result := prepareInitialCleanup(make(chan struct{}), &MockDB{},
+		func(string) (DiskSpaceInfo, error) { return DiskSpaceInfo{}, errRead })
+
+	assert.False(t, proceed)
+	require.ErrorIs(t, result.Err, errRead)
 }

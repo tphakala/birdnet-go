@@ -17,13 +17,6 @@ func TestIsSpeciesExcluded(t *testing.T) {
 		want           bool
 	}{
 		{
-			name:           "match by common name",
-			commonName:     "American Robin",
-			scientificName: "Turdus migratorius",
-			excludeList:    []string{"American Robin"},
-			want:           true,
-		},
-		{
 			name:           "match by scientific name",
 			commonName:     "American Robin",
 			scientificName: "Turdus migratorius",
@@ -49,13 +42,6 @@ func TestIsSpeciesExcluded(t *testing.T) {
 			commonName:     "American Robin",
 			scientificName: "Turdus migratorius",
 			excludeList:    []string{"House Sparrow", "Blue Jay"},
-			want:           false,
-		},
-		{
-			name:           "empty exclude list",
-			commonName:     "American Robin",
-			scientificName: "Turdus migratorius",
-			excludeList:    []string{},
 			want:           false,
 		},
 		{

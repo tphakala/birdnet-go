@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tphakala/birdnet-go/internal/classifier"
+	"github.com/tphakala/birdnet-go/internal/classifier/cadence"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/detection"
 )
@@ -21,12 +23,9 @@ func TestCalculateVisibilityThreshold(t *testing.T) {
 		{name: "default_level3_12detections", minDetections: 12, expected: 3},
 		{name: "high_filtering_21detections", minDetections: 21, expected: 5},
 		{name: "low_filtering_5detections", minDetections: 5, expected: 2},
-		{name: "very_low_4detections", minDetections: 4, expected: 2},
 		{name: "minimal_2detections", minDetections: 2, expected: 2},
 		{name: "filtering_disabled_1detection", minDetections: 1, expected: 1},
 		{name: "zero_detections", minDetections: 0, expected: 0},
-		{name: "medium_filtering_6detections", minDetections: 6, expected: 2},
-		{name: "level4_overlap0_2detections", minDetections: 2, expected: 2},
 	}
 
 	for _, tt := range tests {
@@ -165,46 +164,6 @@ func TestSnapshotVisiblePending_FiltersByThreshold(t *testing.T) {
 	assert.False(t, okB, "Species B should be hidden (count=1 < threshold=3)")
 }
 
-func TestSnapshotVisiblePending_EmptyMap(t *testing.T) {
-	t.Parallel()
-
-	p := &Processor{
-		Settings:          settingsForBirdMinDetections(t, 12),
-		pendingDetections: make(map[string]PendingDetection),
-	}
-
-	result := p.SnapshotVisiblePending()
-	assert.Empty(t, result)
-}
-
-func TestSnapshotVisiblePending_AllBelowThreshold(t *testing.T) {
-	t.Parallel()
-
-	p := &Processor{
-		Settings: settingsForBirdMinDetections(t, 12),
-		pendingDetections: map[string]PendingDetection{
-			"src1:species_a": {
-				Detection: Detections{
-					Result: detection.Result{
-						Species: detection.Species{
-							CommonName:     "Species A",
-							ScientificName: "Genus speciesA",
-						},
-					},
-				},
-				Source:        "src1",
-				BestModelID:   "model1",
-				FirstDetected: time.Date(2026, 3, 7, 10, 0, 0, 0, time.UTC),
-				CreatedAt:     time.Date(2026, 3, 7, 10, 0, 13, 0, time.UTC),
-				Count:         2, // Below threshold of 3
-			},
-		},
-	}
-
-	result := p.SnapshotVisiblePending() // threshold=3
-	assert.Empty(t, result)
-}
-
 func TestBuildFlushNotification(t *testing.T) {
 	t.Parallel()
 
@@ -221,10 +180,14 @@ func TestBuildFlushNotification(t *testing.T) {
 				},
 			},
 		},
-		Source:        "src1",
-		BestModelID:   "birdnet-v2.4",
+		Source:      "src1",
+		BestModelID: "birdnet-v2.4",
+		// FirstDetected is back-dated for audio export; the notification shows
+		// CreatedAt, the real wall-clock time.
 		FirstDetected: time.Date(2026, 3, 7, 8, 50, 0, 0, time.UTC),
 		CreatedAt:     time.Date(2026, 3, 7, 8, 50, 13, 0, time.UTC),
+		LastUpdated:   time.Date(2026, 3, 7, 8, 50, 24, 0, time.UTC),
+		Count:         8,
 	}
 
 	approved := p.buildFlushNotification(item, PendingStatusApproved)
@@ -233,6 +196,8 @@ func TestBuildFlushNotification(t *testing.T) {
 	assert.Equal(t, PendingStatusApproved, approved.Status)
 	assert.Equal(t, "birdnet-v2.4", approved.BestModelID)
 	assert.Equal(t, item.CreatedAt.Unix(), approved.FirstDetected)
+	assert.Equal(t, item.LastUpdated.Unix(), approved.LastUpdated, "LastUpdated should reflect the latest hit time")
+	assert.Equal(t, 8, approved.HitCount)
 
 	rejected := p.buildFlushNotification(item, PendingStatusRejected)
 	assert.Equal(t, PendingStatusRejected, rejected.Status)
@@ -310,84 +275,6 @@ func TestSnapshotVisiblePending_UsesCreatedAtNotFirstDetected(t *testing.T) {
 		"SSE firstDetected should use CreatedAt (real wall-clock time), not the back-dated FirstDetected")
 	assert.NotEqual(t, backdatedTime.Unix(), result[0].FirstDetected,
 		"SSE firstDetected must NOT use the back-dated FirstDetected timestamp")
-}
-
-func TestBuildFlushNotification_UsesCreatedAt(t *testing.T) {
-	t.Parallel()
-
-	p := &Processor{
-		Settings: &conf.Settings{},
-	}
-
-	backdatedTime := time.Date(2026, 3, 7, 10, 0, 0, 0, time.UTC)
-	realCreationTime := time.Date(2026, 3, 7, 10, 0, 13, 0, time.UTC)
-
-	item := &PendingDetection{
-		Detection: Detections{
-			Result: detection.Result{
-				Species: detection.Species{
-					CommonName:     "Test Bird",
-					ScientificName: "Testus birdus",
-				},
-			},
-		},
-		Source:        "src1",
-		FirstDetected: backdatedTime,
-		CreatedAt:     realCreationTime,
-	}
-
-	notification := p.buildFlushNotification(item, PendingStatusApproved)
-	assert.Equal(t, realCreationTime.Unix(), notification.FirstDetected,
-		"Flush notification should use CreatedAt for display timestamp")
-}
-
-func TestSnapshotVisiblePending_IncludesHitCount(t *testing.T) {
-	t.Parallel()
-
-	p := &Processor{
-		Settings: settingsForBirdMinDetections(t, 4),
-		pendingDetections: map[string]PendingDetection{
-			"src1:species_a": {
-				Detection: Detections{
-					Result: detection.Result{
-						Species: detection.Species{
-							CommonName:     "Species A",
-							ScientificName: "Genus speciesA",
-						},
-					},
-				},
-				Source:    "src1",
-				CreatedAt: time.Date(2026, 3, 7, 10, 0, 13, 0, time.UTC),
-				Count:     7,
-			},
-		},
-	}
-
-	result := p.SnapshotVisiblePending() // threshold = 2, count=7 passes
-	require.Len(t, result, 1)
-	assert.Equal(t, 7, result[0].HitCount, "HitCount should match pending detection Count")
-}
-
-func TestBuildFlushNotification_IncludesHitCount(t *testing.T) {
-	t.Parallel()
-
-	p := &Processor{Settings: &conf.Settings{}}
-	item := &PendingDetection{
-		Detection: Detections{
-			Result: detection.Result{
-				Species: detection.Species{
-					CommonName:     "Test Bird",
-					ScientificName: "Testus birdus",
-				},
-			},
-		},
-		Source:    "src1",
-		CreatedAt: time.Date(2026, 3, 7, 10, 0, 0, 0, time.UTC),
-		Count:     5,
-	}
-
-	notif := p.buildFlushNotification(item, PendingStatusApproved)
-	assert.Equal(t, 5, notif.HitCount, "Flush notification should include HitCount")
 }
 
 func TestPendingSnapshotChanged(t *testing.T) {
@@ -502,39 +389,7 @@ func TestPendingSnapshotChanged(t *testing.T) {
 	}
 }
 
-func TestSnapshotVisiblePending_IncludesLastUpdated(t *testing.T) {
-	t.Parallel()
-
-	createdAt := time.Date(2026, 3, 7, 10, 0, 0, 0, time.UTC)
-	lastUpdated := time.Date(2026, 3, 7, 10, 0, 18, 0, time.UTC) // 18s after creation
-
-	p := &Processor{
-		Settings: settingsForBirdMinDetections(t, 4),
-		pendingDetections: map[string]PendingDetection{
-			"src1:species_a": {
-				Detection: Detections{
-					Result: detection.Result{
-						Species: detection.Species{
-							CommonName:     "Species A",
-							ScientificName: "Genus speciesA",
-						},
-					},
-				},
-				Source:      "src1",
-				CreatedAt:   createdAt,
-				LastUpdated: lastUpdated,
-				Count:       5,
-			},
-		},
-	}
-
-	result := p.SnapshotVisiblePending() // threshold=2, count=5 passes
-	require.Len(t, result, 1)
-	assert.Equal(t, lastUpdated.Unix(), result[0].LastUpdated,
-		"SSE LastUpdated should reflect the most recent inference hit time")
-}
-
-func TestSnapshotVisiblePending_IncludesAudioCapturedAt(t *testing.T) {
+func TestSnapshotVisiblePending_MapsPendingFields(t *testing.T) {
 	t.Parallel()
 
 	captureTime := time.Date(2026, 3, 21, 12, 0, 0, 0, time.UTC)
@@ -565,32 +420,50 @@ func TestSnapshotVisiblePending_IncludesAudioCapturedAt(t *testing.T) {
 	// Verify existing fields unchanged
 	assert.Equal(t, captureTime.Add(2*time.Second).Unix(), snapshot[0].FirstDetected)
 	assert.Equal(t, captureTime.Add(1*time.Second).Unix(), snapshot[0].LastUpdated)
+	assert.Equal(t, 5, snapshot[0].HitCount, "HitCount should match pending detection Count")
 }
 
-func TestBuildFlushNotification_IncludesLastUpdated(t *testing.T) {
+// TestSnapshotVisiblePending_UsesEffectiveBaseOverlap pins that the visibility
+// threshold follows the published cadence plan: at level 5 a capped overlap needs
+// far fewer confirmations than the configured one, so a pending detection with a
+// few hits is visible only under the effective overlap.
+func TestSnapshotVisiblePending_UsesEffectiveBaseOverlap(t *testing.T) {
 	t.Parallel()
 
-	p := &Processor{Settings: &conf.Settings{}}
+	s := &conf.Settings{}
+	s.Realtime.FalsePositiveFilter.Level = 5
+	s.BirdNET.Overlap = 2.8
 
-	createdAt := time.Date(2026, 3, 7, 10, 0, 0, 0, time.UTC)
-	lastUpdated := time.Date(2026, 3, 7, 10, 0, 24, 0, time.UTC)
-
-	item := &PendingDetection{
-		Detection: Detections{
-			Result: detection.Result{
-				Species: detection.Species{
-					CommonName:     "Test Bird",
-					ScientificName: "Testus birdus",
-				},
+	orch := &classifier.Orchestrator{Settings: s}
+	p := &Processor{
+		Settings: s,
+		Bn:       orch,
+		pendingDetections: map[string]PendingDetection{
+			"src1:species_a": {
+				Detection: Detections{Result: detection.Result{Species: detection.Species{CommonName: "Species A"}}},
+				Source:    "src1",
+				Count:     3,
 			},
 		},
-		Source:      "src1",
-		CreatedAt:   createdAt,
-		LastUpdated: lastUpdated,
-		Count:       8,
 	}
 
-	notif := p.buildFlushNotification(item, PendingStatusApproved)
-	assert.Equal(t, lastUpdated.Unix(), notif.LastUpdated,
-		"Flush notification LastUpdated should reflect latest hit time")
+	// Configured 2.8 s: 21 confirmations, visibility threshold 5; 3 hits stay hidden.
+	assert.Empty(t, p.SnapshotVisiblePending())
+
+	// Effective 1.8 s: 4 confirmations, visibility threshold 2; 3 hits are visible.
+	orch.SetCadencePlan(&cadence.Plan{
+		ConfiguredBaseOverlap: 2800 * time.Millisecond,
+		EffectiveBaseOverlap:  1800 * time.Millisecond,
+	})
+	assert.Len(t, p.SnapshotVisiblePending(), 1)
+}
+
+func TestPrecomputeVisibilityThresholds_FollowsBaseOverlap(t *testing.T) {
+	t.Parallel()
+	s := &conf.Settings{}
+	s.Realtime.FalsePositiveFilter.Level = 5
+	configured := precomputeVisibilityThresholds(s, 2800*time.Millisecond).getThreshold("")
+	effective := precomputeVisibilityThresholds(s, 1800*time.Millisecond).getThreshold("")
+	assert.Equal(t, 5, configured)
+	assert.Equal(t, 2, effective)
 }

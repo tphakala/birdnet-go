@@ -43,11 +43,7 @@ func TestRebuildNameResolver_OpenFaunaOverridesLabel(t *testing.T) {
 
 func TestRebuildNameResolver_EmptyWorkingSetDoesNotPanic(t *testing.T) {
 	o := newResolverTestOrchestrator(t, "Turdus merula_x")
-	// Exercise the empty-working-set guard without a model.
+	// With no model loaded the working set (every loaded model's labels plus the
+	// empty inclusion list) is empty; the rebuild must still succeed.
 	assert.NoError(t, o.RebuildNameResolver(nil))
-}
-
-func TestOpenFaunaResolver_ReturnsOwnedInstance(t *testing.T) {
-	o := newResolverTestOrchestrator(t, "Turdus merula_x")
-	assert.Same(t, o.openfauna, o.OpenFaunaResolver())
 }

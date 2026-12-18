@@ -186,6 +186,12 @@ func TestMQTTAPIContract_NoteWithBirdImage_FieldNames(t *testing.T) {
 			"MQTT API CONTRACT VIOLATION: Time field must be PascalCase")
 		assert.Contains(t, jsonMap, mqttAPIContractFields.ClipName,
 			"MQTT API CONTRACT VIOLATION: ClipName field must be PascalCase")
+		assert.Contains(t, jsonMap, mqttAPIContractFields.Latitude,
+			"MQTT API CONTRACT VIOLATION: Latitude field must be PascalCase")
+		assert.Contains(t, jsonMap, mqttAPIContractFields.Longitude,
+			"MQTT API CONTRACT VIOLATION: Longitude field must be PascalCase")
+		assert.Contains(t, jsonMap, mqttAPIContractFields.ProcessingTime,
+			"MQTT API CONTRACT VIOLATION: ProcessingTime field must be PascalCase")
 	})
 
 	t.Run("DetectionID uses camelCase (for URL construction)", func(t *testing.T) {
@@ -241,6 +247,14 @@ func TestMQTTAPIContract_NoteWithBirdImage_FieldNames(t *testing.T) {
 			"MQTT API CONTRACT VIOLATION: BirdImage.AuthorName field must be PascalCase")
 		assert.Contains(t, birdImage, mqttAPIContractFields.BirdImageSourceProvider,
 			"MQTT API CONTRACT VIOLATION: BirdImage.SourceProvider field must be PascalCase")
+		assert.Contains(t, birdImage, mqttAPIContractFields.BirdImageScientificName,
+			"MQTT API CONTRACT VIOLATION: BirdImage.ScientificName field must be PascalCase")
+		assert.Contains(t, birdImage, mqttAPIContractFields.BirdImageLicenseURL,
+			"MQTT API CONTRACT VIOLATION: BirdImage.LicenseURL field must be PascalCase")
+		assert.Contains(t, birdImage, mqttAPIContractFields.BirdImageAuthorURL,
+			"MQTT API CONTRACT VIOLATION: BirdImage.AuthorURL field must be PascalCase")
+		assert.Contains(t, birdImage, mqttAPIContractFields.BirdImageCachedAt,
+			"MQTT API CONTRACT VIOLATION: BirdImage.CachedAt field must be PascalCase")
 
 		// Verify values
 		assert.Equal(t, "https://example.com/bird.jpg", birdImage[mqttAPIContractFields.BirdImageURL],
@@ -301,67 +315,6 @@ func TestMQTTAPIContract_NoteWithBirdImage_FieldNames(t *testing.T) {
 	})
 }
 
-// TestMQTTAPIContract_BirdImageURL_Accessible verifies that Home Assistant
-// integrations can access the bird image URL at the expected path.
-//
-// Home Assistant users access this via: value_json.BirdImage.URL
-// This test ensures that path remains valid.
-func TestMQTTAPIContract_BirdImageURL_Accessible(t *testing.T) {
-	t.Parallel()
-
-	note := NoteWithBirdImage{
-		Note: datastore.Note{
-			CommonName:     "American Robin",
-			ScientificName: "Turdus migratorius",
-			Confidence:     0.88,
-			Source:         testAudioSource(),
-		},
-		SourceID: "backyard-mic",
-		BirdImage: imageprovider.BirdImage{
-			URL:            "https://upload.wikimedia.org/bird.jpg",
-			ScientificName: "Turdus migratorius",
-			LicenseName:    "CC BY 2.0",
-			AuthorName:     "Photographer Name",
-		},
-	}
-
-	jsonData, err := json.Marshal(note)
-	require.NoError(t, err)
-
-	var jsonMap map[string]any
-	err = json.Unmarshal(jsonData, &jsonMap)
-	require.NoError(t, err)
-
-	// ==========================================================================
-	// SIMULATE HOME ASSISTANT VALUE TEMPLATE ACCESS
-	// ==========================================================================
-	// Home Assistant users access the image URL via: value_json.BirdImage.URL
-	// This simulates that access pattern to ensure it works.
-	// ==========================================================================
-
-	// Step 1: Access BirdImage (must be PascalCase)
-	birdImageRaw, exists := jsonMap["BirdImage"]
-	require.True(t, exists,
-		"HOME ASSISTANT INTEGRATION BROKEN: Cannot access value_json.BirdImage - field not found")
-
-	birdImage, ok := birdImageRaw.(map[string]any)
-	require.True(t, ok,
-		"HOME ASSISTANT INTEGRATION BROKEN: value_json.BirdImage is not an object")
-
-	// Step 2: Access URL within BirdImage (must be PascalCase)
-	url, exists := birdImage["URL"]
-	require.True(t, exists,
-		"HOME ASSISTANT INTEGRATION BROKEN: Cannot access value_json.BirdImage.URL - field not found")
-
-	assert.Equal(t, "https://upload.wikimedia.org/bird.jpg", url,
-		"BirdImage.URL value incorrect")
-
-	// Verify the WRONG paths don't work (these would be breaking changes)
-	_, wrongPath1 := jsonMap["birdImage"] // camelCase - WRONG
-	assert.False(t, wrongPath1,
-		"API CONTRACT: 'birdImage' (camelCase) should NOT exist - use 'BirdImage' (PascalCase)")
-}
-
 // TestMQTTAPIContract_OccurrenceOmittedWhenZero verifies the omitempty behavior.
 func TestMQTTAPIContract_OccurrenceOmittedWhenZero(t *testing.T) {
 	t.Parallel()
@@ -389,95 +342,6 @@ func TestMQTTAPIContract_OccurrenceOmittedWhenZero(t *testing.T) {
 	_, hasOccurrence := jsonMap["occurrence"]
 	assert.False(t, hasOccurrence,
 		"MQTT API CONTRACT: occurrence field should be omitted when value is zero (omitempty)")
-}
-
-// TestMQTTAPIContract_AllExpectedFieldsPresent is a comprehensive check that all
-// expected fields are present in the MQTT payload.
-func TestMQTTAPIContract_AllExpectedFieldsPresent(t *testing.T) {
-	t.Parallel()
-
-	note := NoteWithBirdImage{
-		Note: datastore.Note{
-			ID:             67890, // Database primary key
-			CommonName:     "House Sparrow",
-			ScientificName: "Passer domesticus",
-			Confidence:     0.87,
-			Date:           "2024-06-15",
-			Time:           "08:30:00",
-			Latitude:       34.0522,
-			Longitude:      -118.2437,
-			ClipName:       "detection_001.wav",
-			ProcessingTime: 125 * time.Millisecond,
-			Occurrence:     0.65,
-			Source:         testAudioSource(),
-		},
-		DetectionID: 67890, // Should match Note.ID for URL construction
-		SourceID:    "garden-mic",
-		BirdImage: imageprovider.BirdImage{
-			URL:            "https://example.com/sparrow.jpg",
-			ScientificName: "Passer domesticus",
-			LicenseName:    "CC BY-SA 4.0",
-			LicenseURL:     "https://creativecommons.org/licenses/by-sa/4.0/",
-			AuthorName:     "Bird Photographer",
-			AuthorURL:      "https://example.com/photographer",
-			CachedAt:       time.Now(),
-			SourceProvider: "flickr",
-		},
-	}
-
-	jsonData, err := json.Marshal(note)
-	require.NoError(t, err)
-
-	var jsonMap map[string]any
-	err = json.Unmarshal(jsonData, &jsonMap)
-	require.NoError(t, err)
-
-	// ==========================================================================
-	// EXPECTED ROOT-LEVEL FIELDS (FROZEN CONTRACT)
-	// ==========================================================================
-	expectedRootFields := []string{
-		"CommonName",     // PascalCase - from embedded Note
-		"ScientificName", // PascalCase - from embedded Note
-		"Confidence",     // PascalCase - from embedded Note
-		"Date",           // PascalCase - from embedded Note
-		"Time",           // PascalCase - from embedded Note
-		"Latitude",       // PascalCase - from embedded Note
-		"Longitude",      // PascalCase - from embedded Note
-		"ClipName",       // PascalCase - from embedded Note
-		"ProcessingTime", // PascalCase - from embedded Note
-		"occurrence",     // lowercase - from embedded Note (explicit tag)
-		"detectionId",    // camelCase - database ID for URL construction (issue #1748)
-		"sourceId",       // camelCase - new field for HA discovery
-		"BirdImage",      // PascalCase - FROZEN for backward compatibility
-		// New camelCase fields - always present (explicit null when no previous detections)
-		"speciesFirstDetectedAt",
-		"speciesLastDetectedAt",
-	}
-
-	for _, field := range expectedRootFields {
-		assert.Contains(t, jsonMap, field,
-			"MQTT API CONTRACT: Expected field '%s' not found in JSON payload", field)
-	}
-
-	// ==========================================================================
-	// EXPECTED BIRDIMAGE NESTED FIELDS (FROZEN CONTRACT)
-	// ==========================================================================
-	birdImage := jsonMap["BirdImage"].(map[string]any)
-	expectedBirdImageFields := []string{
-		"URL",            // PascalCase - Go default
-		"ScientificName", // PascalCase - Go default
-		"LicenseName",    // PascalCase - Go default
-		"LicenseURL",     // PascalCase - Go default
-		"AuthorName",     // PascalCase - Go default
-		"AuthorURL",      // PascalCase - Go default
-		"CachedAt",       // PascalCase - Go default
-		"SourceProvider", // PascalCase - Go default
-	}
-
-	for _, field := range expectedBirdImageFields {
-		assert.Contains(t, birdImage, field,
-			"MQTT API CONTRACT: Expected BirdImage.%s field not found", field)
-	}
 }
 
 // TestMQTTAPIContract_NoRedundantDuplicateFields verifies that the MQTT payload
@@ -552,58 +416,4 @@ func TestMQTTAPIContract_SourceName_OmittedWhenEmpty(t *testing.T) {
 
 	assert.NotContains(t, jsonMap, "sourceName",
 		"sourceName must be omitted when DisplayName is empty (omitempty)")
-}
-
-// TestMQTTAPIContract_NoUnexpectedCamelCaseConversions verifies that fields that
-// should be PascalCase have not been accidentally converted to camelCase.
-//
-// This test catches the exact bug that was introduced in PR #1749.
-func TestMQTTAPIContract_NoUnexpectedCamelCaseConversions(t *testing.T) {
-	t.Parallel()
-
-	note := NoteWithBirdImage{
-		Note: datastore.Note{
-			CommonName:     "Test Bird",
-			ScientificName: "Testus birdus",
-			Confidence:     0.9,
-			Source:         testAudioSource(),
-		},
-		SourceID: "test",
-		BirdImage: imageprovider.BirdImage{
-			URL: "https://example.com/test.jpg",
-		},
-	}
-
-	jsonData, err := json.Marshal(note)
-	require.NoError(t, err)
-
-	jsonStr := string(jsonData)
-
-	// ==========================================================================
-	// FORBIDDEN FIELD NAMES - These indicate breaking changes
-	// ==========================================================================
-	// If any of these appear in the JSON, it means a field was incorrectly
-	// changed from PascalCase to camelCase, breaking the API contract.
-	// ==========================================================================
-
-	forbiddenFields := []struct {
-		wrong   string
-		correct string
-		reason  string
-	}{
-		{"birdImage", "BirdImage", "PR #1749 regression - breaks Home Assistant integrations"},
-		{"commonName", "CommonName", "Would break existing MQTT consumers"},
-		{"scientificName", "ScientificName", "Would break existing MQTT consumers"},
-		{"confidence", "Confidence", "Would break existing MQTT consumers"},
-		{"clipName", "ClipName", "Would break existing MQTT consumers"},
-		{"processingTime", "ProcessingTime", "Would break existing MQTT consumers"},
-	}
-
-	for _, f := range forbiddenFields {
-		// Check that the wrong (camelCase) version does NOT appear as a key
-		// We need to check for it as a JSON key, not just substring
-		assert.NotContains(t, jsonStr, `"`+f.wrong+`":`,
-			"MQTT API CONTRACT VIOLATION: Found '%s' but should be '%s'. Reason: %s",
-			f.wrong, f.correct, f.reason)
-	}
 }

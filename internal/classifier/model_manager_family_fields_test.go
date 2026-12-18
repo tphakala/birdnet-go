@@ -84,6 +84,16 @@ func TestFamilyFields(t *testing.T) {
 			wantOK:        true,
 		},
 		{
+			name:          "birdnet plus v3 has model, labels, threshold, override, locale from the birdnetplus section",
+			registryID:    RegistryIDBirdNETPlusV3,
+			wantModel:     &s.BirdNETPlus.ModelPath,
+			wantLabels:    &s.BirdNETPlus.LabelPath,
+			wantThreshold: &s.BirdNETPlus.Threshold,
+			wantOverride:  &s.BirdNETPlus.OverrideThreshold,
+			wantLocale:    &s.BirdNETPlus.Locale,
+			wantOK:        true,
+		},
+		{
 			name:       "bsg has model, labels, locale; no threshold, override or embeddings",
 			registryID: RegistryIDBSG,
 			wantModel:  &s.BSG.ModelPath,
@@ -99,6 +109,14 @@ func TestFamilyFields(t *testing.T) {
 			wantEmbed:     &s.Bat.EmbeddingModel,
 			wantThreshold: &s.Bat.Threshold,
 			wantLocale:    &s.Bat.Locale,
+			wantOK:        true,
+		},
+		{
+			name:          "bsg-bat has model, labels, threshold; no override, embeddings or locale",
+			registryID:    RegistryIDBSGBat,
+			wantModel:     &s.BSGBat.ModelPath,
+			wantLabels:    &s.BSGBat.LabelPath,
+			wantThreshold: &s.BSGBat.Threshold,
 			wantOK:        true,
 		},
 		{
@@ -147,19 +165,6 @@ func TestFamilyFields_NilSettings(t *testing.T) {
 	assert.Nil(t, fs.Threshold)
 	assert.Nil(t, fs.OverrideThreshold)
 	assert.Nil(t, fs.Locale)
-}
-
-// TestFamilyFields_PrimaryLabelsIsLabelPath makes the design change explicit: the
-// primary's Labels pointer is &s.BirdNET.LabelPath, not nil. The "model only" rule
-// for a variant swap now lives in applyConfigForVariantSwap, and planPathCorrection
-// still never rewrites the primary's label path because resolvePrimaryModelPath only
-// ever resolves a model path (pinned by TestResolvePrimaryModelPath_ResolvesModelOnly).
-func TestFamilyFields_PrimaryLabelsIsLabelPath(t *testing.T) {
-	t.Parallel()
-	s := &conf.Settings{}
-	fs, ok := familyFields(s, RegistryIDBirdNETV24)
-	assert.True(t, ok)
-	assert.Same(t, &s.BirdNET.LabelPath, fs.Labels, "the primary's Labels pointer must be &BirdNET.LabelPath")
 }
 
 // assertSamePtrOrNil asserts got is exactly the expected field address, or nil when

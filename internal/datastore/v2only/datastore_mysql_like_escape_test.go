@@ -3,7 +3,6 @@
 package v2only
 
 import (
-	"context"
 	"strconv"
 	"testing"
 	"time"
@@ -12,48 +11,47 @@ import (
 	"github.com/stretchr/testify/require"
 	v2 "github.com/tphakala/birdnet-go/internal/datastore/v2"
 	"github.com/tphakala/birdnet-go/internal/logger"
-	"github.com/tphakala/birdnet-go/internal/testutil/containers"
 )
 
-// setupMySQLDatastore starts a MySQL testcontainer and builds a fully-wired
-// v2only Datastore against it. It returns the datastore (timezone forced to UTC
-// for deterministic date bucketing) and registers container/datastore cleanup.
+// setupMySQLDatastore builds a fully-wired v2only Datastore on a fresh database
+// of the shared MySQL server (see sharedMySQL). It returns the datastore
+// (timezone forced to UTC for deterministic date bucketing) and registers
+// datastore and database cleanup.
 func setupMySQLDatastore(t *testing.T) *Datastore {
 	t.Helper()
-	containers.SkipIfContainerRuntimeUnavailable(t)
+	return setupMySQLDatastoreWith(t, mysqlDatastoreOptions{})
+}
 
-	ctx := t.Context()
+// mysqlDatastoreOptions tunes setupMySQLDatastoreWith.
+type mysqlDatastoreOptions struct {
+	// serverZone sets the server's global time_zone (for example "+05:45")
+	// before the connection pool opens and restores it when the test ends. It
+	// makes the test non-parallel. Empty keeps the server default.
+	serverZone string
+	// useV2Prefix creates the schema with the v2_ table prefix, as on a MySQL
+	// install migrated from the legacy schema.
+	useV2Prefix bool
+}
 
-	cfg := &containers.MySQLConfig{
-		Database:     "birdnet_like_escape",
-		RootPassword: "test",
-		Username:     "testuser",
-		Password:     "testpass",
-		ImageTag:     "8.0",
+// setupMySQLDatastoreWith is setupMySQLDatastore with the options applied.
+func setupMySQLDatastoreWith(t *testing.T, opts mysqlDatastoreOptions) *Datastore {
+	t.Helper()
+	host, port, database := newSharedMySQLDatabase(t)
+
+	if opts.serverZone != "" {
+		setSharedMySQLGlobalTimeZone(t, opts.serverZone)
 	}
-	container, err := containers.NewMySQLContainer(ctx, cfg)
-	require.NoError(t, err, "failed to start MySQL container")
-	t.Cleanup(func() {
-		// context.Background(), not t.Context(): the test context is canceled
-		// just before cleanups run, so reusing it would abort termination.
-		if err := container.Terminate(context.Background()); err != nil { //nolint:gocritic // cleanup must outlive the test context
-			t.Logf("failed to terminate MySQL container: %v", err)
-		}
-	})
-
-	host, err := container.GetHost(ctx)
-	require.NoError(t, err)
-	port, err := container.GetPort(ctx)
-	require.NoError(t, err)
 
 	testLogger := logger.NewConsoleLogger("v2only_mysql_test", logger.LogLevelDebug)
 	manager, err := v2.NewMySQLManager(&v2.MySQLConfig{
 		Host:     host,
 		Port:     strconv.Itoa(port),
-		Username: cfg.Username,
-		Password: cfg.Password,
-		Database: cfg.Database,
+		Username: sharedMySQLUser,
+		Password: sharedMySQLPassword,
+		Database: database,
 		Logger:   testLogger,
+
+		UseV2Prefix: opts.useV2Prefix,
 	})
 	require.NoError(t, err, "failed to create MySQL manager")
 	require.NoError(t, manager.Initialize(), "failed to initialize MySQL schema")
