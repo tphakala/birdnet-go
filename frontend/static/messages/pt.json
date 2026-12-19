@@ -2282,7 +2282,7 @@
       "noSpeciesFound": "Nenhuma espécie encontrada que corresponda aos seus filtros.",
       "headers": {
         "species": "Espécie",
-        "links": "Links",
+        "links": "Ligações",
         "detections": "Detecções",
         "avgConfidence": "Confiança média",
         "maxConfidence": "Confiança máx.",

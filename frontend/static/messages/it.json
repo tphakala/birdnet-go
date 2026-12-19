@@ -2282,7 +2282,7 @@
       "noSpeciesFound": "Nessuna specie trovata corrispondente ai tuoi filtri.",
       "headers": {
         "species": "Specie",
-        "links": "Links",
+        "links": "Collegamenti",
         "detections": "Rilevamenti",
         "avgConfidence": "Confidenza Media",
         "maxConfidence": "Confidenza Max",
