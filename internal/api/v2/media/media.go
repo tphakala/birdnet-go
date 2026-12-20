@@ -1224,7 +1224,7 @@ func (c *Handler) serveStoredAudioByID(ctx echo.Context, noteID string, noStore 
 	}
 
 	// Extract the original filename and extension
-	originalFilename := filepath.Base(clipPath)
+	originalFilename := filepath.Base(normalizedClipPath)
 	ext := strings.ToLower(filepath.Ext(originalFilename))
 
 	// Set proper Content-Type for audio files BEFORE ServeRelativeFile.
