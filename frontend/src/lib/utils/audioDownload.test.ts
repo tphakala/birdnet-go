@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-  buildDetectionAudioFilename,
   downloadDetectionAudio,
   CLIP_CONTAINER_EXTENSION,
   extensionFromContentDisposition,
@@ -29,32 +28,6 @@ function makeDetection(overrides: Partial<Detection>): Detection {
     ...overrides,
   };
 }
-
-describe('buildDetectionAudioFilename', () => {
-  it('builds <commonName>_<date>_<time>.wav with colons replaced', () => {
-    expect(buildDetectionAudioFilename(makeDetection({}))).toBe(
-      'House Sparrow_2026-06-22_14-30-05.wav'
-    );
-  });
-
-  it('sanitizes unsafe characters in the common name', () => {
-    expect(
-      buildDetectionAudioFilename(makeDetection({ commonName: 'Anna/..\\Hummingbird?' }))
-    ).toBe('Anna_.._Hummingbird__2026-06-22_14-30-05.wav');
-  });
-
-  it('falls back to the id when date or time is missing', () => {
-    expect(buildDetectionAudioFilename(makeDetection({ date: '', time: '' }))).toBe(
-      'House Sparrow_42.wav'
-    );
-  });
-
-  it('falls back to the default name when commonName is empty', () => {
-    expect(buildDetectionAudioFilename(makeDetection({ commonName: '' }))).toBe(
-      'detection_2026-06-22_14-30-05.wav'
-    );
-  });
-});
 
 describe('extensionFromContentDisposition', () => {
   it('reads the extension from the extended filename form', () => {
@@ -98,24 +71,23 @@ describe('downloadDetectionAudio', () => {
     vi.restoreAllMocks();
   });
 
-  /** The href the download anchor carries when the download is triggered. */
-  function triggeredHref(): string | null {
-    let href: string | null = null;
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-      this: HTMLAnchorElement
-    ) {
-      href = this.getAttribute('href');
-    });
-    downloadDetectionAudio(makeDetection({ id: 42 }));
-    return href;
+  function triggerDownload() {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    downloadDetectionAudio(makeDetection({ clipName: '2026/06/clip.m4a' }));
+    expect(click).toHaveBeenCalledOnce();
+    return click.mock.contexts[0];
   }
 
-  it('downloads the stored clip when no playback default is set', () => {
-    expect(triggeredHref()).toBe('/api/v2/audio/42');
+  it('uses the filename from the stored audio response for an M4A clip', () => {
+    const link = triggerDownload();
+    expect(link).toHaveAttribute('href', '/api/v2/audio/42');
+    expect(link).toHaveAttribute('download', '');
   });
 
-  it('downloads the denoised clip when a playback default is set', () => {
+  it('uses the response filename when denoising changes the audio format', () => {
     playbackDefault.preset = 'light-medium';
-    expect(triggeredHref()).toBe('/api/v2/audio/42?denoise=light-medium');
+    const link = triggerDownload();
+    expect(link).toHaveAttribute('href', '/api/v2/audio/42?denoise=light-medium');
+    expect(link).toHaveAttribute('download', '');
   });
 });
