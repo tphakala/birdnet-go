@@ -89,6 +89,12 @@
   /** Number of skeleton rows shown while the list loads. */
   const SKELETON_ROWS = 2;
 
+  /** Taxon group of the bird classifiers (classifier.TaxonGroupBird). */
+  const BIRD_TAXON_GROUP = 'bird';
+  /** Alias prefixes of the two model families the family hints compare. */
+  const BIRDNET_ID_PREFIX = 'birdnet';
+  const PERCH_ID_PREFIX = 'perch';
+
   // Badge look shared by every row badge; the colour comes from the state.
   const BADGE_CLASS = 'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium';
   const NOTE_CLASS =
@@ -117,12 +123,8 @@
     !showSkeleton && !showFailed && noModelReason === null && models.length === 0
   );
 
-  let birdnetIds = $derived(
-    models.filter(m => m.id.startsWith('birdnet') && m.category === 'bird').map(m => m.id)
-  );
-  let perchIds = $derived(
-    models.filter(m => m.id.startsWith('perch') && m.category === 'bird').map(m => m.id)
-  );
+  let birdnetIds = $derived(familyIds(models, BIRDNET_ID_PREFIX));
+  let perchIds = $derived(familyIds(models, PERCH_ID_PREFIX));
   let hasBothFamilies = $derived(birdnetIds.length > 0 && perchIds.length > 0);
   let onHasBirdnet = $derived(effective.some(id => birdnetIds.includes(id)));
   let onHasPerch = $derived(effective.some(id => perchIds.includes(id)));
@@ -136,10 +138,25 @@
     return [model.backend, model.precision].filter(Boolean).join(' · ');
   }
 
+  /** True for a model that failed to load or is still loading; it cannot be turned on. */
+  function isNotLoaded(model: BackendModel): boolean {
+    return model.state === 'failed' || model.state === 'pending';
+  }
+
+  /**
+   * Aliases of the listed bird models of one family that can be turned on. The
+   * family is decided by taxon group, not by catalog category (see
+   * BackendModel.taxonGroup).
+   */
+  function familyIds(listed: BackendModel[], prefix: string): string[] {
+    return listed
+      .filter(m => m.id.startsWith(prefix) && m.taxonGroup === BIRD_TAXON_GROUP && !isNotLoaded(m))
+      .map(m => m.id);
+  }
+
   /** Why a row's switch is blocked, or undefined when it can change. */
   function blockedReason(model: BackendModel, isOn: boolean): string | undefined {
-    const notLoaded = model.state === 'failed' || model.state === 'pending';
-    if (!isOn && notLoaded) return t('settings.audio.models.notLoadedHelp');
+    if (!isOn && isNotLoaded(model)) return t('settings.audio.models.notLoadedHelp');
     if (isOn && listedOn.length === 1) return t('settings.audio.models.lastSelectedHelp');
     return undefined;
   }

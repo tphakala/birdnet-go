@@ -15,22 +15,53 @@ vi.mock('$lib/stores/navigation.svelte', () => ({
 
 import ModelToggleList from './ModelToggleList.svelte';
 
+// Categories are the catalog categories GET /api/v2/models reports: the
+// multi-taxa models are 'wildlife' there, and only the taxon group puts them
+// with the bird models.
 const BIRDNET: BackendModel = {
   id: 'birdnet',
   name: 'BirdNET v2.4',
   category: 'bird',
+  taxonGroup: 'bird',
   backend: 'ONNX',
   precision: 'INT8',
   state: 'loaded',
 };
-const PERCH: BackendModel = { id: 'perch_v2', name: 'Perch v2', category: 'bird', state: 'loaded' };
+const BIRDNET_PLUS: BackendModel = {
+  id: 'birdnet_plus_v3.0',
+  name: 'BirdNET+ v3.0',
+  category: 'wildlife',
+  taxonGroup: 'bird',
+  state: 'loaded',
+};
+const PERCH: BackendModel = {
+  id: 'perch_v2',
+  name: 'Perch v2',
+  category: 'wildlife',
+  taxonGroup: 'bird',
+  state: 'loaded',
+};
+// As a server that predates the taxonGroup field lists Perch.
+const PERCH_UNGROUPED: BackendModel = {
+  id: 'perch_v2',
+  name: 'Perch v2',
+  category: 'wildlife',
+  state: 'loaded',
+};
 const BAT_PENDING: BackendModel = {
   id: 'bat',
   name: 'Bat model',
   category: 'bat',
+  taxonGroup: 'bat',
   state: 'pending',
 };
-const BAT_FAILED: BackendModel = { id: 'bat', name: 'Bat model', category: 'bat', state: 'failed' };
+const BAT_FAILED: BackendModel = {
+  id: 'bat',
+  name: 'Bat model',
+  category: 'bat',
+  taxonGroup: 'bat',
+  state: 'failed',
+};
 
 const NONE_INSTALLED: AcousticModelAvailability = { kind: 'none', reason: 'none_installed' };
 
@@ -43,6 +74,8 @@ const FOLLOWS_DEFAULTS_KEY = 'settings.audio.models.followsDefaults';
 const LIST_FAILED_KEY = 'settings.audio.models.listFailed';
 const LOADING_KEY = 'settings.audio.models.loading';
 const NONE_TITLE_KEY = 'settings.audio.models.noneEnabledTitle';
+const PERCH_ONLY_KEY = 'settings.audio.models.perchOnlyWarning';
+const RECOMMEND_BOTH_KEY = 'settings.audio.models.recommendBoth';
 
 type ListProps = Partial<{
   models: BackendModel[];
@@ -234,5 +267,54 @@ describe('ModelToggleList', () => {
     renderList({ models: [], selectedModels: [], availability: NONE_INSTALLED });
 
     expect(screen.getByText(NONE_TITLE_KEY)).toBeInTheDocument();
+  });
+
+  it('warns when only Perch runs while a BirdNET model is listed', () => {
+    renderList({ selectedModels: ['perch_v2'] });
+
+    expect(screen.getByText(PERCH_ONLY_KEY)).toBeInTheDocument();
+    expect(screen.queryByText(RECOMMEND_BOTH_KEY)).toBeNull();
+  });
+
+  it('recommends running both when only BirdNET runs while Perch is listed', () => {
+    renderList({ selectedModels: ['birdnet'] });
+
+    expect(screen.getByText(RECOMMEND_BOTH_KEY)).toBeInTheDocument();
+    expect(screen.queryByText(PERCH_ONLY_KEY)).toBeNull();
+  });
+
+  it('counts BirdNET+ v3.0 as a BirdNET model for the family hints', () => {
+    renderList({ models: [BIRDNET_PLUS, PERCH], selectedModels: ['birdnet_plus_v3.0'] });
+
+    expect(screen.getByText(RECOMMEND_BOTH_KEY)).toBeInTheDocument();
+  });
+
+  it('shows no family hint when both families run or Perch is not listed', () => {
+    renderList({ selectedModels: ['birdnet', 'perch_v2'] });
+    expect(screen.queryByText(PERCH_ONLY_KEY)).toBeNull();
+    expect(screen.queryByText(RECOMMEND_BOTH_KEY)).toBeNull();
+    cleanup();
+
+    renderList({ models: [BIRDNET, BAT_PENDING], selectedModels: ['birdnet'] });
+    expect(screen.queryByText(PERCH_ONLY_KEY)).toBeNull();
+    expect(screen.queryByText(RECOMMEND_BOTH_KEY)).toBeNull();
+  });
+
+  it('does not count a model without the bird taxon group for the family hints', () => {
+    renderList({ models: [BIRDNET, PERCH_UNGROUPED], selectedModels: ['birdnet'] });
+
+    expect(screen.queryByText(RECOMMEND_BOTH_KEY)).toBeNull();
+  });
+
+  it('does not count a model that cannot be turned on for the family hints', () => {
+    renderList({ models: [BIRDNET, { ...PERCH, state: 'failed' }], selectedModels: ['birdnet'] });
+    expect(screen.queryByText(RECOMMEND_BOTH_KEY)).toBeNull();
+    cleanup();
+
+    renderList({
+      models: [{ ...BIRDNET, state: 'pending' }, PERCH],
+      selectedModels: ['perch_v2'],
+    });
+    expect(screen.queryByText(PERCH_ONLY_KEY)).toBeNull();
   });
 });
