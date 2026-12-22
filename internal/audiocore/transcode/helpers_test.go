@@ -78,15 +78,6 @@ func channelOf(samples []int16, channels, ch int) []float64 {
 	return out
 }
 
-// rmsFloat64 returns the root mean square of x.
-func rmsFloat64(x []float64) float64 {
-	var sumSquares float64
-	for _, v := range x {
-		sumSquares += v * v
-	}
-	return math.Sqrt(sumSquares / float64(len(x)))
-}
-
 // goertzelPower returns the signal power at freq.
 func goertzelPower(x []float64, rate int, freq float64) float64 {
 	w := 2 * math.Pi * freq / float64(rate)

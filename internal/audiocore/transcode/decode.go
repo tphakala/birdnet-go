@@ -17,7 +17,8 @@ const bytesPerSample = 2
 const maxZeroReads = 100
 
 // maxWindowFrames bounds a window start in frames before it is converted to int64.
-const maxWindowFrames = 1 << 50
+// At minSourceSampleRate, the lowest rate accepted, it still fits a time.Duration.
+const maxWindowFrames = 1 << 46
 
 // initialCapSlackBytes is added to the file-size based initial buffer estimate.
 const initialCapSlackBytes = 64 << 10
