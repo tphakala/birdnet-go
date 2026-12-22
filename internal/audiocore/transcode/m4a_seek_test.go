@@ -3,6 +3,7 @@ package transcode
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	aaccodec "github.com/tphakala/go-aac"
+	aacpcm "github.com/tphakala/go-aac/pcm"
 	m4a "github.com/tphakala/go-m4a"
 
 	"github.com/tphakala/birdnet-go/internal/audiocore/audioformat"
@@ -25,8 +27,9 @@ const (
 	noisyM4ANoiseAmp      = 0.2
 	noisyM4AToneAmp       = 0.2
 	noisyM4ASeed          = 11
-	// noisyM4ABitrateKbps is low enough for the encoder to use perceptual noise
-	// substitution, which it does not at 64 kbit/s and above.
+	// noisyM4ABitrateKbps is low enough for the encoder to code the noisy clip with
+	// perceptual noise substitution, which it does not use on that clip at
+	// 64 kbit/s and above.
 	noisyM4ABitrateKbps = 32
 	// hugeEncoderDelay is the largest media_time a version 0 edit list can carry.
 	hugeEncoderDelay = math.MaxInt32
@@ -146,20 +149,30 @@ func TestOpenM4A_ClampsAHugeEncoderDelay(t *testing.T) {
 	assert.Truef(t, errors.Is(err, ErrEmptyRange) || errors.Is(err, ErrUndecodableSource), "got %v", err)
 }
 
-// A noisy clip at a low bitrate is coded with perceptual noise substitution,
+// This noisy clip at a low bitrate is coded with perceptual noise substitution,
 // whose noise generator runs across the whole stream. A seek must carry its state
 // along for the window to equal the linear decode.
 func TestDecode_M4ANoisyWindowsMatchTheLinearDecode(t *testing.T) {
 	t.Parallel()
 
 	src := noisePlusTone(noisyM4ASeed, testRate, int(noisyM4AWindowSeconds*testRate), 0, noisyM4ANoiseAmp, noisyM4AToneAmp)
+	// Without noise substitution the windows match even when a seek drops the state.
+	enc, err := aacpcm.NewEncoder(io.Discard, aacpcm.Config{
+		SampleRate: testRate, BitDepth: 16, Channels: 1, Bitrate: noisyM4ABitrateKbps * 1000,
+	})
+	require.NoError(t, err)
+	_, err = enc.Write(int16Bytes(src))
+	require.NoError(t, err)
+	require.NoError(t, enc.Close())
+	require.Positive(t, enc.Stats().PNSBands, "the clip must use noise substitution")
+
 	path := filepath.Join(t.TempDir(), "noisy.m4a")
 	writeEncoded(t, audioformat.AAC, noisyM4ABitrateKbps, path, src, testRate)
 	assertWindowsMatchLinear(t, path, []int64{1, 5 * aaccodec.FrameSize, m4aMidFileFrame, int64(decodedFrames(t, path)) - 1})
 }
 
-// An edit list that presents nothing leaves the length unknown, so the clip
-// decodes to its end instead of being reported as empty.
+// An edit list that presents nothing leaves the length unknown, so a decode of
+// the whole clip runs to its end instead of being reported as empty.
 func TestOpenM4A_EmptyEditKeepsTheLengthUnknown(t *testing.T) {
 	t.Parallel()
 
