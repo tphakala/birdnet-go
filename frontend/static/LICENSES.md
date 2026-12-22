@@ -438,7 +438,7 @@ Source: Unknown
 
 ### github.com/tphakala/go-aac
 
-License: https://github.com/tphakala/go-aac/blob/v0.7.2/LICENSE
+License: https://github.com/tphakala/go-aac/blob/v0.8.0/LICENSE
 Source: LGPL-2.1
 
 ### github.com/tphakala/go-audio-dsp
@@ -458,7 +458,7 @@ Source: MIT
 
 ### github.com/tphakala/go-flac
 
-License: https://github.com/tphakala/go-flac/blob/v1.4.0/LICENSE
+License: https://github.com/tphakala/go-flac/blob/v1.5.0/LICENSE
 Source: MIT
 
 ### github.com/tphakala/go-hls
@@ -468,7 +468,7 @@ Source: MIT
 
 ### github.com/tphakala/go-m4a
 
-License: https://github.com/tphakala/go-m4a/blob/v0.9.0/LICENSE
+License: https://github.com/tphakala/go-m4a/blob/v0.10.0/LICENSE
 Source: MIT
 
 ### github.com/tphakala/go-mp3
@@ -478,7 +478,7 @@ Source: MIT
 
 ### github.com/tphakala/go-opus
 
-License: https://github.com/tphakala/go-opus/blob/v1.4.0/LICENSE
+License: https://github.com/tphakala/go-opus/blob/v1.5.0/LICENSE
 Source: BSD-3-Clause
 
 ### github.com/tphakala/go-tflite
@@ -493,7 +493,7 @@ Source: MIT
 
 ### github.com/tphakala/simd
 
-License: https://github.com/tphakala/simd/blob/v1.16.0/LICENSE
+License: https://github.com/tphakala/simd/blob/v1.19.0/LICENSE
 Source: MIT
 
 ### github.com/valyala/bytebufferpool
@@ -578,7 +578,7 @@ Source: BSD-3-Clause
 
 ### golang.org/x/sys
 
-License: https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE
+License: https://cs.opensource.google/go/x/sys/+/v0.51.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/term
