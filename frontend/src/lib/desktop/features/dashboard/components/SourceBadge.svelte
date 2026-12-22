@@ -40,20 +40,23 @@
       : null
   );
 
-  // For the overlay variant (spectrogram cards): suppress when only one source
-  // is active, since every live detection shares the same origin and the label
-  // adds no value. Inline variant always shows — historical views may contain
-  // detections from sources that have since been disabled, and users need the
-  // label to identify the origin. Guests stay hidden: counts stay 0.
-  const MULTIPLE_SOURCES_THRESHOLD = 2;
-  let hasMultipleSources = $derived(
-    ($settingsStore?.formData?.realtime?.audio?.sources?.length ?? 0) +
-      ($settingsStore?.formData?.realtime?.rtsp?.streams?.filter(s => s.enabled).length ?? 0) >=
-      MULTIPLE_SOURCES_THRESHOLD
-  );
+  // For the overlay variant (spectrogram cards): suppress only when the detection
+  // comes from the single active source, since the label then adds no value. Cards
+  // also show history, so a detection from a source that has since been renamed,
+  // disabled or removed keeps its label. Inline variant always shows.
+  // Settings know a source by name and device/URL, not by the id a detection
+  // carries, so the resolved name is what can be compared.
+  const isOnlyActiveSource = $derived.by(() => {
+    const realtime = $settingsStore?.formData?.realtime;
+    const activeNames = [
+      ...(realtime?.audio?.sources ?? []).map(s => s.name || s.device),
+      ...(realtime?.rtsp?.streams ?? []).filter(s => s.enabled).map(s => s.name || s.url),
+    ];
+    return activeNames.length === 1 && activeNames[0] === sourceLabel;
+  });
 </script>
 
-{#if sourceLabel && (variant !== 'overlay' || hasMultipleSources)}
+{#if sourceLabel && (variant !== 'overlay' || !isOnlyActiveSource)}
   <div
     class={cn(variant === 'overlay' ? 'source-badge-overlay' : 'source-badge-inline', className)}
     title={sourceLabel}
