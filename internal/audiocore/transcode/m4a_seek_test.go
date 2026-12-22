@@ -59,10 +59,8 @@ func TestDecode_M4AWindowsMatchTheLinearDecode(t *testing.T) {
 	total := int64(decodedFrames(t, path))
 
 	// Positions in the decoder's output (priming included), converted to window
-	// starts. They cover a start inside the first access units, exact unit
-	// boundaries (with two units of pre-roll, 2*FrameSize is the first whose
-	// pre-roll is not clamped to unit 0), one frame past a boundary, mid-file, and
-	// the last frame.
+	// starts. They cover a start inside the first access unit, exact unit
+	// boundaries, one frame past a boundary, mid-file, and the last frame.
 	positions := []int64{
 		delay + 1,
 		aaccodec.FrameSize,
@@ -106,51 +104,23 @@ func TestOpenM4A_SeekPastTheEndLandsShort(t *testing.T) {
 	assert.Less(t, landed, src.totalFrames+1)
 }
 
-// Offsets of the first entry's fields in a version 0 elst box, from its type.
+// Offsets of 32-bit fields in the first entry of a version 0 box, from the box
+// type: the type, version with flags, and entry count take 4 bytes each.
 const (
-	elstEditDurationOffset = 12 // after the type, version, flags and entry count
-	elstMediaTimeOffset    = elstEditDurationOffset + 4
+	elstEditDurationOffset = 12
+	elstMediaTimeOffset    = 16
+	sttsSampleDeltaOffset  = 16 // after the entry's sample_count
 )
 
-// patchEncoderDelay rewrites the media_time of the first elst entry.
-func patchEncoderDelay(t *testing.T, data []byte, mediaTime uint32) []byte {
+// patchBoxField rewrites the 32-bit field at offset from the type of the first
+// boxType box, which must be version 0.
+func patchBoxField(t *testing.T, data []byte, boxType string, offset int, value uint32) []byte {
 	t.Helper()
-	return patchElst(t, data, elstMediaTimeOffset, mediaTime)
-}
-
-// patchEditDuration rewrites the segment_duration of the first elst entry.
-func patchEditDuration(t *testing.T, data []byte, duration uint32) []byte {
-	t.Helper()
-	return patchElst(t, data, elstEditDurationOffset, duration)
-}
-
-// patchElst rewrites the 32-bit field at offset from the type of a version 0 elst
-// box.
-func patchElst(t *testing.T, data []byte, offset int, value uint32) []byte {
-	t.Helper()
-	const elstTypeLen = 4
-	idx := bytes.Index(data, []byte("elst"))
-	require.GreaterOrEqual(t, idx, 0, "the fixture carries an edit list")
-	require.Zero(t, data[idx+elstTypeLen], "only version 0 edit lists are patched")
+	idx := bytes.Index(data, []byte(boxType))
+	require.GreaterOrEqualf(t, idx, 0, "the fixture carries an %s box", boxType)
+	require.Zerof(t, data[idx+len(boxType)], "only version 0 %s boxes are patched", boxType)
 	out := bytes.Clone(data)
 	binary.BigEndian.PutUint32(out[idx+offset:], value)
-	return out
-}
-
-// patchSttsDelta rewrites the sample_delta of the first stts entry, which
-// inflates the media length the file declares.
-func patchSttsDelta(t *testing.T, data []byte, delta uint32) []byte {
-	t.Helper()
-	const (
-		sttsTypeLen  = 4
-		versionFlags = 4
-		entryCount   = 4
-		sampleCount  = 4
-	)
-	idx := bytes.Index(data, []byte("stts"))
-	require.GreaterOrEqual(t, idx, 0, "the fixture carries a time-to-sample table")
-	out := bytes.Clone(data)
-	binary.BigEndian.PutUint32(out[idx+sttsTypeLen+versionFlags+entryCount+sampleCount:], delta)
 	return out
 }
 
@@ -162,7 +132,9 @@ func TestOpenM4A_ClampsAHugeEncoderDelay(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "huge-delay.m4a")
-	writeBytes(t, path, patchSttsDelta(t, patchEncoderDelay(t, cleanM4ABytes(t), hugeEncoderDelay), math.MaxInt32))
+	writeBytes(t, path, patchBoxField(t,
+		patchBoxField(t, cleanM4ABytes(t), "elst", elstMediaTimeOffset, hugeEncoderDelay),
+		"stts", sttsSampleDeltaOffset, math.MaxInt32))
 	info := m4aInfoOf(t, path)
 	require.Equal(t, int64(hugeEncoderDelay), info.EncoderDelay, "the patch must reach Info.EncoderDelay")
 
@@ -192,11 +164,9 @@ func TestOpenM4A_EmptyEditKeepsTheLengthUnknown(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "empty-edit.m4a")
-	writeBytes(t, path, patchEditDuration(t, cleanM4ABytes(t), 0))
+	writeBytes(t, path, patchBoxField(t, cleanM4ABytes(t), "elst", elstEditDurationOffset, 0))
 	require.Zero(t, m4aInfoOf(t, path).PresentedSamples, "the patch must reach Info.PresentedSamples")
 
 	assert.Equal(t, int64(unknownFrames), openTestSource(t, path).totalFrames)
-	whole, err := decode(t.Context(), path, nil, 0)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, whole.Frames(), int(testSeconds*testRate), "all of the audio is decoded")
+	assert.GreaterOrEqual(t, decodedFrames(t, path), int(testSeconds*testRate), "all of the audio is decoded")
 }

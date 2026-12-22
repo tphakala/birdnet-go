@@ -1,6 +1,7 @@
 package transcode
 
 import (
+	"cmp"
 	"io"
 	"io/fs"
 	"math"
@@ -173,17 +174,11 @@ func openOpus(f *os.File) (*source, error) {
 // after the presented audio is cut by totalFrames. A window that starts after
 // frame 0 seeks by time, which gives the same samples as a linear decode. The
 // first Read after the seek parses every access unit before the window and cannot
-// be interrupted, so its cost grows with the start: about 1.3 s for the end of a
-// 20 minute clip on a Raspberry Pi 4 in 32-bit mode.
+// be interrupted, so its cost grows with the start.
 func openM4A(f *os.File) (*source, error) {
 	dec, info, err := aacm4a.NewSeekableDecoder(f, m4a.WithMaxBoxBuffer(maxM4ABoxBytes))
 	if err != nil {
 		return nil, decodeError("decode_open_m4a", err)
-	}
-	total := info.PresentedSamples
-	if total == 0 {
-		// The file declares no length, or an edit list that presents nothing.
-		total = unknownFrames
 	}
 	// go-m4a clamps EncoderDelay to the media length the file declares, which a
 	// corrupt file can inflate past what the track holds; it cannot decode to
@@ -191,10 +186,10 @@ func openM4A(f *os.File) (*source, error) {
 	frameCount := int64(info.FrameCount)
 	skip := min(max(info.EncoderDelay, 0), frameCount*aaccodec.FrameSize)
 	seek := func(frame int64) (int64, error) {
-		// The decoder output is not edit-list aware: SeekTime puts the next byte at
-		// the decoded sample EncoderDelay + frame, the index the forward path
-		// discards to. A time beyond the end is past the end of the audio. frame is
-		// at most maxWindowFrames, so the time fits a time.Duration.
+		// SeekTime puts the next byte at the decoded sample EncoderDelay + frame,
+		// the index the forward path discards to. A time beyond the end is past the
+		// end of the audio. frame is at most maxWindowFrames, so the time fits a
+		// time.Duration.
 		ns := math.Round(float64(frame) / float64(info.SampleRate) * float64(time.Second))
 		if err := dec.SeekTime(time.Duration(ns)); err != nil {
 			if errors.Is(err, m4a.ErrOutOfRange) {
@@ -205,10 +200,11 @@ func openM4A(f *os.File) (*source, error) {
 		return frame, nil
 	}
 	return &source{
-		reader:      dec,
-		sampleRate:  info.SampleRate,
-		channels:    info.Channels,
-		totalFrames: total,
+		reader:     dec,
+		sampleRate: info.SampleRate,
+		channels:   info.Channels,
+		// PresentedSamples is 0 when the file declares no length or presents nothing.
+		totalFrames: cmp.Or(info.PresentedSamples, unknownFrames),
 		skipFrames:  skip,
 		seek:        seek,
 		expansion:   lossyExpansion,
