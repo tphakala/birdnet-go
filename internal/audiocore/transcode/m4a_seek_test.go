@@ -22,14 +22,12 @@ const (
 	m4aMidFileFrame = 40000
 	// noisyM4AWindowSeconds is the length of the noisy-window clip.
 	noisyM4AWindowSeconds = 3.0
-	// pnsMinCorrelation and pnsMaxLevelDiffDB are go-m4a's documented bounds for a
-	// seek into a stream that uses perceptual noise substitution
-	// (aacm4a/decoder.go, Decoder type comment).
-	pnsMinCorrelation = 0.96
-	pnsMaxLevelDiffDB = 0.1
-	noisyM4ANoiseAmp  = 0.2
-	noisyM4AToneAmp   = 0.2
-	noisyM4ASeed      = 11
+	noisyM4ANoiseAmp      = 0.2
+	noisyM4AToneAmp       = 0.2
+	noisyM4ASeed          = 11
+	// noisyM4ABitrateKbps is low enough for the encoder to use perceptual noise
+	// substitution, which it does not at 64 kbit/s and above.
+	noisyM4ABitrateKbps = 32
 	// hugeEncoderDelay is the largest media_time a version 0 edit list can carry.
 	hugeEncoderDelay = math.MaxInt32
 )
@@ -108,20 +106,34 @@ func TestOpenM4A_SeekPastTheEndLandsShort(t *testing.T) {
 	assert.Less(t, landed, src.totalFrames+1)
 }
 
-// patchEncoderDelay rewrites the media_time of the first version 0 elst entry.
+// Offsets of the first entry's fields in a version 0 elst box, from its type.
+const (
+	elstEditDurationOffset = 12 // after the type, version, flags and entry count
+	elstMediaTimeOffset    = elstEditDurationOffset + 4
+)
+
+// patchEncoderDelay rewrites the media_time of the first elst entry.
 func patchEncoderDelay(t *testing.T, data []byte, mediaTime uint32) []byte {
 	t.Helper()
-	const (
-		elstTypeLen   = 4
-		versionFlags  = 4
-		entryCount    = 4
-		segmentLength = 4
-	)
+	return patchElst(t, data, elstMediaTimeOffset, mediaTime)
+}
+
+// patchEditDuration rewrites the segment_duration of the first elst entry.
+func patchEditDuration(t *testing.T, data []byte, duration uint32) []byte {
+	t.Helper()
+	return patchElst(t, data, elstEditDurationOffset, duration)
+}
+
+// patchElst rewrites the 32-bit field at offset from the type of a version 0 elst
+// box.
+func patchElst(t *testing.T, data []byte, offset int, value uint32) []byte {
+	t.Helper()
+	const elstTypeLen = 4
 	idx := bytes.Index(data, []byte("elst"))
 	require.GreaterOrEqual(t, idx, 0, "the fixture carries an edit list")
 	require.Zero(t, data[idx+elstTypeLen], "only version 0 edit lists are patched")
 	out := bytes.Clone(data)
-	binary.BigEndian.PutUint32(out[idx+elstTypeLen+versionFlags+entryCount+segmentLength:], mediaTime)
+	binary.BigEndian.PutUint32(out[idx+offset:], value)
 	return out
 }
 
@@ -162,26 +174,29 @@ func TestOpenM4A_ClampsAHugeEncoderDelay(t *testing.T) {
 	assert.Truef(t, errors.Is(err, ErrEmptyRange) || errors.Is(err, ErrUndecodableSource), "got %v", err)
 }
 
-// A noisy clip is coded with perceptual noise substitution, which a seek cannot
-// reconstruct, so the window matches the linear decode only within go-m4a's
-// documented bounds.
-func TestDecode_M4ANoisyWindowWithinPNSTolerance(t *testing.T) {
+// A noisy clip at a low bitrate is coded with perceptual noise substitution,
+// whose noise generator runs across the whole stream. A seek must carry its state
+// along for the window to equal the linear decode.
+func TestDecode_M4ANoisyWindowsMatchTheLinearDecode(t *testing.T) {
 	t.Parallel()
 
 	src := noisePlusTone(noisyM4ASeed, testRate, int(noisyM4AWindowSeconds*testRate), 0, noisyM4ANoiseAmp, noisyM4AToneAmp)
 	path := filepath.Join(t.TempDir(), "noisy.m4a")
-	writeEncoded(t, audioformat.AAC, lossyBitrateKbps, path, src, testRate)
+	writeEncoded(t, audioformat.AAC, noisyM4ABitrateKbps, path, src, testRate)
+	assertWindowsMatchLinear(t, path, []int64{1, 5 * aaccodec.FrameSize, m4aMidFileFrame, int64(decodedFrames(t, path)) - 1})
+}
 
+// An edit list that presents nothing leaves the length unknown, so the clip
+// decodes to its end instead of being reported as empty.
+func TestOpenM4A_EmptyEditKeepsTheLengthUnknown(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "empty-edit.m4a")
+	writeBytes(t, path, patchEditDuration(t, cleanM4ABytes(t), 0))
+	require.Zero(t, m4aInfoOf(t, path).PresentedSamples, "the patch must reach Info.PresentedSamples")
+
+	assert.Equal(t, int64(unknownFrames), openTestSource(t, path).totalFrames)
 	whole, err := decode(t.Context(), path, nil, 0)
 	require.NoError(t, err)
-
-	const start = m4aMidFileFrame
-	win, err := decode(t.Context(), path, &window{Start: float64(start) / testRate, Duration: float64(seekWindowFrames) / testRate}, 0)
-	require.NoError(t, err)
-	require.Equal(t, seekWindowFrames, win.Frames(), "the window length is exact")
-
-	want := bytesInt16(whole.Data[start*bytesPerSample : (start+seekWindowFrames)*bytesPerSample])
-	got := bytesInt16(win.Data)
-	assert.GreaterOrEqual(t, correlation(want, got), pnsMinCorrelation, "correlation with the linear decode")
-	assert.InDelta(t, 0, 20*math.Log10(rmsFloat64(channelOf(got, 1, 0))/rmsFloat64(channelOf(want, 1, 0))), pnsMaxLevelDiffDB, "level against the linear decode")
+	assert.GreaterOrEqual(t, whole.Frames(), int(testSeconds*testRate), "all of the audio is decoded")
 }

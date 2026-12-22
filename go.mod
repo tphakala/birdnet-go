@@ -41,15 +41,15 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/mysql v0.45.0
-	github.com/tphakala/go-aac v0.7.2
+	github.com/tphakala/go-aac v0.8.0
 	github.com/tphakala/go-audio-dsp v0.12.0
 	github.com/tphakala/go-audio-resampler v1.9.0
 	github.com/tphakala/go-audio-stream v0.6.0
-	github.com/tphakala/go-flac v1.4.0
+	github.com/tphakala/go-flac v1.5.0
 	github.com/tphakala/go-hls v0.1.0
-	github.com/tphakala/go-m4a v0.9.0
+	github.com/tphakala/go-m4a v0.10.0
 	github.com/tphakala/go-mp3 v0.4.0
-	github.com/tphakala/go-opus v1.4.0
+	github.com/tphakala/go-opus v1.5.0
 	github.com/tphakala/go-tflite v0.2.2-0.20260514101223-29408e53fff7
 	github.com/tphakala/go-wav v1.1.1
 	github.com/yalue/onnxruntime_go v1.38.0
@@ -59,7 +59,7 @@ require (
 	golang.org/x/net v0.63.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.44.0
 	golang.org/x/time v0.16.0
 	google.golang.org/api v0.316.0
@@ -153,7 +153,7 @@ require (
 	github.com/tidwall/rtree v1.11.1 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
-	github.com/tphakala/simd v1.16.0 // indirect
+	github.com/tphakala/simd v1.19.0 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasttemplate v1.2.2 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect

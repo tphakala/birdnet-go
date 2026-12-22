@@ -170,19 +170,20 @@ func openOpus(f *os.File) (*source, error) {
 // openM4A opens an AAC-LC source in an MP4 container through go-m4a's seekable
 // decoder, which rejects a non-AAC or HE-AAC track. The decoder is not edit-list
 // aware, so the priming samples are skipped through skipFrames and the padding
-// after the declared duration is cut by totalFrames. A window that starts after
-// frame 0 seeks by time, which handles the AAC pre-roll.
+// after the presented audio is cut by totalFrames. A window that starts after
+// frame 0 seeks by time, which gives the same samples as a linear decode. The
+// first Read after the seek parses every access unit before the window and cannot
+// be interrupted, so its cost grows with the start: about 1.3 s for the end of a
+// 20 minute clip on a Raspberry Pi 4 in 32-bit mode.
 func openM4A(f *os.File) (*source, error) {
 	dec, info, err := aacm4a.NewSeekableDecoder(f, m4a.WithMaxBoxBuffer(maxM4ABoxBytes))
 	if err != nil {
 		return nil, decodeError("decode_open_m4a", err)
 	}
-	total := int64(unknownFrames)
-	if info.Duration > 0 {
-		frames := math.Round(info.Duration.Seconds() * float64(info.SampleRate))
-		if frames <= maxWindowFrames {
-			total = int64(frames)
-		}
+	total := info.PresentedSamples
+	if total == 0 {
+		// The file declares no length, or an edit list that presents nothing.
+		total = unknownFrames
 	}
 	// go-m4a clamps EncoderDelay to the media length the file declares, which a
 	// corrupt file can inflate past what the track holds; it cannot decode to
