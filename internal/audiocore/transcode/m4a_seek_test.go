@@ -31,6 +31,8 @@ const (
 	// perceptual noise substitution, which it does not use on that clip at
 	// 64 kbit/s and above.
 	noisyM4ABitrateKbps = 32
+	// bitsPerKilobit converts a kbit/s bitrate to the bit/s go-aac takes.
+	bitsPerKilobit = 1000
 	// hugeEncoderDelay is the largest media_time a version 0 edit list can carry.
 	hugeEncoderDelay = math.MaxInt32
 )
@@ -158,7 +160,7 @@ func TestDecode_M4ANoisyWindowsMatchTheLinearDecode(t *testing.T) {
 	src := noisePlusTone(noisyM4ASeed, testRate, int(noisyM4AWindowSeconds*testRate), 0, noisyM4ANoiseAmp, noisyM4AToneAmp)
 	// Without noise substitution the windows match even when a seek drops the state.
 	enc, err := aacpcm.NewEncoder(io.Discard, aacpcm.Config{
-		SampleRate: testRate, BitDepth: 16, Channels: 1, Bitrate: noisyM4ABitrateKbps * 1000,
+		SampleRate: testRate, BitDepth: outputBitDepth, Channels: 1, Bitrate: noisyM4ABitrateKbps * bitsPerKilobit,
 	})
 	require.NoError(t, err)
 	_, err = enc.Write(int16Bytes(src))
