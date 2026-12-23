@@ -2454,12 +2454,12 @@ func buildTimeOfDayConditions(filters *SearchFilters, sc *suncalc.SunCalc, db *g
 	// and sunset shift enough within a week to flip a window across midnight).
 	for date := range wallclock.Dates(startDate, endDate) {
 		dateStr := date.String()
-		// Local midnight of the date in loc. GetSunEventTimes keys its cache on this
-		// instant's date in the observer's zone, so a loc that differs from that zone
-		// can select a neighboring date's sun events.
-		// DayBounds resolves a skipped midnight onto its own date.
+		// Local midnight of the date in loc. DayBounds resolves a skipped midnight
+		// onto its own date. The lookup is then anchored on local noon of that date
+		// (see sunEventAnchor), which is also what the per-row label
+		// (getSunEventsForDate) uses, so the filter and the label never disagree.
 		dayStart, _ := wallclock.DayBounds(date, loc)
-		sunTimes, err := sc.GetSunEventTimes(dayStart)
+		sunTimes, err := sc.GetSunEventTimes(sunEventAnchor(dayStart))
 		if err != nil {
 			GetLogger().Warn("Could not get sun times for date, skipping for TimeOfDay filter",
 				logger.String("date", dateStr),
@@ -2470,14 +2470,21 @@ func buildTimeOfDayConditions(filters *SearchFilters, sc *suncalc.SunCalc, db *g
 		// buildTimeOfDayClause handles windows and daytime spans that cross midnight
 		// (for example a high-latitude summer sunset whose local wall-clock falls after
 		// 00:00), which a naive start<=end range test silently drops or inverts.
+		//
+		// sunTimes carries its wall clock in the station's coordinate-derived timezone
+		// (see suncalc.NewSunCalc), which does not necessarily match loc, the zone
+		// notes.time is written in (time.Local in production). Every bound must
+		// therefore be converted into loc before formatting - otherwise the two wall
+		// clocks are compared as if they were the same, shifting the filter by whatever
+		// offset separates the two zones.
 		query, args, ok := buildTimeOfDayClause(filters.TimeOfDay, &timeOfDayBounds{
 			date:         dateStr,
-			sunrise:      sunTimes.Sunrise.Format(time.TimeOnly),
-			sunset:       sunTimes.Sunset.Format(time.TimeOnly),
-			sunriseStart: sunTimes.Sunrise.Add(-window).Format(time.TimeOnly),
-			sunriseEnd:   sunTimes.Sunrise.Add(window).Format(time.TimeOnly),
-			sunsetStart:  sunTimes.Sunset.Add(-window).Format(time.TimeOnly),
-			sunsetEnd:    sunTimes.Sunset.Add(window).Format(time.TimeOnly),
+			sunrise:      sunTimes.Sunrise.In(loc).Format(time.TimeOnly),
+			sunset:       sunTimes.Sunset.In(loc).Format(time.TimeOnly),
+			sunriseStart: sunTimes.Sunrise.Add(-window).In(loc).Format(time.TimeOnly),
+			sunriseEnd:   sunTimes.Sunrise.Add(window).In(loc).Format(time.TimeOnly),
+			sunsetStart:  sunTimes.Sunset.Add(-window).In(loc).Format(time.TimeOnly),
+			sunsetEnd:    sunTimes.Sunset.Add(window).In(loc).Format(time.TimeOnly),
 		})
 		if !ok {
 			// Should not happen due to sanitise, but skip if it does
@@ -2492,6 +2499,33 @@ func buildTimeOfDayConditions(filters *SearchFilters, sc *suncalc.SunCalc, db *g
 		logger.Int("day_range", dayCount))
 
 	return conditions, nil
+}
+
+// sunEventAnchorHour is the hour-of-day used to pick which station-local date a
+// server-local calendar date's sun events are taken from. See sunEventAnchor.
+const sunEventAnchorHour = 12
+
+// sunEventAnchor returns the instant whose sun events represent a whole
+// server-local calendar date.
+//
+// notes.date is written in time.Local (the server process's OS timezone) while
+// SunCalc re-derives the calendar date in the station's coordinate-derived zone
+// (see suncalc.NewSunCalc/resolveTimezone). When the two zones differ, one
+// server-local date genuinely spans two station dates, so no single lookup is
+// right for every row on it. Server-local midnight is the worst pick: it sits on
+// the boundary and lands on the neighbouring station date whenever the station
+// is behind the server. Local noon is the day's midpoint, so it always resolves
+// to the station date covering the larger share of that day's rows.
+//
+// The value matters less than the fact that both sides use it: the SQL filter
+// (buildTimeOfDayConditions) and the per-row label (getSunEventsForDate) must
+// resolve the same sun events for a given notes.date, or a detection can be
+// returned by the "sunset" filter while being labelled "day".
+func sunEventAnchor(localDate time.Time) time.Time {
+	// Build noon on the calendar date directly rather than adding 12h to its
+	// midnight, which lands at 11:00 or 13:00 across a DST transition.
+	return time.Date(localDate.Year(), localDate.Month(), localDate.Day(),
+		sunEventAnchorHour, 0, 0, 0, localDate.Location())
 }
 
 // timeOfDayBounds carries the "HH:MM:SS" clock strings buildTimeOfDayClause needs
@@ -2715,7 +2749,7 @@ func (ds *DataStore) SearchDetections(filters *SearchFilters) ([]DetectionRecord
 			// Get or calculate sun times for this date, then delegate the
 			// sunrise/sunset/day/night classification to the shared,
 			// midnight-safe helper so every call site stays in lockstep.
-			sunEvents, err := ds.getSunEventsForDate(scanned.Date, timestamp)
+			sunEvents, err := ds.getSunEventsForDate(scanned.Date, time.Local)
 			if err == nil {
 				timeOfDay = suncalc.ClassifyTimeOfDay(timestamp, &sunEvents)
 			}
@@ -2746,12 +2780,41 @@ func (ds *DataStore) SearchDetections(filters *SearchFilters) ([]DetectionRecord
 	return results, int(total), nil
 }
 
-// getSunEventsForDate retrieves sun times for the date of timestamp; dateStr only labels the
-// error. It relies on the SunCalc's own per-date cache, which follows the live station location;
-// caching here by date string alone would keep serving the previous location's times after a
-// location change.
-func (ds *DataStore) getSunEventsForDate(dateStr string, timestamp time.Time) (suncalc.SunEventTimes, error) {
-	sunTimes, err := ds.SunCalc.GetSunEventTimes(timestamp)
+// getSunEventsForDate retrieves sun times for a calendar date written in loc.
+//
+// loc is the zone notes.date is written in - time.Local in production. It is a
+// parameter for the same reason buildTimeOfDayConditions takes one: a test can
+// then pin a zone without writing the time.Local global, which races with any
+// goroutine calling time.Now.
+//
+// The lookup is anchored on the date itself rather than on any one row's
+// timestamp. This used to memoize per date while deriving the value from a row's
+// timestamp, which made the whole date's events depend on which row happened to
+// be scanned first - two rows on the same date could seed different events across
+// queries, and neither necessarily matched the bounds the SQL filter
+// (buildTimeOfDayConditions) built for that date. Both sides now go through
+// sunEventAnchor, so the filter and the label always agree.
+//
+// There is deliberately no cache here: it relies on the SunCalc's own per-date
+// cache, which follows the live station location; caching here by date string
+// alone would keep serving the previous location's times after a location change.
+func (ds *DataStore) getSunEventsForDate(dateStr string, loc *time.Location) (suncalc.SunEventTimes, error) {
+	date, err := wallclock.ParseDate(dateStr)
+	if err != nil {
+		return suncalc.SunEventTimes{}, errors.New(err).
+			Component("datastore").
+			Category(errors.CategoryValidation).
+			Context("operation", "get_sun_events_for_date").
+			Context("date", dateStr).
+			Build()
+	}
+
+	// Resolve the date exactly as buildTimeOfDayConditions does: DayBounds puts a
+	// skipped midnight back on its own date (time.ParseInLocation would return the
+	// previous date in zones whose DST transition is at 00:00), and sunEventAnchor
+	// then takes noon of it. Both sides must agree - see sunEventAnchor.
+	dayStart, _ := wallclock.DayBounds(date, loc)
+	sunTimes, err := ds.SunCalc.GetSunEventTimes(sunEventAnchor(dayStart))
 	if err != nil {
 		return suncalc.SunEventTimes{}, errors.New(err).
 			Component("datastore").

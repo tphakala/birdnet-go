@@ -86,3 +86,33 @@ describe('RecordingCard download link', () => {
     expect(link.getAttribute('href')).toBe('/api/v2/audio/7');
   });
 });
+
+describe('RecordingCard reference sounds link', () => {
+  afterEach(() => cleanup());
+
+  const referenceLink = () =>
+    screen.queryByRole('link', { name: /detections\.detail\.aria\.compareSounds/ });
+
+  it('links to the species All About Birds sounds page', () => {
+    renderTyped(RecordingCard, {
+      props: { detection: { ...detection, commonName: 'Common Poorwill' }, speciesName: 'Dog' },
+    });
+
+    const link = referenceLink();
+    expect(link?.getAttribute('href')).toBe(
+      'https://www.allaboutbirds.org/guide/Common_Poorwill/sounds'
+    );
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  // A blank common name would build a guide URL for a page that does not exist,
+  // so the link is omitted rather than rendered broken.
+  it('omits the link when the detection has no common name', () => {
+    renderTyped(RecordingCard, {
+      props: { detection: { ...detection, commonName: '   ' }, speciesName: 'Dog' },
+    });
+
+    expect(referenceLink()).toBeNull();
+  });
+});

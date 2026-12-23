@@ -661,6 +661,8 @@
       "collapseDetails": "Recolher detalhes para {species}",
       "playAudio": "Reproduzir áudio para {species}",
       "viewDetails": "Ver detalhes para {species}",
+      "detectionDetail": "Detalhe da deteção",
+      "detectionDetailFor": "Detalhe da deteção de {species}",
       "unknownSpecies": "Espécie desconhecida",
       "clickToCollapse": "Clique para recolher"
     },
@@ -810,7 +812,8 @@
         "ignoreSpecies": "Ignorar espécie",
         "lockDetection": "Bloquear detecção",
         "unlockDetection": "Desbloquear detecção",
-        "deleteDetection": "Excluir detecção"
+        "deleteDetection": "Excluir detecção",
+        "compareSounds": "Sons de referência"
       },
       "noDetections": "Nenhuma detecção recente",
       "errors": {
@@ -914,6 +917,7 @@
       "hourly": "Resultados por hora às {hour}:00 em {date}",
       "hourlyRange": "Resultados por hora de {startHour}:00 a {endHour}:00 em {date}",
       "species": "Resultados para {species} em {date}",
+      "speciesAll": "Resultados para {species}",
       "search": "Resultados da pesquisa para \"{query}\"",
       "allDetections": "Todas as detecções em {date}"
     },
@@ -945,6 +949,9 @@
         "modelPick": "escolha do modelo"
       },
       "aria": {
+        "compareSounds": "Ouvir gravações de identificação de {name} no All About Birds (abre numa nova aba)",
+        "viewOnAllAboutBirds": "Ver {name} no All About Birds (abre numa nova aba)",
+        "viewOnWikipedia": "Ver {name} na Wikipédia (abre numa nova aba)",
         "scientificName": "Nome científico",
         "classificationBadges": "Distintivos de classificação da espécie",
         "confidence": "Confiança da detecção {confidence}%",
@@ -1235,7 +1242,10 @@
     },
     "media": {
       "title": "Gravação e espectrograma",
-      "clipHint": "Clique e arraste no espectrograma para selecionar um intervalo para exportação"
+      "clipHint": "Clique e arraste no espectrograma para selecionar um intervalo para exportação",
+      "compareSounds": "Sons de referência",
+      "viewOnAllAboutBirds": "All About Birds",
+      "viewOnWikipedia": "Wikipédia"
     },
     "environmental": {
       "title": "Condições ambientais"
@@ -2266,9 +2276,13 @@
       "speciesList": "Lista de espécies",
       "switchToGrid": "Mudar para visualização em grade",
       "switchToList": "Mudar para visualização em lista",
+      "openAllAboutBirds": "Ver esta espécie no All About Birds",
+      "openWikipedia": "Ver esta espécie na Wikipédia",
+      "viewDetections": "Ver todas as deteções de {species}",
       "noSpeciesFound": "Nenhuma espécie encontrada que corresponda aos seus filtros.",
       "headers": {
         "species": "Espécie",
+        "links": "Ligações",
         "detections": "Detecções",
         "avgConfidence": "Confiança média",
         "maxConfidence": "Confiança máx.",

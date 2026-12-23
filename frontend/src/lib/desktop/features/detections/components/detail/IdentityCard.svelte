@@ -10,14 +10,29 @@
   species name is set in smaller type instead of taking a second line.
 -->
 <script lang="ts">
-  import { Calendar, Camera, Clock, ListTree, Moon, Sun, Sunrise, Sunset } from '@lucide/svelte';
+  import {
+    Calendar,
+    Camera,
+    Clock,
+    ExternalLink,
+    ListTree,
+    Moon,
+    Sun,
+    Sunrise,
+    Sunset,
+  } from '@lucide/svelte';
   import ConfidenceCircle from '$lib/desktop/components/data/ConfidenceCircle.svelte';
   import Button from '$lib/desktop/components/ui/Button.svelte';
   import VerificationBadges from '$lib/desktop/components/ui/VerificationBadges.svelte';
   import { handleBirdImageError } from '$lib/desktop/components/ui/image-utils.js';
   import SourceBadge from '$lib/desktop/features/dashboard/components/SourceBadge.svelte';
-  import { t } from '$lib/i18n';
+  import { getLocale, t } from '$lib/i18n';
   import type { ImageAttribution } from '$lib/types/detection.types';
+  import {
+    getAllAboutBirdsUrl,
+    getWikipediaUrl,
+    hasSpeciesReferenceName,
+  } from '$lib/utils/speciesLinks';
   import { buildAppUrl } from '$lib/utils/urlHelpers';
   import DetailCard from './DetailCard.svelte';
   import { formatPercent, replacedModelPick, toPercent } from './detailFormat';
@@ -139,6 +154,12 @@
   function showPredictions() {
     if (hasPredictions) onShowPredictions();
   }
+
+  // Both reference sites are addressed by common name, so the links are left out
+  // when the detection carries none rather than pointing at a page that does not
+  // exist. They share the actions row, which is always rendered, so the card
+  // keeps its one height either way.
+  let hasReferenceLinks = $derived(hasSpeciesReferenceName(detection.commonName));
 </script>
 
 <DetailCard padding="even">
@@ -250,6 +271,30 @@
             <ListTree class="size-3.5" />
             {predictionsLabel}
           </Button>
+          {#if hasReferenceLinks}
+            <div class="dd-identity-references">
+              <a
+                href={getAllAboutBirdsUrl(detection.commonName)}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="dd-identity-reference focus-ring"
+                aria-label={t('detections.detail.aria.viewOnAllAboutBirds', { name: displayName })}
+              >
+                <ExternalLink class="size-3.5" />
+                <span>{t('detections.media.viewOnAllAboutBirds')}</span>
+              </a>
+              <a
+                href={getWikipediaUrl(displayName, getLocale(), detection.commonName)}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="dd-identity-reference focus-ring"
+                aria-label={t('detections.detail.aria.viewOnWikipedia', { name: displayName })}
+              >
+                <span class="dd-identity-reference-wikipedia" aria-hidden="true">W</span>
+                <span>{t('detections.media.viewOnWikipedia')}</span>
+              </a>
+            </div>
+          {/if}
         </div>
       </div>
     </div>
@@ -495,6 +540,40 @@
   .dd-identity-actions {
     display: flex;
     flex: 0 0 auto;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .dd-identity-references {
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    min-width: 0;
+  }
+
+  .dd-identity-reference {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--color-base-content);
+    opacity: 0.6;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: opacity 0.15s ease;
+  }
+
+  .dd-identity-reference:hover {
+    opacity: 1;
+    text-decoration: underline;
+  }
+
+  .dd-identity-reference-wikipedia {
+    font-family: serif;
+    font-weight: 700;
+    font-size: 0.75rem;
+    line-height: 1;
   }
 
   /* Date, time, time of day and source. In a wide card they are one row; in a
