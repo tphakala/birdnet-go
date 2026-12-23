@@ -16,6 +16,7 @@
   import Kbd from '$lib/desktop/components/ui/Kbd.svelte';
   import { shortcutTitle, type ShortcutHint } from '$lib/utils/keyboard';
   import { buildAppUrl } from '$lib/utils/urlHelpers';
+  import { buildSpeciesDetectionUrl } from '$lib/utils/detectionUrls';
   import { stepBlockedLabel } from './detailFormat';
   import { formatCalendarDate } from './detailTime';
   import type { DetectionNeighbors } from './detailTypes';
@@ -30,6 +31,7 @@
 
   interface Props {
     speciesName: string;
+    scientificName: string;
     date: string;
     time: string;
     /** The neighbours of the detection; null until they are known. */
@@ -55,6 +57,7 @@
 
   let {
     speciesName,
+    scientificName,
     date,
     time,
     neighbors,
@@ -69,6 +72,7 @@
   let speciesModifierKeys = $derived(shortcutHints?.olderSpecies?.keys.slice(0, -1) ?? []);
 
   const listUrl = buildAppUrl('/ui/detections');
+  const speciesUrl = $derived(buildSpeciesDetectionUrl(scientificName, date));
 
   function blockClick(event: MouseEvent) {
     event.preventDefault();
@@ -120,7 +124,12 @@
       </a>
     </li>
     <li class="dd-nav-item dd-nav-item-species">
-      <span class="dd-nav-crumb dd-nav-crumb-species">{speciesName}</span>
+      <a
+        class="dd-nav-crumb dd-nav-crumb-species dd-nav-crumb-link focus-ring"
+        href={speciesUrl}
+        onclick={handleAppLinkClick}
+        title={speciesName}
+      >{speciesName}</a>
     </li>
     <li class="dd-nav-item" aria-current="page">
       <span class="dd-nav-crumb dd-nav-crumb-time">{formatCalendarDate(date)} {time}</span>
@@ -250,6 +259,12 @@
   .dd-nav-crumb-species {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .dd-nav-crumb-link:hover {
+    color: var(--color-base-content);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
   }
 
   .dd-nav-crumb-time {
