@@ -60,7 +60,7 @@ BirdNET configuration
 | `birdnet.debug` | boolean | true to enable debug mode |
 | `birdnet.sensitivity` | number | birdnet analysis sigmoid sensitivity |
 | `birdnet.threshold` | number | threshold for prediction confidence to report |
-| `birdnet.overlap` | number | birdnet analysis overlap between chunks |
+| `birdnet.overlap` | number | analysis overlap in seconds; the web UI sets it from the false positive filter level, not meant to be changed by hand |
 | `birdnet.longitude` | number | longitude of recording location for prediction filtering |
 | `birdnet.latitude` | number | latitude of recording location for prediction filtering |
 | `birdnet.locationconfigured` | boolean | true when location has been explicitly configured by the user |

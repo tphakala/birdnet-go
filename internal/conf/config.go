@@ -1355,7 +1355,7 @@ type BirdNETConfig struct {
 	Debug               bool                `yaml:"debug" json:"debug"`                                                 // true to enable debug mode
 	Sensitivity         float64             `yaml:"sensitivity" json:"sensitivity"`                                     // birdnet analysis sigmoid sensitivity
 	Threshold           float64             `yaml:"threshold" json:"threshold"`                                         // threshold for prediction confidence to report
-	Overlap             float64             `yaml:"overlap" json:"overlap"`                                             // birdnet analysis overlap between chunks
+	Overlap             float64             `yaml:"overlap" json:"overlap"`                                             // analysis overlap in seconds; the web UI sets it from the false positive filter level, not meant to be changed by hand
 	Longitude           float64             `yaml:"longitude" json:"longitude"`                                         // longitude of recording location for prediction filtering
 	Latitude            float64             `yaml:"latitude" json:"latitude"`                                           // latitude of recording location for prediction filtering
 	LocationConfigured  bool                `yaml:"locationconfigured" json:"locationConfigured"`                       // true when location has been explicitly configured by the user

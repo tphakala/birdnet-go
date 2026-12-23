@@ -452,7 +452,7 @@
         },
         "overlap": {
           "type": "number",
-          "description": "birdnet analysis overlap between chunks"
+          "description": "analysis overlap in seconds; the web UI sets it from the false positive filter level, not meant to be changed by hand"
         },
         "longitude": {
           "type": "number",

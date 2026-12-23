@@ -7,7 +7,7 @@ import (
 	"github.com/tphakala/birdnet-go/internal/conf"
 )
 
-// AnalysisBaseClipLength is the reference clip length that the user-configured
+// AnalysisBaseClipLength is the reference clip length that the configured
 // birdnet.overlap value is defined against. Overlap is expressed as seconds of
 // overlap on the 3-second BirdNET v2.4 window (validated range 0..2.99s), and
 // is scaled proportionally for models with a different clip length so the
@@ -54,10 +54,14 @@ func overlapToBytes(overlap time.Duration, sampleRate int) int {
 	return samples * frame
 }
 
-// ConfiguredBaseOverlap returns the user-configured birdnet.overlap as a
-// duration on the AnalysisBaseClipLength window. It returns 0 for nil settings.
-// This is the configured value only; the overlap the pipeline actually uses
-// comes from the published cadence plan (Orchestrator.EffectiveBaseOverlap).
+// ConfiguredBaseOverlap returns the configured birdnet.overlap as a duration on
+// the AnalysisBaseClipLength window. It returns 0 for nil settings. This is the
+// configured value only; the overlap the pipeline actually uses comes from the
+// published cadence plan (Orchestrator.EffectiveBaseOverlap).
+//
+// Users are not expected to change birdnet.overlap by hand. The settings page sets
+// it from the false positive filter level, and that level is the setting to change.
+// A value set by hand still takes effect.
 func ConfiguredBaseOverlap(s *conf.Settings) time.Duration {
 	if s == nil {
 		return 0
