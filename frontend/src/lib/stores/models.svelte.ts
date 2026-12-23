@@ -23,6 +23,13 @@ export interface BackendModel {
   registryId?: string;
   name: string;
   category: string;
+  /**
+   * Broad group the model detects ("bird" or "bat"), from the classifier
+   * registry. Read it, not `category` (the catalog category, where multi-taxa
+   * models are "wildlife"), to tell whether a model is a bird model. Absent on a
+   * server that predates the field and for a model outside every group.
+   */
+  taxonGroup?: string;
   minSampleRate?: number;
   recommendedSampleRate?: number;
   /**
@@ -54,7 +61,7 @@ export const DEFAULT_MODEL_ID = 'birdnet';
  * empty (N=0: no model enabled).
  */
 const FALLBACK_MODELS: BackendModel[] = [
-  { id: DEFAULT_MODEL_ID, name: 'BirdNET v2.4', category: 'bird' },
+  { id: DEFAULT_MODEL_ID, name: 'BirdNET v2.4', category: 'bird', taxonGroup: 'bird' },
 ];
 
 type ModelsFetchState = 'idle' | 'loading' | 'loaded' | 'error';
