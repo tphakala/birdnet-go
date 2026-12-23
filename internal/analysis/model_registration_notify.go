@@ -8,6 +8,7 @@ import (
 
 	"github.com/tphakala/birdnet-go/internal/logger"
 	"github.com/tphakala/birdnet-go/internal/notification"
+	"github.com/tphakala/birdnet-go/internal/privacy"
 )
 
 // modelNotRegisteredRenotifyInterval is how long the same source-and-models
@@ -51,6 +52,10 @@ func notifyModelsNotRegistered(sourceID, sourceName string, modelIDs []string) {
 	if svc == nil {
 		return
 	}
+
+	// A display name can be a pasted connection string, and this notification
+	// puts it in its title, body and i18n params.
+	sourceName = privacy.RedactURLCredentials(sourceName)
 
 	models := strings.Join(modelIDs, ", ")
 	// Key the suppression window by the unique source ID, not the display name: display

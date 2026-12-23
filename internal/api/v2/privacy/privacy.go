@@ -160,13 +160,17 @@ func sourceRef(id uint, loaded map[uint]*entities.AudioSource) *SourceRef {
 	return &SourceRef{ID: id, Name: sourceName(id, loaded[id])}
 }
 
-// sourceName returns the display name with stream URL credentials removed, or
+// sourceName returns the display name with its credentials removed, or
 // source-<id> when there is no usable display name. The stored URI and node name
 // are never used.
+//
+// RedactURLCredentials rather than SanitizeStreamUrls, because the latter only
+// matches the stream protocols, so a name pasted with any other scheme kept its
+// credentials, and it leaves credentials in the query untouched.
 func sourceName(id uint, src *entities.AudioSource) string {
 	if src != nil && src.DisplayName != nil {
 		if name := strings.TrimSpace(*src.DisplayName); name != "" {
-			return privacy.SanitizeStreamUrls(name)
+			return privacy.RedactURLCredentials(name)
 		}
 	}
 	return fmt.Sprintf("source-%d", id)
