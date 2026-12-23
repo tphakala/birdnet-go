@@ -696,6 +696,32 @@ func TestContentDispositionFilename(t *testing.T) {
 	}
 }
 
+func TestSetAudioContentDispositionFallback(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		filename string
+		want     string
+	}{
+		{"stored clip with control character", "bird\tcall.M4A", "recording.m4a"},
+		{"processed clip with control character", "bird\tcall.wav", "recording.wav"},
+		{"path separators", "private\\clip.flac", "recording.flac"},
+		{"invalid UTF-8", "bird\xff.m4a", "recording.m4a"},
+		{"control character in extension", "clip.wav\r\n", "recording"},
+		{"unknown extension in unsafe name", "bird\ncall.unknown", "recording"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			ctx := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/api/v2/audio/42", http.NoBody), rec)
+
+			setAudioContentDisposition(ctx, tc.filename)
+
+			assert.Equal(t, "inline; filename*=UTF-8''"+tc.want, rec.Header().Get(echo.HeaderContentDisposition))
+		})
+	}
+}
+
 func TestTranslateAudioServeErrorClearsHeadersBeforeCommittedJSON(t *testing.T) {
 	e, controller, _ := setupMediaTestEnvironment(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/media/audio/test.wav", http.NoBody)
