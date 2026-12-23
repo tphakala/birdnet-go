@@ -58,6 +58,8 @@ func isPrivateModeExempt(method, path string) bool {
 		return true
 	case method == http.MethodPost && path == hlsBase+audioapi.HLSHeartbeatPath:
 		return true
+	case method == http.MethodGet && path == hlsBase+audioapi.HLSSpectrumPath:
+		return true
 	case method == http.MethodGet && path == hlsBase+audioapi.HLSStatusPath:
 		return true
 	case method == http.MethodGet && path == hlsTokenBase+audioapi.HLSPlaylistPath:

@@ -10,6 +10,7 @@
 <script lang="ts">
   import Hls from 'hls.js';
   import { ReconnectingEventSource } from '$lib/utils/ReconnectingEventSource';
+  import { LiveSpectrum } from '$lib/utils/liveSpectrum';
   import { onMount } from 'svelte';
 
   import { Radio, AlertCircle, Loader2, Play, Maximize, Minimize, Mic } from '@lucide/svelte';
@@ -90,6 +91,7 @@
   // Internal state
   let hls: Hls | null = null;
   let audioElement = $state<HTMLAudioElement | null>(null);
+  let liveSpectrum = $state.raw<LiveSpectrum | null>(null);
   let eventSource: ReconnectingEventSource | null = null;
   let heartbeatTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   let abortController: AbortController | null = null;
@@ -185,6 +187,7 @@
         status: string;
         stream_token: string;
         playlist_url: string;
+        spectrum_url?: string;
         playlist_ready: boolean;
       }>(`/api/v2/streams/hls/${encodedSourceId}/start`, {
         method: 'POST',
@@ -201,6 +204,13 @@
       // Create audio element
       audioElement = new globalThis.Audio();
       audioElement.crossOrigin = 'anonymous';
+      if (data.spectrum_url) {
+        liveSpectrum = new LiveSpectrum(
+          buildAppUrl(data.spectrum_url),
+          audioElement,
+          () => hls?.playingDate ?? null
+        );
+      }
 
       // Audio element debug listeners for buffer underrun diagnosis
       let hasStalled = false;
@@ -528,6 +538,8 @@
     stopHeartbeat();
     disconnectDetectionStream();
     currentWallClockAtPlayhead = 0;
+    liveSpectrum?.close();
+    liveSpectrum = null;
     spectro.disconnect();
 
     if (hls) {
@@ -852,6 +864,8 @@
         <SpectrogramCanvas
           analyser={spectro.analyser}
           frequencyData={spectro.frequencyData}
+          {liveSpectrum}
+          spectrumGainDb={gainDb}
           sampleRate={spectro.sampleRate}
           fftSize={spectro.fftSize}
           {frequencyRange}

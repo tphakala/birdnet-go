@@ -98,6 +98,8 @@ type Handler struct {
 	// audioLevelChan is the live audio-level channel injected by the parent server
 	// via SetAudioLevelChan after construction.
 	audioLevelChan chan audiocore.AudioLevelData
+
+	spectrumClients spectrumAdmission
 }
 
 // New constructs the audio/streaming domain handler around the shared core and

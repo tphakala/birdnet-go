@@ -12,6 +12,7 @@ const HLS_LOAD_FAILED = t('media.audio.hlsLoadFailed');
 const HLS_NOT_SUPPORTED = t('media.audio.hlsNotSupported');
 const PLAY_LABEL = t('media.audio.play');
 const STOP_LABEL = t('media.audio.stop');
+const LOADING_LABEL = t('common.loading');
 // STORAGE_KEY mirrors the auto-start preference key in MiniSpectrogram.svelte.
 const STORAGE_KEY = 'birdnet-spectrogram-active';
 
@@ -22,11 +23,34 @@ const mocks = vi.hoisted(() => ({
   tryLoadHls: vi.fn(),
   canPlayHls: vi.fn(),
   fetchWithCSRF: vi.fn(),
+  getAudioContext: vi.fn(),
+  isAudioContextSupported: vi.fn(),
+  spectrumStart: vi.fn(),
+  spectrumClose: vi.fn(),
+}));
+
+vi.mock('$lib/utils/audioContextManager', async importOriginal => ({
+  ...(await importOriginal<typeof import('$lib/utils/audioContextManager')>()),
+  getAudioContext: mocks.getAudioContext,
+  isAudioContextSupported: mocks.isAudioContextSupported,
 }));
 
 vi.mock('$lib/desktop/components/ui/hls-loader', () => ({
   tryLoadHls: mocks.tryLoadHls,
   canPlayHls: mocks.canPlayHls,
+}));
+
+vi.mock('$lib/utils/liveSpectrum', async importOriginal => ({
+  ...(await importOriginal<typeof import('$lib/utils/liveSpectrum')>()),
+  LiveSpectrum: class {
+    fftSize = 1024;
+    sampleRate = 48000;
+    close = mocks.spectrumClose;
+    observe = () => null;
+    constructor(url: string, media: HTMLMediaElement) {
+      mocks.spectrumStart(url, media);
+    }
+  },
 }));
 
 vi.mock('$lib/utils/api', () => ({
@@ -68,6 +92,7 @@ describe('MiniSpectrogram HLS player availability', () => {
   beforeEach(() => {
     cleanup();
     vi.clearAllMocks();
+    mocks.isAudioContextSupported.mockReturnValue(false);
     mocks.fetchWithCSRF.mockResolvedValue({});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     // Unmounting keeps the auto-start preference, so clear it between tests.
@@ -158,6 +183,60 @@ describe('MiniSpectrogram HLS player availability', () => {
 
     await waitFor(() => expect(controller.play).toHaveBeenCalledTimes(1));
     expect(controller.element.getAttribute('src')).toBe('/playlist.m3u8');
+  });
+
+  it('binds the spectrum fallback to the selected stream and closes it on unmount', async () => {
+    const controller = installFakeMediaElement();
+    media = controller;
+    mocks.tryLoadHls.mockResolvedValue(null);
+    mocks.canPlayHls.mockReturnValue(true);
+    mocks.fetchWithCSRF.mockResolvedValue({
+      stream_token: 'token',
+      playlist_url: '/playlist.m3u8',
+      spectrum_url: '/spectrum',
+    });
+    render(MiniSpectrogram);
+    await fireEvent.click(screen.getByRole('button', { name: PLAY_LABEL }));
+    await waitFor(() =>
+      expect(mocks.spectrumStart).toHaveBeenCalledWith('/spectrum', controller.element)
+    );
+    cleanup();
+    expect(mocks.spectrumClose).toHaveBeenCalledOnce();
+  });
+
+  it('shows a labelled skeleton until native playback is ready, even if the audio context then waits', async () => {
+    const controller = installFakeMediaElement();
+    media = controller;
+    controller.setPlayMode('hold');
+    const context = deferred<AudioContext>();
+    mocks.getAudioContext.mockReturnValue(context.promise);
+    mocks.isAudioContextSupported.mockReturnValue(true);
+    mocks.tryLoadHls.mockResolvedValue(null);
+    mocks.canPlayHls.mockReturnValue(true);
+    mocks.fetchWithCSRF.mockResolvedValue({
+      stream_token: 'token',
+      playlist_url: '/playlist.m3u8',
+      spectrum_url: '/spectrum',
+    });
+    const { container } = render(MiniSpectrogram);
+    const play = screen.getByRole('button', { name: PLAY_LABEL });
+
+    await fireEvent.click(play);
+    await waitFor(() => expect(controller.play).toHaveBeenCalledOnce());
+    expect(mocks.spectrumStart).toHaveBeenCalledWith('/spectrum', controller.element);
+    expect(play).toBeDisabled();
+    const loading = screen.getByText(LOADING_LABEL);
+    expect(loading).toBeVisible();
+    expect(loading).toHaveAttribute('role', 'status');
+    expect(container.querySelector('[data-skeleton]')).toBeInTheDocument();
+    expect(container.querySelector('canvas')).toBeNull();
+    expect(mocks.getAudioContext).not.toHaveBeenCalled();
+
+    controller.completeLoad();
+    expect(await screen.findByRole('button', { name: STOP_LABEL })).toBeEnabled();
+    expect(mocks.getAudioContext).toHaveBeenCalledOnce();
+    expect(screen.queryByText(LOADING_LABEL)).not.toBeInTheDocument();
+    expect(container.querySelector('canvas')).toBeInTheDocument();
   });
 
   it('does not start a server stream when unmounted while HLS.js loads', async () => {

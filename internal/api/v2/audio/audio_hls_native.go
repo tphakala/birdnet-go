@@ -191,6 +191,8 @@ func (c *Handler) createNativeHLSStream(sourceID string) (*HLSStreamInfo, error)
 	}
 
 	segmentDuration := time.Duration(c.getEffectiveSegmentLength()) * time.Second
+	// Match go-hls's default and share the threshold with the spectrum clock.
+	stallGap := segmentDuration / 2
 	bitrate := c.effectiveBitrateKbps()
 
 	mux, err := hls.New(&hls.Config{
@@ -199,6 +201,7 @@ func (c *Handler) createNativeHLSStream(sourceID string) (*HLSStreamInfo, error)
 		Channels:        nativeHLSChannels,
 		BitrateKbps:     bitrate,
 		SegmentDuration: segmentDuration,
+		MaxStallGap:     stallGap,
 		WindowSize:      hlsListSize,
 	})
 	if err != nil {
@@ -230,12 +233,14 @@ func (c *Handler) createNativeHLSStream(sourceID string) (*HLSStreamInfo, error)
 	}
 
 	stream := &HLSStreamInfo{
-		SourceID:    sourceID,
-		mux:         mux,
-		feedDone:    make(chan struct{}),
-		ctx:         streamCtx,
-		cancel:      streamCancel,
-		streamEpoch: time.Now(),
+		SourceID:           sourceID,
+		mux:                mux,
+		feedDone:           make(chan struct{}),
+		ctx:                streamCtx,
+		cancel:             streamCancel,
+		streamEpoch:        time.Now(),
+		spectrumGeneration: generateStreamToken(),
+		stallGap:           stallGap,
 	}
 
 	c.publishHLSStream(sourceID, stream)
@@ -310,6 +315,7 @@ func (c *Handler) runNativeAudioFeedLoop(ctx context.Context, sourceID string, s
 		realigned     int64
 		rejected      int64
 		lastRejectLog time.Time
+		spectrumTime  spectrumClock
 
 		// carry holds the bytes of a partial sample frame left over from the
 		// previous chunk, and joined is the scratch buffer the join happens in.
@@ -406,6 +412,10 @@ func (c *Handler) runNativeAudioFeedLoop(ctx context.Context, sourceID string, s
 					return
 				}
 				continue
+			}
+			if stream.spectrumGeneration != "" {
+				start, epoch := spectrumTime.advance(ts, len(data)/frameBytes, stream.stallGap, stream.mux.Stats().DriftCorrection)
+				stream.spectrum.offer(data, start, epoch)
 			}
 			framesWritten++
 			bytesWritten += int64(len(data))
