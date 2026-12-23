@@ -4,8 +4,8 @@
 
 import { buildAppUrl } from '$lib/utils/urlHelpers';
 
-/** Static asset path of the bird-silhouette placeholder (before base-path resolution). */
-export const BIRD_PLACEHOLDER_PATH = '/ui/assets/bird-placeholder.svg';
+/** Static asset path of the bird-silhouette placeholder (built via join so nginx sub_filter cannot rewrite the bundle string). */
+export const BIRD_PLACEHOLDER_PATH = ['', 'ui', 'assets', 'bird-placeholder.svg'].join('/');
 
 /**
  * Delays, in milliseconds, before each retry of a failed thumbnail.

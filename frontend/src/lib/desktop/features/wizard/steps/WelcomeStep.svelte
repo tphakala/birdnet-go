@@ -14,7 +14,7 @@
 <div class="flex flex-col items-center gap-4 pt-6 text-center">
   <div class="flex h-32 w-32 items-center justify-center">
     <img
-      src={buildAppUrl('/ui/assets/BirdNET-Go-logo.webp')}
+      src={buildAppUrl(['', 'ui', 'assets', 'BirdNET-Go-logo.webp'].join('/'))}
       alt={t('about.logoAlt')}
       class="h-full w-full object-contain"
     />

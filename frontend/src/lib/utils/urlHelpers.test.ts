@@ -571,18 +571,64 @@ describe('URL Helpers', () => {
     });
   });
 
-  describe('buildAppUrl idempotency', () => {
-    it('should not double-prefix when path already starts with basePath', () => {
+  describe('buildAppUrl with overlapping proxy prefixes', () => {
+    it('prepends /api basePath onto /api/v2 app routes without dropping prefix', () => {
+      setBasePath('/api');
+
+      expect(buildAppUrl('/api/v2/system/metrics/stream')).toBe(
+        '/api/api/v2/system/metrics/stream'
+      );
+      expect(buildAppUrl('/api/v2/detections/123?tab=review')).toBe(
+        '/api/api/v2/detections/123?tab=review'
+      );
+    });
+
+    it('prepends /api/v2 basePath onto /api/v2 app routes without dropping prefix', () => {
+      setBasePath('/api/v2');
+
+      expect(buildAppUrl('/api/v2/system/metrics/stream')).toBe(
+        '/api/v2/api/v2/system/metrics/stream'
+      );
+    });
+
+    it('prepends /ui basePath onto /ui app routes and assets without dropping prefix', () => {
+      setBasePath('/ui');
+
+      expect(buildAppUrl('/ui/dashboard')).toBe('/ui/ui/dashboard');
+      expect(buildAppUrl('/ui/assets/messages/en.json')).toBe('/ui/ui/assets/messages/en.json');
+    });
+
+    it('prepends /auth basePath onto /auth routes without dropping prefix', () => {
+      setBasePath('/auth');
+
+      expect(buildAppUrl('/auth/google')).toBe('/auth/auth/google');
+    });
+  });
+
+  describe('buildAppUrl allowPrefixed option', () => {
+    it('does not skip basePath unless allowPrefixed is true', () => {
       setBasePath('/api/hassio_ingress/TOKEN');
 
-      const result = buildAppUrl('/api/hassio_ingress/TOKEN/ui/dashboard');
+      const prefixed = buildAppUrl('/ui/dashboard');
+      expect(prefixed).toBe('/api/hassio_ingress/TOKEN/ui/dashboard');
+
+      // Without allowPrefixed, calling buildAppUrl with an already-prefixed path prefixes it again
+      expect(buildAppUrl(prefixed)).toBe(
+        '/api/hassio_ingress/TOKEN/api/hassio_ingress/TOKEN/ui/dashboard'
+      );
+    });
+
+    it('should not double-prefix when allowPrefixed is true and path already starts with basePath', () => {
+      setBasePath('/api/hassio_ingress/TOKEN');
+
+      const result = buildAppUrl('/api/hassio_ingress/TOKEN/ui/dashboard', { allowPrefixed: true });
       expect(result).toBe('/api/hassio_ingress/TOKEN/ui/dashboard');
     });
 
-    it('should prefix when path does not start with basePath', () => {
+    it('should prefix when path does not start with basePath even with allowPrefixed', () => {
       setBasePath('/api/hassio_ingress/TOKEN');
 
-      const result = buildAppUrl('/ui/dashboard');
+      const result = buildAppUrl('/ui/dashboard', { allowPrefixed: true });
       expect(result).toBe('/api/hassio_ingress/TOKEN/ui/dashboard');
     });
 
@@ -591,7 +637,7 @@ describe('URL Helpers', () => {
       // "birdnet-extra" but NOT on a segment boundary, so it should still prefix
       setBasePath('/birdnet');
 
-      const result = buildAppUrl('/birdnet-extra/ui');
+      const result = buildAppUrl('/birdnet-extra/ui', { allowPrefixed: true });
       expect(result).toBe('/birdnet/birdnet-extra/ui');
     });
 
@@ -602,22 +648,22 @@ describe('URL Helpers', () => {
       expect(buildAppUrl('/api/v2/detections/123')).toBe('/api/v2/detections/123');
     });
 
-    it('should be idempotent when called multiple times with same input', () => {
+    it('should be idempotent when allowPrefixed is true', () => {
       setBasePath('/api/hassio_ingress/TOKEN');
 
       const firstCall = buildAppUrl('/ui/dashboard');
       expect(firstCall).toBe('/api/hassio_ingress/TOKEN/ui/dashboard');
 
-      // Calling buildAppUrl again with the result should not double-prefix
-      const secondCall = buildAppUrl(firstCall);
+      // Explicit allowPrefixed prevents double-prefixing an already-prefixed URL
+      const secondCall = buildAppUrl(firstCall, { allowPrefixed: true });
       expect(secondCall).toBe('/api/hassio_ingress/TOKEN/ui/dashboard');
     });
 
-    it('should detect segment boundary at end of path', () => {
+    it('should detect segment boundary at end of path when allowPrefixed is true', () => {
       setBasePath('/api/hassio_ingress/TOKEN');
 
       // Path is exactly the basePath with no trailing content
-      const result = buildAppUrl('/api/hassio_ingress/TOKEN');
+      const result = buildAppUrl('/api/hassio_ingress/TOKEN', { allowPrefixed: true });
       expect(result).toBe('/api/hassio_ingress/TOKEN');
     });
   });
