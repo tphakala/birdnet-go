@@ -762,24 +762,31 @@ func TestExecuteCommandAction_ScriptFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "exit")
 }
 
-func TestExecuteCommandAction_Timeout(t *testing.T) {
-	// KNOWN ISSUE: The ExecuteContext method creates its own child context with
-	// ExecuteCommandTimeout (5 minutes), but context.WithTimeout should inherit
-	// the parent context's earlier deadline. However, in practice the parent
-	// context deadline is not being properly respected by exec.CommandContext.
-	// This test documents the current behavior.
-	//
-	// TODO: Investigate why the parent context timeout is not killing the process.
-	// The implementation at execute.go:87 should work, but something is preventing
-	// proper context propagation.
-	t.Skip("Skipping: Context timeout propagation is not working as expected - see TODO above")
+func TestExecuteCommandAction_SuccessWithOpenOutputPipes(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("Test is Unix-specific")
+	}
 
+	const waitDelay = 10 * time.Millisecond
+	originalWaitDelay := ExecuteCommandWaitDelay
+	ExecuteCommandWaitDelay = waitDelay
+	t.Cleanup(func() { ExecuteCommandWaitDelay = originalWaitDelay })
+
+	scriptPath := createTestScript(t, "background_sleep.sh", "#!/bin/sh\nsleep 2 &\nexit 0\n")
+	action := ExecuteCommandAction{Command: scriptPath}
+
+	assert.NoError(t, action.ExecuteContext(t.Context(), createTestDetections("Test Bird")))
+}
+
+func TestExecuteCommandAction_Timeout(t *testing.T) {
+	// The 1s deadline kills the shell while its sleep child keeps the output
+	// pipe open. WaitDelay bounds the time until CombinedOutput returns.
 	if runtime.GOOS == osWindows {
 		t.Skip("Test is Unix-specific")
 	}
 	t.Parallel()
 
-	scriptPath := createTestScript(t, "sleep_script.sh", "#!/bin/sh\nsleep 30\n")
+	scriptPath := createTestScript(t, "sleep_script.sh", "#!/bin/sh\nsleep 30 &\nwait\n")
 
 	action := &ExecuteCommandAction{
 		Command: scriptPath,
@@ -802,9 +809,7 @@ func TestExecuteCommandAction_Timeout(t *testing.T) {
 	duration := time.Since(startTime)
 
 	require.Error(t, err)
-	// Verify we didn't wait for the full 30 seconds - should timeout much sooner
-	// Allow some margin for process cleanup
-	assert.Less(t, duration.Seconds(), 10.0, "Command should have timed out within ~1 second, not run for 30s")
+	assert.Less(t, duration.Seconds(), 10.0, "Command should return before the sleep child exits")
 }
 
 func TestExecuteCommandAction_WithParameters(t *testing.T) {
