@@ -225,8 +225,12 @@
     "dashboard": "Panel",
     "liveAudio": "Dźwięk na żywo",
     "settingsMenu": "Menu ustawień",
-    "switchToDarkTheme": "Przełącz na ciemny motyw",
-    "switchToLightTheme": "Przełącz na jasny motyw",
+    "theme": {
+      "label": "Motyw",
+      "light": "Jasny",
+      "dark": "Ciemny",
+      "system": "Systemowy"
+    },
     "github": "GitHub",
     "detections": "Detekcje",
     "search": "Szukaj",
