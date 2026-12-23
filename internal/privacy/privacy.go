@@ -919,6 +919,216 @@ func RedactURLUserinfo(raw string) string {
 	return raw[:authorityStart] + RedactedMarker + raw[authorityStart+at:]
 }
 
+// RedactLabelUserinfo removes URL credentials from a free-text label, such as a
+// user-chosen audio source name that may be, or may contain, a pasted
+// connection string.
+//
+// It differs from RedactURLUserinfo, which treats the whole value as one URL
+// that is being rejected and so replaces everything from the start of the value
+// to its LAST "@". That is safe for a value nobody sees, but a label IS shown to
+// the user, so this function redacts only the userinfo of each URL-like segment
+// and leaves the rest of the name intact.
+//
+// The label is split on white space into tokens, and each token on "?" and "#"
+// into segments, so credentials in a query, in a fragment, or in a second URL
+// later in the label are redacted as well. A "?" or "#" that falls inside an
+// authority is the exception: it is an unencoded character of the password
+// ("rtsp://admin:P#ss@cam"), not a separator, and the token is redacted whole
+// so that the half after it cannot survive.
+//
+// Within a segment the authority starts after "://" or a leading "//", and ends
+// at the first "/". Credentials are taken to be present when:
+//
+//   - the authority holds userinfo ("rtsp://user:pw@host"). Without a scheme
+//     marker the userinfo must hold a ":", so an ordinary "Feeder @ Backyard"
+//     or a query "user=a@b" keeps its text;
+//   - the authority holds a ":" and an "@" follows it later in the segment. A
+//     password with a raw "/" ("rtsp://user:123/pw@host") has exactly this
+//     shape, and so does a port with an "@" in the path
+//     ("rtsp://cam:554/live@main"); the two cannot be told apart, so both are
+//     redacted;
+//   - the segment carries a scheme and its authority holds a ":" whose suffix is
+//     neither a port nor an IPv6 literal, with no "@" following, which is what a
+//     credential truncated by a name-length cap looks like
+//     ("rtsp://admin:<long password>"). A colon in a label with no scheme is
+//     just punctuation ("Cam 1: north gate") and is left alone.
+//
+// Text that matches none of these, including a label with no URL in it, is
+// returned unchanged, as is the result of a previous call.
+func RedactLabelUserinfo(label string) string {
+	// Every shape redacted below needs a ":" or an "@"; skip the scan without one.
+	if !strings.ContainsAny(label, ":@") {
+		return label
+	}
+
+	var out strings.Builder
+	out.Grow(len(label))
+	start := 0
+	for i := 0; i <= len(label); i++ {
+		if i < len(label) && !isLabelWhitespace(label[i]) {
+			continue
+		}
+		out.WriteString(redactLabelToken(label[start:i]))
+		if i < len(label) {
+			out.WriteByte(label[i])
+		}
+		start = i + 1
+	}
+	return out.String()
+}
+
+// isLabelWhitespace reports whether c separates two tokens of a label.
+func isLabelWhitespace(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\r', '\v', '\f':
+		return true
+	default:
+		return false
+	}
+}
+
+// redactLabelToken redacts the credentials of one white-space-free token.
+//
+// A userinfo normally lies within one "?"/"#" segment, so the token is cut at
+// those and each piece judged on its own, which leaves a query or fragment that
+// merely holds an "@" intact. The exception is tried first: an unencoded "?" or
+// "#" inside a password ("rtsp://admin:P#ss@cam") puts the cut in the middle of
+// the credentials, and judging the pieces separately would publish the half
+// after the cut.
+func redactLabelToken(tok string) string {
+	if redacted, ok := redactSplitUserinfo(tok); ok {
+		return redacted
+	}
+
+	var out strings.Builder
+	out.Grow(len(tok))
+	start := 0
+	for i := 0; i <= len(tok); i++ {
+		if i < len(tok) && tok[i] != '?' && tok[i] != '#' {
+			continue
+		}
+		out.WriteString(redactLabelSegment(tok[start:i]))
+		if i < len(tok) {
+			out.WriteByte(tok[i])
+		}
+		start = i + 1
+	}
+	return out.String()
+}
+
+// redactSplitUserinfo redacts a userinfo that a raw "?" or "#" cut in two, and
+// reports whether it did. Camera passwords often hold a "#", and a pasted
+// connection string rarely percent-encodes it.
+//
+// The cut must land inside the authority, before any "/": past that the
+// authority is closed, and a later "@" belongs to a path, query or fragment
+// that redactLabelSegment judges on its own. The authority must also carry the
+// ":" of a "user:password" pair and be followed by the "@" closing the userinfo.
+// A host and port cut by a "?" whose query holds an "@" has that same shape and
+// is redacted too, as with a port and an "@" in the path.
+func redactSplitUserinfo(tok string) (string, bool) {
+	start := labelAuthorityStart(tok)
+	rest := tok[start:]
+
+	cut := strings.IndexAny(rest, "/?#")
+	if cut < 0 || rest[cut] == '/' {
+		return "", false
+	}
+	authority := rest[:cut]
+	if !strings.Contains(authority, ":") || strings.Contains(authority, "@") {
+		return "", false
+	}
+	at := strings.IndexByte(rest[cut:], '@')
+	if at < 0 {
+		return "", false
+	}
+	return tok[:start] + RedactedMarker + rest[cut+at:], true
+}
+
+// redactLabelSegment replaces the credentials of one label segment, which holds
+// no white space, "?" or "#". See RedactLabelUserinfo for the rules.
+func redactLabelSegment(seg string) string {
+	start := labelAuthorityStart(seg)
+	rest := seg[start:]
+	authority := rest
+	if i := strings.IndexByte(authority, '/'); i >= 0 {
+		authority = authority[:i]
+	}
+
+	// Userinfo sits in the authority, with a user before the "@" and a host
+	// after it. A segment with no scheme marker must also show the ":" of a
+	// "user:password" pair, so an ordinary name holding an "@" is left alone.
+	if at := strings.LastIndexByte(authority, '@'); at > 0 && at < len(authority)-1 {
+		if start > 0 || strings.Contains(authority[:at], ":") {
+			return redactLabelFrom(seg, start)
+		}
+		return seg
+	}
+
+	colon := strings.IndexByte(authority, ':')
+	if colon <= 0 {
+		return seg
+	}
+	// A ":" in the authority with an "@" after it: either a password holding a
+	// raw "/", or a port with an "@" in the path. Indistinguishable, so redact.
+	if strings.Contains(rest, "@") {
+		return redactLabelFrom(seg, start)
+	}
+	// No "@" at all. Only a scheme says this was meant to be a URL, so a plain
+	// name holding a colon ("Cam 1: north gate") keeps its text. A port, an IPv6
+	// literal or an empty suffix is a host, not a credential.
+	suffix := authority[strings.LastIndexByte(authority, ':')+1:]
+	if start == 0 || suffix == "" || isPortSuffix(suffix) || isBracketedHost(authority) {
+		return seg
+	}
+	return seg[:start] + RedactedMarker
+}
+
+// labelAuthorityStart returns the index in seg at which the URL authority
+// begins: after the first "://", after a leading "//", or 0 when the segment
+// carries no scheme marker and may be a bare "user:password@host".
+func labelAuthorityStart(seg string) int {
+	if strings.HasPrefix(seg, "//") {
+		return len("//")
+	}
+	if i := strings.Index(seg, "://"); i >= 0 {
+		return i + len("://")
+	}
+	return 0
+}
+
+// redactLabelFrom replaces seg from start through the segment's last "@", which
+// covers a password holding a raw "@". With no "@" the credentials were cut off
+// before it, so everything from start is replaced.
+func redactLabelFrom(seg string, start int) string {
+	at := strings.LastIndexByte(seg, '@')
+	if at < start {
+		return seg[:start] + RedactedMarker
+	}
+	return seg[:start] + RedactedMarker + seg[at:]
+}
+
+// isPortSuffix reports whether s is shaped like a TCP port, i.e. one to five
+// digits. A longer run of digits is a password, not a port.
+func isPortSuffix(s string) bool {
+	const maxPortDigits = 5
+	if s == "" || len(s) > maxPortDigits {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// isBracketedHost reports whether authority holds an IPv6 literal, whose colons
+// belong to the address rather than to a credential.
+func isBracketedHost(authority string) bool {
+	return strings.HasPrefix(authority, "[") && strings.Contains(authority, "]")
+}
+
 // isSchemeName reports whether s is shaped like a URL scheme, i.e. an ASCII
 // letter followed by letters, digits, "+", "-" or "." (RFC 3986 section 3.1).
 func isSchemeName(s string) bool {
