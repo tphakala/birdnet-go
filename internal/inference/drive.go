@@ -294,7 +294,9 @@ func (d *Drive) PredictWithEmbeddings(x []float32) (y, z []float32, err error) {
 	}
 	if err != nil {
 		s.Issue = "cpu"
-		s.Failures++
+		if fault == nil {
+			s.Failures++
+		}
 	} else if s.Issue == "cpu" {
 		s.Issue = ""
 	}
