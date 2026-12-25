@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "Hele GPU-en",
+    "gpuTime": "GPU-inferens",
+    "settings": "GPU-innstillinger",
+    "last": "Siste kjøring",
+    "fallback": "Bytter til CPU",
+    "recovery": "Returer til GPU",
+    "queue": "Klientkø",
+    "latency": "Samlet forsinkelse",
+    "load": "Belastning og temperatur",
+    "help": "Endringene gjelder fra neste lydvindu. Når akselerasjonen er slått av, brukes CPU-en.",
+    "stale": "Ingen ny lyd",
+    "acceleration": "Grafikkakselerasjon",
+    "tuning": "Nye forsøk og tidsgrense",
+    "autoRetry": "Intervall mellom forsøk i AUTO",
+    "cudaRetry": "Intervall mellom forsøk i CUDA",
+    "timeout": "Tidsgrense for svar fra GPU",
+    "retryHelp": "Ved GPU-feil tar CPU-en over. Valgt modus bestemmer hvor lenge systemet venter før neste forsøk.",
+    "timeoutHelp": "Hvis GPU-en ikke svarer i tide, behandler CPU-en dette lydvinduet.",
+    "defaults": "Gjenopprett standardverdier",
+    "save": "Lagre innstillinger",
+    "invalid": "Skriv inn heltall innenfor de angitte områdene.",
+    "metrics": "Ytelse i sanntid"
+  },
   "common": {
     "loading": "Laster...",
     "error": "Feil",

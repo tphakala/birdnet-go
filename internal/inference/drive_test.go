@@ -1,0 +1,110 @@
+package inference
+
+import (
+	"encoding/binary"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+type driveCPU struct{ EmbeddingExtractor }
+
+func (*driveCPU) Close() {}
+func (*driveCPU) PredictWithEmbeddings(x []float32) ([]float32, []float32, error) {
+	return x, []float32{2}, nil
+}
+
+func (*driveCPU) NumSpecies() int { return 6522 }
+func TestDrivePersistence(t *testing.T) {
+	dir := t.TempDir()
+	model := filepath.Join(dir, "model")
+	file := filepath.Join(dir, "mode")
+	require.NoError(t, os.WriteFile(model, []byte("sample"), 0600))
+	d, e := AttachDrive(&driveCPU{}, model, filepath.Join(dir, "missing"), file, func(string) {})
+	require.NoError(t, e)
+	defer d.Close()
+	require.Error(t, ChangeDrive("invalid"))
+	x := make([]float32, 144000)
+	y, z, e := d.PredictWithEmbeddings(x)
+	require.NoError(t, e)
+	require.Equal(t, x, y)
+	require.Equal(t, []float32{2}, z)
+	require.EqualValues(t, 1, CurrentDrive().Fallbacks)
+	require.NoError(t, ChangeDrive("cpu"))
+	d2, e := AttachDrive(&driveCPU{}, model, d.socket, file, func(string) {})
+	require.NoError(t, e)
+	defer d2.Close()
+	require.Equal(t, "cpu", CurrentDrive().Mode)
+	_, e = d2.Predict(x)
+	require.NoError(t, e)
+	require.Zero(t, CurrentDrive().Failures)
+	require.NoError(t, ChangeDrive("cuda"))
+	d2.Close()
+	require.Equal(t, "cuda", CurrentDrive().Mode)
+	require.EqualValues(t, 1, CurrentDrive().Failures)
+}
+func TestDrivePaired(t *testing.T) {
+	sock := os.Getenv("DRIVE_TEST_SOCKET")
+	if sock == "" {
+		t.Skip("requires private worker and 13 PCM windows")
+	}
+	model := os.Getenv("BIRDNET_TEST_MODEL")
+	require.NoError(t, InitONNXRuntime(os.Getenv("BIRDNET_TEST_CPU_ORT")))
+	defer DestroyONNXRuntime()
+	classifier, e := NewONNXClassifier(model, ONNXClassifierOptions{Threads: 2, SkipLabelValidation: true})
+	require.NoError(t, e)
+	cpu, ok := classifier.(EmbeddingExtractor)
+	require.True(t, ok)
+	d, e := AttachDrive(cpu, model, sock, filepath.Join(t.TempDir(), "mode"), func(string) {})
+	require.NoError(t, e)
+	defer d.Close()
+	x := make([]float32, 144000)
+	sigmoid := func(x float32) float64 { return 1 / (1 + math.Exp(-float64(x))) }
+	var peak, ms, worker, cpuMS float64
+	for i := range 13 {
+		require.NoError(t, binary.Read(os.Stdin, binary.LittleEndian, x))
+		start := time.Now()
+		a, b, e := cpu.PredictWithEmbeddings(x)
+		elapsed := float64(time.Since(start)) / float64(time.Millisecond)
+		require.NoError(t, e)
+		y, z, e := d.PredictWithEmbeddings(x)
+		require.NoError(t, e)
+		s := CurrentDrive()
+		require.Equal(t, "CUDA:0", s.Device)
+		require.Positive(t, s.Kernels)
+		require.Equal(t, len(b), len(z))
+		require.Equal(t, len(a), len(y))
+		require.Equal(t, slices.Index(a, slices.Max(a)), slices.Index(y, slices.Max(y)))
+		for j, v := range a {
+			u, w := sigmoid(v), sigmoid(y[j])
+			peak = max(peak, math.Abs(u-w))
+			for _, threshold := range []float64{.30, .50, .85} {
+				if (u >= threshold) != (w >= threshold) {
+					t.Fatal("threshold drift", i, j)
+				}
+			}
+		}
+		if i > 0 {
+			cpuMS += elapsed
+			t.Logf("window=%d cpu_ms=%.4f roundtrip_ms=%.4f worker_ms=%.4f", i+1, elapsed, s.LatencyMS, s.MS)
+			ms += s.LatencyMS
+			worker += s.MS
+		}
+	}
+	t.Log("cpu", cpuMS/12, "ms", ms/12, "worker", worker/12, "peak", peak, "kernels", CurrentDrive().Kernels)
+	require.Less(t, peak, .001)
+	d.socket = sock + ".down"
+	_, e = d.Predict(x)
+	require.NoError(t, e)
+	require.Equal(t, "CPU", CurrentDrive().Device)
+	d.socket = sock
+	d.retry = time.Now().Add(-time.Second)
+	_, e = d.Predict(x)
+	require.NoError(t, e)
+	require.EqualValues(t, 1, CurrentDrive().Returns)
+}

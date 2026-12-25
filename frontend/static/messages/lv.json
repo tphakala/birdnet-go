@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "Viss GPU",
+    "gpuTime": "Secināšana ar GPU",
+    "settings": "GPU iestatījumi",
+    "last": "Pēdējā izpilde",
+    "fallback": "Pārejas uz CPU",
+    "recovery": "Atgriešanās pie GPU",
+    "queue": "Klienta rinda",
+    "latency": "Kopējā aizture",
+    "load": "Slodze un temperatūra",
+    "help": "Izmaiņas stājas spēkā no nākamā audio loga. Izslēdzot paātrinājumu, tiek izmantots CPU.",
+    "stale": "Nav nesena audio",
+    "acceleration": "Grafikas paātrinājums",
+    "tuning": "Atkārtoti mēģinājumi un taimauts",
+    "autoRetry": "Mēģinājumu intervāls AUTO režīmā",
+    "cudaRetry": "Mēģinājumu intervāls CUDA režīmā",
+    "timeout": "GPU atbildes gaidīšanas laiks",
+    "retryHelp": "GPU kļūmes gadījumā darbu pārņem CPU. Izvēlētais režīms nosaka, cik ilgi jāgaida līdz nākamajam mēģinājumam.",
+    "timeoutHelp": "Ja GPU neatbild laikus, šo audio logu apstrādā CPU.",
+    "defaults": "Atjaunot noklusējuma vērtības",
+    "save": "Saglabāt iestatījumus",
+    "invalid": "Ievadiet veselus skaitļus norādītajos diapazonos.",
+    "metrics": "Pašreizējā veiktspēja"
+  },
   "common": {
     "loading": "Ielādē...",
     "error": "Kļūda",

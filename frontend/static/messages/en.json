@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "GPU",
+    "gpuTime": "GPU inference",
+    "settings": "GPU settings",
+    "last": "Last execution",
+    "fallback": "CPU fallback",
+    "recovery": "GPU recovery",
+    "queue": "Client queue",
+    "latency": "End-to-end latency",
+    "load": "Load and temperature",
+    "help": "Changes apply from the next audio window. Switching off uses the CPU.",
+    "stale": "No recent audio",
+    "acceleration": "GPU acceleration",
+    "tuning": "Recovery and timeout",
+    "autoRetry": "AUTO retry interval",
+    "cudaRetry": "CUDA retry interval",
+    "timeout": "GPU response timeout",
+    "retryHelp": "After a GPU failure the CPU takes over. The selected mode sets how long to wait before retrying.",
+    "timeoutHelp": "If the GPU does not respond in time, the CPU processes this audio window.",
+    "defaults": "Restore defaults",
+    "save": "Save settings",
+    "invalid": "Enter whole numbers in the ranges shown.",
+    "metrics": "Live performance"
+  },
   "common": {
     "loading": "Loading...",
     "error": "Error",

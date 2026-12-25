@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "Hele GPU’en",
+    "gpuTime": "GPU-inferens",
+    "settings": "GPU-indstillinger",
+    "last": "Seneste kørsel",
+    "fallback": "Skift til CPU",
+    "recovery": "Tilbage til GPU",
+    "queue": "Klientkø",
+    "latency": "Samlet forsinkelse",
+    "load": "Belastning og temperatur",
+    "help": "Ændringerne gælder fra næste lydvindue. Når accelerationen er slået fra, bruges CPU’en.",
+    "stale": "Ingen ny lyd",
+    "acceleration": "Grafikacceleration",
+    "tuning": "Nye forsøg og tidsgrænse",
+    "autoRetry": "Interval mellem forsøg i AUTO",
+    "cudaRetry": "Interval mellem forsøg i CUDA",
+    "timeout": "Tidsgrænse for svar fra GPU",
+    "retryHelp": "Hvis GPU’en svigter, tager CPU’en over. Den valgte tilstand bestemmer ventetiden før næste forsøg.",
+    "timeoutHelp": "Hvis GPU’en ikke svarer i tide, behandler CPU’en dette lydvindue.",
+    "defaults": "Gendan standardindstillinger",
+    "save": "Gem indstillinger",
+    "invalid": "Indtast hele tal inden for de viste intervaller.",
+    "metrics": "Aktuel ydeevne"
+  },
   "common": {
     "loading": "Indlæser...",
     "error": "Fejl",

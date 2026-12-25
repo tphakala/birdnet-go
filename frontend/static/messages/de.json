@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "Gesamte GPU",
+    "gpuTime": "GPU-Inferenz",
+    "settings": "GPU-Einstellungen",
+    "last": "Letzte Ausführung",
+    "fallback": "CPU-Rückfall",
+    "recovery": "GPU-Rückkehr",
+    "queue": "Client-Warteschlange",
+    "latency": "Gesamtlatenz",
+    "load": "Auslastung und Temperatur",
+    "help": "Änderungen gelten ab dem nächsten Audiofenster. Bei ausgeschalteter Beschleunigung wird die CPU verwendet.",
+    "stale": "Keine aktuellen Audiodaten",
+    "acceleration": "Grafikbeschleunigung",
+    "tuning": "Wiederholungen und Zeitlimit",
+    "autoRetry": "Wiederholungsintervall für AUTO",
+    "cudaRetry": "Wiederholungsintervall für CUDA",
+    "timeout": "Zeitlimit für GPU-Antwort",
+    "retryHelp": "Bei einem GPU-Fehler übernimmt die CPU. Der gewählte Modus bestimmt die Wartezeit bis zum nächsten Versuch.",
+    "timeoutHelp": "Antwortet die GPU nicht rechtzeitig, verarbeitet die CPU dieses Audiofenster.",
+    "defaults": "Standardwerte wiederherstellen",
+    "save": "Einstellungen speichern",
+    "invalid": "Geben Sie ganze Zahlen in den angegebenen Bereichen ein.",
+    "metrics": "Aktuelle Leistung"
+  },
   "common": {
     "loading": "Wird geladen...",
     "error": "Fehler",

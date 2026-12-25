@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "Cała karta GPU",
+    "gpuTime": "Inferencja GPU",
+    "settings": "Ustawienia GPU",
+    "last": "Ostatnie wykonanie",
+    "fallback": "Przejścia na CPU",
+    "recovery": "Powroty na GPU",
+    "queue": "Kolejka klienta",
+    "latency": "Czas łączny",
+    "load": "Obciążenie i temperatura",
+    "help": "Zmiany obowiązują od następnego okna audio. Po wyłączeniu akceleracji analizę przejmuje CPU.",
+    "stale": "Brak świeżego audio",
+    "acceleration": "Akceleracja graficzna",
+    "tuning": "Ponawianie prób i limit czasu",
+    "autoRetry": "AUTO · Ponów po",
+    "cudaRetry": "CUDA · Ponów po",
+    "timeout": "Czas oczekiwania na GPU",
+    "retryHelp": "Po błędzie GPU obliczenia przejmuje CPU. Czas do ponownej próby użycia GPU zależy od wybranego trybu.",
+    "timeoutHelp": "Jeśli GPU nie odpowie na czas, to okno audio przetworzy CPU.",
+    "defaults": "Przywróć domyślne",
+    "save": "Zapisz ustawienia",
+    "invalid": "Wpisz liczby całkowite z podanych zakresów.",
+    "metrics": "Bieżąca wydajność"
+  },
   "common": {
     "loading": "Ładowanie...",
     "error": "Błąd",

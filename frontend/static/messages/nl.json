@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "Gehele GPU",
+    "gpuTime": "GPU-inferentie",
+    "settings": "GPU-instellingen",
+    "last": "Laatste uitvoering",
+    "fallback": "Terugval op CPU",
+    "recovery": "Terugkeer naar GPU",
+    "queue": "Wachtrij van client",
+    "latency": "Totale vertraging",
+    "load": "Belasting en temperatuur",
+    "help": "Wijzigingen gelden vanaf het volgende audiovenster. Als je de versnelling uitschakelt, wordt de CPU gebruikt.",
+    "stale": "Geen recente audio",
+    "acceleration": "Grafische versnelling",
+    "tuning": "Nieuwe pogingen en time-out",
+    "autoRetry": "Interval tussen pogingen in AUTO",
+    "cudaRetry": "Interval tussen pogingen in CUDA",
+    "timeout": "Time-out voor GPU-respons",
+    "retryHelp": "Bij een GPU-fout neemt de CPU het over. De gekozen modus bepaalt de wachttijd tot de volgende poging.",
+    "timeoutHelp": "Als de GPU niet op tijd reageert, verwerkt de CPU dit audiovenster.",
+    "defaults": "Standaardwaarden herstellen",
+    "save": "Instellingen opslaan",
+    "invalid": "Voer gehele getallen in binnen de aangegeven bereiken.",
+    "metrics": "Actuele prestaties"
+  },
   "common": {
     "loading": "Inlezen ...",
     "error": "Fout",

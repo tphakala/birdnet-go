@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "Toda la GPU",
+    "gpuTime": "Inferencia en GPU",
+    "settings": "Ajustes de GPU",
+    "last": "Última ejecución",
+    "fallback": "Cambios a CPU",
+    "recovery": "Retornos a GPU",
+    "queue": "Cola del cliente",
+    "latency": "Latencia total",
+    "load": "Carga y temperatura",
+    "help": "Los cambios se aplican a partir de la próxima ventana de audio. Al desactivar la aceleración se usa la CPU.",
+    "stale": "Sin audio reciente",
+    "acceleration": "Aceleración gráfica",
+    "tuning": "Reintentos y tiempo de espera",
+    "autoRetry": "Intervalo de reintento en AUTO",
+    "cudaRetry": "Intervalo de reintento en CUDA",
+    "timeout": "Tiempo de espera de la GPU",
+    "retryHelp": "Si la GPU falla, la CPU toma el relevo. El modo elegido determina cuánto se espera antes de volver a intentarlo.",
+    "timeoutHelp": "Si la GPU no responde a tiempo, la CPU procesa esta ventana de audio.",
+    "defaults": "Restaurar valores predeterminados",
+    "save": "Guardar ajustes",
+    "invalid": "Introduce números enteros dentro de los intervalos indicados.",
+    "metrics": "Rendimiento en tiempo real"
+  },
   "common": {
     "loading": "Cargando...",
     "error": "Error",

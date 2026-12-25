@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "Hela GPU:n",
+    "gpuTime": "GPU-inferens",
+    "settings": "GPU-inställningar",
+    "last": "Senaste körning",
+    "fallback": "Byten till CPU",
+    "recovery": "Återgångar till GPU",
+    "queue": "Klientkö",
+    "latency": "Total fördröjning",
+    "load": "Belastning och temperatur",
+    "help": "Ändringarna gäller från nästa ljudfönster. När accelerationen är avstängd används CPU:n.",
+    "stale": "Inget nytt ljud",
+    "acceleration": "Grafikacceleration",
+    "tuning": "Nya försök och tidsgräns",
+    "autoRetry": "Intervall mellan försök i AUTO",
+    "cudaRetry": "Intervall mellan försök i CUDA",
+    "timeout": "Tidsgräns för svar från GPU",
+    "retryHelp": "Vid GPU-fel tar CPU:n över. Det valda läget avgör väntetiden till nästa försök.",
+    "timeoutHelp": "Om GPU:n inte svarar i tid bearbetar CPU:n det här ljudfönstret.",
+    "defaults": "Återställ standardvärden",
+    "save": "Spara inställningar",
+    "invalid": "Ange heltal inom de angivna intervallen.",
+    "metrics": "Prestanda i realtid"
+  },
   "common": {
     "loading": "Laddar...",
     "error": "Fel",

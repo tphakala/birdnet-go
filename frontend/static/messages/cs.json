@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "Celá GPU",
+    "gpuTime": "Inference na GPU",
+    "settings": "Nastavení GPU",
+    "last": "Poslední spuštění",
+    "fallback": "Přechody na CPU",
+    "recovery": "Návraty na GPU",
+    "queue": "Fronta klienta",
+    "latency": "Celkové zpoždění",
+    "load": "Zatížení a teplota",
+    "help": "Změny platí od dalšího zvukového okna. Po vypnutí akcelerace se použije CPU.",
+    "stale": "Žádný aktuální zvuk",
+    "acceleration": "Grafická akcelerace",
+    "tuning": "Opakování pokusů a časový limit",
+    "autoRetry": "Interval opakování v režimu AUTO",
+    "cudaRetry": "Interval opakování v režimu CUDA",
+    "timeout": "Časový limit odezvy GPU",
+    "retryHelp": "Při chybě GPU přebírá výpočet CPU. Doba do dalšího pokusu závisí na zvoleném režimu.",
+    "timeoutHelp": "Pokud GPU neodpoví včas, toto zvukové okno zpracuje CPU.",
+    "defaults": "Obnovit výchozí hodnoty",
+    "save": "Uložit nastavení",
+    "invalid": "Zadejte celá čísla v uvedených rozsazích.",
+    "metrics": "Aktuální výkon"
+  },
   "common": {
     "loading": "Načítání…",
     "error": "Chyba",
