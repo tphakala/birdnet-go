@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "Teljes GPU",
+    "gpuTime": "GPU-inferencia",
+    "settings": "GPU-beállítások",
+    "last": "Legutóbbi futtatás",
+    "fallback": "Váltások CPU-ra",
+    "recovery": "Visszatérések GPU-ra",
+    "queue": "Ügyfélsor",
+    "latency": "Teljes késés",
+    "load": "Terhelés és hőmérséklet",
+    "help": "A változások a következő hangablaktól érvényesek. A gyorsítás kikapcsolásakor a CPU végzi a számításokat.",
+    "stale": "Nincs friss hang",
+    "acceleration": "Grafikus gyorsítás",
+    "tuning": "Újrapróbálkozás és időkorlát",
+    "autoRetry": "Újrapróbálkozási időköz AUTO módban",
+    "cudaRetry": "Újrapróbálkozási időköz CUDA módban",
+    "timeout": "A GPU válaszidejének korlátja",
+    "retryHelp": "GPU-hiba esetén a CPU veszi át a feladatot. A kiválasztott mód határozza meg a következő próbálkozásig eltelt időt.",
+    "timeoutHelp": "Ha a GPU nem válaszol időben, a CPU dolgozza fel ezt a hangablakot.",
+    "defaults": "Alapértékek visszaállítása",
+    "save": "Beállítások mentése",
+    "invalid": "Adjon meg egész számokat a jelzett tartományokon belül.",
+    "metrics": "Pillanatnyi teljesítmény"
+  },
   "common": {
     "loading": "Betöltés...",
     "error": "Hiba",

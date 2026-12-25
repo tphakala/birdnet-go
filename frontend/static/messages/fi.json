@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "Koko GPU",
+    "gpuTime": "GPU-päättely",
+    "settings": "GPU-asetukset",
+    "last": "Viimeisin suoritus",
+    "fallback": "Siirtymiset CPU:lle",
+    "recovery": "Paluut GPU:lle",
+    "queue": "Asiakasjono",
+    "latency": "Kokonaisviive",
+    "load": "Kuormitus ja lämpötila",
+    "help": "Muutokset tulevat voimaan seuraavasta ääni-ikkunasta alkaen. Kun kiihdytys on pois käytöstä, laskentaan käytetään CPU:ta.",
+    "stale": "Ei tuoretta ääntä",
+    "acceleration": "Grafiikkakiihdytys",
+    "tuning": "Uudelleenyritykset ja aikakatkaisu",
+    "autoRetry": "AUTO-tilan yritysväli",
+    "cudaRetry": "CUDA-tilan yritysväli",
+    "timeout": "GPU:n vastauksen aikaraja",
+    "retryHelp": "Jos GPU:n toiminnassa ilmenee virhe, CPU jatkaa laskentaa. Valittu tila määrää seuraavan yrityksen odotusajan.",
+    "timeoutHelp": "Jos GPU ei vastaa ajoissa, CPU käsittelee tämän ääni-ikkunan.",
+    "defaults": "Palauta oletusarvot",
+    "save": "Tallenna asetukset",
+    "invalid": "Anna kokonaislukuja ilmoitetuilta vaihteluväleiltä.",
+    "metrics": "Nykyinen suorituskyky"
+  },
   "common": {
     "loading": "Ladataan...",
     "error": "Virhe",

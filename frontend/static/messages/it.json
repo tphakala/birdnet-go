@@ -1,4 +1,28 @@
 {
+  "gpuDrive": {
+    "card": "Intera GPU",
+    "gpuTime": "Inferenza GPU",
+    "settings": "Impostazioni GPU",
+    "last": "Ultima esecuzione",
+    "fallback": "Passaggi alla CPU",
+    "recovery": "Ritorni alla GPU",
+    "queue": "Coda del client",
+    "latency": "Latenza totale",
+    "load": "Carico e temperatura",
+    "help": "Le modifiche si applicano dalla prossima finestra audio. Disattivando l’accelerazione si usa la CPU.",
+    "stale": "Nessun audio recente",
+    "acceleration": "Accelerazione grafica",
+    "tuning": "Nuovi tentativi e tempo limite",
+    "autoRetry": "Intervallo tra tentativi in AUTO",
+    "cudaRetry": "Intervallo tra tentativi in CUDA",
+    "timeout": "Tempo massimo di risposta della GPU",
+    "retryHelp": "In caso di errore della GPU, subentra la CPU. La modalità scelta determina il tempo di attesa prima del prossimo tentativo.",
+    "timeoutHelp": "Se la GPU non risponde in tempo, la CPU elabora questa finestra audio.",
+    "defaults": "Ripristina valori predefiniti",
+    "save": "Salva impostazioni",
+    "invalid": "Inserisci numeri interi negli intervalli indicati.",
+    "metrics": "Prestazioni in tempo reale"
+  },
   "common": {
     "loading": "Caricamento...",
     "error": "Errore",

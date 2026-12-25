@@ -59,6 +59,7 @@ interface AppConfigResponse {
     };
     privateMode?: boolean;
   };
+  gpuWorker?: boolean;
   version: string;
   /** Dataset version for the per-locale species-name dictionary. Used as a cache-buster. */
   speciesDictVersion?: string;
@@ -129,6 +130,7 @@ interface AppState {
   /** CSRF token for secure API requests */
   csrfToken: string;
   /** Application version string */
+  gpuWorker?: boolean;
   version: string;
   /** Whether this is a fresh install (no prior data) */
   freshInstall: boolean;
@@ -403,6 +405,7 @@ export async function initApp(): Promise<boolean> {
 
       // Update state with fetched configuration
       appState.csrfToken = config.csrfToken;
+      appState.gpuWorker = config.gpuWorker === true;
       appState.version = config.version;
       appState.security = {
         enabled: config.security.enabled,

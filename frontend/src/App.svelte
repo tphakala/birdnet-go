@@ -282,6 +282,7 @@
   // Settings subpage title keys
   const settingsSubpages: Record<string, string> = {
     '/analysis': 'settings.sections.analysis',
+    '/gpu': 'gpuDrive.settings',
     '/main': 'settings.sections.node',
     '/userinterface': 'settings.sections.userinterface',
     '/audio': 'settings.sections.audio',

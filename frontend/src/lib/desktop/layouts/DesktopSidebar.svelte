@@ -52,6 +52,7 @@ Performance Optimizations:
     Search,
     Info,
     Cpu,
+    Gpu,
     Settings,
     LogOut,
     LogIn,
@@ -204,6 +205,7 @@ Performance Optimizations:
     helpReportBug: actualRoute === '/ui/help/report-bug',
     settings: actualRoute.startsWith('/ui/settings'),
     settingsAnalysis: actualRoute === '/ui/settings/analysis',
+    settingsGpu: actualRoute === '/ui/settings/gpu',
     settingsMain: actualRoute === '/ui/settings/main',
     settingsAudio: actualRoute === '/ui/settings/audio',
     settingsSpecies: actualRoute === '/ui/settings/species',
@@ -257,6 +259,7 @@ Performance Optimizations:
     systemHealth: onNavigate ? '/system/health' : '/ui/system/health',
     systemImportExport: onNavigate ? '/system/import-export' : '/ui/system/import-export',
     settingsAnalysis: onNavigate ? '/settings/analysis' : '/ui/settings/analysis',
+    settingsGpu: onNavigate ? '/settings/gpu' : '/ui/settings/gpu',
     settingsMain: onNavigate ? '/settings/main' : '/ui/settings/main',
     settingsAudio: onNavigate ? '/settings/audio' : '/ui/settings/audio',
     settingsSpecies: onNavigate ? '/settings/species' : '/ui/settings/species',
@@ -447,6 +450,16 @@ Performance Optimizations:
       url: navigationUrls.settingsAnalysis,
       routeKey: 'settingsAnalysis',
     },
+    ...(appState.gpuWorker
+      ? [
+          {
+            icon: Gpu,
+            label: t('gpuDrive.settings'),
+            url: navigationUrls.settingsGpu,
+            routeKey: 'settingsGpu' as const,
+          },
+        ]
+      : []),
     {
       icon: Bird,
       label: t('settings.sections.species'),

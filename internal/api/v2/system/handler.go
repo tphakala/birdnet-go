@@ -15,6 +15,7 @@
 package system
 
 import (
+	"net/http"
 	"sync"
 	"time"
 
@@ -22,7 +23,9 @@ import (
 	"github.com/shirou/gopsutil/v3/process"
 	"github.com/tphakala/birdnet-go/internal/api/v2/apicore"
 	"github.com/tphakala/birdnet-go/internal/audiocore"
+	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/health"
+	"github.com/tphakala/birdnet-go/internal/inference"
 	"github.com/tphakala/birdnet-go/internal/notification"
 	"github.com/tphakala/birdnet-go/internal/observability"
 )
@@ -145,6 +148,24 @@ func (c *Handler) RegisterSystemRoutes(g *echo.Group) {
 	protectedGroup.GET("/restart-status", c.GetRestartStatus)
 	protectedGroup.GET("/models", c.GetActiveModels)
 	protectedGroup.GET("/inference", c.GetInferenceStatus)
+	protectedGroup.GET("/gpu-drive", func(ctx echo.Context) error { return ctx.JSON(http.StatusOK, inference.CurrentDrive()) })
+	protectedGroup.PUT("/gpu-drive", func(ctx echo.Context) error {
+		var body inference.DriveUpdate
+		if err := ctx.Bind(&body); err != nil {
+			return c.HandleError(ctx, err, "Invalid GPU settings payload", http.StatusBadRequest)
+		}
+		if err := inference.ConfigureDrive(body); err != nil {
+			switch {
+			case errors.Is(err, inference.ErrNoDrive):
+				return c.HandleError(ctx, err, "GPU worker unavailable", http.StatusServiceUnavailable)
+			case errors.Is(err, inference.ErrDriveSettings):
+				return c.HandleError(ctx, err, "Invalid GPU settings", http.StatusBadRequest)
+			default:
+				return c.HandleError(ctx, nil, "Could not persist GPU settings", http.StatusInternalServerError)
+			}
+		}
+		return ctx.JSON(http.StatusOK, inference.CurrentDrive())
+	})
 
 	// Events routes (detection lifecycle + operational logs).
 	c.registerEventsRoutes(protectedGroup)
