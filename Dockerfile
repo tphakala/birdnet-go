@@ -233,7 +233,9 @@ ARG TARGETPLATFORM
 # know still falls through to unicast DNS exactly as before. The grep fails the
 # build if the line is not what we expect (sed would silently no-op without a
 # hosts: line).
-RUN apt-get update -q && apt-get install -q -y --no-install-recommends \
+#
+# dist-upgrade first, so packages of the base image get security updates too.
+RUN apt-get update -q && apt-get dist-upgrade -q -y && apt-get install -q -y --no-install-recommends \
     adduser \
     ca-certificates \
     libasound2 \
