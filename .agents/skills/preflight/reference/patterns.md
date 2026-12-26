@@ -1820,7 +1820,7 @@ cd frontend/static/messages
 # Generate sorted key lists
 jq -r '[paths(scalars)] | .[] | join(".")' en.json | sort > "$I18N_TMP/en_keys.txt"
 
-for lang in cs da de es fi fr hu it lv nb nl pl pt sk sv; do
+for lang in cs da de es fi fr hu it ko lv nb nl pl pt sk sv; do
   jq -r '[paths(scalars)] | .[] | join(".")' "${lang}.json" | sort > "$I18N_TMP/${lang}_keys.txt"
   missing=$(comm -23 "$I18N_TMP/en_keys.txt" "$I18N_TMP/${lang}_keys.txt")
   if [ -n "$missing" ]; then
@@ -1848,7 +1848,7 @@ Values in non-English files identical to the English value. English placeholders
 : "${I18N_TMP:?create it first: I18N_TMP=\$(mktemp -d)}"
 cd frontend/static/messages
 
-for lang in cs da de es fi fr hu it lv nb nl pl pt sk sv; do
+for lang in cs da de es fi fr hu it ko lv nb nl pl pt sk sv; do
   echo "=== ${lang}.json: ENGLISH PLACEHOLDERS ==="
   # Compare values at matching key paths
   jq -r 'paths(scalars) as $p | "\($p | join("."))=\(getpath($p))"' en.json | sort > "$I18N_TMP/en_kv.txt"
@@ -1891,7 +1891,7 @@ Keys present in a non-English file but absent from `en.json`. These are leftover
 : "${I18N_TMP:?create it first: I18N_TMP=\$(mktemp -d)}"
 cd frontend/static/messages
 
-for lang in cs da de es fi fr hu it lv nb nl pl pt sk sv; do
+for lang in cs da de es fi fr hu it ko lv nb nl pl pt sk sv; do
   orphaned=$(comm -13 "$I18N_TMP/en_keys.txt" "$I18N_TMP/${lang}_keys.txt")
   if [ -n "$orphaned" ]; then
     echo "=== ${lang}.json: ORPHANED KEYS ==="
@@ -1915,7 +1915,7 @@ jq -r '[paths | select(length > 0)] | map(join(".")) | .[]' en.json | sort -u > 
 jq -r '[paths(scalars)] | .[] | join(".")' en.json | sort > "$I18N_TMP/en_scalar_paths.txt"
 comm -23 "$I18N_TMP/en_all_paths.txt" "$I18N_TMP/en_scalar_paths.txt" | sort > "$I18N_TMP/en_object_paths.txt"
 
-for lang in cs da de es fi fr hu it lv nb nl pl pt sk sv; do
+for lang in cs da de es fi fr hu it ko lv nb nl pl pt sk sv; do
   jq -r '[paths(scalars)] | .[] | join(".")' "${lang}.json" | sort > "$I18N_TMP/${lang}_scalar.txt"
   # Flag: path is an object in en.json but a scalar in this file (or vice versa)
   mismatches=$(comm -12 "$I18N_TMP/en_object_paths.txt" "$I18N_TMP/${lang}_scalar.txt")

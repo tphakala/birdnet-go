@@ -67,7 +67,7 @@ func TestDiscoverUILocales(t *testing.T) {
 			name: "falls back to defaults when messages dir missing",
 			fs:   fstest.MapFS{},
 			expected: []string{
-				"cs", "da", "de", "en", "es", "fi", "fr", "hu", "it", "lv", "nb", "nl", "pl", "pt", "sk", "sv",
+				"cs", "da", "de", "en", "es", "fi", "fr", "hu", "it", "ko", "lv", "nb", "nl", "pl", "pt", "sk", "sv",
 			},
 		},
 		{
