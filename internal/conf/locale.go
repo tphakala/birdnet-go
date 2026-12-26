@@ -134,7 +134,7 @@ var LocaleCodes = map[string]string{
 // It is the initial value of validUILocales (before SetValidUILocales runs) and the
 // list DiscoverUILocales returns when it fails to read the embedded frontend FS.
 var defaultUILocales = []string{
-	"cs", "da", "de", "en", "es", "fi", "fr", "hu", "it", "lv", "nb", "nl", "pl", "pt", "sk", "sv",
+	"cs", "da", "de", "en", "es", "fi", "fr", "hu", "it", "ko", "lv", "nb", "nl", "pl", "pt", "sk", "sv",
 }
 
 // validUILocales holds the currently active set of valid UI locale codes.
