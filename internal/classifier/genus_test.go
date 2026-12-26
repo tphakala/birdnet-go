@@ -936,6 +936,48 @@ func TestGetSpeciesTree_MultiTaxa(t *testing.T) {
 	}
 }
 
+// TestGetSpeciesTree_RegionalBats covers model labels that were absent from
+// the embedded taxonomy (issue #5457).
+func TestGetSpeciesTree_RegionalBats(t *testing.T) {
+	t.Parallel()
+	t.Attr("component", "birdnet-genus")
+	t.Attr("category", "multi-taxa")
+
+	db, err := LoadTaxonomyDatabase()
+	require.NoError(t, err)
+
+	tests := []struct {
+		scientificName string
+		family         string
+	}{
+		{"Pteropus poliocephalus", "Pteropodidae"},
+		{"Pteropus alecto", "Pteropodidae"},
+		{"Pteropus scapulatus", "Pteropodidae"},
+		{"Austronomus australis", "Molossidae"},
+		{"Chalinolobus gouldii", "Vespertilionidae"},
+		{"Rhinolophus megaphyllus", "Rhinolophidae"},
+		{"Vespadelus vulturnus", "Vespertilionidae"},
+		{"Eptesicus fuscus", "Vespertilionidae"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.scientificName, func(t *testing.T) {
+			t.Parallel()
+
+			result, err := db.GetSpeciesTree(tt.scientificName)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.NotNil(t, result.TaxonomyTree)
+			assert.Equal(t, "Mammalia", result.TaxonomyTree.Class)
+			assert.Equal(t, "Chordata", result.TaxonomyTree.Phylum)
+			assert.Equal(t, "Chiroptera", result.TaxonomyTree.Order)
+			assert.Equal(t, tt.family, result.TaxonomyTree.Family)
+			assert.Equal(t, tt.scientificName, result.TaxonomyTree.Species)
+			assert.Contains(t, result.RelatedInGenus, tt.scientificName)
+		})
+	}
+}
+
 func TestPhylumForClass(t *testing.T) {
 	t.Parallel()
 
