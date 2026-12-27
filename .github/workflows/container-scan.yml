@@ -1,0 +1,61 @@
+name: Scan released container image
+
+# Scans the image users run (:latest) for known vulnerabilities that already have
+# a fix, and fails when one of them is Critical. Most fixes reach users with the
+# next release; the job summary says which ones need something else first.
+
+on:
+  schedule:
+    - cron: "37 6 * * *"
+  workflow_dispatch:
+
+# The image is public and the results stay in the job summary, so the scanner
+# gets no token permissions and no secrets.
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/tphakala/birdnet-go:latest
+
+jobs:
+  scan:
+    name: Scan ${{ matrix.platform }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    env:
+      GRYPE_PLATFORM: ${{ matrix.platform }}
+    steps:
+      - name: Scan with Grype
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: registry:${{ env.IMAGE }}
+          only-fixed: true
+          severity-cutoff: critical
+          output-format: json
+          output-file: results.json
+
+      - name: Report
+        if: ${{ !cancelled() }}
+        run: |
+          # By source package: Debian splits ffmpeg alone into nine packages.
+          # "input" makes jq fail on an empty file, which a failed scan leaves.
+          ROWS=$(jq -rn 'input | [.matches[]
+            | select(.vulnerability.severity | IN("Critical", "High"))
+            | [.vulnerability.severity, .artifact.upstreams[0].name // .artifact.name,
+               .artifact.version, .matchDetails[0].fix.suggestedVersion]]
+            | unique[] | "| \(join(" | ")) |"' results.json)
+          {
+            echo "## \`${IMAGE}\` on ${GRYPE_PLATFORM}"
+            echo
+            if [ -z "$ROWS" ]; then
+              echo "No fixable Critical or High vulnerabilities."
+            else
+              echo "| Severity | Package | Installed | Fixed in |"
+              echo "| --- | --- | --- | --- |"
+              echo "$ROWS"
+              echo
+              echo "A release ships updated Debian packages and builds birdnet-go with the current Go patch. A Go module needs a go.mod update first, and Go code inside a Debian package (such as gosu) waits for Debian."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
