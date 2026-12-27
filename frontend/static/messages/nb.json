@@ -548,6 +548,12 @@
         "cadenceOverloadedTitle": "Denne enheten klarer ikke å holde tritt med lydanalysen",
         "cadenceOverloadedMessage": "Å kjøre {models, plural, one {# modell} other {# modeller}} på {sources, plural, one {# lydkilde} other {# lydkilder}} overstiger den målte kapasiteten til denne enheten selv uten overlapp, så analysen kan komme på etterskudd, og deteksjoner kan gå tapt. Aktiver færre modeller eller lydkilder, eller velg en raskere modellvariant."
       },
+      "push": {
+        "providerRejectedTitle": "Push-leverandør ikke startet: {provider}",
+        "providerRejectedMessage": "{provider} er slått på, men innstillingene ble avvist, så det sendes ingen varsler. Årsak: {reason}. Rett det under Innstillinger > Varsler > Kanaler eller i config.yaml.",
+        "messageRedirectedTitle": "Push-melding omdirigert: {provider}",
+        "messageRedirectedMessage": "Serveren for {provider} svarte med en omdirigering som ikke følges, så meldingen har kanskje ikke kommet fram. Angi den endelige adressen under Innstillinger > Varsler > Kanaler. Hvis meldingene likevel kommer fram, kan du slette dette varselet."
+      },
       "storage": {
         "notPersistentTitle": "Data går tapt når containeren gjenopprettes",
         "notPersistentMessage": "Disse banene ligger på lagring som slettes når containeren gjenopprettes, for eksempel ved en oppdatering av imaget: {paths}. Knytt et volum eller en vertsmappe til dem i containerkonfigurasjonen din.",

@@ -548,6 +548,12 @@
         "cadenceOverloadedTitle": "Questo dispositivo non riesce a tenere il passo con l'analisi audio",
         "cadenceOverloadedMessage": "Eseguire {models, plural, one {# modello} other {# modelli}} su {sources, plural, one {# sorgente audio} other {# sorgenti audio}} supera la capacità misurata di questo dispositivo anche senza sovrapposizione, quindi l'analisi può accumulare ritardo e alcuni rilevamenti possono andare persi. Attiva meno modelli o sorgenti audio, oppure scegli una variante del modello più veloce."
       },
+      "push": {
+        "providerRejectedTitle": "Fornitore push non avviato: {provider}",
+        "providerRejectedMessage": "{provider} è attivo, ma le sue impostazioni sono state rifiutate, quindi non invia notifiche. Motivo: {reason}. Correggile in Impostazioni > Notifiche > Canali o in config.yaml.",
+        "messageRedirectedTitle": "Messaggio push reindirizzato: {provider}",
+        "messageRedirectedMessage": "Il server di {provider} ha risposto con un reindirizzamento che non viene seguito, quindi il messaggio potrebbe non essere arrivato. Inserisci l'indirizzo finale in Impostazioni > Notifiche > Canali. Se i messaggi arrivano comunque, puoi eliminare questo avviso."
+      },
       "storage": {
         "notPersistentTitle": "I dati andranno persi quando il container viene ricreato",
         "notPersistentMessage": "Questi percorsi si trovano su uno spazio di archiviazione che viene eliminato quando il container viene ricreato, ad esempio durante un aggiornamento dell'immagine: {paths}. Associa loro un volume o una directory dell'host nella configurazione del container.",

@@ -548,6 +548,12 @@
         "cadenceOverloadedTitle": "Den här enheten hinner inte med ljudanalysen",
         "cadenceOverloadedMessage": "Att köra {models, plural, one {# modell} other {# modeller}} på {sources, plural, one {# ljudkälla} other {# ljudkällor}} överskrider den här enhetens uppmätta kapacitet även utan överlappning, så analysen kan hamna efter och detektioner kan missas. Aktivera färre modeller eller ljudkällor, eller välj en snabbare modellvariant."
       },
+      "push": {
+        "providerRejectedTitle": "Push-leverantören startades inte: {provider}",
+        "providerRejectedMessage": "{provider} är påslagen, men inställningarna avvisades, så inga aviseringar skickas. Orsak: {reason}. Rätta till det under Inställningar > Aviseringar > Kanaler eller i config.yaml.",
+        "messageRedirectedTitle": "Push-meddelande omdirigerat: {provider}",
+        "messageRedirectedMessage": "Servern för {provider} svarade med en omdirigering som inte följs, så meddelandet kanske inte kom fram. Ange den slutliga adressen under Inställningar > Aviseringar > Kanaler. Om meddelandena ändå kommer fram kan du ta bort den här aviseringen."
+      },
       "storage": {
         "notPersistentTitle": "Data går förlorad när containern återskapas",
         "notPersistentMessage": "Dessa sökvägar ligger på lagring som raderas när containern återskapas, till exempel vid en uppdatering av avbilden: {paths}. Koppla en volym eller en värdkatalog till dem i din containerkonfiguration.",

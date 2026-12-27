@@ -307,6 +307,14 @@ const (
 	MsgCadenceOverloadedTitle   = "notifications.content.analysis.cadenceOverloadedTitle"
 	MsgCadenceOverloadedMessage = "notifications.content.analysis.cadenceOverloadedMessage"
 
+	// Push provider notices: a provider that is switched on was not started because
+	// its settings were rejected, or a server answered a push message with a
+	// redirect that is not followed.
+	MsgPushProviderRejectedTitle    = "notifications.content.push.providerRejectedTitle"
+	MsgPushProviderRejectedMessage  = "notifications.content.push.providerRejectedMessage"
+	MsgPushMessageRedirectedTitle   = "notifications.content.push.messageRedirectedTitle"
+	MsgPushMessageRedirectedMessage = "notifications.content.push.messageRedirectedMessage"
+
 	// Storage notices: key paths sit on a container's own layer or a memory
 	// filesystem (lost when the container is recreated), or in an anonymous volume
 	// (data that can seem lost after a fresh container start).

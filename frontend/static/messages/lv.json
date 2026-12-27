@@ -548,6 +548,12 @@
         "cadenceOverloadedTitle": "Šī ierīce netiek līdzi audio analīzei",
         "cadenceOverloadedMessage": "Kad darbojas {models, plural, zero {# modeļu} one {# modelis} other {# modeļi}} ar {sources, plural, zero {# audio avotiem} one {# audio avotu} other {# audio avotiem}}, slodze pārsniedz šīs ierīces izmērīto jaudu pat bez pārklāšanās, tāpēc analīze var atpalikt un noteikšanas var tikt izlaistas. Iespējojiet mazāk modeļu vai audio avotu vai izvēlieties ātrāku modeļa variantu."
       },
+      "push": {
+        "providerRejectedTitle": "Push nodrošinātājs nav palaists: {provider}",
+        "providerRejectedMessage": "Nodrošinātājs {provider} ir ieslēgts, bet tā iestatījumi tika noraidīti, tāpēc tas nesūta paziņojumus. Iemesls: {reason}. Izlabojiet to sadaļā Iestatījumi > Paziņojumi > Kanāli vai failā config.yaml.",
+        "messageRedirectedTitle": "Push ziņojums novirzīts: {provider}",
+        "messageRedirectedMessage": "Nodrošinātāja {provider} serveris atbildēja ar novirzīšanu, kurai netiek sekots, tāpēc ziņojums, iespējams, nav saņemts. Ievadiet galīgo adresi sadaļā Iestatījumi > Paziņojumi > Kanāli. Ja ziņojumi tomēr pienāk, varat dzēst šo paziņojumu."
+      },
       "storage": {
         "notPersistentTitle": "Dati tiks zaudēti, kad konteiners tiks izveidots no jauna",
         "notPersistentMessage": "Šie ceļi atrodas krātuvē, kas tiek dzēsta, kad konteiners tiek izveidots no jauna, piemēram, atjauninot attēlu: {paths}. Piesaistiet tiem sējumu vai resursdatora direktoriju sava konteinera konfigurācijā.",
