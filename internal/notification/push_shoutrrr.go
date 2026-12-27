@@ -50,17 +50,20 @@ const (
 // reason, quotes nothing of the URL except the names of known options. They cover the
 // services that the settings page offers, and email.
 var fixedRejections = []error{
-	router.ErrParseURLFailed, router.ErrUnknownService,
+	router.ErrParseURLFailed, router.ErrUnknownService, router.ErrEmptyFragment, router.ErrCustomURLsNotSupported,
 	format.ErrConflictingKeys, format.ErrInvalidEnumValue, format.ErrInvalidBoolValue, format.ErrInvalidValueForType,
 	format.ErrParseIntFailed, format.ErrParseUintFailed, format.ErrParseDurationFailed,
-	discord.ErrInvalidWebhookID, discord.ErrMissingWebhookID, discord.ErrMissingToken, discord.ErrInvalidThreadID,
+	discord.ErrInvalidWebhookID, discord.ErrMissingWebhookID, discord.ErrMissingToken, discord.ErrIllegalURLArgument,
+	discord.ErrInvalidThreadID, discord.ErrInvalidThreadName, discord.ErrThreadIDAndName,
 	gotify.ErrInvalidToken, gotify.ErrHostMissing,
 	ifttt.ErrMissingEvents, ifttt.ErrMissingWebhookID,
+	ifttt.ErrInvalidMessageValue, ifttt.ErrInvalidTitleValue, ifttt.ErrTitleMessageConflict,
 	ntfy.ErrInvalidTopic, ntfy.ErrTopicRequired,
-	pushover.ErrTokenMissing, pushover.ErrUserMissing,
-	slack.ErrInvalidToken,
+	pushover.ErrTokenMissing, pushover.ErrUserMissing, pushover.ErrInvalidPriority, pushover.ErrInvalidRetry,
+	pushover.ErrInvalidExpire, pushover.ErrInvalidTimestamp, pushover.ErrInvalidEncryptionKey,
+	slack.ErrInvalidToken, slack.ErrMismatchedTokenSeparators,
 	smtp.ErrFromAddressMissing, smtp.ErrToAddressMissing, smtp.ErrInvalidAddress, smtp.ErrHostMissing,
-	telegram.ErrInvalidToken, telegram.ErrInvalidThreadID, telegram.ErrNoChannelsDefined,
+	telegram.ErrInvalidToken, telegram.ErrInvalidThreadID, telegram.ErrInvalidAPIURL, telegram.ErrNoChannelsDefined,
 }
 
 // ShoutrrrProvider sends via nicholas-fedor/shoutrrr
