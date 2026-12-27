@@ -106,17 +106,28 @@ func TestRejectedProviderNotice_Lifecycle(t *testing.T) {
 	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, badSMTP, ntfy)))
 	webhookNotice := noticeFor(t, requirePushNotices(t, svc, 1), testPushWebhookName)
 
+	// An edited address that is still rejected raises a new notice, also when the
+	// reason is the same.
+	badSMTP.URLs = []string{testSMTPURLBadSender + "&title=Birds"}
+	badWebhook.Endpoints[0].URL += "/birds"
+	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, badSMTP, ntfy)))
+	edited := requirePushNotices(t, svc, 2)
+	assert.Equal(t, replaced.MessageParams["reason"], noticeFor(t, edited, testRejectedSMTPName).MessageParams["reason"])
+	assert.NotEqual(t, webhookNotice.ID, noticeFor(t, edited, testPushWebhookName).ID)
+	webhookNotice = noticeFor(t, edited, testPushWebhookName)
+
 	// Break the recipient again, then fix it: only its own notice goes.
 	badSMTP.URLs = []string{testSMTPURLBadRecipient}
 	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, badSMTP, ntfy)))
 	requirePushNotices(t, svc, 2)
+	waiting := rejectedNotices.current
 	fixedSMTP := testShoutrrrConfig(testRejectedSMTPName, testSMTPURLValid)
 	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, fixedSMTP, ntfy)))
 	assert.Equal(t, webhookNotice.ID, requirePushNotices(t, svc, 1)[0].ID)
 
 	// A retry that was already waiting for the lock when the provider was fixed
 	// finds no latch and must do nothing.
-	retryRejectedNotice(rejectedProvider{name: testRejectedSMTPName, reason: fmt.Sprint(first.MessageParams["reason"])})
+	retryRejectedNotice(waiting[slices.IndexFunc(waiting, func(r rejectedProvider) bool { return r.name == testRejectedSMTPName })])
 	requirePushNotices(t, svc, 1)
 
 	// Push switched off clears the notices, switched on raises them again.

@@ -70,7 +70,7 @@ type enhancedProvider struct {
 	rateLimiter    *PushRateLimiter // Per-provider rate limiting
 	filter         conf.PushFilterConfig
 	name           string
-	noticeKey      string // Identifies the configured provider for its one-time redirect notice
+	noticeKey      string // Identifies the configured provider for its one-time redirect notice; holds credentials
 }
 
 var (
@@ -1181,7 +1181,7 @@ func (d *pushDispatcher) initializeEnhancedProviders(settings *conf.Settings, no
 				logger.String("name", pc.Name),
 				logger.String("type", pc.Type),
 				logger.Error(err))
-			rejected = append(rejected, rejectedProvider{name: pushProviderName(pc), reason: err.Error()})
+			rejected = append(rejected, rejectedProvider{name: pushProviderName(pc), reason: err.Error(), noticeKey: providerNoticeKey(pc)})
 			continue
 		}
 		enhanced = append(enhanced, *ep)
@@ -1257,7 +1257,7 @@ func (d *pushDispatcher) buildEnhancedProvider(pc *conf.PushProviderConfig, cbCo
 		rateLimiter:    rl,
 		filter:         pc.Filter,
 		name:           name,
-		noticeKey:      redirectNoticeKey(pc),
+		noticeKey:      providerNoticeKey(pc),
 	}
 
 	d.log.Debug("registered enhanced push provider",

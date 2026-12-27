@@ -12,18 +12,19 @@ import (
 
 const (
 	// rejectedNoticeSignature is the latch signature of every rejected provider
-	// notice. The latches are keyed by provider and reason, so one value is enough.
+	// notice. Each rejectedProvider value has its own latch, so one value is enough.
 	rejectedNoticeSignature = "rejected"
 
-	// noticeKeySeparator joins the parts of a redirect notice key. A NUL byte is
+	// noticeKeySeparator joins the parts of a provider notice key. A NUL byte is
 	// not valid in a URL.
 	noticeKeySeparator = "\x00"
 )
 
 // rejectedProvider is an enabled push provider whose settings were rejected.
 type rejectedProvider struct {
-	name   string
-	reason string // scrubbed of credentials
+	name      string
+	reason    string // scrubbed of credentials
+	noticeKey string // tells two mistakes with the same reason apart; holds credentials, never shown
 }
 
 // rejectedProviderNotices keeps one bell notice per distinct rejected provider.
@@ -117,10 +118,14 @@ func newRejectedProviderNotification(r rejectedProvider) *Notification {
 		})
 }
 
-// redirectNoticeKey identifies a configured provider by its name and URLs. It
+// providerNoticeKey identifies a configured provider by its name and addresses. It
 // does not use the deduplicated name, which depends on the other providers.
-func redirectNoticeKey(pc *conf.PushProviderConfig) string {
-	return pc.Name + noticeKeySeparator + strings.Join(pc.URLs, noticeKeySeparator)
+func providerNoticeKey(pc *conf.PushProviderConfig) string {
+	parts := append([]string{pc.Name}, pc.URLs...)
+	for i := range pc.Endpoints {
+		parts = append(parts, pc.Endpoints[i].URL)
+	}
+	return strings.Join(parts, noticeKeySeparator)
 }
 
 // notifyUnfollowedRedirect raises a bell notice the first time a message of a
