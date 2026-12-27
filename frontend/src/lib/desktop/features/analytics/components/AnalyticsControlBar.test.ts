@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/svelte';
+import { render, screen, cleanup, fireEvent, within } from '@testing-library/svelte';
 
 import AnalyticsControlBar from './AnalyticsControlBar.svelte';
 import { parseAnalyticsParams } from '../registry/analyticsParams';
@@ -228,6 +228,20 @@ describe('AnalyticsControlBar', () => {
     await fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(document.querySelector('#analyticsSpeciesPanel')).not.toBeInTheDocument();
+  });
+
+  it('applies a picked species to the params', async () => {
+    const onParamsChange = vi.fn();
+    render(AnalyticsControlBar, {
+      props: { params: makeParams(), availableSpecies: species, onParamsChange },
+    });
+
+    await fireEvent.click(document.getElementById('analyticsSpeciesToggle') as HTMLButtonElement);
+    const panel = within(document.getElementById('analyticsSpeciesPanel') as HTMLElement);
+    await fireEvent.focus(panel.getByRole('combobox'));
+    await fireEvent.click(panel.getByRole('option', { name: /Common Blackbird/ }));
+
+    expect(onParamsChange).toHaveBeenCalledExactlyOnceWith({ species: ['Turdus merula'] });
   });
 
   it('hides the species toggle entirely when species filtering does not apply', () => {

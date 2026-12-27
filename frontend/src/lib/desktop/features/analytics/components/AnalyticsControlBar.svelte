@@ -264,7 +264,6 @@
         {t('analytics.advanced.speciesSelectionHint')}
       </p>
       <div class="w-full relative">
-        <!-- svelte-ignore event_directive_deprecated -->
         <SpeciesSelector
           species={availableSpecies}
           selected={params.species}
@@ -278,7 +277,7 @@
           loading={loadingSpecies}
           emptyText={t('analytics.advanced.noSpeciesFound')}
           className="w-full"
-          on:change={e => onParamsChange({ species: e.detail.selected })}
+          onChange={selected => onParamsChange({ species: selected })}
         >
           {#snippet speciesDisplay(species)}
             <div class="flex items-center justify-between gap-2">
