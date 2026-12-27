@@ -80,6 +80,14 @@ updates:
           - "typescript-eslint"
           - "svelte-eslint-parser"
           - "@vitest/eslint-plugin"
+      stylelint:
+        # stylelint-config-standard majors need the matching stylelint major, and
+        # npm does not enforce it here (legacy-peer-deps in frontend/.npmrc).
+        # postcss-html is only used as stylelint's customSyntax for .svelte files.
+        patterns:
+          - "stylelint"
+          - "stylelint-*"
+          - "postcss-html"
       vite:
         # Listed before svelte so @sveltejs/vite-plugin-svelte lands here.
         # vite-plugin-svelte majors track vite majors (v6 needs vite ^6||^7,

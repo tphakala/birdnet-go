@@ -2052,7 +2052,6 @@
   }
 
   /* Disabled state */
-  .menu li > a:disabled,
   .menu li > button:disabled {
     opacity: 0.5;
     cursor: not-allowed;
