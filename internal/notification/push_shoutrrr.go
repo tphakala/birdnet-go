@@ -66,10 +66,6 @@ var fixedRejections = []error{
 	telegram.ErrInvalidToken, telegram.ErrInvalidThreadID, telegram.ErrInvalidAPIURL, telegram.ErrNoChannelsDefined,
 }
 
-// wholeRejections are the fixed rejections that also have a fixed text after them: what
-// to use in place of the token, or the accepted values.
-var wholeRejections = []error{gotify.ErrInvalidToken, format.ErrInvalidEnumValue}
-
 // ShoutrrrProvider sends via nicholas-fedor/shoutrrr
 // Creates a single sender for multiple URLs.
 type ShoutrrrProvider struct {
@@ -156,9 +152,6 @@ func rejectionReason(err error, reason string) string {
 			return "unknown option" + reason[i:]
 		}
 		return "unknown option"
-	}
-	if slices.ContainsFunc(wholeRejections, func(whole error) bool { return errors.Is(err, whole) }) {
-		return reason
 	}
 	for _, fixed := range fixedRejections {
 		if errors.Is(err, fixed) {
