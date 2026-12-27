@@ -304,6 +304,9 @@ Modify `InitializePushFromConfig` in `push_dispatcher.go`:
 
 ```go
 func InitializePushFromConfig(settings *conf.Settings) error {
+    dispatcherMu.Lock()
+    defer dispatcherMu.Unlock()
+
     // Get metrics from observability package
     metrics := observability.GetMetrics().Notification
 
@@ -316,7 +319,7 @@ func InitializePushFromConfig(settings *conf.Settings) error {
 
     // Build enhanced providers with circuit breakers
     enhanced, rejected := d.initializeEnhancedProviders(settings, metrics)
-    rejectedNotices.sync(rejected) // the caller holds dispatcherMu
+    rejectedNotices.sync(rejected) // needs dispatcherMu
 
     // Register providers with health checker
     for _, ep := range enhanced {
