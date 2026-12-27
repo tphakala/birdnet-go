@@ -600,6 +600,7 @@ func TestRejectedURLError_UnexpectedText(t *testing.T) {
 		{"unknown URL number", errors.NewStd("creating sender: URL 1: " + secret), "a service URL was rejected"},
 		{"no digits", errors.NewStd("creating sender: URL x: " + secret), "a service URL was rejected"},
 		{"unknown option without a list", fmt.Errorf("creating sender: URL 0: %w: %s", format.ErrInvalidConfigKey, secret), "unknown option"},
+		{"listed error in other words", rewordedError{text: "creating sender: URL 0: " + secret, err: format.ErrParseDurationFailed}, "check its address and options"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -612,3 +613,12 @@ func TestRejectedURLError_UnexpectedText(t *testing.T) {
 		})
 	}
 }
+
+// rewordedError wraps err without its text.
+type rewordedError struct {
+	text string
+	err  error
+}
+
+func (e rewordedError) Error() string { return e.text }
+func (e rewordedError) Unwrap() error { return e.err }

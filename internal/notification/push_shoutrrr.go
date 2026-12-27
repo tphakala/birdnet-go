@@ -152,8 +152,9 @@ func rejectionReason(err error, reason string) string {
 	}
 	for _, fixed := range fixedRejections {
 		if errors.Is(err, fixed) {
-			before, _, _ := strings.Cut(reason, fixed.Error())
-			return before + fixed.Error()
+			if before, _, found := strings.Cut(reason, fixed.Error()); found {
+				return before + fixed.Error()
+			}
 		}
 	}
 	return "check its address and options"
