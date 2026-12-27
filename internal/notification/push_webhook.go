@@ -322,7 +322,9 @@ func (w *WebhookProvider) validateAndNormalizeMethod(index int, endpoint *Webhoo
 func validateEndpointURL(index int, urlStr string) error {
 	u, err := url.Parse(urlStr)
 	if err != nil {
-		return errors.New(err).Component("notification").Category(errors.CategoryConfiguration).Context("endpoint_index", index).Context("operation", "parse_url").Build()
+		// The parse error is left out: it quotes parts of the URL, which can hold a
+		// password, in a form that privacy.ScrubMessage does not recognize.
+		return errors.Newf("endpoint %d: URL cannot be parsed, check it for spaces and unescaped special characters", index).Component("notification").Category(errors.CategoryConfiguration).Context("operation", "parse_url").Build()
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return errors.Newf("endpoint %d: URL scheme must be http or https, got %s", index, u.Scheme).Component("notification").Category(errors.CategoryConfiguration).Build()

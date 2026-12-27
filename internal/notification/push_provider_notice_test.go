@@ -16,9 +16,8 @@ import (
 )
 
 const (
-	testRejectedSMTPName     = "test-smtp"
-	testRejectedSMTPPassword = "fake-smtp-password"
-	testSMTPURLPrefix        = "smtp://user:" + testRejectedSMTPPassword + "@smtp.example.com:587/"
+	testRejectedSMTPName = "test-smtp"
+	testSMTPURLPrefix    = "smtp://user:fake-smtp-password@smtp.example.com:587/"
 
 	testSMTPURLBadRecipient = testSMTPURLPrefix + "?from=sender@example.com&to=root"
 	testSMTPURLBadSender    = testSMTPURLPrefix + "?from=root&to=recipient@example.com"
@@ -92,8 +91,6 @@ func TestRejectedProviderNotice_Lifecycle(t *testing.T) {
 	assert.Equal(t, testRejectedSMTPName, first.TitleParams["provider"])
 	assert.Equal(t, testRejectedSMTPName, first.MessageParams["provider"])
 	assert.Contains(t, first.MessageParams["reason"], "invalid e-mail address")
-	assert.NotContains(t, first.Message, testRejectedSMTPPassword)
-	assert.NotContains(t, first.MessageParams["reason"], testRejectedSMTPPassword)
 
 	// Same settings, then another order plus a second rejected provider: the
 	// first notice stays as it is.

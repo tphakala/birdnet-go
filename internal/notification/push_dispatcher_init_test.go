@@ -886,3 +886,37 @@ func TestInitializeEnhancedProviders_SkipsDisabledAndBuildsEnabled(t *testing.T)
 		})
 	}
 }
+
+// TestInitializeEnhancedProviders_RejectionHidesWebhookURLCredentials verifies
+// that a webhook URL that cannot be parsed leaves no part of its password in the
+// rejection reason, which the notification bell shows, or in the log.
+func TestInitializeEnhancedProviders_RejectionHidesWebhookURLCredentials(t *testing.T) {
+	t.Parallel()
+
+	const firstPart, secondPart = "FAKEFIRST", "FAKESECOND"
+	for name, separator := range map[string]string{"slash": "/", "space": " "} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			d := &pushDispatcher{log: logger.NewSlogLogger(&buf, logger.LogLevelDebug, time.UTC)}
+			built, rejected := d.initializeEnhancedProviders(pushSettings(conf.PushProviderConfig{
+				Type:    "webhook",
+				Enabled: true,
+				Name:    testPushWebhookName,
+				Endpoints: []conf.WebhookEndpointConfig{{
+					// A host without a dot, so the scrubber takes no part of it for an e-mail address.
+					URL: "https://user:" + firstPart + separator + secondPart + "@localhost/x",
+				}},
+			}), nil)
+
+			require.Empty(t, built)
+			require.Len(t, rejected, 1)
+			for _, text := range []string{rejected[0].reason, buf.String()} {
+				assert.Contains(t, text, "URL cannot be parsed")
+				assert.NotContains(t, text, firstPart)
+				assert.NotContains(t, text, secondPart)
+			}
+		})
+	}
+}
