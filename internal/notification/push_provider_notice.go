@@ -57,38 +57,51 @@ func (n *rejectedProviderNotices) sync(rejected []rejectedProvider) {
 	for _, r := range rejected {
 		if n.latches[r] == nil {
 			latch := &PersistentNotice{}
-			latch.SetRetry(retryRejectedNotices)
+			latch.SetRetry(func() { retryRejectedNotice(r) })
 			n.latches[r] = latch
 		}
 	}
-	for r, latch := range n.latches {
-		due := slices.Contains(rejected, r)
-		sig := ""
-		if due {
-			sig = rejectedNoticeSignature
-		}
-		err := latch.Reconcile(svc, func() (string, func() *Notification) {
-			return sig, func() *Notification { return newRejectedProviderNotification(r) }
-		})
-		if err != nil {
-			GetLogger().Warn("failed to update rejected push provider notification",
-				logger.String("provider", r.name),
-				logger.Error(err))
-			continue
-		}
-		if !due {
-			latch.Stop()
-			delete(n.latches, r)
-		}
+	for r := range n.latches {
+		n.reconcile(svc, r)
 	}
 }
 
-// retryRejectedNotices repeats the last sync after a failed one. It runs on a
-// PersistentNotice timer goroutine, which holds no lock.
-func retryRejectedNotices() {
+// reconcile raises the notice of r while r is in the current list, and clears it
+// otherwise. A failed update is retried by the latch. The caller holds
+// dispatcherMu.
+func (n *rejectedProviderNotices) reconcile(svc NoticeService, r rejectedProvider) {
+	latch := n.latches[r]
+	due := slices.Contains(n.current, r)
+	sig := ""
+	if due {
+		sig = rejectedNoticeSignature
+	}
+	err := latch.Reconcile(svc, func() (string, func() *Notification) {
+		return sig, func() *Notification { return newRejectedProviderNotification(r) }
+	})
+	if err != nil {
+		GetLogger().Warn("failed to update rejected push provider notification",
+			logger.String("provider", r.name),
+			logger.Error(err))
+		return
+	}
+	if !due {
+		latch.Stop()
+		delete(n.latches, r)
+	}
+}
+
+// retryRejectedNotice repeats the failed update of one notice. It leaves the
+// other notices alone, because every failed update uses up one of the retries of
+// its latch. It runs on a PersistentNotice timer goroutine, which holds no lock.
+func retryRejectedNotice(r rejectedProvider) {
 	dispatcherMu.Lock()
 	defer dispatcherMu.Unlock()
-	rejectedNotices.sync(rejectedNotices.current)
+	svc := DefaultNoticeService()
+	if svc == nil || rejectedNotices.latches[r] == nil {
+		return
+	}
+	rejectedNotices.reconcile(svc, r)
 }
 
 // newRejectedProviderNotification builds the bell notice for a rejected provider.

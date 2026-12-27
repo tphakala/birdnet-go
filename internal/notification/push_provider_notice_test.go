@@ -2,6 +2,7 @@ package notification
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -37,16 +38,22 @@ func testShoutrrrConfig(name, serviceURL string) conf.PushProviderConfig {
 	return conf.PushProviderConfig{Type: "shoutrrr", Enabled: true, Name: name, URLs: []string{serviceURL}}
 }
 
-// installBusyService installs an isolated service whose rate limit is used up,
-// so it refuses new notices for the first minute.
+// testBusyEvents is the rate limit of installBusyService.
+const testBusyEvents = 5
+
+// installBusyService installs an isolated service whose rate limit is used up
+// until after the first notice retry.
 func installBusyService(t *testing.T) *Service {
 	t.Helper()
 	config := DefaultServiceConfig()
-	config.RateLimitMaxEvents = 1
+	config.RateLimitMaxEvents = testBusyEvents
+	config.RateLimitWindow = persistentNoticeRetryBaseDelay * 3 / 2
 	svc := NewService(config)
 	installIsolatedService(t, svc)
-	_, err := svc.Create(TypeInfo, PriorityLow, "Other", "Uses up the rate limit")
-	require.NoError(t, err)
+	for range testBusyEvents {
+		_, err := svc.Create(TypeInfo, PriorityLow, "Other", "Uses up the rate limit")
+		require.NoError(t, err)
+	}
 	return svc
 }
 
@@ -127,20 +134,28 @@ func TestRejectedProviderNotice_Lifecycle(t *testing.T) {
 	requirePushNotices(t, svc, 1)
 }
 
-// TestRejectedProviderNotice_RetriesAfterFailedCreate verifies that a notice
-// refused by the notification rate limit at a busy startup still appears.
+// TestRejectedProviderNotice_RetriesAfterFailedCreate verifies that notices
+// refused by the notification rate limit at a busy startup still appear, also
+// when every provider is rejected and the first retry is refused too.
 func TestRejectedProviderNotice_RetriesAfterFailedCreate(t *testing.T) {
 	// Not parallel: it uses the global service and dispatcher.
 	synctest.Test(t, func(t *testing.T) { //nolint:thelper // synctest callback, not a test helper
 		svc := installBusyService(t)
 		resetDispatcherState(t)
 
-		require.NoError(t, InitializePushFromConfig(pushSettings(testShoutrrrConfig(testRejectedSMTPName, testSMTPURLBadRecipient))))
-		requirePushNotices(t, svc, 0)
+		providers := make([]conf.PushProviderConfig, 0, testBusyEvents)
+		for i := range testBusyEvents {
+			providers = append(providers, testShoutrrrConfig(fmt.Sprintf("%s-%d", testRejectedSMTPName, i), testSMTPURLBadRecipient))
+		}
+		require.NoError(t, InitializePushFromConfig(pushSettings(providers...)))
 
 		time.Sleep(persistentNoticeRetryBaseDelay + time.Second) // instant with synctest
 		synctest.Wait()
-		requirePushNotices(t, svc, 1)
+		requirePushNotices(t, svc, 0)
+
+		time.Sleep(2 * persistentNoticeRetryBaseDelay) // the delay doubles
+		synctest.Wait()
+		requirePushNotices(t, svc, len(providers))
 	})
 }
 
