@@ -8,12 +8,21 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	shoutrrr "github.com/nicholas-fedor/shoutrrr"
+	"github.com/nicholas-fedor/shoutrrr/pkg/format"
 	router "github.com/nicholas-fedor/shoutrrr/pkg/router"
+	"github.com/nicholas-fedor/shoutrrr/pkg/services/chat/discord"
+	"github.com/nicholas-fedor/shoutrrr/pkg/services/chat/slack"
+	"github.com/nicholas-fedor/shoutrrr/pkg/services/chat/telegram"
+	"github.com/nicholas-fedor/shoutrrr/pkg/services/email/smtp"
+	"github.com/nicholas-fedor/shoutrrr/pkg/services/push/gotify"
+	"github.com/nicholas-fedor/shoutrrr/pkg/services/push/ifttt"
+	"github.com/nicholas-fedor/shoutrrr/pkg/services/push/ntfy"
+	"github.com/nicholas-fedor/shoutrrr/pkg/services/push/pushover"
 	"github.com/nicholas-fedor/shoutrrr/pkg/services/specialized/generic"
 	stypes "github.com/nicholas-fedor/shoutrrr/pkg/types"
 	"github.com/nicholas-fedor/shoutrrr/pkg/util/jsonclient"
@@ -31,9 +40,28 @@ const (
 	shoutrrrRedirectRefused = "redirect not followed"
 	// genericRedirectStatus follows generic.ErrUnexpectedStatus for a 3xx reply.
 	genericRedirectStatus = ": 3"
-	// shoutrrrURLNumberFormat is the number of the rejected URL in an error.
-	shoutrrrURLNumberFormat = ": URL %d: "
+	// shoutrrrURLNumber precedes the number of the rejected URL in an error.
+	shoutrrrURLNumber = ": URL "
+	// shoutrrrValidOptions starts the list of options in a format.ErrInvalidConfigKey error.
+	shoutrrrValidOptions = " (valid keys: "
 )
+
+// fixedRejections are shoutrrr errors whose own text, and the text before it in a
+// reason, quotes nothing of the URL except the names of known options. They cover the
+// services that the settings page offers, and email.
+var fixedRejections = []error{
+	router.ErrParseURLFailed, router.ErrUnknownService,
+	format.ErrConflictingKeys, format.ErrInvalidEnumValue, format.ErrInvalidBoolValue, format.ErrInvalidValueForType,
+	format.ErrParseIntFailed, format.ErrParseUintFailed, format.ErrParseDurationFailed,
+	discord.ErrInvalidWebhookID, discord.ErrMissingWebhookID, discord.ErrMissingToken, discord.ErrInvalidThreadID,
+	gotify.ErrInvalidToken, gotify.ErrHostMissing,
+	ifttt.ErrMissingEvents, ifttt.ErrMissingWebhookID,
+	ntfy.ErrInvalidTopic, ntfy.ErrTopicRequired,
+	pushover.ErrTokenMissing, pushover.ErrUserMissing,
+	slack.ErrInvalidToken,
+	smtp.ErrFromAddressMissing, smtp.ErrToAddressMissing, smtp.ErrInvalidAddress, smtp.ErrHostMissing,
+	telegram.ErrInvalidToken, telegram.ErrInvalidThreadID, telegram.ErrNoChannelsDefined,
+}
 
 // ShoutrrrProvider sends via nicholas-fedor/shoutrrr
 // Creates a single sender for multiple URLs.
@@ -98,36 +126,37 @@ func (s *ShoutrrrProvider) ValidateConfig() error {
 	return nil
 }
 
-// rejectedURLError returns why shoutrrr rejected one of urls, without credentials.
+// rejectedURLError returns why shoutrrr rejected one of urls. It holds no text of the
+// URL except its scheme and the names of known options, because shoutrrr can quote a
+// part of a password: an unescaped "/", "?" or "#" in it makes the rest a path or options.
 func rejectedURLError(err error, urls []string) error {
-	for i, u := range urls {
-		// shoutrrr stops at the first URL it rejects and gives its number before the reason.
-		_, reason, found := strings.Cut(err.Error(), fmt.Sprintf(shoutrrrURLNumberFormat, i))
-		if found && !repeatsPasswordPart(reason, u) {
-			return privacy.WrapError(err)
-		}
+	// shoutrrr stops at the first URL it rejects and gives its number before the reason.
+	_, numbered, _ := strings.Cut(err.Error(), shoutrrrURLNumber)
+	number, reason, _ := strings.Cut(numbered, ": ")
+	i, convErr := strconv.Atoi(number)
+	if convErr != nil || i < 0 || i >= len(urls) {
+		return errors.NewStd("a service URL was rejected")
 	}
-	return errors.NewStd("a service URL was rejected, check its options, " +
-		"and percent-encode special characters in the user name and password")
+	return fmt.Errorf("service URL %d was rejected: %s (special characters in a password must be percent-encoded)",
+		i+1, rejectionReason(err, reason))
 }
 
-// repeatsPasswordPart reports whether message repeats text of serviceURL that may
-// belong to a password. An unescaped "/", "?" or "#" in a password ends the host
-// part of the URL, so the rest of the password, up to the "@", is read as a path or
-// options. Errors quote those in a form that privacy.ScrubMessage does not recognize.
-func repeatsPasswordPart(message, serviceURL string) bool {
-	_, rest, _ := strings.Cut(serviceURL, "://")
-	start, end := strings.IndexAny(rest, "/?#"), strings.LastIndex(rest, "@")
-	if start < 0 || end < start {
-		return false
+// rejectionReason returns the part of shoutrrr's reason that quotes nothing of the URL.
+func rejectionReason(err error, reason string) string {
+	if errors.Is(err, format.ErrInvalidConfigKey) {
+		// The name of an unknown option comes first and can be a part of a password.
+		if i := strings.LastIndex(reason, shoutrrrValidOptions); i >= 0 {
+			return "unknown option" + reason[i:]
+		}
+		return "unknown option"
 	}
-	part := rest[start:end]
-	if decoded, err := url.QueryUnescape(part); err == nil {
-		part += " " + decoded
+	for _, fixed := range fixedRejections {
+		if errors.Is(err, fixed) {
+			before, _, _ := strings.Cut(reason, fixed.Error())
+			return before + fixed.Error()
+		}
 	}
-	words := strings.FieldsFunc(strings.ToLower(part), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-	message = strings.ToLower(message)
-	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(message, w) })
+	return "check its address and options"
 }
 
 func (s *ShoutrrrProvider) Send(ctx context.Context, n *Notification) error {

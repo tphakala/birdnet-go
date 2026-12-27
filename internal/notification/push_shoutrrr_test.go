@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nicholas-fedor/shoutrrr/pkg/format"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
@@ -501,38 +502,113 @@ func TestShoutrrrProvider_AcceptsGeneratedAndDocumentedURLs(t *testing.T) {
 }
 
 // TestShoutrrrProvider_RejectionReason verifies that a rejected service URL gives
-// the precise reason, unless the reason would repeat a part of the password.
+// the number of the URL and a precise reason.
 func TestShoutrrrProvider_RejectionReason(t *testing.T) {
 	t.Parallel()
 
 	const (
-		secret  = "fakesecret"
-		generic = "a service URL was rejected"
+		mail     = "smtp://user:pass@mail.example.com:587/?from=sender@example.com&to=recipient@example.com"
+		telegram = "telegram://123456789:ABCdefGHIjklMNOpqrsTUVwxyz123456789@telegram"
 	)
 	tests := []struct {
 		name, url, want string
 	}{
-		// An unescaped character ends the host part, so shoutrrr quotes the secret.
-		{"option name", "ntfy://user:12?" + secret + "@host/birds", generic},
-		{"option name in upper case", "ntfy://user:12?FakeSecret=1@host/birds", generic},
-		{"option value", "smtp://user:12?timeout=" + secret + "@host:587/", generic},
-		{"encoded option value", "smtp://user:12?timeout=fake%73ecret@host:587/", generic},
-		{"fragment", "mqtt://user:12#" + secret + "@host/birds", generic},
-		{"path", "signal://user:12/" + secret + "@host/x", generic},
-		// The reason repeats nothing that can be part of a password.
-		{"bad address", "smtp://localhost:25/?from=sender@example.com&to=root", "recipient 1: invalid e-mail address"},
-		{"unknown option", "telegram://123456789:ABCdefGHIjklMNOpqrsTUVwxyz123456789@telegram?chat=-1001234567890", "not a valid config key: chat"},
+		{"address", "smtp://localhost:25/?from=invalid@example.com&to=root", "smtp: recipient 1: invalid e-mail address"},
+		{"missing address", "smtp://user:pass@mail.example.com:587/?from=sender@example.com", "toAddress missing"},
+		{"unknown option", mail + "&tls=yes", "unknown option (valid keys: [auth "},
+		{"option value", mail + "&encryption=TLS", `"encryption": not a valid enum value`},
+		{"option value that is quoted", mail + "&timeout=10", `"timeout": failed to parse duration`},
+		{"token and a channel", "telegram://bad@telegram?chats=@mybirds", "telegram: invalid telegram token"},
+		{"unknown option of another service", telegram + "?chat=-1001234567890", "unknown option (valid keys: [apiurl "},
+		{"token", "gotify://gotify.example.com/CbCdEfGhIjKlMnO", "gotify: failed to set URL: invalid gotify token"},
+		{"other error", "ntfy://ntfy.sh:99999/birds", "check its address and options"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			// The words of a valid URL before the rejected one must not hide the reason.
-			valid := "smtp://localhost:25/?from=chat@example.com&to=recipient@example.com"
-			err := NewShoutrrrProvider("test", true, []string{valid, tt.url}, nil, 0).ValidateConfig()
+			err := NewShoutrrrProvider("test", true, []string{mail, tt.url}, nil, 0).ValidateConfig()
+
+			require.ErrorContains(t, err, "service URL 2 was rejected: ")
+			assert.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
+// TestShoutrrrProvider_RejectionReasonHidesPassword compares the reasons for two URLs
+// that differ only in the password. The reasons are equal when they hold no part of it.
+func TestShoutrrrProvider_RejectionReasonHidesPassword(t *testing.T) {
+	t.Parallel()
+
+	// The unescaped character in each password makes shoutrrr read the rest of it as
+	// a port, an option, a fragment or a path.
+	formats := map[string]string{
+		"option name":                  "ntfy://user:12?%s@host/birds",
+		"option value":                 "smtp://user:12?timeout=%s@host:587/",
+		"value of an SMTP option":      "smtp://user:12?timeout=%s@host:587/?from=a@example.com&to=b@example.com",
+		"bad escape":                   "ntfy://user:12?a%%%s@host/birds",
+		"fragment":                     "mqtt://user:12#%s@host/birds",
+		"fragment after a bad escape":  "mqtt://user:12?50%%#%s@host/birds",
+		"fragment of an option":        "mqtt://host/birds?username=user&password=12#%s",
+		"path":                         "signal://user:12/%s@host/x",
+		"port":                         "ntfy://user:%s/x@host/birds",
+		"port, host left out":          "ntfy://user:%s/birds",
+		"password with an @":           "ntfy://user:p@w?%s@host/birds",
+		"missing slash":                "signal:/user:%s@host:8080/+12345678901",
+		"missing slash, URL in option": "smtp:/user:12?timeout=%s@host:587/&tokenurl=https://example.com",
+		"missing slashes":              "ntfy:user:12?%s@host/birds",
+		"token with an ampersand":      "ntfy://ntfy.sh/birds?token=ab&%s",
+		"number of another URL":        "mqtt://user:12#x: URL 1: %s@host/birds",
+	}
+	passwords := map[string][2]string{
+		"letters": {"TopSecret", "OtherWord"}, // no hex digit first, so neither completes the bad escape
+		"digits":  {"884213", "775309"},
+		"symbols": {"!$*", "~!!"},
+		"encoded": {"%C3%A4bc", "%C3%B6dg"},
+	}
+	for name, urlFormat := range formats {
+		for kind, pair := range passwords {
+			t.Run(name+"/"+kind, func(t *testing.T) {
+				t.Parallel()
+
+				var reasons [2]string
+				for i, password := range pair {
+					urls := []string{fmt.Sprintf(urlFormat, password), "ntfy://ntfy.sh/birds"}
+					err := NewShoutrrrProvider("test", true, urls, nil, 0).ValidateConfig()
+					require.Error(t, err)
+					reasons[i] = err.Error()
+				}
+				assert.Contains(t, reasons[0], "service URL 1 was rejected: ")
+				assert.Equal(t, reasons[0], reasons[1])
+			})
+		}
+	}
+}
+
+// TestRejectedURLError_UnexpectedText covers errors that shoutrrr words in another
+// way than v0.28.0 does. Their text must not be shown.
+func TestRejectedURLError_UnexpectedText(t *testing.T) {
+	t.Parallel()
+
+	const secret = "fakesecret"
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"no URL number", errors.NewStd("creating sender: " + secret), "a service URL was rejected"},
+		{"unknown URL number", errors.NewStd("creating sender: URL 1: " + secret), "a service URL was rejected"},
+		{"no digits", errors.NewStd("creating sender: URL x: " + secret), "a service URL was rejected"},
+		{"unknown option without a list", fmt.Errorf("creating sender: URL 0: %w: %s", format.ErrInvalidConfigKey, secret), "unknown option"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := rejectedURLError(tt.err, []string{"ntfy://ntfy.sh/birds"})
 
 			require.ErrorContains(t, err, tt.want)
-			assert.NotContains(t, strings.ToLower(err.Error()), secret)
+			assert.NotContains(t, err.Error(), secret)
 		})
 	}
 }
