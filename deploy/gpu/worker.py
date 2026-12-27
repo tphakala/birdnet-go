@@ -25,17 +25,81 @@ def read_exact(connection, length):
     return data
 
 
+def device_name(handle):
+    name = nv.nvmlDeviceGetName(handle)
+    return name.decode("utf-8", "replace") if isinstance(name, bytes) else name
+
+
+def pci_names():
+    """Model hints only. A matching PCI product ID never identifies a physical GPU."""
+    try:
+        count = nv.nvmlDeviceGetCount()
+    except nv.NVMLError:
+        return {}
+    names = {}
+    for index in range(min(count, 16)):
+        try:
+            handle = nv.nvmlDeviceGetHandleByIndex(index)
+            product = nv.nvmlDeviceGetPciInfo(handle).pciDeviceId
+            key = f"{product & 0xffff:04x}:{product >> 16:04x}"
+            label = device_name(handle)
+            if len(label.encode("utf-8")) <= 96 and names.setdefault(key, label) != label:
+                names[key] = None
+        except nv.NVMLError:
+            continue
+    return {key: label for key, label in names.items() if label}
+
+
 def metrics():
     info = {}
     try:
         handle = nv.nvmlDeviceGetHandleByUUID(os.environ["CUDA_VISIBLE_DEVICES"])
-        memory = nv.nvmlDeviceGetMemoryInfo(handle)
-        info = dict(gpu=nv.nvmlDeviceGetName(handle), used=memory.used >> 20,
-                    total=memory.total >> 20, load=nv.nvmlDeviceGetUtilizationRates(handle).gpu,
-                    temperature=nv.nvmlDeviceGetTemperature(handle, nv.NVML_TEMPERATURE_GPU))
     except (nv.NVMLError, KeyError):
+        return info
+    for key, read in (
+        ("gpu", device_name),
+        ("load", lambda h: nv.nvmlDeviceGetUtilizationRates(h).gpu),
+        ("temperature", lambda h: nv.nvmlDeviceGetTemperature(h, nv.NVML_TEMPERATURE_GPU)),
+    ):
+        try:
+            info[key] = read(handle)
+        except nv.NVMLError:
+            continue
+    try:
+        memory = nv.nvmlDeviceGetMemoryInfo(handle)
+        info.update(used=memory.used >> 20, total=memory.total >> 20)
+    except nv.NVMLError:
         pass
     return info
+
+
+def respond(conn, session, source, shape, digest, kernels, cards):
+    if read_exact(conn, 36) != b"JIG1" + digest:
+        return
+    audio = np.frombuffer(read_exact(conn, 576000), dtype="<f4").reshape(shape)
+    start = time.monotonic_ns()
+    outputs = session.run(None, {source.name: audio})
+    ms = (time.monotonic_ns() - start) / 1e6
+    if sorted(t.size for t in outputs) not in ([6522], [1024, 6522]):
+        raise ValueError("unexpected classifier outputs")
+    probe = dict(kernels=kernels, ms=ms, embedding=len(outputs) == 2, **metrics())
+    header = json.dumps(dict(cards=cards, **probe), ensure_ascii=False).encode()
+    if len(header) > 4096:
+        header = json.dumps(probe).encode()
+    conn.sendall(struct.pack("<I", len(header)) + header)
+    for tensor in sorted(outputs, key=lambda a: -a.size):
+        conn.sendall(tensor.astype("<f4", copy=False).tobytes())
+
+
+def handle_request(conn, *args):
+    try:
+        respond(conn, *args)
+    except (ConnectionError, TimeoutError):
+        return
+    except Exception as exc:
+        # ORT raises several native exception classes. Closing this connection
+        # triggers CPU fallback for this window without dropping the listener.
+        print("GPU request failed", type(exc).__name__, file=sys.stderr, flush=True)
 
 
 def bind_worker(server, address):
@@ -77,6 +141,7 @@ def serve(model, address):
         nv.nvmlInit()
     except nv.NVMLError:
         pass
+    cards = pci_names()
     print("ready", kernels, metrics(), flush=True)
     with socket.socket(socket.AF_UNIX) as server:
         bind_worker(server, address)
@@ -86,22 +151,7 @@ def serve(model, address):
             conn, _ = server.accept()
             with conn:
                 conn.settimeout(1)
-                try:
-                    if read_exact(conn, 36) != b"JIG1" + digest:
-                        continue
-                    audio = np.frombuffer(read_exact(conn, 576000), dtype="<f4").reshape(shape)
-                    start = time.monotonic_ns()
-                    outputs = session.run(None, {source.name: audio})
-                    ms = (time.monotonic_ns() - start) / 1e6
-                    if sorted(t.size for t in outputs) not in ([6522], [1024, 6522]):
-                        raise ValueError("unexpected classifier outputs")
-                    header = json.dumps(dict(kernels=kernels, ms=ms, embedding=len(outputs)==2,
-                                             **metrics())).encode()
-                    conn.sendall(struct.pack("<I", len(header)) + header)
-                    for tensor in sorted(outputs, key=lambda a: -a.size):
-                        conn.sendall(tensor.astype("<f4", copy=False).tobytes())
-                except (ConnectionError, TimeoutError):
-                    continue
+                handle_request(conn, session, source, shape, digest, kernels, cards)
 
 
 if __name__ == "__main__":

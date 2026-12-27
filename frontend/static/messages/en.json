@@ -1,8 +1,10 @@
 {
   "gpuDrive": {
-    "card": "GPU",
+    "remote": "Remote GPU",
+    "mode": "Mode",
+    "container": "Container",
+    "card": "Entire GPU",
     "gpuTime": "GPU inference",
-    "settings": "GPU settings",
     "last": "Last execution",
     "fallback": "CPU fallback",
     "recovery": "GPU recovery",
@@ -11,7 +13,7 @@
     "load": "Load and temperature",
     "help": "Changes apply from the next audio window. Switching off uses the CPU.",
     "stale": "No recent audio",
-    "acceleration": "GPU acceleration",
+    "acceleration": "Graphics acceleration",
     "tuning": "Recovery and timeout",
     "autoRetry": "AUTO retry interval",
     "cudaRetry": "CUDA retry interval",
@@ -2511,6 +2513,7 @@
     "title": "Settings - BirdNET-Go",
     "loading": "Loading settings...",
     "sections": {
+      "gpu": "GPU settings",
       "analysis": "Analysis",
       "node": "General",
       "userinterface": "Interface",

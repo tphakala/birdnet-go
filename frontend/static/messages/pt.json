@@ -1,8 +1,10 @@
 {
   "gpuDrive": {
+    "remote": "GPU remota",
+    "mode": "Modo",
+    "container": "Contentor",
     "card": "Toda a GPU",
     "gpuTime": "Inferência na GPU",
-    "settings": "Configurações GPU",
     "last": "Última execução",
     "fallback": "Mudanças para CPU",
     "recovery": "Retornos à GPU",
@@ -2511,6 +2513,7 @@
     "title": "Configurações - BirdNET-Go",
     "loading": "Carregando configurações...",
     "sections": {
+      "gpu": "Configurações GPU",
       "analysis": "Análise",
       "node": "Principal",
       "userinterface": "Interface",

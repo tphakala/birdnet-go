@@ -1,8 +1,10 @@
 {
   "gpuDrive": {
+    "remote": "Vzdialená GPU",
+    "mode": "Režim",
+    "container": "Kontajner",
     "card": "Celá GPU",
     "gpuTime": "Inferencia na GPU",
-    "settings": "Nastavenia GPU",
     "last": "Posledné spustenie",
     "fallback": "Prechody na CPU",
     "recovery": "Návraty na GPU",
@@ -2511,6 +2513,7 @@
     "title": "Nastavenia - BirdNET-Go",
     "loading": "Načítavajú sa nastavenia...",
     "sections": {
+      "gpu": "Nastavenia GPU",
       "analysis": "Analýza",
       "node": "Hlavné",
       "userinterface": "Rozhranie",

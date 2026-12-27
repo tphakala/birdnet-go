@@ -28,6 +28,7 @@ func TestDrivePersistence(t *testing.T) {
 	d, e := AttachDrive(&driveCPU{}, model, filepath.Join(dir, "missing"), file, func(string) {})
 	require.NoError(t, e)
 	defer d.Close()
+	ActivateDrive(d)
 	require.Error(t, ChangeDrive("invalid"))
 	x := make([]float32, 144000)
 	y, z, e := d.PredictWithEmbeddings(x)
@@ -42,7 +43,7 @@ func TestDrivePersistence(t *testing.T) {
 	require.Equal(t, "cpu", CurrentDrive().Mode)
 	_, e = d2.Predict(x)
 	require.NoError(t, e)
-	require.Zero(t, CurrentDrive().Failures)
+	require.EqualValues(t, 1, CurrentDrive().Failures) // the candidate has not been published
 	require.NoError(t, ChangeDrive("cuda"))
 	d2.Close()
 	require.Equal(t, "cuda", CurrentDrive().Mode)
@@ -63,6 +64,7 @@ func TestDrivePaired(t *testing.T) {
 	d, e := AttachDrive(cpu, model, sock, filepath.Join(t.TempDir(), "mode"), func(string) {})
 	require.NoError(t, e)
 	defer d.Close()
+	ActivateDrive(d)
 	x := make([]float32, 144000)
 	sigmoid := func(x float32) float64 { return 1 / (1 + math.Exp(-float64(x))) }
 	var peak, ms, worker, cpuMS float64
@@ -107,4 +109,39 @@ func TestDrivePaired(t *testing.T) {
 	_, e = d.Predict(x)
 	require.NoError(t, e)
 	require.EqualValues(t, 1, CurrentDrive().Returns)
+}
+
+type brokenCPU struct{ driveCPU }
+
+func (*brokenCPU) PredictWithEmbeddings([]float32) ([]float32, []float32, error) {
+	return nil, nil, os.ErrInvalid
+}
+
+func TestDrivePublication(t *testing.T) {
+	dir := t.TempDir()
+	attach := func(name string) *Drive {
+		model := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(model, []byte(name), 0o600))
+		d, err := AttachDrive(&brokenCPU{}, model, filepath.Join(dir, "missing"), filepath.Join(dir, "settings"), nil)
+		require.NoError(t, err)
+		t.Cleanup(d.Close)
+		return d
+	}
+	first := attach("first")
+	require.Nil(t, CurrentDrive())
+	ActivateDrive(first)
+	_, err := first.Predict(make([]float32, 144000))
+	require.Error(t, err)
+	require.EqualValues(t, 1, CurrentDrive().Failures)
+	candidate := attach("rejected")
+	require.Equal(t, "first", CurrentDrive().Model)
+	candidate.Close()
+	replacement := attach("next")
+	require.NoError(t, ChangeDrive("cpu"))
+	ActivateDrive(replacement)
+	first.Close()
+	require.Equal(t, "next", CurrentDrive().Model)
+	require.Equal(t, "cpu", CurrentDrive().Mode)
+	ActivateDrive(nil)
+	require.Nil(t, CurrentDrive())
 }

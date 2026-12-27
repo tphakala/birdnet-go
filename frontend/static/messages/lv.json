@@ -1,8 +1,10 @@
 {
   "gpuDrive": {
+    "remote": "Attālais GPU",
+    "mode": "Režīms",
+    "container": "Konteiners",
     "card": "Viss GPU",
     "gpuTime": "Secināšana ar GPU",
-    "settings": "GPU iestatījumi",
     "last": "Pēdējā izpilde",
     "fallback": "Pārejas uz CPU",
     "recovery": "Atgriešanās pie GPU",
@@ -2511,6 +2513,7 @@
     "title": "Iestatījumi - BirdNET-Go",
     "loading": "Ielādē iestatījumus...",
     "sections": {
+      "gpu": "GPU iestatījumi",
       "analysis": "Analīze",
       "node": "Galvenie",
       "userinterface": "Saskarne",

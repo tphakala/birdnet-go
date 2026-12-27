@@ -1,8 +1,10 @@
 {
   "gpuDrive": {
+    "remote": "Etägrafiikkasuoritin",
+    "mode": "Tila",
+    "container": "Kontti",
     "card": "Koko GPU",
     "gpuTime": "GPU-päättely",
-    "settings": "GPU-asetukset",
     "last": "Viimeisin suoritus",
     "fallback": "Siirtymiset CPU:lle",
     "recovery": "Paluut GPU:lle",
@@ -2511,6 +2513,7 @@
     "title": "Asetukset - BirdNET-Go",
     "loading": "Ladataan asetuksia...",
     "sections": {
+      "gpu": "GPU-asetukset",
       "analysis": "Analyysi",
       "node": "Yleiset",
       "userinterface": "Käyttöliittymä",

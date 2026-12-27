@@ -12,7 +12,7 @@ import (
 
 // Run without the native ORT library in Forgejo, including failure paths.
 func TestWorkerProtocol(t *testing.T) {
-	for _, tc := range []string{"ok", "slow-ok", "slow-timeout", "no-proof", "short", "timeout", "nan", "oversize"} {
+	for _, tc := range []string{"ok", "cards", "slow-ok", "slow-timeout", "no-proof", "short", "timeout", "nan", "oversize"} {
 		t.Run(tc, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "peer")
 			listener, err := net.Listen("unix", path)
@@ -49,6 +49,9 @@ func TestWorkerProtocol(t *testing.T) {
 					return
 				}
 				meta := []byte(`{"kernels":246,"ms":2.5,"embedding":true}`)
+				if tc == "cards" {
+					meta = []byte(`{"kernels":42,"ms":3,"cards":{"10de:1234":"Test GPU"},"embedding":true}`)
+				}
 				if tc == "no-proof" {
 					meta = []byte(`{"ms":2.5}`)
 				}
@@ -70,8 +73,11 @@ func TestWorkerProtocol(t *testing.T) {
 			if tc == "slow-timeout" {
 				timeout = minTimeoutMS
 			}
-			y, z, _, err := d.request(make([]float32, 144000), timeout)
-			if tc == "ok" || tc == "slow-ok" {
+			y, z, probe, err := d.request(make([]float32, 144000), timeout)
+			if tc == "cards" && probe.Cards["10de:1234"] != "Test GPU" {
+				t.Fatal("missing PCI model label")
+			}
+			if tc == "ok" || tc == "cards" || tc == "slow-ok" {
 				if err != nil || len(y) != 6522 || len(z) != 1024 {
 					t.Fatalf("invalid result %v", err)
 				}

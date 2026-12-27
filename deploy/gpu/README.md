@@ -2,6 +2,8 @@
 
 This experimental Linux deployment keeps a CPU ONNX session in BirdNET-Go and runs a second copy of the same model on one NVIDIA GPU. A separate process owns the CUDA libraries. The standard BirdNET-Go image needs no CUDA packages. Without the two environment variables below, the application uses its existing classifier and hides the GPU menu.
 
+The worker can supply PCI product names through NVML. The hardware list uses these only as labels for matching product IDs, never as proof of device assignment. Unknown products retain their original PCI label. The last successful CUDA window reports the selected GPU independently. With multiple GPUs select one full UUID per worker. CUDA:0 is the first device visible to that process. This integration does not distribute inference across cards.
+
 ## Prepare the worker
 
 Start with a working BirdNET v2.4 FP32 ONNX installation (144,000 input samples, 6,522 species) and a compatible NVIDIA driver. Use a single local user for this example. The example assumes a Linux x86-64 host with Python 3.13 and CUDA 13 compatible hardware. Supply your own licensed model. The requirements file pins the Python GPU runtime separately from the application.
@@ -36,7 +38,7 @@ export BIRDNET_GPU_MODE_FILE="$HOME/.local/state/birdnet-gpu/settings"
 
 Both processes must read identical model bytes. Each request includes the model digest followed by one 3-second, 48 kHz mono float32 window. The worker does not persist audio. A missing socket, model mismatch, invalid response or timeout sends the same window through the local CPU classifier. Keep CPU ONNX Runtime installed. Other backends and secondary models are outside this feature.
 
-Sign in and open **Settings → GPU settings**. Reload the browser after switching model backends. The last execution field identifies the device used on the last completed window. The mode controls take effect independently of the timing form.
+Sign in and open **Settings → GPU settings**. Reload the browser after switching model backends. Open **System → AI Models** to see telemetry. The last execution field identifies the device used on the last completed window. The mode controls take effect independently of the timing form.
 
 | Control | Default | Effect |
 | --- | --- | --- |

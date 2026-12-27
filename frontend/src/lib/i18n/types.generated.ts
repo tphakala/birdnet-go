@@ -10,9 +10,11 @@
  * All available translation keys
  */
 export type TranslationKey =
+  | 'gpuDrive.remote'
+  | 'gpuDrive.mode'
+  | 'gpuDrive.container'
   | 'gpuDrive.card'
   | 'gpuDrive.gpuTime'
-  | 'gpuDrive.settings'
   | 'gpuDrive.last'
   | 'gpuDrive.fallback'
   | 'gpuDrive.recovery'
@@ -1964,6 +1966,7 @@ export type TranslationKey =
   | 'analytics.timeOfDayPeriods.night20to23'
   | 'settings.title'
   | 'settings.loading'
+  | 'settings.sections.gpu'
   | 'settings.sections.analysis'
   | 'settings.sections.node'
   | 'settings.sections.userinterface'

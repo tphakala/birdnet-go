@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net"
 	"os"
@@ -21,7 +22,8 @@ import (
 
 // The worker never chooses the model or the path to the control file.
 type GPUProbe struct {
-	GPU                            string `json:"gpu"`
+	Cards                          map[string]string `json:"cards,omitempty"`
+	GPU                            string            `json:"gpu"`
 	Used, Total, Load, Temperature *int
 	Kernels                        int     `json:"kernels"`
 	MS                             float64 `json:"ms"`
@@ -87,13 +89,18 @@ type Drive struct {
 var liveDrives struct {
 	sync.Mutex
 	models []*Drive
+	active *Drive
 }
 
-func currentDriveLocked() *Drive {
-	if len(liveDrives.models) == 0 {
-		return nil
+// ActivateDrive publishes only a committed v2.4 model, never a warm-up candidate.
+// A replacement with no worker clears the previous status immediately.
+func ActivateDrive(classifier Classifier) {
+	liveDrives.Lock()
+	defer liveDrives.Unlock()
+	d, _ := classifier.(*Drive)
+	if d == nil || slices.Contains(liveDrives.models, d) {
+		liveDrives.active = d
 	}
-	return liveDrives.models[len(liveDrives.models)-1]
 }
 
 func validMode(m string) bool { return m == "cpu" || m == "cuda" || m == "auto" }
@@ -134,6 +141,9 @@ func AttachDrive(cpu EmbeddingExtractor, model, socket, file string, changed fun
 // Close removes this model from the settings API before releasing its CPU session.
 func (d *Drive) Close() {
 	liveDrives.Lock()
+	if liveDrives.active == d {
+		liveDrives.active = nil
+	}
 	i := slices.Index(liveDrives.models, d)
 	if i >= 0 {
 		liveDrives.models = slices.Delete(liveDrives.models, i, i+1)
@@ -148,13 +158,14 @@ func (d *Drive) Close() {
 func CurrentDrive() *DriveStatus {
 	liveDrives.Lock()
 	defer liveDrives.Unlock()
-	d := currentDriveLocked()
+	d := liveDrives.active
 	if d == nil {
 		return nil
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	s := d.state
+	s.Cards = maps.Clone(s.Cards)
 	s.Queued = max(0, d.outstanding.Load()-1)
 	return &s
 }
@@ -174,7 +185,7 @@ var ErrDriveSettings = errors.NewStd("invalid GPU settings")
 func ConfigureDrive(update DriveUpdate) error {
 	liveDrives.Lock()
 	defer liveDrives.Unlock()
-	d := currentDriveLocked()
+	d := liveDrives.active
 	if d == nil {
 		return ErrNoDrive
 	}
@@ -267,7 +278,7 @@ func (d *Drive) PredictWithEmbeddings(x []float32) (y, z []float32, err error) {
 	s := &d.state
 	previous := s.Device
 	s.Device = "CPU"
-	s.GPUProbe = GPUProbe{}
+	s.GPUProbe = GPUProbe{Cards: s.Cards} // Inventory survives CPU fallback, live readings do not.
 	if fault != nil {
 		s.Failures++
 	}

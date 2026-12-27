@@ -20,6 +20,7 @@ func TestDriveSettings(t *testing.T) {
 		d, err := AttachDrive(&driveCPU{}, model, filepath.Join(dir, "unavailable"), file, func(string) {})
 		require.NoError(t, err)
 		t.Cleanup(d.Close)
+		ActivateDrive(d)
 		return d
 	}
 	d := attach()

@@ -161,7 +161,7 @@ func (c *Handler) RegisterSystemRoutes(g *echo.Group) {
 			case errors.Is(err, inference.ErrDriveSettings):
 				return c.HandleError(ctx, err, "Invalid GPU settings", http.StatusBadRequest)
 			default:
-				return c.HandleError(ctx, nil, "Could not persist GPU settings", http.StatusInternalServerError)
+				return c.HandleError(ctx, err, "Could not persist GPU settings", http.StatusInternalServerError)
 			}
 		}
 		return ctx.JSON(http.StatusOK, inference.CurrentDrive())

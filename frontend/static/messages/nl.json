@@ -1,8 +1,10 @@
 {
   "gpuDrive": {
+    "remote": "Externe GPU",
+    "mode": "Modus",
+    "container": "Hele container",
     "card": "Gehele GPU",
     "gpuTime": "GPU-inferentie",
-    "settings": "GPU-instellingen",
     "last": "Laatste uitvoering",
     "fallback": "Terugval op CPU",
     "recovery": "Terugkeer naar GPU",
@@ -2511,6 +2513,7 @@
     "title": "BirdNET-Go instellingen",
     "loading": "Instellingen inlezen ...",
     "sections": {
+      "gpu": "GPU-instellingen",
       "analysis": "Analyse",
       "node": "Algemeen",
       "userinterface": "Interface",

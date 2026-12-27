@@ -1,8 +1,10 @@
 {
   "gpuDrive": {
+    "remote": "Fjärransluten GPU",
+    "mode": "Läge",
+    "container": "Hela containern",
     "card": "Hela GPU:n",
     "gpuTime": "GPU-inferens",
-    "settings": "GPU-inställningar",
     "last": "Senaste körning",
     "fallback": "Byten till CPU",
     "recovery": "Återgångar till GPU",
@@ -2511,6 +2513,7 @@
     "title": "Inställningar - BirdNET-Go",
     "loading": "Laddar inställningar...",
     "sections": {
+      "gpu": "GPU-inställningar",
       "analysis": "Analys",
       "node": "Allmänt",
       "userinterface": "Gränssnitt",

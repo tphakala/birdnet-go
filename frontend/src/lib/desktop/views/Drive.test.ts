@@ -1,9 +1,13 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import { createComponentTestFactory } from '../../../test/render-helpers';
+import { resetBasePath, setBasePath } from '$lib/utils/urlHelpers';
+import { appState } from '$lib/stores/appState.svelte';
+import DriveMetrics from './DriveMetrics.svelte';
 import Drive from './Drive.svelte';
 const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock('$lib/utils/api', () => ({ api: { get, put } }));
+const metrics = createComponentTestFactory(DriveMetrics);
 const panel = createComponentTestFactory(Drive);
 const snapshot = {
   AutoRetrySec: 15,
@@ -17,11 +21,12 @@ const snapshot = {
 };
 afterEach(() => {
   cleanup();
+  resetBasePath();
   get.mockReset();
   put.mockReset();
 });
 describe('GPU Drive', () => {
-  it('shows the last device independently from the saved mode', async () => {
+  it('saves the mode and links to metrics without rendering telemetry', async () => {
     get.mockResolvedValue(snapshot);
     put.mockResolvedValue({ ...snapshot, Mode: 'cuda' });
     const view = panel.render({});
@@ -29,7 +34,8 @@ describe('GPU Drive', () => {
     await fireEvent.click(button);
     await waitFor(() => expect(button.getAttribute('aria-pressed')).toBe('true'));
     expect(put).toHaveBeenCalledWith('/api/v2/system/gpu-drive', { mode: 'cuda' });
-    expect(view.container.querySelector('.numbers b')?.textContent).toBe('CPU');
+    expect(view.container.querySelector('.numbers')).toBeNull();
+    expect(view.getByRole('link')).toHaveAttribute('href', '/ui/system/inference');
   });
   it('switches to CPU and restores the previous GPU mode on this visit', async () => {
     get.mockResolvedValue({ ...snapshot, Mode: 'cuda' });
@@ -65,7 +71,6 @@ describe('GPU Drive', () => {
     get.mockResolvedValue({ ...snapshot, Last: 0, Issue: 'config' });
     const view = panel.render({});
     expect(await view.findByRole('alert')).toBeTruthy();
-    expect(view.container.querySelector('.numbers b')?.textContent).not.toBe('CPU');
   });
   it('only submits valid edits and confirms the settings from the server', async () => {
     get.mockResolvedValue(snapshot);
@@ -77,12 +82,22 @@ describe('GPU Drive', () => {
     expect(save).toBeDisabled();
     await fireEvent.input(fields[2], { target: { value: '49' } });
     expect(save).toBeDisabled();
-    expect(view.getByRole('alert')).toBeTruthy();
+    expect(view.queryByRole('alert')).toBeNull();
+    await fireEvent.blur(fields[2]);
+    expect(fields[2]).toHaveAttribute('aria-invalid', 'true');
+    expect(fields[2]).toHaveAttribute(
+      'aria-describedby',
+      view.getByRole('alert').parentElement?.id
+    );
     await fireEvent.input(fields[2], { target: { value: '240' } });
     await fireEvent.click(save);
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith('/api/v2/system/gpu-drive', { timeoutMS: 240 })
     );
+    await waitFor(() =>
+      expect(view.getByRole('status')).toHaveTextContent('settings.autoSave.saved')
+    );
+    expect(fields[2]).not.toHaveAttribute('aria-invalid');
     expect(fields[2]).toHaveValue(240);
     expect(save).toBeDisabled();
   });
@@ -97,5 +112,79 @@ describe('GPU Drive', () => {
     expect(fields[0]).toHaveValue(24);
     expect(view.getByRole('status').textContent).toBeTruthy();
     expect(put).toHaveBeenCalledWith('/api/v2/system/gpu-drive', { mode: 'cpu' });
+  });
+});
+
+describe('GPU telemetry', () => {
+  it('does not poll for telemetry on an installation without a worker', () => {
+    const previous = appState.gpuWorker;
+    try {
+      appState.gpuWorker = false;
+      const view = metrics.render({});
+      expect(view.queryByRole('region')).toBeNull();
+      expect(get).not.toHaveBeenCalled();
+    } finally {
+      appState.gpuWorker = previous;
+    }
+  });
+  const active = {
+    ...snapshot,
+    Device: 'CUDA:0',
+    Model: 'test.onnx',
+    gpu: 'NVIDIA RTX A4000',
+    kernels: 246,
+    Used: 123,
+    Total: 16384,
+    Load: 17,
+    Temperature: 52,
+    Fallbacks: 3,
+    Returns: 2,
+    Queued: 0,
+    Failures: 3,
+    ms: 1.25,
+  };
+  it('shows the remote GPU and card metrics with a proxy-aware link and no controls', async () => {
+    setBasePath('/proxy');
+    get.mockResolvedValue(active);
+    const view = metrics.render({});
+    await view.findByText(/RTX A4000/);
+    expect(view.getByText('123 / 16384 MiB')).toBeTruthy();
+    expect(view.getByText('17% · 52 °C')).toBeTruthy();
+    expect(view.getByRole('link')).toHaveAttribute('href', '/proxy/ui/settings/gpu');
+    expect(view.queryByRole('switch')).toBeNull();
+    expect(view.queryByRole('button')).toBeNull();
+    expect(put).not.toHaveBeenCalled();
+  });
+  it('shows the actual CPU fallback independently of the GPU setting', async () => {
+    get.mockResolvedValue({ ...active, Mode: 'cuda', Device: 'CPU', Issue: 'worker' });
+    const view = metrics.render({});
+    await view.findByText('CPU');
+    expect(view.queryByText(/RTX A4000/)).toBeNull();
+    expect(view.getByRole('status')).toHaveTextContent('CUDA');
+  });
+  it('keeps CPU readings separate from stale audio metrics', async () => {
+    get.mockResolvedValue({
+      ...active,
+      Last: 0,
+      cpu: { process: 1.25, container: 2.75, cores: 2 },
+    });
+    const view = metrics.render({});
+    await view.findByText(/2 vCPU/);
+    expect(view.getByText(/1[.,]25%/)).toBeTruthy();
+    expect(view.getByText(/2[.,]75%/)).toBeTruthy();
+    expect(view.queryByText(/RTX A4000/)).toBeNull();
+    expect(view.queryByText('CUDA:0')).toBeNull();
+  });
+  it('omits the panel when no provider is registered', async () => {
+    get.mockResolvedValue(null);
+    const view = metrics.render({});
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    expect(view.queryByRole('region')).toBeNull();
+  });
+  it('reports a telemetry error without exposing settings controls', async () => {
+    get.mockRejectedValue(new Error('unreachable'));
+    const view = metrics.render({});
+    await view.findByRole('status');
+    expect(view.queryByRole('switch')).toBeNull();
   });
 });

@@ -203,6 +203,9 @@ func (o *Orchestrator) reloadEntry(registryID string, build entryBuilder, opts r
 	}
 	next, snap, probed, probeOK := cand.next, cand.snap, cand.probed, cand.probeOK
 	entry.instance = next
+	if bn, ok := next.(*BirdNET); ok {
+		inference.ActivateDrive(bn.classifier)
+	}
 	entry.generation++
 	o.storeProbedLatency(registryID, probed, probeOK)
 	snap.Generation = entry.generation

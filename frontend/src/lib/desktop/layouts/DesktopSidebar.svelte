@@ -454,7 +454,7 @@ Performance Optimizations:
       ? [
           {
             icon: Gpu,
-            label: t('gpuDrive.settings'),
+            label: t('settings.sections.gpu'),
             url: navigationUrls.settingsGpu,
             routeKey: 'settingsGpu' as const,
           },
