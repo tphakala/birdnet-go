@@ -25,19 +25,6 @@ const (
 	testSMTPURLValid        = testSMTPURLPrefix + "?from=sender@example.com&to=recipient@example.com"
 )
 
-// pushSettings returns settings with push notifications on and the given providers.
-func pushSettings(providers ...conf.PushProviderConfig) *conf.Settings {
-	settings := &conf.Settings{}
-	settings.Notification.Push.Enabled = true
-	settings.Notification.Push.Providers = providers
-	return settings
-}
-
-// testShoutrrrConfig returns an enabled shoutrrr provider config with one URL.
-func testShoutrrrConfig(name, serviceURL string) conf.PushProviderConfig {
-	return conf.PushProviderConfig{Type: "shoutrrr", Enabled: true, Name: name, URLs: []string{serviceURL}}
-}
-
 // testBusyEvents is the rate limit of installBusyService.
 const testBusyEvents = 5
 
@@ -95,6 +82,8 @@ func TestRejectedProviderNotice_Lifecycle(t *testing.T) {
 	first := requirePushNotices(t, svc, 1)[0]
 	assert.Equal(t, TypeWarning, first.Type)
 	assert.Equal(t, DeliveryTargetBell, first.DeliveryTarget)
+	assert.Equal(t, MsgPushProviderRejectedTitle, first.TitleKey)
+	assert.Equal(t, MsgPushProviderRejectedMessage, first.MessageKey)
 	assert.Equal(t, testRejectedSMTPName, first.TitleParams["provider"])
 	assert.Equal(t, testRejectedSMTPName, first.MessageParams["provider"])
 	assert.Contains(t, first.MessageParams["reason"], "invalid e-mail address")
@@ -159,6 +148,30 @@ func TestRejectedProviderNotice_RetriesAfterFailedCreate(t *testing.T) {
 	})
 }
 
+// TestRejectedProviderNotice_WaitsForService verifies that a provider rejected
+// before the notification service exists is reported by the next sync.
+func TestRejectedProviderNotice_WaitsForService(t *testing.T) {
+	// Not parallel: it uses the global service and dispatcher.
+	mu.Lock()
+	prev := instance
+	instance = nil
+	mu.Unlock()
+	t.Cleanup(func() {
+		mu.Lock()
+		instance = prev
+		mu.Unlock()
+	})
+	resetDispatcherState(t)
+	settings := pushSettings(testShoutrrrConfig(testRejectedSMTPName, testSMTPURLBadRecipient))
+
+	require.NoError(t, InitializePushFromConfig(settings))
+
+	svc := NewService(DefaultServiceConfig())
+	installIsolatedService(t, svc)
+	require.NoError(t, ReconfigureFromSettings(settings))
+	requirePushNotices(t, svc, 1)
+}
+
 // TestUnfollowedRedirectNotice_RaisedOncePerConfiguration verifies that a
 // refused redirect is reported once for a provider configuration, also after a
 // reload, and not at all for a send that outlives its configuration. A notice
@@ -206,6 +219,12 @@ func TestUnfollowedRedirectNotice_RaisedOncePerConfiguration(t *testing.T) {
 	notice := requirePushNotices(t, svc, 1)[0]
 	assert.Equal(t, TypeWarning, notice.Type)
 	assert.Equal(t, DeliveryTargetBell, notice.DeliveryTarget)
+	assert.Equal(t, MsgPushMessageRedirectedTitle, notice.TitleKey)
 	assert.Equal(t, MsgPushMessageRedirectedMessage, notice.MessageKey)
 	assert.Equal(t, testPushNtfyName, notice.MessageParams["provider"])
+
+	// Another address is another configuration.
+	settings.Notification.Push.Providers[0].URLs = []string{testPushNtfyURL + "-2"}
+	d.retryLoop(t.Context(), notif, rebuild())
+	requirePushNotices(t, svc, 2)
 }

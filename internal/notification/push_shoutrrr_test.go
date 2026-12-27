@@ -21,6 +21,12 @@ import (
 	"github.com/tphakala/birdnet-go/internal/errors"
 )
 
+// Service URL formats for a local test server; the argument is its host and port.
+const (
+	testGenericURLFormat = "generic://%s/birds?disabletls=yes"
+	testNtfyURLFormat    = "ntfy://%s/birds?scheme=http"
+)
+
 // Test configuration constants to avoid magic numbers.
 const (
 	testMaxRetries     = 3
@@ -348,8 +354,6 @@ func TestShoutrrrProvider_UnfollowedRedirectIsSentOnce(t *testing.T) {
 		// Two httptest servers share the host 127.0.0.1, so a redirect between
 		// them would be followed. This name never resolves.
 		otherHost       = "http://other.invalid/"
-		genericURL      = "generic://%s/birds?disabletls=yes"
-		ntfyURL         = "ntfy://%s/birds?scheme=http"
 		breakerFailures = 2
 		notifications   = breakerFailures + 1 // one more than opens the breaker
 	)
@@ -366,12 +370,11 @@ func TestShoutrrrProvider_UnfollowedRedirectIsSentOnce(t *testing.T) {
 		location     string // empty sends no Location header
 		afterFailing bool   // list the URL after one whose server answers 500
 	}{
-		{name: "generic_302_to_another_host", url: genericURL, status: http.StatusFound, location: otherHost},
-		{name: "generic_302_on_the_same_host", url: genericURL, status: http.StatusFound, location: "/done"},
-		{name: "generic_302_without_location", url: genericURL, status: http.StatusFound},
-		{name: "ntfy_302_without_location", url: ntfyURL, status: http.StatusFound},
-		{name: "ntfy_307_to_another_host", url: ntfyURL, status: http.StatusTemporaryRedirect, location: otherHost},
-		{name: "ntfy_307_after_a_failing_url", url: ntfyURL, status: http.StatusTemporaryRedirect, location: otherHost, afterFailing: true},
+		{name: "generic_302_to_another_host", url: testGenericURLFormat, status: http.StatusFound, location: otherHost},
+		{name: "generic_302_on_the_same_host", url: testGenericURLFormat, status: http.StatusFound, location: "/done"},
+		{name: "generic_302_without_location", url: testGenericURLFormat, status: http.StatusFound},
+		{name: "ntfy_302_without_location", url: testNtfyURLFormat, status: http.StatusFound},
+		{name: "ntfy_307_after_a_failing_url", url: testNtfyURLFormat, status: http.StatusTemporaryRedirect, location: otherHost, afterFailing: true},
 	}
 
 	for _, tt := range tests {
@@ -390,7 +393,7 @@ func TestShoutrrrProvider_UnfollowedRedirectIsSentOnce(t *testing.T) {
 
 			var urls []string
 			if tt.afterFailing {
-				urls = append(urls, fmt.Sprintf(genericURL, strings.TrimPrefix(failing.URL, "http://")))
+				urls = append(urls, fmt.Sprintf(testGenericURLFormat, strings.TrimPrefix(failing.URL, "http://")))
 			}
 			urls = append(urls, fmt.Sprintf(tt.url, strings.TrimPrefix(server.URL, "http://")))
 
@@ -411,6 +414,44 @@ func TestShoutrrrProvider_UnfollowedRedirectIsSentOnce(t *testing.T) {
 
 			assert.Equal(t, notifications, int(requests.Load()), "each notification must reach the server exactly once")
 			assert.Equal(t, StateClosed, cb.State(), "an answering server must not open the circuit breaker")
+		})
+	}
+}
+
+// TestShoutrrrProvider_RealFailureIsRetried is the counterpart of the redirect
+// test: failures of the real library that are no redirect are retried and open
+// the circuit breaker.
+func TestShoutrrrProvider_RealFailureIsRetried(t *testing.T) {
+	t.Parallel()
+
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(failing.Close)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+
+	tests := []struct{ name, url, server string }{
+		{"generic_500", testGenericURLFormat, failing.URL},
+		{"ntfy_500", testNtfyURLFormat, failing.URL},
+		{"connection_refused", testGenericURLFormat, closed.URL},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			provider := NewShoutrrrProvider(tt.name, true, []string{fmt.Sprintf(tt.url, strings.TrimPrefix(tt.server, "http://"))}, nil, 0)
+			require.NoError(t, provider.ValidateConfig())
+			const attempts = testMaxRetries + 1
+			cb := newTestCircuitBreaker(t, CircuitBreakerConfig{MaxFailures: attempts, Timeout: time.Minute, HalfOpenMaxRequests: 1})
+			d := &pushDispatcher{log: GetLogger(), maxRetries: testMaxRetries, retryDelay: testRetryDelay}
+
+			d.retryLoop(t.Context(), NewNotification(TypeDetection, PriorityHigh, "Title", "Message"),
+				&enhancedProvider{prov: provider, circuitBreaker: cb, name: tt.name})
+
+			assert.Equal(t, attempts, cb.Failures(), "every attempt must fail and be retried")
+			assertCircuitState(t, cb, StateOpen)
 		})
 	}
 }
