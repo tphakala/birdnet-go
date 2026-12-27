@@ -3,8 +3,8 @@
  *
  * An undefined custom property in `hover:border-[var(--border-300)]` makes the declaration
  * invalid at computed-value time, so the border falls back to currentColor (near-black on
- * the light theme, near-white on the dark one). jsdom does not resolve custom properties,
- * so this test reads the stylesheet and the component sources.
+ * the light theme, near-white on the dark one). Unit tests load no Tailwind CSS, so this test
+ * reads the stylesheet and the component sources.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';

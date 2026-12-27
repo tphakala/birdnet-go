@@ -3,7 +3,8 @@
  *
  * The table gives every header cell an inset bottom shadow from component CSS. That rule
  * must sit in the components layer, below Tailwind's utilities, so a shadow or ring utility
- * a caller passes through column.className replaces it. jsdom does not evaluate layers.
+ * a caller passes through column.className replaces it. Unit tests stub getComputedStyle, so
+ * only a real browser shows which shadow wins.
  *
  * Usage:
  *   npm run test:browser

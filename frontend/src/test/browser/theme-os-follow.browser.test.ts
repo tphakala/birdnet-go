@@ -1,7 +1,7 @@
 /**
  * Browser Mode Test: the theme store follows real prefers-color-scheme change events until the
- * user picks a theme. jsdom has no matchMedia, so the unit test runs against a hand-written stub;
- * this one proves the listener is wired to a real MediaQueryList.
+ * user picks a theme. Unit tests replace matchMedia with hand-written stubs; this one proves the
+ * listener is wired to a real MediaQueryList.
  */
 import { afterEach, expect, it } from 'vitest';
 import { cdp } from 'vitest/browser';
