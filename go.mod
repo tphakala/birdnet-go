@@ -44,7 +44,7 @@ require (
 	github.com/tphakala/go-aac v0.8.0
 	github.com/tphakala/go-audio-dsp v0.12.0
 	github.com/tphakala/go-audio-resampler v1.9.0
-	github.com/tphakala/go-audio-stream v0.6.0
+	github.com/tphakala/go-audio-stream v0.8.0
 	github.com/tphakala/go-flac v1.5.0
 	github.com/tphakala/go-hls v0.1.0
 	github.com/tphakala/go-m4a v0.10.0

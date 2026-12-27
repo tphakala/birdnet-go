@@ -279,8 +279,8 @@ github.com/tphakala/go-audio-dsp v0.12.0 h1:KCNEofuluNIQO/LuWfE2cUwthPDiU+1J7Dfj
 github.com/tphakala/go-audio-dsp v0.12.0/go.mod h1:He8Z0V8H85B4jyl/+byxbOSQOeoHOVoOn8VbXi1XVbQ=
 github.com/tphakala/go-audio-resampler v1.9.0 h1:eXgKfECm5pCzZoGKXjRa2PMrP31s9VtfLcwbzRc5lZo=
 github.com/tphakala/go-audio-resampler v1.9.0/go.mod h1:nTtlqspE2grKQB3wA/E5R0BWsEtIJDbRoUxMwBHv7VQ=
-github.com/tphakala/go-audio-stream v0.6.0 h1:aVMV95cgqpn3fOELIBVDSs9nKuYPLYts1ouQh7ooCfU=
-github.com/tphakala/go-audio-stream v0.6.0/go.mod h1:W9be1o1XSqEkSAG81yHOV6+G9odYbpWJlmL5DBEhfgM=
+github.com/tphakala/go-audio-stream v0.8.0 h1:8IBYXI4zA53dT/BHcV6dL1qbZm77+pdjfvmoA9A0fHs=
+github.com/tphakala/go-audio-stream v0.8.0/go.mod h1:W9be1o1XSqEkSAG81yHOV6+G9odYbpWJlmL5DBEhfgM=
 github.com/tphakala/go-flac v1.5.0 h1:73CkUXiCtSaWb7PjeqaFWiJAdk70UCpFoZ6zvBB/bc4=
 github.com/tphakala/go-flac v1.5.0/go.mod h1:B9n3N4Q6yJOXSzVULIbcJC6ZyFYPMCF3x/ruNIZ4QQ0=
 github.com/tphakala/go-hls v0.1.0 h1:bLJMJYV1b4FGXsjkQXdtsU9CWHEjdaON5dGLZeqWebc=
