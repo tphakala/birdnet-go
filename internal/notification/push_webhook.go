@@ -324,7 +324,7 @@ func validateEndpointURL(index int, urlStr string) error {
 	if err != nil {
 		// The parse error is left out: it quotes parts of the URL, which can hold a
 		// password, in a form that privacy.ScrubMessage does not recognize.
-		return errors.Newf("endpoint %d: URL cannot be parsed, check the host and port, and percent-encode spaces and special characters", index).Component("notification").Category(errors.CategoryConfiguration).Context("operation", "parse_url").Build()
+		return errors.Newf("endpoint %d: URL cannot be parsed, check the http:// or https:// at its start, the host and the port, and percent-encode spaces and special characters in the user name, password and path", index).Component("notification").Category(errors.CategoryConfiguration).Context("operation", "parse_url").Build()
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return errors.Newf("endpoint %d: URL scheme must be http or https, got %s", index, u.Scheme).Component("notification").Category(errors.CategoryConfiguration).Build()
