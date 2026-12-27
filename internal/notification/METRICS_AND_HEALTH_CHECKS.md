@@ -71,7 +71,7 @@ Implements industry-standard circuit breaker pattern with three states:
 - All requests proceed normally
 - Tracks consecutive failures
 - Opens after `max_failures` threshold
-- A redirect that is not followed counts as an answer, not as a failure
+- A redirect that shoutrrr refuses to follow counts as an answer, not as a failure
 
 **Open** (Service Protection):
 
@@ -315,7 +315,8 @@ func InitializePushFromConfig(settings *conf.Settings) error {
     )
 
     // Build enhanced providers with circuit breakers
-    enhanced := d.initializeEnhancedProviders(settings, metrics)
+    enhanced, rejected := d.initializeEnhancedProviders(settings, metrics)
+    rejectedNotices.sync(rejected)
 
     // Register providers with health checker
     for _, ep := range enhanced {

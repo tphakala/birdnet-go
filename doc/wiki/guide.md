@@ -2761,7 +2761,7 @@ chmod 0400 /path/to/secret  # Read-only for owner
 - Check special characters are properly encoded
 - Ensure bot tokens and IDs are correct
 - A provider whose URL is rejected is not started. The notification bell names the provider and the reason; other providers keep working.
-- Enter the final address of your server. A redirect to another host, from HTTPS to HTTP, or one that turns the POST into a GET (301 and 302) is not followed. The message is sent once and logged as failed, and the notification bell reports the first one for each provider. A webhook that acts on the message and then redirects, such as a Google Apps Script web app, still receives it; you can then delete the notice.
+- Enter the final address of your server. A redirect to another host, from HTTPS to HTTP, or one that turns the POST into a GET (301 and 302) is not followed. The message is sent once and not retried, and the notification bell reports the first one for each provider. A webhook that acts on the message and then redirects, such as a Google Apps Script web app, still receives it; you can then delete the notice.
 - Email senders and recipients need a full address: `root@localhost`, not `root`.
 
 **Script Provider Not Working:**

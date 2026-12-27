@@ -120,8 +120,10 @@ func (s *ShoutrrrProvider) Send(ctx context.Context, n *Notification) error {
 	return privacy.WrapError(firstErr) // nil stays nil
 }
 
-// isUnfollowedRedirect reports whether err means that the server answered a
-// shoutrrr request with a redirect that was not followed. The server may have
+// isUnfollowedRedirect reports whether err holds a redirect that shoutrrr
+// refused to follow, or a 3xx reply without a Location header from a generic
+// webhook or a service that uses the JSON client. It does not recognize a
+// redirect loop, or a 3xx reply of other services. The server may have
 // acted on the message before it redirected (a Google Apps Script web app
 // does), so a retry can deliver the message twice.
 func isUnfollowedRedirect(err error) bool {
