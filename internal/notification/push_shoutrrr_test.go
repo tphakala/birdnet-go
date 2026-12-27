@@ -428,13 +428,10 @@ func TestShoutrrrProvider_RealFailureIsRetried(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(failing.Close)
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
-
 	tests := []struct{ name, url, server string }{
 		{"generic_500", testGenericURLFormat, failing.URL},
 		{"ntfy_500", testNtfyURLFormat, failing.URL},
-		{"connection_refused", testGenericURLFormat, closed.URL},
+		{"connection_refused", testGenericURLFormat, "http://127.0.0.1:1"}, // a reserved port nothing listens on,
 	}
 
 	for _, tt := range tests {
