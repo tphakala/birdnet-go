@@ -38,7 +38,11 @@ updates:
           - patch
 
   - package-ecosystem: github-actions
-    directory: /
+    # "/" covers .github/workflows but not the composite actions, which each
+    # have an action.yml in a directory of their own.
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
     labels:
