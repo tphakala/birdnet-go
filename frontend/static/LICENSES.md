@@ -38,7 +38,7 @@ Source: BSD-3-Clause
 
 ### cloud.google.com/go/auth
 
-License: https://github.com/googleapis/google-cloud-go/blob/auth/v0.24.4/auth/LICENSE
+License: https://github.com/googleapis/google-cloud-go/blob/auth/v0.24.8/auth/LICENSE
 Source: Apache-2.0
 
 ### cloud.google.com/go/auth/oauth2adapt
@@ -68,7 +68,7 @@ Source: MIT
 
 ### github.com/buger/jsonparser
 
-License: https://github.com/buger/jsonparser/blob/v1.6.1/LICENSE
+License: https://github.com/buger/jsonparser/blob/v1.8.0/LICENSE
 Source: MIT
 
 ### github.com/cespare/xxhash/v2
@@ -83,12 +83,12 @@ Source: MIT
 
 ### github.com/eclipse/paho.golang
 
-License: https://github.com/eclipse/paho.golang/blob/v0.23.0/LICENSE
+License: https://github.com/eclipse/paho.golang/blob/v0.24.0/LICENSE
 Source: EPL-2.0
 
 ### github.com/eclipse/paho.mqtt.golang
 
-License: https://github.com/eclipse/paho.mqtt.golang/blob/v1.5.1/LICENSE
+License: https://github.com/eclipse/paho.mqtt.golang/blob/v1.5.2/LICENSE
 Source: EPL-2.0
 
 ### github.com/felixge/httpsnoop
@@ -108,7 +108,7 @@ Source: Unlicense
 
 ### github.com/getsentry/sentry-go
 
-License: https://github.com/getsentry/sentry-go/blob/v0.50.0/LICENSE
+License: https://github.com/getsentry/sentry-go/blob/v0.50.1/LICENSE
 Source: MIT
 
 ### github.com/go-chi/chi/v5
@@ -128,17 +128,17 @@ Source: Apache-2.0
 
 ### github.com/go-sql-driver/mysql
 
-License: https://github.com/go-sql-driver/mysql/blob/v1.10.2/LICENSE
+License: https://github.com/go-sql-driver/mysql/blob/v1.11.0/LICENSE
 Source: MPL-2.0
 
 ### github.com/go-viper/mapstructure/v2
 
-License: https://github.com/go-viper/mapstructure/blob/v2.5.0/LICENSE
+License: https://github.com/go-viper/mapstructure/blob/v2.6.0/LICENSE
 Source: MIT
 
 ### github.com/golang-jwt/jwt/v5
 
-License: https://github.com/golang-jwt/jwt/blob/v5.3.1/LICENSE
+License: https://github.com/golang-jwt/jwt/blob/v5.4.0/LICENSE
 Source: MIT
 
 ### github.com/google/s2a-go
@@ -153,12 +153,12 @@ Source: BSD-3-Clause
 
 ### github.com/googleapis/enterprise-certificate-proxy/client
 
-License: https://github.com/googleapis/enterprise-certificate-proxy/blob/v0.3.25/LICENSE
+License: https://github.com/googleapis/enterprise-certificate-proxy/blob/v0.3.26/LICENSE
 Source: Apache-2.0
 
 ### github.com/googleapis/gax-go/v2
 
-License: https://github.com/googleapis/gax-go/blob/v2.27.0/v2/LICENSE
+License: https://github.com/googleapis/gax-go/blob/v2.27.1/v2/LICENSE
 Source: BSD-3-Clause
 
 ### github.com/gorilla/mux
@@ -243,7 +243,7 @@ Source: MIT
 
 ### github.com/mattn/go-sqlite3
 
-License: https://github.com/mattn/go-sqlite3/blob/v1.14.53/LICENSE
+License: https://github.com/mattn/go-sqlite3/blob/v1.14.55/LICENSE
 Source: MIT
 
 ### github.com/munnerz/goautoneg
@@ -283,7 +283,7 @@ Source: MIT
 
 ### github.com/pkg/sftp
 
-License: https://github.com/pkg/sftp/blob/v1.13.12/LICENSE
+License: https://github.com/pkg/sftp/blob/v1.13.13/LICENSE
 Source: BSD-2-Clause
 
 ### github.com/prometheus/client_golang/prometheus
@@ -298,7 +298,7 @@ Source: Apache-2.0
 
 ### github.com/prometheus/common
 
-License: https://github.com/prometheus/common/blob/v0.74.0/LICENSE
+License: https://github.com/prometheus/common/blob/v0.75.0/LICENSE
 Source: Apache-2.0
 
 ### github.com/prometheus/procfs
@@ -338,17 +338,17 @@ Source: Apache-2.0
 
 ### github.com/smallnest/ringbuffer
 
-License: https://github.com/smallnest/ringbuffer/blob/v0.2.1/LICENSE
+License: https://github.com/smallnest/ringbuffer/blob/v0.3.0/LICENSE
 Source: MIT
 
 ### github.com/spf13/afero
 
-License: https://github.com/spf13/afero/blob/v1.15.0/LICENSE.txt
+License: https://github.com/spf13/afero/blob/v1.16.1/LICENSE.txt
 Source: Apache-2.0
 
 ### github.com/spf13/cast
 
-License: https://github.com/spf13/cast/blob/v1.10.0/LICENSE
+License: https://github.com/spf13/cast/blob/v1.11.0/LICENSE
 Source: MIT
 
 ### github.com/spf13/cobra
@@ -368,7 +368,7 @@ Source: MIT
 
 ### github.com/stretchr/objx
 
-License: https://github.com/stretchr/objx/blob/v0.8.0/LICENSE
+License: https://github.com/stretchr/objx/blob/v0.9.0/LICENSE
 Source: MIT
 
 ### github.com/stretchr/testify
@@ -508,7 +508,7 @@ Source: MIT
 
 ### github.com/yalue/onnxruntime_go
 
-License: https://github.com/yalue/onnxruntime_go/blob/v1.38.0/LICENSE
+License: https://github.com/yalue/onnxruntime_go/blob/v1.38.1/LICENSE
 Source: MIT
 
 ### go.opentelemetry.io/auto/sdk
@@ -518,27 +518,27 @@ Source: Apache-2.0
 
 ### go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp
 
-License: https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/net/http/otelhttp/v0.72.0/instrumentation/net/http/otelhttp/LICENSE
+License: https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/net/http/otelhttp/v0.73.0/instrumentation/net/http/otelhttp/LICENSE
 Source: Apache-2.0
 
 ### go.opentelemetry.io/otel
 
-License: https://github.com/open-telemetry/opentelemetry-go/blob/v1.47.0/LICENSE
+License: https://github.com/open-telemetry/opentelemetry-go/blob/v1.48.0/LICENSE
 Source: Apache-2.0
 
 ### go.opentelemetry.io/otel/log
 
-License: https://github.com/open-telemetry/opentelemetry-go/blob/log/v1.47.0/log/LICENSE
+License: https://github.com/open-telemetry/opentelemetry-go/blob/log/v1.48.0/log/LICENSE
 Source: Apache-2.0
 
 ### go.opentelemetry.io/otel/metric
 
-License: https://github.com/open-telemetry/opentelemetry-go/blob/metric/v1.47.0/metric/LICENSE
+License: https://github.com/open-telemetry/opentelemetry-go/blob/metric/v1.48.0/metric/LICENSE
 Source: Apache-2.0
 
 ### go.opentelemetry.io/otel/trace
 
-License: https://github.com/open-telemetry/opentelemetry-go/blob/trace/v1.47.0/trace/LICENSE
+License: https://github.com/open-telemetry/opentelemetry-go/blob/trace/v1.48.0/trace/LICENSE
 Source: Apache-2.0
 
 ### go.uber.org/goleak
@@ -553,17 +553,17 @@ Source: MIT
 
 ### golang.org/x/crypto
 
-License: https://cs.opensource.google/go/x/crypto/+/v0.59.0:LICENSE
+License: https://cs.opensource.google/go/x/crypto/+/v0.62.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/image
 
-License: https://cs.opensource.google/go/x/image/+/v0.48.0:LICENSE
+License: https://cs.opensource.google/go/x/image/+/v0.49.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/net
 
-License: https://cs.opensource.google/go/x/net/+/v0.63.0:LICENSE
+License: https://cs.opensource.google/go/x/net/+/v0.65.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/oauth2
@@ -583,12 +583,12 @@ Source: BSD-3-Clause
 
 ### golang.org/x/term
 
-License: https://cs.opensource.google/go/x/term/+/v0.48.0:LICENSE
+License: https://cs.opensource.google/go/x/term/+/v0.49.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/text
 
-License: https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE
+License: https://cs.opensource.google/go/x/text/+/v0.45.0:LICENSE
 Source: BSD-3-Clause
 
 ### golang.org/x/time/rate
@@ -598,17 +598,17 @@ Source: BSD-3-Clause
 
 ### google.golang.org/api
 
-License: https://github.com/googleapis/google-api-go-client/blob/v0.316.0/LICENSE
+License: https://github.com/googleapis/google-api-go-client/blob/v0.319.0/LICENSE
 Source: BSD-3-Clause
 
 ### google.golang.org/genproto/googleapis/rpc
 
-License: https://github.com/googleapis/go-genproto/blob/c8830f628b3f/googleapis/rpc/LICENSE
+License: https://github.com/googleapis/go-genproto/blob/6871568f69e5/googleapis/rpc/LICENSE
 Source: Apache-2.0
 
 ### google.golang.org/grpc
 
-License: https://github.com/grpc/grpc-go/blob/v1.85.0/LICENSE
+License: https://github.com/grpc/grpc-go/blob/v1.86.0/LICENSE
 Source: Apache-2.0
 
 ### google.golang.org/protobuf
