@@ -113,6 +113,22 @@ func TestWebhookProvider_ValidateConfig(t *testing.T) {
 		require.Error(t, err, "expected error for invalid HTTP method")
 	})
 
+	t.Run("names the second endpoint", func(t *testing.T) {
+		valid := WebhookEndpoint{URL: "https://example.com/webhook"}
+		for want, second := range map[string]WebhookEndpoint{
+			"endpoint 2: URL is required":                         {},
+			"endpoint 2: URL host is required":                    {URL: "https:///webhook"},
+			"endpoint 2: URL scheme must be http or https":        {URL: "ftp://example.com/webhook"},
+			"endpoint 2: method must be POST, PUT, or PATCH":      {URL: valid.URL, Method: "GET"},
+			"endpoint 2: timeout must be >= 0":                    {URL: valid.URL, Timeout: -time.Second},
+			"endpoint 2: URL cannot be parsed, check the http://": {URL: "https://example.com:port/webhook"},
+		} {
+			provider, err := NewWebhookProvider("test", true, []WebhookEndpoint{valid, second}, nil, "")
+			require.NoError(t, err)
+			require.ErrorContains(t, provider.ValidateConfig(), want)
+		}
+	})
+
 	t.Run("default method to POST", func(t *testing.T) {
 		endpoints := []WebhookEndpoint{
 			{URL: "https://example.com/webhook", Method: ""},

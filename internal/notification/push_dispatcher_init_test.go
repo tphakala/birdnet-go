@@ -913,7 +913,7 @@ func TestInitializeEnhancedProviders_RejectionHidesWebhookURLCredentials(t *test
 			require.Empty(t, built)
 			require.Len(t, rejected, 1)
 			for _, text := range []string{rejected[0].reason, buf.String()} {
-				assert.Contains(t, text, "URL cannot be parsed")
+				assert.Contains(t, text, "endpoint 1: URL cannot be parsed")
 				assert.NotContains(t, text, firstPart)
 				assert.NotContains(t, text, secondPart)
 			}
