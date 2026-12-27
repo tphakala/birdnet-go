@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/errors"
 )
 
 // Test configuration constants to avoid magic numbers.
@@ -411,6 +413,18 @@ func TestShoutrrrProvider_UnfollowedRedirectIsSentOnce(t *testing.T) {
 			assert.Equal(t, StateClosed, cb.State(), "an answering server must not open the circuit breaker")
 		})
 	}
+}
+
+// TestIsUnfollowedRedirect_JoinedErrors covers a service that sends to several
+// targets of one URL and joins their errors: a redirect counts at any position.
+func TestIsUnfollowedRedirect_JoinedErrors(t *testing.T) {
+	t.Parallel()
+
+	refused := &url.Error{Op: http.MethodPost, URL: testPushWebhookURL, Err: errors.NewStd("connection refused")}
+	redirected := &url.Error{Op: http.MethodPost, URL: testPushWebhookURL, Err: errors.NewStd(shoutrrrRedirectRefused + ": other host")}
+
+	assert.True(t, isUnfollowedRedirect(fmt.Errorf("sending: %w", errors.Join(refused, redirected))))
+	assert.False(t, isUnfollowedRedirect(errors.Join(refused, refused)))
 }
 
 // TestShoutrrrProvider_AcceptsGeneratedAndDocumentedURLs keeps the service URLs

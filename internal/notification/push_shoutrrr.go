@@ -125,6 +125,13 @@ func (s *ShoutrrrProvider) Send(ctx context.Context, n *Notification) error {
 // acted on the message before it redirected (a Google Apps Script web app
 // does), so a retry can deliver the message twice.
 func isUnfollowedRedirect(err error) bool {
+	// A service that sends to several targets joins their errors.
+	if joined, ok := errors.AsType[interface {
+		error
+		Unwrap() []error
+	}](err); ok && slices.ContainsFunc(joined.Unwrap(), isUnfollowedRedirect) {
+		return true
+	}
 	// A redirect refused by shoutrrr's redirect policy, on any service.
 	if urlErr, ok := errors.AsType[*url.Error](err); ok && urlErr.Err != nil {
 		return strings.HasPrefix(urlErr.Err.Error(), shoutrrrRedirectRefused)
