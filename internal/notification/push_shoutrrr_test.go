@@ -521,6 +521,12 @@ func TestShoutrrrProvider_RejectionReason(t *testing.T) {
 		{"token and a channel", "telegram://bad@telegram?chats=@mybirds", "telegram: invalid telegram token"},
 		{"unknown option of another service", telegram + "?chat=-1001234567890", "unknown option (valid keys: [apiurl "},
 		{"token", "gotify://gotify.example.com/CbCdEfGhIjKlMnO", "client tokens need an application ID, so use an application token"},
+		{"Discord", "discord://@693853386302554172", "discord: setting config URL: token missing from config"},
+		{"IFTTT", "ifttt://key", "ifttt: events missing from config"},
+		{"ntfy", "ntfy://ntfy.sh", "ntfy: topic is required"},
+		{"Pushover", "pushover://shoutrrr:token@", "pushover: user missing from config"},
+		{"Pushover option", "pushover://shoutrrr:token@user?priority=9", "pushover: priority must be from -2 to 2 ("},
+		{"Slack", "slack://hook:bad@webhook", "slack: invalid slack token format"},
 		{"other error", "ntfy://ntfy.sh:99999/birds", "check its address and options"},
 	}
 	for _, tt := range tests {
