@@ -120,7 +120,7 @@ Before contributing:
 **Requirements:**
 
 - Go (version specified in `go.mod`)
-- Node.js 22.x+ (LTS)
+- Node.js 22.22.2+, 24.15+ or 26+
 - Build tools (gcc, git, wget)
 - TensorFlow Lite C library (auto-downloaded)
 
