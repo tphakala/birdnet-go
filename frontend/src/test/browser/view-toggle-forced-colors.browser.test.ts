@@ -3,7 +3,7 @@
  *
  * Forced colours replace every author colour with a system colour, so the checked button's
  * primary fill turns into the same page colour as its neighbour and the selected view cannot
- * be told apart. jsdom cannot evaluate the forced-colors media feature; this test emulates it
+ * be told apart. jsdom reports forced-colors: none; this test emulates active forced colours
  * in a real browser and checks the computed fill.
  *
  * Usage:

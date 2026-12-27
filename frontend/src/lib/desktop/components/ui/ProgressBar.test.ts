@@ -307,10 +307,10 @@ describe('ProgressBar', () => {
     });
 
     it.each([
-      [0, 'inset(0 100% 0 0)', 'inset(0 0 0 0%)'],
-      [30, 'inset(0 70% 0 0)', 'inset(0 0 0 30%)'],
-      [70, 'inset(0 30% 0 0)', 'inset(0 0 0 70%)'],
-      [100, 'inset(0 0% 0 0)', 'inset(0 0 0 100%)'],
+      [0, 'inset(0px 100% 0px 0px)', 'inset(0px 0px 0px 0%)'],
+      [30, 'inset(0px 70% 0px 0px)', 'inset(0px 0px 0px 30%)'],
+      [70, 'inset(0px 30% 0px 0px)', 'inset(0px 0px 0px 70%)'],
+      [100, 'inset(0px 0% 0px 0px)', 'inset(0px 0px 0px 100%)'],
     ])('clips the two copies at the fill edge for value %i', (value, fillClip, trackClip) => {
       const { container } = progressTest.render({ value, showLabel: true });
       const { track, fill } = labelCopies(container);
@@ -329,8 +329,8 @@ describe('ProgressBar', () => {
       const { track, fill } = labelCopies(container);
 
       expect(fill).toHaveClass('text-[var(--color-warning-content)]');
-      expect(fill?.style.clipPath).toBe('inset(0 10% 0 0)');
-      expect(track?.style.clipPath).toBe('inset(0 0 0 90%)');
+      expect(fill?.style.clipPath).toBe('inset(0px 10% 0px 0px)');
+      expect(track?.style.clipPath).toBe('inset(0px 0px 0px 90%)');
     });
 
     it('renders no label copies when showLabel is false', () => {

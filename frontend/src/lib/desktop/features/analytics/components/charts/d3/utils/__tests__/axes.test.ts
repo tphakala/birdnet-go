@@ -193,8 +193,7 @@ describe('addAxisLabel', () => {
     // jsdom 28+ normalizes hex colors to rgb() format
     expect(label.style.fill).toBe('rgb(51, 51, 51)');
     expect(label.style.fontSize).toBe('12px');
-    // jsdom 27.4.0+ may quote font-family values, strip quotes for comparison
-    expect(label.style.fontFamily.replace(/^["']|["']$/g, '')).toBe('Arial');
+    expect(label.style.fontFamily).toBe('Arial');
     expect(label.style.fontWeight).toBe('bold');
     expect(label.style.pointerEvents).toBe('none');
   });
@@ -263,7 +262,7 @@ describe('addAxisLabel', () => {
     const customTheme: AxisTheme = {
       color: '#ff0000',
       fontSize: '16px',
-      fontFamily: 'Times New Roman',
+      fontFamily: 'Georgia',
       strokeWidth: 2,
       gridColor: '#999',
     };
@@ -284,8 +283,7 @@ describe('addAxisLabel', () => {
     // jsdom 28+ normalizes hex colors to rgb() format
     expect(label.style.fill).toBe('rgb(255, 0, 0)');
     expect(label.style.fontSize).toBe('16px');
-    // jsdom 27.4.0+ quotes font-family values with spaces, strip quotes for comparison
-    expect(label.style.fontFamily.replace(/^["']|["']$/g, '')).toBe('Times New Roman');
+    expect(label.style.fontFamily).toBe('Georgia');
   });
 
   it('should be non-interactive and hidden from screen readers', () => {
@@ -421,11 +419,11 @@ describe('createGridLines', () => {
 
     // jsdom 28+ normalizes hex colors to rgb() format
     expect(firstXLine.style.stroke).toBe('rgb(255, 0, 0)');
-    expect(firstXLine.style.strokeDasharray).toBe('2,2');
+    expect(firstXLine.style.strokeDasharray).toBe('2, 2');
     expect(firstXLine.style.opacity).toBe('0.3');
 
     expect(firstYLine.style.stroke).toBe('rgb(255, 0, 0)');
-    expect(firstYLine.style.strokeDasharray).toBe('2,2');
+    expect(firstYLine.style.strokeDasharray).toBe('2, 2');
     expect(firstYLine.style.opacity).toBe('0.3');
   });
 

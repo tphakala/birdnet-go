@@ -310,7 +310,7 @@ describe('TerminalPage detached window', () => {
   }
 
   const colors = (doc: Document) => toolbarText(doc).map(t => t.color);
-  const all = (color: string) => TOOLBAR_TEXT_SELECTORS.map(() => color);
+  const all = (value: string) => TOOLBAR_TEXT_SELECTORS.map(() => value);
 
   it('draws every toolbar text in the active theme foreground and follows theme switches', async () => {
     const doc = await detach();
@@ -328,9 +328,7 @@ describe('TerminalPage detached window', () => {
 
   it('keeps toolbar text at full opacity so it reaches 4.5:1', async () => {
     const doc = await detach();
-    expect(toolbarText(doc).map(t => t.opacity === '' || t.opacity === '1')).toEqual(
-      TOOLBAR_TEXT_SELECTORS.map(() => true)
-    );
+    expect(toolbarText(doc).map(t => t.opacity)).toEqual(all('1'));
   });
 
   it('wires the exit keys and the hint to the detached terminal', async () => {
@@ -376,7 +374,7 @@ describe('TerminalPage detached window', () => {
       );
     expect(focusRule?.cssText).toContain('opacity: 1');
     // A real outline, so forced colors still draws the ring
-    expect(focusRule?.cssText).toContain('outline: 2px solid currentColor');
+    expect(focusRule?.cssText).toContain('outline: 2px solid currentcolor');
   });
 
   it('moves focus to the detached notice', async () => {
