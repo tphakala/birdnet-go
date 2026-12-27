@@ -178,7 +178,7 @@ Source: BSD-3-Clause
 
 ### github.com/gorilla/websocket
 
-License: https://github.com/gorilla/websocket/blob/v1.5.3/LICENSE
+License: https://github.com/gorilla/websocket/blob/e064f32e3674/LICENSE
 Source: BSD-2-Clause
 
 ### github.com/invopop/jsonschema
@@ -253,12 +253,12 @@ Source: BSD-3-Clause
 
 ### github.com/nicholas-fedor/shoutrrr
 
-License: https://github.com/nicholas-fedor/shoutrrr/blob/v0.24.0/LICENSE.md
+License: https://github.com/nicholas-fedor/shoutrrr/blob/v0.28.0/LICENSE.md
 Source: MIT
 
 ### github.com/nicholas-fedor/shoutrrr/pkg/color
 
-License: https://github.com/nicholas-fedor/shoutrrr/blob/v0.24.0/pkg/color/LICENSE.md
+License: https://github.com/nicholas-fedor/shoutrrr/blob/v0.28.0/pkg/color/LICENSE.md
 Source: MIT
 
 ### github.com/pandatix/go-abnf
@@ -509,6 +509,11 @@ Source: MIT
 ### github.com/yalue/onnxruntime_go
 
 License: https://github.com/yalue/onnxruntime_go/blob/v1.38.1/LICENSE
+Source: MIT
+
+### github.com/yuin/goldmark/v2
+
+License: https://github.com/yuin/goldmark/blob/v2.2.1/LICENSE
 Source: MIT
 
 ### go.opentelemetry.io/auto/sdk
