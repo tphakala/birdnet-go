@@ -527,7 +527,9 @@ func TestShoutrrrProvider_RejectionReason(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := NewShoutrrrProvider("test", true, []string{"ntfy://ntfy.sh/birds", tt.url}, nil, 0).ValidateConfig()
+			// The words of a valid URL before the rejected one must not hide the reason.
+			valid := "smtp://localhost:25/?from=chat@example.com&to=recipient@example.com"
+			err := NewShoutrrrProvider("test", true, []string{valid, tt.url}, nil, 0).ValidateConfig()
 
 			require.ErrorContains(t, err, tt.want)
 			assert.NotContains(t, strings.ToLower(err.Error()), secret)

@@ -2,6 +2,7 @@ package notification
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -30,8 +31,8 @@ const (
 	shoutrrrRedirectRefused = "redirect not followed"
 	// genericRedirectStatus follows generic.ErrUnexpectedStatus for a 3xx reply.
 	genericRedirectStatus = ": 3"
-	// shoutrrrURLNumber precedes the number of the rejected URL in an error.
-	shoutrrrURLNumber = ": URL "
+	// shoutrrrURLNumberFormat is the number of the rejected URL in an error.
+	shoutrrrURLNumberFormat = ": URL %d: "
 )
 
 // ShoutrrrProvider sends via nicholas-fedor/shoutrrr
@@ -97,18 +98,17 @@ func (s *ShoutrrrProvider) ValidateConfig() error {
 	return nil
 }
 
-// rejectedURLError returns why shoutrrr rejected the service URLs, without credentials.
+// rejectedURLError returns why shoutrrr rejected one of urls, without credentials.
 func rejectedURLError(err error, urls []string) error {
-	// The text up to the URL number is shoutrrr's own and repeats nothing.
-	message := err.Error()
-	if _, detail, found := strings.Cut(message, shoutrrrURLNumber); found {
-		message = detail
+	for i, u := range urls {
+		// shoutrrr stops at the first URL it rejects and gives its number before the reason.
+		_, reason, found := strings.Cut(err.Error(), fmt.Sprintf(shoutrrrURLNumberFormat, i))
+		if found && !repeatsPasswordPart(reason, u) {
+			return privacy.WrapError(err)
+		}
 	}
-	if slices.ContainsFunc(urls, func(u string) bool { return repeatsPasswordPart(message, u) }) {
-		return errors.NewStd("a service URL was rejected, check its options, " +
-			"and percent-encode special characters in the user name and password")
-	}
-	return privacy.WrapError(err)
+	return errors.NewStd("a service URL was rejected, check its options, " +
+		"and percent-encode special characters in the user name and password")
 }
 
 // repeatsPasswordPart reports whether message repeats text of serviceURL that may
@@ -125,9 +125,9 @@ func repeatsPasswordPart(message, serviceURL string) bool {
 	if decoded, err := url.QueryUnescape(part); err == nil {
 		part += " " + decoded
 	}
-	words := strings.FieldsFunc(part, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	words := strings.FieldsFunc(strings.ToLower(part), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	message = strings.ToLower(message)
-	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(message, strings.ToLower(w)) })
+	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(message, w) })
 }
 
 func (s *ShoutrrrProvider) Send(ctx context.Context, n *Notification) error {
