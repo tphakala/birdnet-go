@@ -304,5 +304,6 @@ export function networkContains(entry: string, address: string): boolean {
  */
 export function isSingleHost(s: string): boolean {
   const network = canonicalNetwork(trimGoSpace(s));
-  return network !== null && network.prefix === network.bytes.length * BITS_PER_BYTE;
+  if (network === null) return false;
+  return network.prefix === bitWidth(network);
 }

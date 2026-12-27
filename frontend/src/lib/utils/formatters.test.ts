@@ -55,10 +55,8 @@ describe('formatters', () => {
     });
 
     it('handles null and undefined', () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      expect(formatDate(null as any)).toBe('');
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      expect(formatDate(undefined as any)).toBe('');
+      expect(formatDate(null)).toBe('');
+      expect(formatDate(undefined)).toBe('');
     });
   });
 
@@ -334,8 +332,8 @@ describe('formatters', () => {
 
       expect(parsedDec31).not.toBeNull();
       expect(parsedJan1).not.toBeNull();
-      expect(formatDateForInput(parsedDec31 as Date)).toBe(dec31);
-      expect(formatDateForInput(parsedJan1 as Date)).toBe(jan1);
+      expect(formatDateForInput(parsedDec31)).toBe(dec31);
+      expect(formatDateForInput(parsedJan1)).toBe(jan1);
     });
   });
 

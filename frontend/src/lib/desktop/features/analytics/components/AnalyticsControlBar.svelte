@@ -264,6 +264,7 @@
         {t('analytics.advanced.speciesSelectionHint')}
       </p>
       <div class="w-full relative">
+        <!-- svelte-ignore event_directive_deprecated -->
         <SpeciesSelector
           species={availableSpecies}
           selected={params.species}

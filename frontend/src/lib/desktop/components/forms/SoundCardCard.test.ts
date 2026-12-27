@@ -131,8 +131,8 @@ describe('SoundCardCard header', () => {
     expect(() => renderWithModels(undefined)).not.toThrow();
     expect(screen.getByText(DEFAULT_PENDING_BADGE_KEY)).toBeInTheDocument();
     cleanup();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- legacy JSON deserializes omitted arrays as null
-    expect(() => renderWithModels(null as any)).not.toThrow();
+    // Legacy JSON deserializes omitted arrays as null.
+    expect(() => renderWithModels(null)).not.toThrow();
     expect(screen.getByText(DEFAULT_PENDING_BADGE_KEY)).toBeInTheDocument();
   });
 

@@ -5,14 +5,27 @@
 <script lang="ts">
   import SettingsSection from '../SettingsSection.svelte';
 
-  export let title: string = '';
-  export let description: string = '';
-  export let hasChanges: boolean | undefined = undefined;
-  export let originalData: unknown | undefined = undefined;
-  export let currentData: unknown | undefined = undefined;
-  export let className: string = '';
-  export let defaultOpen: boolean | undefined = undefined;
-  export let childContent: string = '';
+  interface Props {
+    title?: string;
+    description?: string;
+    hasChanges?: boolean;
+    originalData?: unknown;
+    currentData?: unknown;
+    className?: string;
+    defaultOpen?: boolean;
+    childContent?: string;
+  }
+
+  let {
+    title = '',
+    description = '',
+    hasChanges,
+    originalData,
+    currentData,
+    className = '',
+    defaultOpen,
+    childContent = '',
+  }: Props = $props();
 </script>
 
 <SettingsSection
