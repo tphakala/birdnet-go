@@ -389,6 +389,15 @@ RUN if [ "$TARGETPLATFORM" = "linux/amd64" ]; then \
 # Refresh the loader cache once all runtime libraries are installed.
 RUN ldconfig
 
+# Debian updates released since the layers above were built, including those for
+# packages that ship in the Debian image itself. base-image.yml passes a new
+# APT_REFRESH on every build, so a refresh reruns only this step and users pull
+# one small layer. A new trixie-slim still rebuilds every layer.
+ARG APT_REFRESH
+RUN apt-get update -q --error-on=any && \
+    apt-get upgrade -q -y --with-new-pkgs --no-install-recommends && \
+    rm -rf /var/lib/apt/lists/*
+
 # ============================================================================
 # Stock model selection. arm64 ships ONNX-only stock models (the reduced-memory
 # INT8-ARM default); other arches ship the TFLite models. Each arch's set is
