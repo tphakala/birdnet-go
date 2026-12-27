@@ -516,11 +516,11 @@ func TestShoutrrrProvider_RejectionReason(t *testing.T) {
 		{"address", "smtp://localhost:25/?from=invalid@example.com&to=root", "smtp: recipient 1: invalid e-mail address"},
 		{"missing address", "smtp://user:pass@mail.example.com:587/?from=sender@example.com", "toAddress missing"},
 		{"unknown option", mail + "&tls=yes", "unknown option (valid keys: [auth "},
-		{"option value", mail + "&encryption=TLS", `"encryption": not a valid enum value`},
+		{"option value", mail + "&encryption=TLS", `"encryption": not a valid enum value: accepted values are [Auto `},
 		{"option value that is quoted", mail + "&timeout=10", `"timeout": failed to parse duration`},
 		{"token and a channel", "telegram://bad@telegram?chats=@mybirds", "telegram: invalid telegram token"},
 		{"unknown option of another service", telegram + "?chat=-1001234567890", "unknown option (valid keys: [apiurl "},
-		{"token", "gotify://gotify.example.com/CbCdEfGhIjKlMnO", "gotify: failed to set URL: invalid gotify token"},
+		{"token", "gotify://gotify.example.com/CbCdEfGhIjKlMnO", "client tokens need an application ID, so use an application token"},
 		{"other error", "ntfy://ntfy.sh:99999/birds", "check its address and options"},
 	}
 	for _, tt := range tests {
@@ -545,6 +545,8 @@ func TestShoutrrrProvider_RejectionReasonHidesPassword(t *testing.T) {
 	formats := map[string]string{
 		"option name":                  "ntfy://user:12?%s@host/birds",
 		"option value":                 "smtp://user:12?timeout=%s@host:587/",
+		"value from a list":            "smtp://user:12?encryption=%s@host:587/",
+		"Gotify path":                  "gotify://user:12/%s@host/x",
 		"value of an SMTP option":      "smtp://user:12?timeout=%s@host:587/?from=a@example.com&to=b@example.com",
 		"bad escape":                   "ntfy://user:12?a%%%s@host/birds",
 		"fragment":                     "mqtt://user:12#%s@host/birds",
