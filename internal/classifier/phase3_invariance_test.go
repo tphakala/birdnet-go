@@ -389,6 +389,12 @@ func TestPhase3Invariance_LocaleReload(t *testing.T) {
 	require.NoError(t, BuildRangeFilter(o))
 	require.NoError(t, o.ReloadSecondaryModels())
 
+	// OpenFauna v1.2.0 supplies French names for two previous English fallbacks.
+	index := o.SpeciesSnapshot()
+	require.NotNil(t, index)
+	assert.Equal(t, "Autour des palombes", index.SciToCommon["Accipiter gentilis"])
+	assert.Equal(t, "Sauterelle fourchue", index.SciToCommon["Scudderia furcata"])
+
 	after := buildPhase3Snapshot(t, o)
 	assert.NotEqual(t, before.AllLabelsSHA256, after.AllLabelsSHA256, "labels must re-localize on a locale reload")
 	assert.Equal(t, before.AllLabelsCount, after.AllLabelsCount, "the label count must not change across a locale reload")
