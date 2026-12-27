@@ -63,11 +63,12 @@ func (n *rejectedProviderNotices) sync(rejected []rejectedProvider) {
 	}
 	for r, latch := range n.latches {
 		due := slices.Contains(rejected, r)
+		sig := ""
+		if due {
+			sig = rejectedNoticeSignature
+		}
 		err := latch.Reconcile(svc, func() (string, func() *Notification) {
-			if !due {
-				return "", nil
-			}
-			return rejectedNoticeSignature, func() *Notification { return newRejectedProviderNotification(r) }
+			return sig, func() *Notification { return newRejectedProviderNotification(r) }
 		})
 		if err != nil {
 			GetLogger().Warn("failed to update rejected push provider notification",

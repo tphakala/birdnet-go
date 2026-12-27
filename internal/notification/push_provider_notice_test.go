@@ -38,13 +38,25 @@ func testShoutrrrConfig(name, serviceURL string) conf.PushProviderConfig {
 	return conf.PushProviderConfig{Type: "shoutrrr", Enabled: true, Name: name, URLs: []string{serviceURL}}
 }
 
+// installBusyService installs an isolated service whose rate limit is used up,
+// so it refuses new notices for the first minute.
+func installBusyService(t *testing.T) *Service {
+	t.Helper()
+	config := DefaultServiceConfig()
+	config.RateLimitMaxEvents = 1
+	svc := NewService(config)
+	installIsolatedService(t, svc)
+	_, err := svc.Create(TypeInfo, PriorityLow, "Other", "Uses up the rate limit")
+	require.NoError(t, err)
+	return svc
+}
+
 // requirePushNotices returns the push notices in the bell and requires their
 // raw count, so a duplicate cannot hide behind an equal title.
 func requirePushNotices(t *testing.T, svc *Service, count int) []*Notification {
 	t.Helper()
-	all, err := svc.List(nil)
+	notices, err := svc.List(&FilterOptions{Component: ComponentPush})
 	require.NoError(t, err)
-	notices := slices.DeleteFunc(all, func(n *Notification) bool { return n.Component != ComponentPush })
 	require.Len(t, notices, count)
 	return notices
 }
@@ -123,13 +135,8 @@ func TestRejectedProviderNotice_Lifecycle(t *testing.T) {
 func TestRejectedProviderNotice_RetriesAfterFailedCreate(t *testing.T) {
 	// Not parallel: it uses the global service and dispatcher.
 	synctest.Test(t, func(t *testing.T) { //nolint:thelper // synctest callback, not a test helper
-		config := DefaultServiceConfig()
-		config.RateLimitMaxEvents = 1
-		svc := NewService(config)
-		installIsolatedService(t, svc)
+		svc := installBusyService(t)
 		resetDispatcherState(t)
-		_, err := svc.Create(TypeInfo, PriorityLow, "Other", "Uses up the rate limit")
-		require.NoError(t, err)
 
 		require.NoError(t, InitializePushFromConfig(pushSettings(testShoutrrrConfig(testRejectedSMTPName, testSMTPURLBadRecipient))))
 		requirePushNotices(t, svc, 0)
@@ -146,13 +153,8 @@ func TestRejectedProviderNotice_RetriesAfterFailedCreate(t *testing.T) {
 // that could not be created is not counted as reported.
 func TestUnfollowedRedirectNotice_RaisedOncePerConfiguration(t *testing.T) {
 	// Not parallel: it uses the global service and the global notice keys.
-	busyConfig := DefaultServiceConfig()
-	busyConfig.RateLimitMaxEvents = 1
-	busySvc := NewService(busyConfig)
-	installIsolatedService(t, busySvc)
+	busySvc := installBusyService(t)
 	resetDispatcherState(t)
-	_, err := busySvc.Create(TypeInfo, PriorityLow, "Other", "Uses up the rate limit")
-	require.NoError(t, err)
 
 	refused := &fakeProvider{
 		name:    testPushNtfyName,

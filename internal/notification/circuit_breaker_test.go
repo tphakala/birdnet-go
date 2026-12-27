@@ -369,28 +369,27 @@ func TestCircuitBreaker_ContextCancellation(t *testing.T) {
 }
 
 // TestCircuitBreaker_UnfollowedRedirectClosesHalfOpen verifies that an answer
-// with an unfollowed redirect ends the recovery test. Skipping it like a
-// cancellation would leave the half-open request count used up and block the
-// provider for good.
+// with an unfollowed redirect ends the recovery test instead of blocking the
+// provider in half-open.
 func TestCircuitBreaker_UnfollowedRedirectClosesHalfOpen(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
 		config := CircuitBreakerConfig{MaxFailures: 1, Timeout: time.Minute, HalfOpenMaxRequests: 1}
-		cb := NewPushCircuitBreaker(config, nil, "test-provider")
+		cb := newTestCircuitBreaker(t, config)
 
 		send := func(result error) error {
 			return cb.Call(t.Context(), func(context.Context) error { return result })
 		}
 
-		require.Error(t, send(errors.NewStd("connection refused")))
-		require.Equal(t, StateOpen, cb.State())
+		openCircuitBreaker(t, cb, config.MaxFailures)
+		assertCircuitState(t, cb, StateOpen)
 		time.Sleep(config.Timeout) // instant with synctest
 
-		redirect := &url.Error{Op: "Post", URL: "https://example.invalid", Err: errors.NewStd("redirect not followed: other host")}
+		redirect := &url.Error{Op: "Post", URL: "https://example.invalid", Err: errors.NewStd(shoutrrrRedirectRefused + ": other host")}
 		require.ErrorIs(t, send(redirect), redirect)
 
-		assert.Equal(t, StateClosed, cb.State())
+		assertCircuitState(t, cb, StateClosed)
 		assert.NoError(t, send(nil), "the provider must keep working after the recovery test")
 	})
 }

@@ -787,12 +787,7 @@ func TestInitializeEnhancedProviders_SkipsDisabledAndBuildsEnabled(t *testing.T)
 	unsetRef := "${" + testPushSecretUnsetEnv + "}"
 	setRef := "${" + testPushSecretSetEnv + "}"
 
-	ntfy := conf.PushProviderConfig{
-		Type:    "shoutrrr",
-		Enabled: true,
-		Name:    testPushNtfyName,
-		URLs:    []string{testPushNtfyURL},
-	}
+	ntfy := testShoutrrrConfig(testPushNtfyName, testPushNtfyURL)
 
 	tests := []struct {
 		name         string
@@ -869,11 +864,7 @@ func TestInitializeEnhancedProviders_SkipsDisabledAndBuildsEnabled(t *testing.T)
 			var buf bytes.Buffer
 			d := &pushDispatcher{log: logger.NewSlogLogger(&buf, logger.LogLevelWarn, time.UTC)}
 
-			settings := &conf.Settings{}
-			settings.Notification.Push.Enabled = true
-			settings.Notification.Push.Providers = tt.providers
-
-			built, rejected := d.initializeEnhancedProviders(settings, nil)
+			built, rejected := d.initializeEnhancedProviders(pushSettings(tt.providers...), nil)
 
 			gotNames := make([]string, 0, len(built))
 			for i := range built {

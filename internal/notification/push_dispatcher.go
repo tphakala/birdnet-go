@@ -628,8 +628,7 @@ func (d *pushDispatcher) shouldRetry(err error, attempts int, providerName strin
 	// This addresses issue #1706 where notifications are sent multiple times.
 	// Timeout errors occur after the HTTP request body is sent, so the message
 	// likely reached the server even if we didn't receive the response.
-	// The same goes for an unfollowed redirect: the server got the message and
-	// may have acted on it before it redirected.
+	// The same goes for an unfollowed redirect.
 	if isTimeoutError(err) || isUnfollowedRedirect(err) {
 		retryable = false
 	}
