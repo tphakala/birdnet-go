@@ -51,6 +51,9 @@ ARG LEGACY_SHA256_IGC_OPENCL=ac2088331d55c7de15bd57373f73630e95b40e1275934bcfd96
 ARG LEGACY_SHA256_OPENCL_ICD=1ac4639c148ab6c9db6bc5a7733ca40bac3782cccc5b3da8e8cb7da8e8f20b1b
 ARG LEGACY_SHA256_ZE_GPU=54d42056c627dd36eaaf3dcfad5d80fb90e9c0d65e4a4d5ab8b0e8ed1277891b
 
+# Source of Node.js for the build stage.
+FROM --platform=$BUILDPLATFORM node:26-trixie-slim AS node
+
 FROM --platform=$BUILDPLATFORM golang:1.27-trixie AS buildenv
 
 # Pass BUILD_VERSION through to the build stage. .dockerignore excludes .git,
@@ -59,7 +62,7 @@ FROM --platform=$BUILDPLATFORM golang:1.27-trixie AS buildenv
 ARG BUILD_VERSION
 ENV BUILD_VERSION=${BUILD_VERSION:-unknown}
 
-# Install Task and other dependencies
+# Install build dependencies
 RUN apt-get update -q && apt-get install -q -y \
     curl \
     git \
@@ -68,14 +71,15 @@ RUN apt-get update -q && apt-get install -q -y \
     gcc-aarch64-linux-gnu && \
     rm -rf /var/lib/apt/lists/*
 
-# Install Node.js v26 from NodeSource
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-RUN curl -fsSL https://deb.nodesource.com/setup_26.x | bash - && \
-    apt-get install -y nodejs && \
-    rm -rf /var/lib/apt/lists/*
+# Install Node.js from the official image
+COPY --from=node /usr/local/bin/ /usr/local/bin/
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 
-# Install Task
-RUN sh -c "$(curl --location https://taskfile.dev/install.sh)" -- -d -b /usr/local/bin
+# Install Task; go install verifies it against the Go checksum database. The
+# throwaway GOPATH keeps root-owned modules out of /go, which dev-user writes to.
+RUN GOPATH=/tmp/task GOCACHE=/tmp/task/cache GOBIN=/usr/local/bin \
+    go install github.com/go-task/task/v3/cmd/task@v3.55.0 && \
+    rm -rf /tmp/task
 
 # Create dev-user for building and devcontainer usage
 RUN groupadd --gid 10001 dev-user && \

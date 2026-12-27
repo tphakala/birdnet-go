@@ -111,10 +111,6 @@ go install golang.org/x/tools/gopls@latest
 go install github.com/go-delve/delve/cmd/dlv@latest
 go install golang.org/x/tools/cmd/goimports@latest
 
-# Install Task runner (used by this project instead of Make)
-echo "Installing Task runner..."
-sudo sh -c "$(curl --location https://taskfile.dev/install.sh)" -- -d -b /usr/local/bin
-
 # Install Oh My Posh for enhanced shell theming
 echo "Installing Oh My Posh..."
 sudo wget https://github.com/JanDeDobbeleer/oh-my-posh/releases/latest/download/posh-linux-amd64 -O /usr/local/bin/oh-my-posh
