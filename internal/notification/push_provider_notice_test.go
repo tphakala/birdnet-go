@@ -95,7 +95,7 @@ func TestRejectedProviderNotice_Lifecycle(t *testing.T) {
 	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, badSMTP, ntfy)))
 	assert.Equal(t, first.ID, noticeFor(t, requirePushNotices(t, svc, 2), testRejectedSMTPName).ID)
 
-	// Another reason replaces the notice.
+	// Another address with another reason replaces the notice.
 	badSMTP.URLs = []string{testSMTPURLBadSender}
 	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, badSMTP, ntfy)))
 	replaced := noticeFor(t, requirePushNotices(t, svc, 2), testRejectedSMTPName)
@@ -115,6 +115,13 @@ func TestRejectedProviderNotice_Lifecycle(t *testing.T) {
 	assert.Equal(t, replaced.MessageParams["reason"], noticeFor(t, edited, testRejectedSMTPName).MessageParams["reason"])
 	assert.NotEqual(t, webhookNotice.ID, noticeFor(t, edited, testPushWebhookName).ID)
 	webhookNotice = noticeFor(t, edited, testPushWebhookName)
+
+	// Another reason at the same address replaces the notice too.
+	badWebhook.Endpoints[0].Auth.Token = "${" + testPushSecretUnsetEnv + "_OTHER}"
+	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, badSMTP, ntfy)))
+	otherReason := noticeFor(t, requirePushNotices(t, svc, 2), testPushWebhookName)
+	assert.NotEqual(t, webhookNotice.MessageParams["reason"], otherReason.MessageParams["reason"])
+	webhookNotice = otherReason
 
 	// Break the recipient again, then fix it: only its own notice goes.
 	badSMTP.URLs = []string{testSMTPURLBadRecipient}
