@@ -18,7 +18,7 @@
 # doc/wiki/docker_compose_guide.md (Switching an existing install).
 services:
   birdnet-go:
-    # :nightly tracks main, :latest is the latest stable release.
+    # :nightly and :latest are both the newest dated release, :dev tracks main.
     # Pin a release tag (for example :v1.2.3) to control when updates happen.
     image: ghcr.io/tphakala/birdnet-go:nightly
     container_name: birdnet-go
