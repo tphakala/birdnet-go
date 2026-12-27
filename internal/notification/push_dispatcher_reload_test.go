@@ -21,6 +21,11 @@ func resetDispatcherState(t *testing.T) {
 		}
 		globalPushDispatcher = nil
 		dispatcherOnce = sync.Once{}
+		for _, latch := range rejectedNotices.latches {
+			latch.Stop()
+		}
+		rejectedNotices = rejectedProviderNotices{}
+		redirectNoticed.Clear()
 	}
 	t.Cleanup(reset)
 	reset()

@@ -548,6 +548,12 @@
         "cadenceOverloadedTitle": "Az eszköz nem bírja a hangelemzést",
         "cadenceOverloadedMessage": "{models, plural, one {# modell} other {# modell}} futtatása {sources, plural, one {# hangforráson} other {# hangforráson}} átfedés nélkül is meghaladja az eszköz mért kapacitását, ezért az elemzés lemaradhat, és észlelések maradhatnak ki. Engedélyezzen kevesebb modellt vagy hangforrást, vagy válasszon gyorsabb modellváltozatot."
       },
+      "push": {
+        "providerRejectedTitle": "A push szolgáltató nem indult el: {provider}",
+        "providerRejectedMessage": "A(z) {provider} be van kapcsolva, de a beállításait a rendszer elutasította, ezért nem küld értesítéseket. Ok: {reason}. Javítsa a Beállítások > Értesítések > Csatornák oldalon.",
+        "messageRedirectedTitle": "Átirányított push üzenet: {provider}",
+        "messageRedirectedMessage": "A(z) {provider} kiszolgálója olyan átirányítással válaszolt, amelyet a rendszer nem követ, ezért az üzenet talán nem érkezett meg. Adja meg a végleges címet a Beállítások > Értesítések > Csatornák oldalon. Ha az üzenetek mégis megérkeznek, törölheti ezt az értesítést."
+      },
       "storage": {
         "notPersistentTitle": "Az adatok elvesznek, amikor a tárolót újra létrehozzák",
         "notPersistentMessage": "Ezek az útvonalak olyan tárhelyen vannak, amely törlődik, amikor a tárolót újra létrehozzák, például egy image frissítésekor: {paths}. Rendeljen hozzájuk kötetet vagy gazdagép-könyvtárat a tároló konfigurációjában.",

@@ -548,6 +548,12 @@
         "cadenceOverloadedTitle": "Dit apparaat kan de audioanalyse niet bijhouden",
         "cadenceOverloadedMessage": "Het uitvoeren van {models, plural, one {# model} other {# modellen}} op {sources, plural, one {# audiobron} other {# audiobronnen}} overschrijdt de gemeten capaciteit van dit apparaat, zelfs zonder overlap, dus de analyse kan achterlopen en detecties kunnen worden gemist. Schakel minder modellen of audiobronnen in, of kies een snellere modelvariant."
       },
+      "push": {
+        "providerRejectedTitle": "Pushprovider niet gestart: {provider}",
+        "providerRejectedMessage": "{provider} is ingeschakeld, maar de instellingen zijn geweigerd, dus er worden geen meldingen verstuurd. Reden: {reason}. Corrigeer dit via Instellingen > Meldingen > Kanalen.",
+        "messageRedirectedTitle": "Pushbericht omgeleid: {provider}",
+        "messageRedirectedMessage": "De server van {provider} antwoordde met een omleiding die niet wordt gevolgd, dus het bericht is mogelijk niet aangekomen. Voer het definitieve adres in via Instellingen > Meldingen > Kanalen. Als de berichten toch aankomen, kun je deze melding verwijderen."
+      },
       "storage": {
         "notPersistentTitle": "Gegevens gaan verloren wanneer de container opnieuw wordt aangemaakt",
         "notPersistentMessage": "Deze paden staan op opslag die wordt verwijderd wanneer de container opnieuw wordt aangemaakt, bijvoorbeeld bij een image-update: {paths}. Koppel er een volume of een hostmap aan in je containerconfiguratie.",

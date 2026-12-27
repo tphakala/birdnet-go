@@ -795,10 +795,10 @@ func TestInitializeEnhancedProviders_SkipsDisabledAndBuildsEnabled(t *testing.T)
 	}
 
 	tests := []struct {
-		name          string
-		providers     []conf.PushProviderConfig
-		wantNames     []string
-		wantLogOutput bool
+		name         string
+		providers    []conf.PushProviderConfig
+		wantNames    []string
+		wantRejected []string
 	}{
 		{
 			name: "ntfy_enabled_with_disabled_slack_example",
@@ -832,9 +832,25 @@ func TestInitializeEnhancedProviders_SkipsDisabledAndBuildsEnabled(t *testing.T)
 			wantNames: []string{testPushWebhookName},
 		},
 		{
-			name:          "enabled_webhook_with_unset_secret",
-			providers:     []conf.PushProviderConfig{testBearerWebhookProvider(testPushWebhookName, true, unsetRef)},
-			wantLogOutput: true,
+			name:         "enabled_webhook_with_unset_secret",
+			providers:    []conf.PushProviderConfig{testBearerWebhookProvider(testPushWebhookName, true, unsetRef)},
+			wantRejected: []string{testPushWebhookName},
+		},
+		{
+			name: "enabled_webhook_with_invalid_template",
+			providers: []conf.PushProviderConfig{{
+				Type:      "webhook",
+				Enabled:   true,
+				Name:      testPushWebhookName,
+				Endpoints: []conf.WebhookEndpointConfig{{URL: testPushWebhookURL}},
+				Template:  "{{",
+			}},
+			wantRejected: []string{testPushWebhookName},
+		},
+		{
+			name:         "enabled_unknown_type_without_a_name",
+			providers:    []conf.PushProviderConfig{{Type: "Pushover", Enabled: true}},
+			wantRejected: []string{"pushover"},
 		},
 		{
 			name: "enabled_script_with_command",
@@ -857,14 +873,21 @@ func TestInitializeEnhancedProviders_SkipsDisabledAndBuildsEnabled(t *testing.T)
 			settings.Notification.Push.Enabled = true
 			settings.Notification.Push.Providers = tt.providers
 
-			built := d.initializeEnhancedProviders(settings, nil)
+			built, rejected := d.initializeEnhancedProviders(settings, nil)
 
 			gotNames := make([]string, 0, len(built))
 			for i := range built {
 				gotNames = append(gotNames, built[i].prov.GetName())
 			}
 			assert.ElementsMatch(t, tt.wantNames, gotNames)
-			if tt.wantLogOutput {
+
+			rejectedNames := make([]string, 0, len(rejected))
+			for _, r := range rejected {
+				rejectedNames = append(rejectedNames, r.name)
+				assert.NotEmpty(t, r.reason)
+			}
+			assert.ElementsMatch(t, tt.wantRejected, rejectedNames)
+			if len(tt.wantRejected) > 0 {
 				assert.NotEmpty(t, buf.String(), "an enabled misconfigured provider must log")
 			} else {
 				assert.Empty(t, buf.String(), "no warning or error output expected")

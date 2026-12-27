@@ -1,0 +1,197 @@
+package notification
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/errors"
+)
+
+const (
+	testRejectedSMTPName     = "test-smtp"
+	testRejectedSMTPPassword = "fake-smtp-password"
+	testSMTPURLPrefix        = "smtp://user:" + testRejectedSMTPPassword + "@smtp.example.com:587/"
+
+	testSMTPURLBadRecipient = testSMTPURLPrefix + "?from=sender@example.com&to=root"
+	testSMTPURLBadSender    = testSMTPURLPrefix + "?from=root&to=recipient@example.com"
+	testSMTPURLValid        = testSMTPURLPrefix + "?from=sender@example.com&to=recipient@example.com"
+)
+
+// pushSettings returns settings with push notifications on and the given providers.
+func pushSettings(providers ...conf.PushProviderConfig) *conf.Settings {
+	settings := &conf.Settings{}
+	settings.Notification.Push.Enabled = true
+	settings.Notification.Push.Providers = providers
+	return settings
+}
+
+// testShoutrrrConfig returns an enabled shoutrrr provider config with one URL.
+func testShoutrrrConfig(name, serviceURL string) conf.PushProviderConfig {
+	return conf.PushProviderConfig{Type: "shoutrrr", Enabled: true, Name: name, URLs: []string{serviceURL}}
+}
+
+// requirePushNotices returns the push notices in the bell and requires their
+// raw count, so a duplicate cannot hide behind an equal title.
+func requirePushNotices(t *testing.T, svc *Service, count int) []*Notification {
+	t.Helper()
+	all, err := svc.List(nil)
+	require.NoError(t, err)
+	notices := slices.DeleteFunc(all, func(n *Notification) bool { return n.Component != ComponentPush })
+	require.Len(t, notices, count)
+	return notices
+}
+
+// noticeFor returns the notice of the named provider.
+func noticeFor(t *testing.T, notices []*Notification, provider string) *Notification {
+	t.Helper()
+	i := slices.IndexFunc(notices, func(n *Notification) bool {
+		return n.MessageParams["provider"] == provider
+	})
+	require.GreaterOrEqual(t, i, 0, "no notice for provider %s", provider)
+	return notices[i]
+}
+
+// TestRejectedProviderNotice_Lifecycle follows the bell notices of rejected push
+// providers from startup through settings changes.
+func TestRejectedProviderNotice_Lifecycle(t *testing.T) {
+	// Not parallel: it uses the global service and dispatcher and t.Setenv.
+	t.Setenv(testPushSecretUnsetEnv, "") // empty counts as missing
+	svc := NewService(DefaultServiceConfig())
+	installIsolatedService(t, svc)
+	resetDispatcherState(t)
+
+	ntfy := testShoutrrrConfig(testPushNtfyName, testPushNtfyURL)
+	badSMTP := testShoutrrrConfig(testRejectedSMTPName, testSMTPURLBadRecipient)
+	badWebhook := testBearerWebhookProvider(testPushWebhookName, true, "${"+testPushSecretUnsetEnv+"}")
+
+	// Startup: only the rejected provider is reported, for the bell only.
+	require.NoError(t, InitializePushFromConfig(pushSettings(ntfy, badSMTP)))
+	first := requirePushNotices(t, svc, 1)[0]
+	assert.Equal(t, TypeWarning, first.Type)
+	assert.Equal(t, DeliveryTargetBell, first.DeliveryTarget)
+	assert.Equal(t, testRejectedSMTPName, first.TitleParams["provider"])
+	assert.Equal(t, testRejectedSMTPName, first.MessageParams["provider"])
+	assert.Contains(t, first.MessageParams["reason"], "invalid e-mail address")
+	assert.NotContains(t, first.Message, testRejectedSMTPPassword)
+	assert.NotContains(t, first.MessageParams["reason"], testRejectedSMTPPassword)
+
+	// Same settings, then another order plus a second rejected provider: the
+	// first notice stays as it is.
+	require.NoError(t, ReconfigureFromSettings(pushSettings(ntfy, badSMTP)))
+	assert.Equal(t, first.ID, requirePushNotices(t, svc, 1)[0].ID)
+	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, badSMTP, ntfy)))
+	assert.Equal(t, first.ID, noticeFor(t, requirePushNotices(t, svc, 2), testRejectedSMTPName).ID)
+
+	// Another reason replaces the notice.
+	badSMTP.URLs = []string{testSMTPURLBadSender}
+	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, badSMTP, ntfy)))
+	replaced := noticeFor(t, requirePushNotices(t, svc, 2), testRejectedSMTPName)
+	assert.NotEqual(t, first.MessageParams["reason"], replaced.MessageParams["reason"])
+
+	// A notice deleted in the bell does not come back on a reload.
+	require.NoError(t, svc.Delete(replaced.ID))
+	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, badSMTP, ntfy)))
+	webhookNotice := noticeFor(t, requirePushNotices(t, svc, 1), testPushWebhookName)
+
+	// Break the recipient again, then fix it: only its own notice goes.
+	badSMTP.URLs = []string{testSMTPURLBadRecipient}
+	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, badSMTP, ntfy)))
+	requirePushNotices(t, svc, 2)
+	fixedSMTP := testShoutrrrConfig(testRejectedSMTPName, testSMTPURLValid)
+	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, fixedSMTP, ntfy)))
+	assert.Equal(t, webhookNotice.ID, requirePushNotices(t, svc, 1)[0].ID)
+
+	// Push switched off clears the notices, switched on raises them again.
+	off := pushSettings(badWebhook, ntfy)
+	off.Notification.Push.Enabled = false
+	require.NoError(t, ReconfigureFromSettings(off))
+	requirePushNotices(t, svc, 0)
+	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, ntfy)))
+	requirePushNotices(t, svc, 1)
+}
+
+// TestRejectedProviderNotice_RetriesAfterFailedCreate verifies that a notice
+// refused by the notification rate limit at a busy startup still appears.
+func TestRejectedProviderNotice_RetriesAfterFailedCreate(t *testing.T) {
+	// Not parallel: it uses the global service and dispatcher.
+	synctest.Test(t, func(t *testing.T) { //nolint:thelper // synctest callback, not a test helper
+		config := DefaultServiceConfig()
+		config.RateLimitMaxEvents = 1
+		svc := NewService(config)
+		installIsolatedService(t, svc)
+		resetDispatcherState(t)
+		_, err := svc.Create(TypeInfo, PriorityLow, "Other", "Uses up the rate limit")
+		require.NoError(t, err)
+
+		require.NoError(t, InitializePushFromConfig(pushSettings(testShoutrrrConfig(testRejectedSMTPName, testSMTPURLBadRecipient))))
+		requirePushNotices(t, svc, 0)
+
+		time.Sleep(persistentNoticeRetryBaseDelay + time.Second) // instant with synctest
+		synctest.Wait()
+		requirePushNotices(t, svc, 1)
+	})
+}
+
+// TestUnfollowedRedirectNotice_RaisedOncePerConfiguration verifies that a
+// refused redirect is reported once for a provider configuration, also after a
+// reload, and not at all for a send that outlives its configuration. A notice
+// that could not be created is not counted as reported.
+func TestUnfollowedRedirectNotice_RaisedOncePerConfiguration(t *testing.T) {
+	// Not parallel: it uses the global service and the global notice keys.
+	busyConfig := DefaultServiceConfig()
+	busyConfig.RateLimitMaxEvents = 1
+	busySvc := NewService(busyConfig)
+	installIsolatedService(t, busySvc)
+	resetDispatcherState(t)
+	_, err := busySvc.Create(TypeInfo, PriorityLow, "Other", "Uses up the rate limit")
+	require.NoError(t, err)
+
+	refused := &fakeProvider{
+		name:    testPushNtfyName,
+		enabled: true,
+		sendFunc: func(context.Context, *Notification) error {
+			return &url.Error{Op: http.MethodPost, URL: testPushWebhookURL, Err: errors.NewStd(shoutrrrRedirectRefused + ": other host")}
+		},
+	}
+	settings := pushSettings(testShoutrrrConfig(testPushNtfyName, testPushNtfyURL))
+	d := &pushDispatcher{log: GetLogger(), maxRetries: testMaxRetries, retryDelay: testRetryDelay}
+	// rebuild returns the provider as a reload builds it, with a sender whose
+	// server redirects.
+	rebuild := func() *enhancedProvider {
+		built, rejected := d.initializeEnhancedProviders(settings, nil)
+		require.Empty(t, rejected)
+		require.Len(t, built, 1)
+		built[0].prov = refused
+		return &built[0]
+	}
+	notif := NewNotification(TypeDetection, PriorityHigh, "Title", "Message")
+
+	d.retryLoop(t.Context(), notif, rebuild())
+	requirePushNotices(t, busySvc, 0)
+
+	svc := NewService(DefaultServiceConfig())
+	installIsolatedService(t, svc)
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	d.retryLoop(stopped, notif, rebuild())
+	requirePushNotices(t, svc, 0)
+
+	ep := rebuild()
+	d.retryLoop(t.Context(), notif, ep)
+	d.retryLoop(t.Context(), notif, ep)
+	d.retryLoop(t.Context(), notif, rebuild())
+
+	notice := requirePushNotices(t, svc, 1)[0]
+	assert.Equal(t, TypeWarning, notice.Type)
+	assert.Equal(t, DeliveryTargetBell, notice.DeliveryTarget)
+	assert.Equal(t, MsgPushMessageRedirectedMessage, notice.MessageKey)
+	assert.Equal(t, testPushNtfyName, notice.MessageParams["provider"])
+}

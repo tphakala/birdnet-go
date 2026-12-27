@@ -25,6 +25,10 @@ const ComponentStorage = "storage"
 // notices already use, so users' push component filters keep matching.
 const ComponentDatabase = "database"
 
+// ComponentPush is the notification component for notices about the push
+// notification providers themselves (settings rejected, a redirected message).
+const ComponentPush = "push-notifications"
+
 // Persistent-notice retry bounds. A create can fail transiently, most often on
 // the shared notification rate limit (DefaultRateLimitMaxEvents per minute) at a
 // busy startup, so a failed raise is retried a bounded number of times with a

@@ -17,6 +17,7 @@ import (
 	"github.com/tphakala/birdnet-go/internal/events"
 	"github.com/tphakala/birdnet-go/internal/logger"
 	"github.com/tphakala/birdnet-go/internal/observability/metrics"
+	"github.com/tphakala/birdnet-go/internal/privacy"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -69,6 +70,7 @@ type enhancedProvider struct {
 	rateLimiter    *PushRateLimiter // Per-provider rate limiting
 	filter         conf.PushFilterConfig
 	name           string
+	noticeKey      string // Identifies the configured provider for its one-time redirect notice
 }
 
 var (
@@ -129,12 +131,15 @@ func initializePushDispatcher(settings *conf.Settings, notificationMetrics *metr
 	if !settings.Notification.Push.Enabled {
 		log.Info("push dispatcher not initialized: push notifications disabled",
 			logger.String("operation", "initialize_push_dispatcher"))
+		rejectedNotices.sync(nil)
 		return nil
 	}
 
 	pd := createPushDispatcher(settings, notificationMetrics)
 	pd.healthChecker = createHealthCheckerIfEnabled(settings, pd.log, notificationMetrics)
-	pd.providers = pd.initializeEnhancedProviders(settings, notificationMetrics)
+	var rejected []rejectedProvider
+	pd.providers, rejected = pd.initializeEnhancedProviders(settings, notificationMetrics)
+	rejectedNotices.sync(rejected)
 
 	registerProvidersWithHealthChecker(pd)
 	globalPushDispatcher = pd
@@ -519,6 +524,10 @@ func (d *pushDispatcher) retryLoop(ctx context.Context, notif *Notification, ep 
 
 		// Check if should retry
 		if !d.shouldRetry(err, attempts, ep.name) {
+			// A send that outlives a reload must not report the old configuration
+			if ctx.Err() == nil && isUnfollowedRedirect(err) {
+				notifyUnfollowedRedirect(ep)
+			}
 			return
 		}
 
@@ -772,36 +781,37 @@ func (d *pushDispatcher) waitForRetry(ctx context.Context, providerName string, 
 
 // ----------------- Provider construction -----------------
 
-func buildProvider(pc *conf.PushProviderConfig, log logger.Logger) Provider {
+// buildProvider constructs the provider for pc. The caller logs the error.
+func buildProvider(pc *conf.PushProviderConfig, log logger.Logger) (Provider, error) {
+	name := pushProviderName(pc)
 	ptype := strings.ToLower(pc.Type)
 	types := effectiveTypes(pc.Filter.Types)
 	switch ptype {
 	case "script":
-		return NewScriptProvider(orDefault(pc.Name, "script"), pc.Enabled, pc.Command, pc.Args, pc.Environment, pc.InputFormat, types)
+		return NewScriptProvider(name, pc.Enabled, pc.Command, pc.Args, pc.Environment, pc.InputFormat, types), nil
 	case "shoutrrr":
-		return NewShoutrrrProvider(orDefault(pc.Name, "shoutrrr"), pc.Enabled, pc.URLs, types, pc.Timeout.Std())
+		return NewShoutrrrProvider(name, pc.Enabled, pc.URLs, types, pc.Timeout.Std()), nil
 	case "webhook":
 		endpoints, err := convertWebhookEndpoints(pc.Endpoints, log)
 		if err != nil {
-			log.Error("failed to resolve webhook secrets",
-				logger.String("name", pc.Name),
-				logger.Error(err))
-			return nil
+			return nil, fmt.Errorf("failed to resolve webhook secrets: %w", err)
 		}
-		provider, err := NewWebhookProvider(orDefault(pc.Name, "webhook"), pc.Enabled, endpoints, types, pc.Template)
+		provider, err := NewWebhookProvider(name, pc.Enabled, endpoints, types, pc.Template)
 		if err != nil {
-			log.Error("failed to create webhook provider",
-				logger.String("name", pc.Name),
-				logger.Error(err))
-			return nil
+			return nil, fmt.Errorf("failed to create webhook provider: %w", err)
 		}
-		return provider
+		return provider, nil
 	default:
-		log.Warn("unknown push provider type; skipping",
-			logger.String("name", pc.Name),
-			logger.String("type", pc.Type))
-		return nil
+		// A plain error: building an internal/errors error raises a second
+		// notification while error tracking is on, and that one reaches push providers.
+		return nil, fmt.Errorf("unknown push provider type %q", pc.Type)
 	}
+}
+
+// pushProviderName returns the configured name, or the provider type when the
+// name is blank.
+func pushProviderName(pc *conf.PushProviderConfig) string {
+	return orDefault(strings.TrimSpace(pc.Name), strings.ToLower(pc.Type))
 }
 
 func effectiveTypes(cfg []string) []string {
@@ -1149,16 +1159,33 @@ func (e *providerError) Unwrap() error { return e.Err }
 // ----------------- Enhanced Provider Initialization -----------------
 
 // initializeEnhancedProviders creates enhanced providers with circuit breakers and metrics.
-func (d *pushDispatcher) initializeEnhancedProviders(settings *conf.Settings, notificationMetrics *metrics.NotificationMetrics) []enhancedProvider {
+// It also returns the enabled providers whose settings were rejected. A disabled provider
+// is skipped without building anything, so it resolves no secrets and reports no errors.
+func (d *pushDispatcher) initializeEnhancedProviders(settings *conf.Settings, notificationMetrics *metrics.NotificationMetrics) ([]enhancedProvider, []rejectedProvider) {
 	cbConfig := d.getCircuitBreakerConfig(settings)
 	var enhanced []enhancedProvider
+	var rejected []rejectedProvider
 
 	for i := range settings.Notification.Push.Providers {
 		pc := &settings.Notification.Push.Providers[i]
-		ep := d.buildEnhancedProvider(pc, cbConfig, settings, notificationMetrics)
-		if ep != nil {
-			enhanced = append(enhanced, *ep)
+		if !pc.Enabled {
+			d.log.Debug("skipping disabled push provider",
+				logger.String("name", pc.Name),
+				logger.String("type", pc.Type))
+			continue
 		}
+		ep, err := d.buildEnhancedProvider(pc, cbConfig, settings, notificationMetrics)
+		if err != nil {
+			// The reason goes to the log and the notification bell, so scrub credentials in URLs
+			err = privacy.WrapError(err)
+			d.log.Error("push provider config invalid",
+				logger.String("name", pc.Name),
+				logger.String("type", pc.Type),
+				logger.Error(err))
+			rejected = append(rejected, rejectedProvider{name: pushProviderName(pc), reason: err.Error()})
+			continue
+		}
+		enhanced = append(enhanced, *ep)
 	}
 
 	// Deduplicate provider names so that error suppression, circuit breakers,
@@ -1167,7 +1194,7 @@ func (d *pushDispatcher) initializeEnhancedProviders(settings *conf.Settings, no
 	// a "-<index>" suffix to every instance of that duplicated name.
 	deduplicateProviderNames(enhanced)
 
-	return enhanced
+	return enhanced, rejected
 }
 
 // deduplicateProviderNames ensures every provider in the slice has a unique
@@ -1209,27 +1236,15 @@ func (d *pushDispatcher) getCircuitBreakerConfig(settings *conf.Settings) Circui
 }
 
 // buildEnhancedProvider creates a single enhanced provider with all supporting components.
-// It returns nil without building anything for a disabled provider, so a disabled
-// provider resolves no secrets and reports no errors.
-func (d *pushDispatcher) buildEnhancedProvider(pc *conf.PushProviderConfig, cbConfig CircuitBreakerConfig, settings *conf.Settings, notificationMetrics *metrics.NotificationMetrics) *enhancedProvider {
-	if !pc.Enabled {
-		d.log.Debug("skipping disabled push provider",
-			logger.String("name", pc.Name),
-			logger.String("type", pc.Type))
-		return nil
-	}
-
-	prov := buildProvider(pc, d.log)
-	if prov == nil {
-		return nil
+// It returns an error when the settings of the provider are rejected.
+func (d *pushDispatcher) buildEnhancedProvider(pc *conf.PushProviderConfig, cbConfig CircuitBreakerConfig, settings *conf.Settings, notificationMetrics *metrics.NotificationMetrics) (*enhancedProvider, error) {
+	prov, err := buildProvider(pc, d.log)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := prov.ValidateConfig(); err != nil {
-		d.log.Error("push provider config invalid",
-			logger.String("name", pc.Name),
-			logger.String("type", pc.Type),
-			logger.Error(err))
-		return nil
+		return nil, err
 	}
 
 	name := prov.GetName()
@@ -1243,6 +1258,7 @@ func (d *pushDispatcher) buildEnhancedProvider(pc *conf.PushProviderConfig, cbCo
 		rateLimiter:    rl,
 		filter:         pc.Filter,
 		name:           name,
+		noticeKey:      redirectNoticeKey(pc),
 	}
 
 	d.log.Debug("registered enhanced push provider",
@@ -1251,7 +1267,7 @@ func (d *pushDispatcher) buildEnhancedProvider(pc *conf.PushProviderConfig, cbCo
 		logger.Any("types", pc.Filter.Types),
 		logger.Any("priorities", pc.Filter.Priorities))
 
-	return ep
+	return ep, nil
 }
 
 // createProviderCircuitBreaker creates a circuit breaker for a provider if enabled.

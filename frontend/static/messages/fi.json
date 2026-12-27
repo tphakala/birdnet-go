@@ -548,6 +548,12 @@
         "cadenceOverloadedTitle": "Laite ei pysy äänianalyysin tahdissa",
         "cadenceOverloadedMessage": "Kun käytössä on {models, plural, one {# malli} other {# mallia}} ja {sources, plural, one {# äänilähde} other {# äänilähdettä}}, kuormitus ylittää tämän laitteen mitatun kapasiteetin jopa ilman päällekkäisyyttä, joten analyysi voi jäädä jälkeen ja havaintoja voi jäädä saamatta. Ota käyttöön vähemmän malleja tai äänilähteitä, tai valitse nopeampi mallivariantti."
       },
+      "push": {
+        "providerRejectedTitle": "Push-palveluntarjoajaa ei käynnistetty: {provider}",
+        "providerRejectedMessage": "{provider} on käytössä, mutta sen asetukset hylättiin, joten se ei lähetä ilmoituksia. Syy: {reason}. Korjaa asetukset kohdassa Asetukset > Ilmoitukset > Kanavat.",
+        "messageRedirectedTitle": "Push-viesti ohjattiin uudelleen: {provider}",
+        "messageRedirectedMessage": "Palveluntarjoajan {provider} palvelin vastasi uudelleenohjauksella, jota ei seurata, joten viesti ei ehkä mennyt perille. Anna lopullinen osoite kohdassa Asetukset > Ilmoitukset > Kanavat. Jos viestit tulevat silti perille, voit poistaa tämän ilmoituksen."
+      },
       "storage": {
         "notPersistentTitle": "Tiedot menetetään, kun kontti luodaan uudelleen",
         "notPersistentMessage": "Nämä polut ovat tallennustilassa, joka poistetaan, kun kontti luodaan uudelleen, esimerkiksi image-päivityksen yhteydessä: {paths}. Yhdistä niihin taltio tai isäntäkoneen hakemisto konttisi asetuksissa.",

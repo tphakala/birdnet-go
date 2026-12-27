@@ -548,6 +548,12 @@
         "cadenceOverloadedTitle": "Dieses Gerät kommt mit der Audioanalyse nicht hinterher",
         "cadenceOverloadedMessage": "Der Betrieb von {models, plural, one {# Modell} other {# Modellen}} mit {sources, plural, one {# Audioquelle} other {# Audioquellen}} übersteigt die gemessene Kapazität dieses Geräts selbst ohne Überlappung, daher kann die Analyse in Verzug geraten und Erkennungen können verloren gehen. Aktivieren Sie weniger Modelle oder Audioquellen, oder wählen Sie eine schnellere Modellvariante."
       },
+      "push": {
+        "providerRejectedTitle": "Push-Anbieter nicht gestartet: {provider}",
+        "providerRejectedMessage": "{provider} ist eingeschaltet, aber die Einstellungen wurden abgelehnt, daher werden keine Benachrichtigungen gesendet. Grund: {reason}. Korrigieren Sie dies unter Einstellungen > Benachrichtigungen > Kanäle.",
+        "messageRedirectedTitle": "Push-Nachricht umgeleitet: {provider}",
+        "messageRedirectedMessage": "Der Server für {provider} hat mit einer Weiterleitung geantwortet, der nicht gefolgt wird. Die Nachricht ist daher möglicherweise nicht angekommen. Geben Sie unter Einstellungen > Benachrichtigungen > Kanäle die endgültige Adresse ein. Wenn die Nachrichten trotzdem ankommen, können Sie diesen Hinweis löschen."
+      },
       "storage": {
         "notPersistentTitle": "Daten gehen verloren, wenn der Container neu erstellt wird",
         "notPersistentMessage": "Diese Pfade liegen auf Speicher, der gelöscht wird, wenn der Container neu erstellt wird, zum Beispiel bei einem Image-Update: {paths}. Ordnen Sie ihnen in Ihrer Container-Konfiguration ein Volume oder ein Host-Verzeichnis zu.",
