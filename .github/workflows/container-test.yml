@@ -74,7 +74,8 @@ jobs:
           # pre-published base and never rebuild the runtime-base stage, so the
           # app :buildcache no longer holds the heavy base layers; this PR build
           # rebuilds runtime-base locally (default BASE_IMAGE) and hits the base
-          # cache since the recipe is byte-identical.
+          # cache since the recipe is byte-identical, except for the last Debian
+          # upgrade step, which is keyed on APT_REFRESH.
           cache-from: |
             type=gha
             type=registry,ref=ghcr.io/${{ github.repository }}:buildcache

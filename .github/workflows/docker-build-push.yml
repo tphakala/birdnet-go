@@ -62,9 +62,11 @@ permissions:
   packages: write
 
 jobs:
-  # Ensure the heavy runtime base image exists before the app build. Content-
-  # addressed on the Dockerfile and the ONNX Runtime fetch files, so this is a no-op (manifest exists) on a normal
-  # release and only builds when the base recipe changed or was never published.
+  # Ensure the heavy runtime base image exists before the app build. Its tag is
+  # content-addressed on the Dockerfile and the ONNX Runtime fetch files, so a push
+  # to main only builds it when the base recipe changed or was never published. A
+  # release also refreshes it when Debian has updates, and a dispatch rebuilds
+  # every layer.
   # Building it here (rather than on push-to-main) means the app build can never
   # race a missing base, and there is no separate trigger to keep two concurrent
   # app builds from regenerating the same base tag.
