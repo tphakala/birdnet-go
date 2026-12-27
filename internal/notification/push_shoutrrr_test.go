@@ -499,3 +499,38 @@ func TestShoutrrrProvider_AcceptsGeneratedAndDocumentedURLs(t *testing.T) {
 		})
 	}
 }
+
+// TestShoutrrrProvider_RejectionReason verifies that a rejected service URL gives
+// the precise reason, unless the reason would repeat a part of the password.
+func TestShoutrrrProvider_RejectionReason(t *testing.T) {
+	t.Parallel()
+
+	const (
+		secret  = "fakesecret"
+		generic = "a service URL was rejected"
+	)
+	tests := []struct {
+		name, url, want string
+	}{
+		// An unescaped character ends the host part, so shoutrrr quotes the secret.
+		{"option name", "ntfy://user:12?" + secret + "@host/birds", generic},
+		{"option name in upper case", "ntfy://user:12?FakeSecret=1@host/birds", generic},
+		{"option value", "smtp://user:12?timeout=" + secret + "@host:587/", generic},
+		{"encoded option value", "smtp://user:12?timeout=fake%73ecret@host:587/", generic},
+		{"fragment", "mqtt://user:12#" + secret + "@host/birds", generic},
+		{"path", "signal://user:12/" + secret + "@host/x", generic},
+		// The reason repeats nothing that can be part of a password.
+		{"bad address", "smtp://localhost:25/?from=sender@example.com&to=root", "recipient 1: invalid e-mail address"},
+		{"unknown option", "telegram://123456789:ABCdefGHIjklMNOpqrsTUVwxyz123456789@telegram?chat=-1001234567890", "not a valid config key: chat"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := NewShoutrrrProvider("test", true, []string{"ntfy://ntfy.sh/birds", tt.url}, nil, 0).ValidateConfig()
+
+			require.ErrorContains(t, err, tt.want)
+			assert.NotContains(t, strings.ToLower(err.Error()), secret)
+		})
+	}
+}

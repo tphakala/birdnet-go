@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	shoutrrr "github.com/nicholas-fedor/shoutrrr"
 	router "github.com/nicholas-fedor/shoutrrr/pkg/router"
@@ -29,6 +30,8 @@ const (
 	shoutrrrRedirectRefused = "redirect not followed"
 	// genericRedirectStatus follows generic.ErrUnexpectedStatus for a 3xx reply.
 	genericRedirectStatus = ": 3"
+	// shoutrrrURLNumber precedes the number of the rejected URL in an error.
+	shoutrrrURLNumber = ": URL "
 )
 
 // ShoutrrrProvider sends via nicholas-fedor/shoutrrr
@@ -81,8 +84,7 @@ func (s *ShoutrrrProvider) ValidateConfig() error {
 	// Build sender to validate URLs
 	sender, err := shoutrrr.CreateSenderWithOptions(stypes.SenderOptions{}, s.urls...)
 	if err != nil {
-		// Wrap error to sanitize any URLs that may contain tokens/credentials
-		return privacy.WrapError(err)
+		return rejectedURLError(err, s.urls)
 	}
 	s.sender = sender
 	// Apply configured timeout; fall back to a sane default to prevent indefinite hangs
@@ -93,6 +95,39 @@ func (s *ShoutrrrProvider) ValidateConfig() error {
 	}
 	s.sender.SetLogger(log.New(io.Discard, "", 0))
 	return nil
+}
+
+// rejectedURLError returns why shoutrrr rejected the service URLs, without credentials.
+func rejectedURLError(err error, urls []string) error {
+	// The text up to the URL number is shoutrrr's own and repeats nothing.
+	message := err.Error()
+	if _, detail, found := strings.Cut(message, shoutrrrURLNumber); found {
+		message = detail
+	}
+	if slices.ContainsFunc(urls, func(u string) bool { return repeatsPasswordPart(message, u) }) {
+		return errors.NewStd("a service URL was rejected, check its options, " +
+			"and percent-encode special characters in the user name and password")
+	}
+	return privacy.WrapError(err)
+}
+
+// repeatsPasswordPart reports whether message repeats text of serviceURL that may
+// belong to a password. An unescaped "/", "?" or "#" in a password ends the host
+// part of the URL, so the rest of the password, up to the "@", is read as a path or
+// options. Errors quote those in a form that privacy.ScrubMessage does not recognize.
+func repeatsPasswordPart(message, serviceURL string) bool {
+	_, rest, _ := strings.Cut(serviceURL, "://")
+	start, end := strings.IndexAny(rest, "/?#"), strings.LastIndex(rest, "@")
+	if start < 0 || end < start {
+		return false
+	}
+	part := rest[start:end]
+	if decoded, err := url.QueryUnescape(part); err == nil {
+		part += " " + decoded
+	}
+	words := strings.FieldsFunc(part, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	message = strings.ToLower(message)
+	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(message, strings.ToLower(w)) })
 }
 
 func (s *ShoutrrrProvider) Send(ctx context.Context, n *Notification) error {
@@ -122,10 +157,10 @@ func (s *ShoutrrrProvider) Send(ctx context.Context, n *Notification) error {
 
 // isUnfollowedRedirect reports whether err holds a redirect that shoutrrr
 // refused to follow, or a 3xx reply without a Location header from a generic
-// webhook or a service that uses the JSON client. It does not recognize a
-// redirect loop, or a 3xx reply of other services. The server may have
-// acted on the message before it redirected (a Google Apps Script web app
-// does), so a retry can deliver the message twice.
+// webhook or a service that reports a jsonclient.Error, such as ntfy and Gotify.
+// It does not recognize a redirect loop, or a 3xx reply of other services. The
+// server may have acted on the message before it redirected (a Google Apps Script
+// web app does), so a retry can deliver the message twice.
 func isUnfollowedRedirect(err error) bool {
 	// A service that sends to several targets joins their errors.
 	if joined, ok := errors.AsType[interface {
