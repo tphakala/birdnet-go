@@ -5,12 +5,23 @@
 <script lang="ts">
   import SettingsButton from '../SettingsButton.svelte';
 
-  export let loading = false;
-  export let loadingText = '';
-  export let disabled = false;
-  export let className = '';
-  export let onclick: (() => void) | undefined = undefined;
-  export let childContent = '';
+  interface Props {
+    loading?: boolean;
+    loadingText?: string;
+    disabled?: boolean;
+    className?: string;
+    onclick?: () => void;
+    childContent?: string;
+  }
+
+  let {
+    loading = false,
+    loadingText = '',
+    disabled = false,
+    className = '',
+    onclick,
+    childContent = '',
+  }: Props = $props();
 </script>
 
 <SettingsButton {loading} {loadingText} {disabled} {className} {onclick}>

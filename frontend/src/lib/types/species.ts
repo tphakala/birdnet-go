@@ -59,12 +59,3 @@ export interface SpeciesGroup {
   category: string;
   items: Species[];
 }
-
-// Event types for the species selector
-export interface SpeciesSelectorEvents {
-  change: { selected: SpeciesId[] };
-  add: { species: Species };
-  remove: { species: Species };
-  search: { query: string };
-  clear: Record<string, never>;
-}

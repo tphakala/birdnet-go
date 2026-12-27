@@ -5,16 +5,31 @@
 <script lang="ts">
   import SettingsCard from '../SettingsCard.svelte';
 
-  export let title: string = '';
-  export let description: string = '';
-  export let hasChanges: boolean = false;
-  export let className: string = '';
-  export let padding: boolean = true;
-  export let showCustomHeader: boolean = false;
-  export let showCustomFooter: boolean = false;
-  export let childContent: string = '';
-  export let headerContent: string = '';
-  export let footerContent: string = '';
+  interface Props {
+    title?: string;
+    description?: string;
+    hasChanges?: boolean;
+    className?: string;
+    padding?: boolean;
+    showCustomHeader?: boolean;
+    showCustomFooter?: boolean;
+    childContent?: string;
+    headerContent?: string;
+    footerContent?: string;
+  }
+
+  let {
+    title = '',
+    description = '',
+    hasChanges = false,
+    className = '',
+    padding = true,
+    showCustomHeader = false,
+    showCustomFooter = false,
+    childContent = '',
+    headerContent = '',
+    footerContent = '',
+  }: Props = $props();
 </script>
 
 <SettingsCard {title} {description} {hasChanges} {className} {padding}>
