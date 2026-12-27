@@ -12,6 +12,10 @@ ARG TENSORFLOW_VERSION=2.17.1
 # sync with TENSORFLOW_VERSION (headers) and the Taskfile TFLITE_VERSION var; the
 # runtime-base stage downloads the matching prebuilt libtensorflowlite_c.so.
 ARG TFLITE_VERSION=v2.17.1
+# SHA-256 of the release archives; the Taskfile download-tflite task pins the same
+# files. Update both on a version bump.
+ARG TFLITE_SHA256_AMD64=8fe21ceb2999128c797f05c8660d5b1d25850b15e1e8c531e8d8e9e050b3fe6f
+ARG TFLITE_SHA256_ARM64=665fdfc5372be7eedd8439beef5b5572c4b502c8382087ebf481351599163152
 ARG ONNXRUNTIME_VERSION=1.32.0
 # OpenVINO toolkit pin for the runtime libraries bundled into the images. Keep the
 # release/build in sync with the Taskfile OPENVINO_RELEASE / OPENVINO_BUILD values;
@@ -282,15 +286,18 @@ RUN test "$(readlink -f /usr/lib/libonnxruntime.so)" = "/usr/lib/libonnxruntime.
 # overwrite them. The OpenVINO extraction below uses the same flag for the same
 # reason.
 ARG TFLITE_VERSION
+ARG TFLITE_SHA256_AMD64
+ARG TFLITE_SHA256_ARM64
 RUN set -eu; \
-    TFA=$(case "${TARGETPLATFORM}" in \
-        "linux/amd64") echo "linux_amd64" ;; \
-        "linux/arm64") echo "linux_arm64" ;; \
+    case "${TARGETPLATFORM}" in \
+        "linux/amd64") TFA=linux_amd64; TF_SHA256="${TFLITE_SHA256_AMD64}" ;; \
+        "linux/arm64") TFA=linux_arm64; TF_SHA256="${TFLITE_SHA256_ARM64}" ;; \
         *) echo "Error: unsupported platform ${TARGETPLATFORM}" >&2; exit 1 ;; \
-    esac); \
+    esac; \
     TF_VER="${TFLITE_VERSION#v}"; \
     echo "Downloading TFLite C library ${TFLITE_VERSION} for ${TFA}"; \
     wget -q "https://github.com/tphakala/tflite_c/releases/download/${TFLITE_VERSION}/tflite_c_${TFLITE_VERSION}_${TFA}.tar.gz" -O /tmp/tflite.tar.gz; \
+    echo "${TF_SHA256}  /tmp/tflite.tar.gz" | sha256sum -c -; \
     tar --no-same-owner -xzf /tmp/tflite.tar.gz -C /tmp; \
     cp -a "/tmp/libtensorflowlite_c.so.${TF_VER}" /usr/lib/; \
     ln -sf "libtensorflowlite_c.so.${TF_VER}" /usr/lib/libtensorflowlite_c.so; \
