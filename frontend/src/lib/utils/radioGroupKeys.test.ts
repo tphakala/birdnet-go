@@ -116,7 +116,7 @@ describe('radioGroupKeys', () => {
 
   it('skips a radio that cannot take focus, such as one hidden by CSS', async () => {
     const { radios } = setup(['a', 'b', 'c']);
-    // A radio hidden by display:none ignores focus() in a browser; jsdom has no layout, so mimic it.
+    // Stands in for any radio that ignores focus(), such as one hidden by display:none.
     radios[1].focus = () => {};
     radios[0].focus();
 

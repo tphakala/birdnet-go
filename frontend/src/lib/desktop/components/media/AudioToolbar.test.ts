@@ -331,9 +331,9 @@ describe('AudioToolbar Accessibility', () => {
     }
   });
 
-  // jsdom computes no cascade, so the real colours are checked in the browser-mode test
-  // audio-toolbar-active-hover.browser.test.ts, which CI does not run. This pins the active
-  // hover rule that test relies on, so a revert cannot pass every automated check.
+  // jsdom applies no :hover from pointer events, so the real colours are checked in the
+  // browser-mode test audio-toolbar-active-hover.browser.test.ts, which CI does not run. This
+  // pins the active hover rule that test relies on, so a revert cannot pass every automated check.
   it('gives active buttons their own hover background instead of the grey one', () => {
     expect(toolbarCss).toMatch(
       /\.toolbar-btn\.active:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--color-primary-hover\)/

@@ -291,7 +291,7 @@ describe('AudioPlayer Accessibility', () => {
       await settle();
 
       expect(overlayControls()).toHaveClass(HIDDEN_CLASS);
-      // jsdom evaluates no focus variant; the class is what the browser acts on.
+      // Unit tests load no Tailwind CSS, so check the class the browser acts on.
       expect(overlayControls()).toHaveClass(FOCUS_VISIBLE_CLASS);
       expect(overlayControls()).not.toHaveClass(ANY_FOCUS_CLASS);
     });
