@@ -71,6 +71,7 @@ Implements industry-standard circuit breaker pattern with three states:
 - All requests proceed normally
 - Tracks consecutive failures
 - Opens after `max_failures` threshold
+- A redirect that is not followed counts as an answer, not as a failure
 
 **Open** (Service Protection):
 

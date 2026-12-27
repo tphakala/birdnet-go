@@ -8,12 +8,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
 )
 
@@ -330,4 +332,118 @@ func TestMockTelegramServer_ThreadSafety(t *testing.T) {
 		"all concurrent requests should be counted")
 	assert.Len(t, server.Messages(), numRequests,
 		"all concurrent messages should be stored")
+}
+
+// TestShoutrrrProvider_UnfollowedRedirectIsSentOnce runs the real shoutrrr
+// library against a server that answers with a redirect. The server may have
+// acted on the message before it redirected, so each notification is posted once
+// and the circuit breaker stays closed for the next one. It also pins the error
+// texts and types of shoutrrr that isUnfollowedRedirect depends on.
+func TestShoutrrrProvider_UnfollowedRedirectIsSentOnce(t *testing.T) {
+	t.Parallel()
+
+	const (
+		// Two httptest servers share the host 127.0.0.1, so a redirect between
+		// them would be followed. This name never resolves.
+		otherHost       = "http://other.invalid/"
+		genericURL      = "generic://%s/birds?disabletls=yes"
+		ntfyURL         = "ntfy://%s/birds?scheme=http"
+		breakerFailures = 2
+		notifications   = breakerFailures + 1 // one more than opens the breaker
+	)
+
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(failing.Close)
+
+	tests := []struct {
+		name         string
+		url          string
+		status       int
+		location     string // empty sends no Location header
+		afterFailing bool   // list the URL after one whose server answers 500
+	}{
+		{name: "generic_302_to_another_host", url: genericURL, status: http.StatusFound, location: otherHost},
+		{name: "generic_302_on_the_same_host", url: genericURL, status: http.StatusFound, location: "/done"},
+		{name: "generic_302_without_location", url: genericURL, status: http.StatusFound},
+		{name: "ntfy_302_without_location", url: ntfyURL, status: http.StatusFound},
+		{name: "ntfy_307_to_another_host", url: ntfyURL, status: http.StatusTemporaryRedirect, location: otherHost},
+		{name: "ntfy_307_after_a_failing_url", url: ntfyURL, status: http.StatusTemporaryRedirect, location: otherHost, afterFailing: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				if tt.location != "" {
+					w.Header().Set("Location", tt.location)
+				}
+				w.WriteHeader(tt.status)
+			}))
+			t.Cleanup(server.Close)
+
+			var urls []string
+			if tt.afterFailing {
+				urls = append(urls, fmt.Sprintf(genericURL, strings.TrimPrefix(failing.URL, "http://")))
+			}
+			urls = append(urls, fmt.Sprintf(tt.url, strings.TrimPrefix(server.URL, "http://")))
+
+			provider := NewShoutrrrProvider(tt.name, true, urls, nil, 0)
+			require.NoError(t, provider.ValidateConfig())
+
+			cb := NewPushCircuitBreaker(CircuitBreakerConfig{
+				MaxFailures:         breakerFailures,
+				Timeout:             time.Minute,
+				HalfOpenMaxRequests: 1,
+			}, nil, tt.name)
+			d := &pushDispatcher{log: GetLogger(), maxRetries: testMaxRetries, retryDelay: testRetryDelay}
+			ep := &enhancedProvider{prov: provider, circuitBreaker: cb, name: tt.name}
+
+			for range notifications {
+				d.retryLoop(t.Context(), NewNotification(TypeDetection, PriorityHigh, "Title", "Message"), ep)
+			}
+
+			assert.Equal(t, notifications, int(requests.Load()), "each notification must reach the server exactly once")
+			assert.Equal(t, StateClosed, cb.State(), "an answering server must not open the circuit breaker")
+		})
+	}
+}
+
+// TestShoutrrrProvider_AcceptsGeneratedAndDocumentedURLs keeps the service URLs
+// users already have working across shoutrrr upgrades. The list holds copies of
+// what generateShoutrrrUrl in NotificationsSettingsPage.svelte builds and of the
+// examples in doc/wiki/guide.md; update it when either changes.
+func TestShoutrrrProvider_AcceptsGeneratedAndDocumentedURLs(t *testing.T) {
+	t.Parallel()
+
+	urls := []string{
+		"discord://abcDEFghiJKLmnoPQRstu@1234567890",
+		"discord://abcDEFghiJKLmnoPQRstu@1234567890?splitLines=No",
+		"telegram://123456789:ABCdefGHIjklMNOpqrsTUVwxyz123456789@telegram?chats=-1001234567890",
+		"telegram://123456789:ABCdefGHIjklMNOpqrsTUVwxyz123456789@telegram?chats=@mybirds",
+		"ntfy://ntfy.sh/my-bird-alerts",
+		"ntfy://admin:p%40ss%2Fw%3Ard@ntfy.example.com/birds",
+		"ntfy://admin@ntfy.example.com/birds",
+		"ntfy://192.168.1.20:8080/birds?scheme=http",
+		"ntfy://[fe80::1]/birds?scheme=http",
+		"gotify://gotify.example.com/AbCdEfGhIjKlMnO",
+		"gotify://example.com/gotify/AbCdEfGhIjKlMnO?disabletls=yes",
+		"gotify://gotify.example.com/gtfya.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfG",
+		"pushover://shoutrrr:azGDORePK8gMaC0QOYAMyEEuzJnyUi@uQiRzpo4DXghDmr9QzzfQu27cmVRsG",
+		"slack://hook:T00000000-B00000000-XXXXXXXXXXXXXXXXXXXXXXXX@webhook",
+		"slack://T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX",
+		"ifttt://dA1bC2dE3fG4hI5jK6lM7n/?events=bird_detected",
+		"smtp://username:password@smtp.example.com:587/?from=sender@example.com&to=recipient@example.com",
+	}
+
+	for _, serviceURL := range urls {
+		t.Run(serviceURL, func(t *testing.T) {
+			t.Parallel()
+			assert.NoError(t, NewShoutrrrProvider("test", true, []string{serviceURL}, nil, 0).ValidateConfig())
+		})
+	}
 }

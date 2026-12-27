@@ -4,13 +4,17 @@ import (
 	"context"
 	"io"
 	"log"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	shoutrrr "github.com/nicholas-fedor/shoutrrr"
 	router "github.com/nicholas-fedor/shoutrrr/pkg/router"
+	"github.com/nicholas-fedor/shoutrrr/pkg/services/specialized/generic"
 	stypes "github.com/nicholas-fedor/shoutrrr/pkg/types"
+	"github.com/nicholas-fedor/shoutrrr/pkg/util/jsonclient"
 	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/privacy"
 )
@@ -18,6 +22,14 @@ import (
 // shoutrrrDefaultTimeout is applied when no per-provider timeout is configured,
 // preventing indefinite hangs on unresponsive servers.
 const shoutrrrDefaultTimeout = 30 * time.Second
+
+const (
+	// shoutrrrRedirectRefused starts the cause of a request that shoutrrr
+	// stopped at a redirect. Its ErrRedirectRefused is in an internal package.
+	shoutrrrRedirectRefused = "redirect not followed"
+	// genericRedirectStatus follows generic.ErrUnexpectedStatus for a 3xx reply.
+	genericRedirectStatus = ": 3"
+)
 
 // ShoutrrrProvider sends via nicholas-fedor/shoutrrr
 // Creates a single sender for multiple URLs.
@@ -94,19 +106,34 @@ func (s *ShoutrrrProvider) Send(ctx context.Context, n *Notification) error {
 	if n.Title != "" {
 		params.SetTitle(n.Title)
 	}
-	errs := s.sender.Send(body, &params)
-	if len(errs) > 0 {
-		var firstErr error
-		for _, e := range errs {
-			if e != nil {
-				firstErr = e
-				break
-			}
+	// WrapError sanitizes any URLs that may contain tokens/credentials
+	var firstErr error
+	for _, e := range s.sender.Send(body, &params) {
+		if isUnfollowedRedirect(e) {
+			// Takes precedence over other errors: a retry would resend to this URL too.
+			return privacy.WrapError(e)
 		}
-		if firstErr != nil {
-			// Wrap error to sanitize any URLs that may contain tokens/credentials
-			return privacy.WrapError(firstErr)
+		if firstErr == nil {
+			firstErr = e
 		}
 	}
-	return nil
+	return privacy.WrapError(firstErr) // nil stays nil
+}
+
+// isUnfollowedRedirect reports whether err means that the server answered a
+// shoutrrr request with a redirect that was not followed. The server may have
+// acted on the message before it redirected (a Google Apps Script web app
+// does), so a retry can deliver the message twice.
+func isUnfollowedRedirect(err error) bool {
+	// A redirect refused by shoutrrr's redirect policy, on any service.
+	if urlErr, ok := errors.AsType[*url.Error](err); ok && urlErr.Err != nil {
+		return strings.HasPrefix(urlErr.Err.Error(), shoutrrrRedirectRefused)
+	}
+	// A 3xx reply without a Location header, on services that use the JSON client.
+	if reply, ok := errors.AsType[jsonclient.Error](err); ok {
+		return reply.StatusCode >= http.StatusMultipleChoices && reply.StatusCode < http.StatusBadRequest
+	}
+	// The same reply to a generic webhook, whose error has no status field.
+	return errors.Is(err, generic.ErrUnexpectedStatus) &&
+		strings.Contains(err.Error(), generic.ErrUnexpectedStatus.Error()+genericRedirectStatus)
 }
