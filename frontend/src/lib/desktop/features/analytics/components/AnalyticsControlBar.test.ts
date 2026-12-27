@@ -236,8 +236,10 @@ describe('AnalyticsControlBar', () => {
       props: { params: makeParams(), availableSpecies: species, onParamsChange },
     });
 
-    await fireEvent.click(document.getElementById('analyticsSpeciesToggle') as HTMLButtonElement);
-    const panel = within(document.getElementById('analyticsSpeciesPanel') as HTMLElement);
+    // The toggle labels the panel, so the two share an accessible name.
+    const name = 'analytics.advanced.speciesSelection';
+    await fireEvent.click(screen.getByRole('button', { name }));
+    const panel = within(screen.getByRole('group', { name }));
     await fireEvent.focus(panel.getByRole('combobox'));
     await fireEvent.click(panel.getByRole('option', { name: /Common Blackbird/ }));
 
