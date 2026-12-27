@@ -473,7 +473,7 @@ Source: MIT
 
 ### github.com/tphakala/go-mp3
 
-License: https://github.com/tphakala/go-mp3/blob/v0.4.0/LICENSE
+License: https://github.com/tphakala/go-mp3/blob/v0.6.0/LICENSE
 Source: MIT
 
 ### github.com/tphakala/go-opus
@@ -488,7 +488,7 @@ Source: MIT
 
 ### github.com/tphakala/go-wav
 
-License: https://github.com/tphakala/go-wav/blob/v1.1.1/LICENSE
+License: https://github.com/tphakala/go-wav/blob/v1.1.2/LICENSE
 Source: MIT
 
 ### github.com/tphakala/simd
