@@ -2144,7 +2144,7 @@ BirdNET-Go supports three types of push notification providers:
 
 ##### 1. Shoutrrr (Multi-Service)
 
-The [Shoutrrr](https://containrrr.dev/shoutrrr/) provider supports 20+ notification services through a unified URL format, including:
+The [Shoutrrr](https://shoutrrr.nickfedor.com/latest/) provider supports 20+ notification services through a unified URL format, including:
 
 - **Messaging Apps**: Telegram, Discord, Slack, Matrix, Mattermost, Zulip
 - **Push Services**: Pushover, Pushbullet, Ntfy
@@ -2185,7 +2185,7 @@ Each service has its own URL format. Common examples:
 - **Email**: `smtp://username:password@host:port/?from=sender@example.com&to=recipient@example.com`
 - **Pushover**: `pushover://shoutrrr:<api_token>@<user_key>`
 
-For complete URL format documentation, see the [Shoutrrr documentation](https://containrrr.dev/shoutrrr/v0.8/services/overview/).
+For complete URL format documentation, see the [Shoutrrr documentation](https://shoutrrr.nickfedor.com/latest/services/overview/).
 
 ###### Discord Setup Guide
 
@@ -2760,6 +2760,9 @@ chmod 0400 /path/to/secret  # Read-only for owner
 - Test URL with `shoutrrr send` CLI tool
 - Check special characters are properly encoded
 - Ensure bot tokens and IDs are correct
+- A provider whose URL is rejected is not started. The notification bell names the provider and the reason; other providers keep working.
+- Enter the final address of your server. A redirect to another host, from HTTPS to HTTP, or one that turns the POST into a GET (301 and 302) is not followed. The message is sent once and logged as failed, and the notification bell reports the first one for each provider. A webhook that acts on the message and then redirects, such as a Google Apps Script web app, still receives it; you can then delete the notice.
+- Email senders and recipients need a full address: `root@localhost`, not `root`.
 
 **Script Provider Not Working:**
 
