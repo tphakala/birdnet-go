@@ -121,7 +121,9 @@ func newRejectedProviderNotification(r rejectedProvider) *Notification {
 // providerNoticeKey identifies a configured provider by its name and addresses. It
 // does not use the deduplicated name, which depends on the other providers.
 func providerNoticeKey(pc *conf.PushProviderConfig) string {
-	parts := append([]string{pc.Name}, pc.URLs...)
+	parts := make([]string, 0, 1+len(pc.URLs)+len(pc.Endpoints))
+	parts = append(parts, pc.Name)
+	parts = append(parts, pc.URLs...)
 	for i := range pc.Endpoints {
 		parts = append(parts, pc.Endpoints[i].URL)
 	}
