@@ -550,7 +550,7 @@
       },
       "push": {
         "providerRejectedTitle": "Poskytovateľ push upozornení nebol spustený: {provider}",
-        "providerRejectedMessage": "Poskytovateľ {provider} je zapnutý, ale jeho nastavenia boli odmietnuté, takže neodosiela žiadne upozornenia. Dôvod: {reason}. Opravte ich v Nastavenia > Upozornenia > Kanály.",
+        "providerRejectedMessage": "Poskytovateľ {provider} je zapnutý, ale jeho nastavenia boli odmietnuté, takže neodosiela žiadne upozornenia. Dôvod: {reason}. Opravte ich v Nastavenia > Upozornenia > Kanály alebo v súbore config.yaml.",
         "messageRedirectedTitle": "Push správa bola presmerovaná: {provider}",
         "messageRedirectedMessage": "Server poskytovateľa {provider} odpovedal presmerovaním, ktoré sa nenasleduje, takže správa možno nedorazila. Zadajte konečnú adresu v Nastavenia > Upozornenia > Kanály. Ak správy aj tak prichádzajú, môžete toto upozornenie odstrániť."
       },

@@ -550,7 +550,7 @@
       },
       "push": {
         "providerRejectedTitle": "Push-Anbieter nicht gestartet: {provider}",
-        "providerRejectedMessage": "{provider} ist eingeschaltet, aber die Einstellungen wurden abgelehnt, daher werden keine Benachrichtigungen gesendet. Grund: {reason}. Korrigieren Sie dies unter Einstellungen > Benachrichtigungen > Kanäle.",
+        "providerRejectedMessage": "{provider} ist eingeschaltet, aber die Einstellungen wurden abgelehnt, daher werden keine Benachrichtigungen gesendet. Grund: {reason}. Korrigieren Sie dies unter Einstellungen > Benachrichtigungen > Kanäle oder in config.yaml.",
         "messageRedirectedTitle": "Push-Nachricht umgeleitet: {provider}",
         "messageRedirectedMessage": "Der Server für {provider} hat mit einer Weiterleitung geantwortet, der nicht gefolgt wird. Die Nachricht ist daher möglicherweise nicht angekommen. Geben Sie unter Einstellungen > Benachrichtigungen > Kanäle die endgültige Adresse ein. Wenn die Nachrichten trotzdem ankommen, können Sie diesen Hinweis löschen."
       },

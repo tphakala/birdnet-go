@@ -109,7 +109,7 @@ func newRejectedProviderNotification(r rejectedProvider) *Notification {
 	return newPushNotice(
 		fmt.Sprintf("Push provider not started: %s", r.name),
 		fmt.Sprintf("%s is switched on, but its settings were rejected, so it sends no notifications. "+
-			"Reason: %s. Correct it in Settings > Notifications > Channels.", r.name, r.reason)).
+			"Reason: %s. Correct it in Settings > Notifications > Channels or in config.yaml.", r.name, r.reason)).
 		WithTitleKey(MsgPushProviderRejectedTitle, map[string]any{"provider": r.name}).
 		WithMessageKey(MsgPushProviderRejectedMessage, map[string]any{
 			"provider": r.name,

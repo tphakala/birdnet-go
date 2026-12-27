@@ -550,7 +550,7 @@
       },
       "push": {
         "providerRejectedTitle": "Provedor push não iniciado: {provider}",
-        "providerRejectedMessage": "{provider} está ativado, mas as suas configurações foram rejeitadas, por isso não envia notificações. Motivo: {reason}. Corrija em Configurações > Notificações > Canais.",
+        "providerRejectedMessage": "{provider} está ativado, mas as suas configurações foram rejeitadas, por isso não envia notificações. Motivo: {reason}. Corrija em Configurações > Notificações > Canais ou em config.yaml.",
         "messageRedirectedTitle": "Mensagem push redirecionada: {provider}",
         "messageRedirectedMessage": "O servidor de {provider} respondeu com um redirecionamento que não é seguido, por isso a mensagem pode não ter chegado. Introduza o endereço final em Configurações > Notificações > Canais. Se as mensagens continuarem a chegar, pode eliminar este aviso."
       },

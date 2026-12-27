@@ -550,7 +550,7 @@
       },
       "push": {
         "providerRejectedTitle": "Dostawca push nie został uruchomiony: {provider}",
-        "providerRejectedMessage": "Dostawca {provider} jest włączony, ale jego ustawienia zostały odrzucone, więc nie wysyła powiadomień. Powód: {reason}. Popraw je w Ustawienia > Powiadomienia > Kanały.",
+        "providerRejectedMessage": "Dostawca {provider} jest włączony, ale jego ustawienia zostały odrzucone, więc nie wysyła powiadomień. Powód: {reason}. Popraw je w Ustawienia > Powiadomienia > Kanały lub w pliku config.yaml.",
         "messageRedirectedTitle": "Wiadomość push przekierowana: {provider}",
         "messageRedirectedMessage": "Serwer dostawcy {provider} odpowiedział przekierowaniem, które nie jest realizowane, więc wiadomość mogła nie dotrzeć. Wpisz adres docelowy w Ustawienia > Powiadomienia > Kanały. Jeśli wiadomości mimo to docierają, możesz usunąć to powiadomienie."
       },

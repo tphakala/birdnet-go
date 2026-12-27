@@ -550,7 +550,7 @@
       },
       "push": {
         "providerRejectedTitle": "Push-leverandør ikke startet: {provider}",
-        "providerRejectedMessage": "{provider} er slått på, men innstillingene ble avvist, så det sendes ingen varsler. Årsak: {reason}. Rett det under Innstillinger > Varsler > Kanaler.",
+        "providerRejectedMessage": "{provider} er slått på, men innstillingene ble avvist, så det sendes ingen varsler. Årsak: {reason}. Rett det under Innstillinger > Varsler > Kanaler eller i config.yaml.",
         "messageRedirectedTitle": "Push-melding omdirigert: {provider}",
         "messageRedirectedMessage": "Serveren for {provider} svarte med en omdirigering som ikke følges, så meldingen har kanskje ikke kommet fram. Angi den endelige adressen under Innstillinger > Varsler > Kanaler. Hvis meldingene likevel kommer fram, kan du slette dette varselet."
       },

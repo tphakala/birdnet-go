@@ -550,7 +550,7 @@
       },
       "push": {
         "providerRejectedTitle": "A push szolgáltató nem indult el: {provider}",
-        "providerRejectedMessage": "A(z) {provider} be van kapcsolva, de a beállításait a rendszer elutasította, ezért nem küld értesítéseket. Ok: {reason}. Javítsa a Beállítások > Értesítések > Csatornák oldalon.",
+        "providerRejectedMessage": "A(z) {provider} be van kapcsolva, de a beállításait a rendszer elutasította, ezért nem küld értesítéseket. Ok: {reason}. Javítsa a Beállítások > Értesítések > Csatornák oldalon vagy a config.yaml fájlban.",
         "messageRedirectedTitle": "Átirányított push üzenet: {provider}",
         "messageRedirectedMessage": "A(z) {provider} kiszolgálója olyan átirányítással válaszolt, amelyet a rendszer nem követ, ezért az üzenet talán nem érkezett meg. Adja meg a végleges címet a Beállítások > Értesítések > Csatornák oldalon. Ha az üzenetek mégis megérkeznek, törölheti ezt az értesítést."
       },

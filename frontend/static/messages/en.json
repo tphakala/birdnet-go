@@ -550,7 +550,7 @@
       },
       "push": {
         "providerRejectedTitle": "Push provider not started: {provider}",
-        "providerRejectedMessage": "{provider} is switched on, but its settings were rejected, so it sends no notifications. Reason: {reason}. Correct it in Settings > Notifications > Channels.",
+        "providerRejectedMessage": "{provider} is switched on, but its settings were rejected, so it sends no notifications. Reason: {reason}. Correct it in Settings > Notifications > Channels or in config.yaml.",
         "messageRedirectedTitle": "Push message redirected: {provider}",
         "messageRedirectedMessage": "The server for {provider} answered with a redirect that is not followed, so the message may not have arrived. Enter the final address in Settings > Notifications > Channels. If messages still arrive, you can delete this notice."
       },

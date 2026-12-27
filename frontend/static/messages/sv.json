@@ -550,7 +550,7 @@
       },
       "push": {
         "providerRejectedTitle": "Push-leverantören startades inte: {provider}",
-        "providerRejectedMessage": "{provider} är påslagen, men inställningarna avvisades, så inga aviseringar skickas. Orsak: {reason}. Rätta till det under Inställningar > Aviseringar > Kanaler.",
+        "providerRejectedMessage": "{provider} är påslagen, men inställningarna avvisades, så inga aviseringar skickas. Orsak: {reason}. Rätta till det under Inställningar > Aviseringar > Kanaler eller i config.yaml.",
         "messageRedirectedTitle": "Push-meddelande omdirigerat: {provider}",
         "messageRedirectedMessage": "Servern för {provider} svarade med en omdirigering som inte följs, så meddelandet kanske inte kom fram. Ange den slutliga adressen under Inställningar > Aviseringar > Kanaler. Om meddelandena ändå kommer fram kan du ta bort den här aviseringen."
       },

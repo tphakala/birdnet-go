@@ -550,7 +550,7 @@
       },
       "push": {
         "providerRejectedTitle": "Pushprovider niet gestart: {provider}",
-        "providerRejectedMessage": "{provider} is ingeschakeld, maar de instellingen zijn geweigerd, dus er worden geen meldingen verstuurd. Reden: {reason}. Corrigeer dit via Instellingen > Meldingen > Kanalen.",
+        "providerRejectedMessage": "{provider} is ingeschakeld, maar de instellingen zijn geweigerd, dus er worden geen meldingen verstuurd. Reden: {reason}. Corrigeer dit via Instellingen > Meldingen > Kanalen of in config.yaml.",
         "messageRedirectedTitle": "Pushbericht omgeleid: {provider}",
         "messageRedirectedMessage": "De server van {provider} antwoordde met een omleiding die niet wordt gevolgd, dus het bericht is mogelijk niet aangekomen. Voer het definitieve adres in via Instellingen > Meldingen > Kanalen. Als de berichten toch aankomen, kun je deze melding verwijderen."
       },

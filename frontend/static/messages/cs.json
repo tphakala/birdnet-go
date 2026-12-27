@@ -550,7 +550,7 @@
       },
       "push": {
         "providerRejectedTitle": "Poskytovatel push oznámení nebyl spuštěn: {provider}",
-        "providerRejectedMessage": "Poskytovatel {provider} je zapnutý, ale jeho nastavení bylo odmítnuto, takže neodesílá žádná oznámení. Důvod: {reason}. Opravte ho v Nastavení > Upozornění > Kanály.",
+        "providerRejectedMessage": "Poskytovatel {provider} je zapnutý, ale jeho nastavení bylo odmítnuto, takže neodesílá žádná oznámení. Důvod: {reason}. Opravte ho v Nastavení > Upozornění > Kanály nebo v souboru config.yaml.",
         "messageRedirectedTitle": "Push zpráva byla přesměrována: {provider}",
         "messageRedirectedMessage": "Server poskytovatele {provider} odpověděl přesměrováním, které se nenásleduje, takže zpráva možná nedorazila. Zadejte konečnou adresu v Nastavení > Upozornění > Kanály. Pokud zprávy přesto přicházejí, můžete toto upozornění smazat."
       },

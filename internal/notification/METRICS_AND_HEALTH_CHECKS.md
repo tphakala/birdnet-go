@@ -316,7 +316,7 @@ func InitializePushFromConfig(settings *conf.Settings) error {
 
     // Build enhanced providers with circuit breakers
     enhanced, rejected := d.initializeEnhancedProviders(settings, metrics)
-    rejectedNotices.sync(rejected)
+    rejectedNotices.sync(rejected) // the caller holds dispatcherMu
 
     // Register providers with health checker
     for _, ep := range enhanced {

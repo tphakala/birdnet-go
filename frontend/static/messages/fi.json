@@ -550,7 +550,7 @@
       },
       "push": {
         "providerRejectedTitle": "Push-palveluntarjoajaa ei käynnistetty: {provider}",
-        "providerRejectedMessage": "{provider} on käytössä, mutta sen asetukset hylättiin, joten se ei lähetä ilmoituksia. Syy: {reason}. Korjaa asetukset kohdassa Asetukset > Ilmoitukset > Kanavat.",
+        "providerRejectedMessage": "{provider} on käytössä, mutta sen asetukset hylättiin, joten se ei lähetä ilmoituksia. Syy: {reason}. Korjaa asetukset kohdassa Asetukset > Ilmoitukset > Kanavat tai tiedostossa config.yaml.",
         "messageRedirectedTitle": "Push-viesti ohjattiin uudelleen: {provider}",
         "messageRedirectedMessage": "Palveluntarjoajan {provider} palvelin vastasi uudelleenohjauksella, jota ei seurata, joten viesti ei ehkä mennyt perille. Anna lopullinen osoite kohdassa Asetukset > Ilmoitukset > Kanavat. Jos viestit tulevat silti perille, voit poistaa tämän ilmoituksen."
       },

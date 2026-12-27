@@ -550,7 +550,7 @@
       },
       "push": {
         "providerRejectedTitle": "Fournisseur push non démarré : {provider}",
-        "providerRejectedMessage": "{provider} est activé, mais ses paramètres ont été refusés, donc aucune notification n'est envoyée. Raison : {reason}. Corrigez-les dans Paramètres > Notifications > Canaux.",
+        "providerRejectedMessage": "{provider} est activé, mais ses paramètres ont été refusés, donc aucune notification n'est envoyée. Raison : {reason}. Corrigez-les dans Paramètres > Notifications > Canaux ou dans config.yaml.",
         "messageRedirectedTitle": "Message push redirigé : {provider}",
         "messageRedirectedMessage": "Le serveur de {provider} a répondu par une redirection qui n'est pas suivie, donc le message n'est peut-être pas arrivé. Saisissez l'adresse finale dans Paramètres > Notifications > Canaux. Si les messages arrivent quand même, vous pouvez supprimer cet avis."
       },
