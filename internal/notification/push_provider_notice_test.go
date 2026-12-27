@@ -114,6 +114,11 @@ func TestRejectedProviderNotice_Lifecycle(t *testing.T) {
 	require.NoError(t, ReconfigureFromSettings(pushSettings(badWebhook, fixedSMTP, ntfy)))
 	assert.Equal(t, webhookNotice.ID, requirePushNotices(t, svc, 1)[0].ID)
 
+	// A retry that was already waiting for the lock when the provider was fixed
+	// finds no latch and must do nothing.
+	retryRejectedNotice(rejectedProvider{name: testRejectedSMTPName, reason: fmt.Sprint(first.MessageParams["reason"])})
+	requirePushNotices(t, svc, 1)
+
 	// Push switched off clears the notices, switched on raises them again.
 	off := pushSettings(badWebhook, ntfy)
 	off.Notification.Push.Enabled = false
