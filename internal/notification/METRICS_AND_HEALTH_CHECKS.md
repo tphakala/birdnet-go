@@ -71,7 +71,7 @@ Implements industry-standard circuit breaker pattern with three states:
 - All requests proceed normally
 - Tracks consecutive failures
 - Opens after `max_failures` threshold
-- A redirect that shoutrrr refuses to follow counts as an answer, not as a failure
+- A redirect that shoutrrr refuses to follow, or a 3xx reply without a `Location` header from ntfy, Gotify or a generic webhook, counts as an answer, not as a failure
 
 **Open** (Service Protection):
 
