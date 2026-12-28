@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tphakala/birdnet-go/internal/diagnostics"
 )
 
 // --- Systemd service file tests ---
@@ -128,5 +129,7 @@ func TestCollectDeploymentInfo_Orchestration(t *testing.T) {
 	assert.Len(t, info.DataDirectoryFiles, 1)
 	assert.Equal(t, "birdnet.db", info.DataDirectoryFiles[0].Name)
 	assert.Empty(t, info.SystemdServiceFile)
-	assert.Nil(t, info.DockerMounts)
+	// Mounts are collected when the test itself runs inside a container, as on some
+	// CI runners, so compare with the raw list, not with nil.
+	assert.Len(t, info.DockerMounts, len(diagnostics.CollectRawDeployment(tmpDir, "").Mounts))
 }
