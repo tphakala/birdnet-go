@@ -8,6 +8,7 @@ import (
 
 	"github.com/tphakala/birdnet-go/internal/audiocore"
 	"github.com/tphakala/birdnet-go/internal/errors"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 )
 
 // Named values for source state tests.
@@ -201,12 +202,18 @@ func TestEngine_SourceStateTransitions(t *testing.T) {
 		require.NoError(t, err)
 		requireState(t, eng, id, audiocore.SourceRunning)
 
+		newCfg := stateTestRTSPConfig()
+		newCfg.Type = audiocore.SourceTypeHLS
 		h.onStart = failStart
-		require.Error(t, eng.ReconfigureSource(id, stateTestRTSPConfig()))
+		require.Error(t, eng.ReconfigureSource(id, newCfg))
 		requireState(t, eng, id, audiocore.SourceError)
+		src, ok := eng.Registry().Get(id)
+		require.True(t, ok)
+		assert.Equal(t, audiocore.SourceTypeRTSP, src.Type,
+			"a failed restart must leave the old type, so that the next pass tries again")
 
 		h.onStart = nil
-		require.NoError(t, eng.ReconfigureSource(id, stateTestRTSPConfig()))
+		require.NoError(t, eng.ReconfigureSource(id, newCfg))
 		requireState(t, eng, id, audiocore.SourceRunning)
 	})
 
@@ -351,11 +358,13 @@ func TestEngine_ReconfigureSource_TypeResolution(t *testing.T) {
 	tests := []struct {
 		name      string
 		newType   audiocore.SourceType
+		wantType  audiocore.SourceType
 		wantState audiocore.SourceState
 	}{
-		{"empty type keeps the stream type", "", audiocore.SourceRunning},
-		{"unknown type keeps the stream type", audiocore.SourceTypeUnknown, audiocore.SourceRunning},
-		{"stream to file is inactive", audiocore.SourceTypeFile, audiocore.SourceInactive},
+		{"empty type keeps the stream type", "", audiocore.SourceTypeRTSP, audiocore.SourceRunning},
+		{"unknown type keeps the stream type", audiocore.SourceTypeUnknown, audiocore.SourceTypeRTSP, audiocore.SourceRunning},
+		{"new stream type is stored", audiocore.SourceTypeHLS, audiocore.SourceTypeHLS, audiocore.SourceRunning},
+		{"stream to file is inactive", audiocore.SourceTypeFile, audiocore.SourceTypeFile, audiocore.SourceInactive},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -368,6 +377,30 @@ func TestEngine_ReconfigureSource_TypeResolution(t *testing.T) {
 			newCfg.Type = tt.newType
 			require.NoError(t, eng.ReconfigureSource(id, newCfg))
 			requireState(t, eng, id, tt.wantState)
+			src, ok := eng.Registry().Get(id)
+			require.True(t, ok)
+			assert.Equal(t, tt.wantType, src.Type)
 		})
 	}
+}
+
+// TestEngine_ReconfigureSource_LogsNoCredentials uses a password that url.Parse
+// rejects, since a sanitizer that has to parse the URL would let it through. The
+// start fails, so that only the engine itself logs. Not parallel: it captures the
+// global logger.
+func TestEngine_ReconfigureSource_LogsNoCredentials(t *testing.T) {
+	logs := logtest.CaptureBuffer(t)
+	eng := newTestEngine(t)
+	h := installStartHook(eng, nil)
+	id, err := eng.AddSource(stateTestRTSPConfig())
+	require.NoError(t, err)
+
+	const password = "s3cret%zz"
+	newCfg := stateTestRTSPConfig()
+	newCfg.ConnectionString = "rtsp://cam:" + password + "@192.168.1.60/state"
+	h.onStart = func(*audiocore.StreamSpec) error { return errors.NewStd("start refused") }
+	require.Error(t, eng.ReconfigureSource(id, newCfg))
+
+	assert.Contains(t, logs.String(), "reconfiguring audio source")
+	assert.NotContains(t, logs.String(), password)
 }

@@ -43,6 +43,15 @@ func (st SourceType) String() string {
 	return string(st)
 }
 
+// Or returns st, or current if st is empty or unknown. A source config without a
+// type means that a running source keeps the one it has.
+func (st SourceType) Or(current SourceType) SourceType {
+	if st == "" || st == SourceTypeUnknown {
+		return current
+	}
+	return st
+}
+
 // SourceState represents the operational state of an audio source.
 type SourceState int
 
