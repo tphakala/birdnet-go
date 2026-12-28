@@ -463,7 +463,7 @@ Source: MIT
 
 ### github.com/tphakala/go-hls
 
-License: https://github.com/tphakala/go-hls/blob/v0.1.0/LICENSE
+License: https://github.com/tphakala/go-hls/blob/v0.2.0/LICENSE
 Source: MIT
 
 ### github.com/tphakala/go-m4a
