@@ -345,8 +345,7 @@ func (r *SourceRegistry) UpdateAudioParams(sourceID string, sampleRate, bitDepth
 // stale entry makes a change to only these fields re-trigger on every subsequent
 // reconfigure and restart the stream indefinitely; quiet-hours resume (which
 // rebuilds the stream config from the registry) would also use the old values.
-// sourceType is the type capture was restarted with, so an empty or unknown type
-// in the new config has already been resolved to the current one.
+// An empty or unknown sourceType keeps the current type.
 // transport is stored EXACTLY as the caller passes it (the pipeline's desired
 // value, matching what Register stores), NOT re-resolved to the engine default:
 // buildSourceConfigsWithModels leaves it empty for non-RTSP stream types, so
@@ -363,7 +362,7 @@ func (r *SourceRegistry) SyncReconfiguredParams(sourceID string, sourceType Sour
 	if !ok {
 		return false
 	}
-	src.Type = sourceType
+	src.Type = sourceType.Or(src.Type)
 	src.ChannelMode = channelMode
 	src.MediaMode = mediaMode
 	src.Transport = transport

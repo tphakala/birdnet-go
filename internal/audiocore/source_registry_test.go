@@ -492,15 +492,16 @@ func TestSourceRegistry_SyncReconfiguredParams(t *testing.T) {
 	assert.Equal(t, 1, got.SourceChannels, "non-zero source channels must be written back")
 	assert.True(t, got.SourceSampleRateEstimated, "estimated marker must be written back with a non-zero rate")
 
-	// Zero-valued shape must NOT clobber the known values (mirrors the
+	// Zero-valued shape and an unset type must NOT clobber the known values (mirrors the
 	// "desired != 0" guard in sourceNeedsReconfigure); modes/transport are always
 	// written. The estimated marker must not be cleared either, since it belongs to
 	// the retained rate.
-	ok = r.SyncReconfiguredParams(src.ID, SourceTypeRTSP, "right", "audio-only", transportTCP, 0, 0, false)
+	ok = r.SyncReconfiguredParams(src.ID, "", "right", "audio-only", transportTCP, 0, 0, false)
 	require.True(t, ok)
 
 	got, ok = r.Get(src.ID)
 	require.True(t, ok)
+	assert.Equal(t, SourceTypeRTSP, got.Type, "an empty type must not clobber the known one")
 	assert.Equal(t, "right", got.ChannelMode)
 	assert.Equal(t, "audio-only", got.MediaMode)
 	assert.Equal(t, transportTCP, got.Transport)
@@ -510,11 +511,12 @@ func TestSourceRegistry_SyncReconfiguredParams(t *testing.T) {
 
 	// A subsequent successful re-probe (non-zero rate, estimated=false) must clear
 	// the marker, so a recovered source stops force-resampling.
-	ok = r.SyncReconfiguredParams(src.ID, SourceTypeRTSP, "right", "audio-only", transportTCP, 96000, 2, false)
+	ok = r.SyncReconfiguredParams(src.ID, SourceTypeUnknown, "right", "audio-only", transportTCP, 96000, 2, false)
 	require.True(t, ok)
 
 	got, ok = r.Get(src.ID)
 	require.True(t, ok)
+	assert.Equal(t, SourceTypeRTSP, got.Type, "an unknown type must not clobber the known one")
 	assert.Equal(t, 96000, got.SourceSampleRate, "successful re-probe must write the new rate")
 	assert.False(t, got.SourceSampleRateEstimated, "successful re-probe must clear the estimated marker")
 }
