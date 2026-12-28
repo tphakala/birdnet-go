@@ -1825,15 +1825,25 @@ func (r *detectionRepository) GetDailyAnalytics(ctx context.Context, seg wallclo
 func (r *detectionRepository) GetNewSpecies(ctx context.Context, start, end int64, limit, offset int) ([]NewSpeciesData, error) {
 	var results []NewSpeciesData
 
-	// Use raw SQL to properly group by scientific_name across all label IDs
-	// This finds species where their lifetime first detection is within the requested range.
+	// Raw SQL groups by scientific_name so a species with one label per model is reported once.
 	//
-	// Approach: Use a derived table to compute lifetime first detection per species,
-	// The species_first derived table finds each species' lifetime first detection with one
-	// grouped scan; the outer join then picks the representative detection at that timestamp.
-	// count_in_period is a correlated subquery evaluated once per reported species (a handful per
-	// window, each an index lookup by label and time), joined on scientific_name so it counts the
-	// species across every model's label, not just the label of the first detection.
+	// species_first finds each species' lifetime span from per-label index seeks. For every label,
+	// the first and the last non-false-positive detection are read by walking the
+	// (label_id, detected_at) index from either end and stopping at the first row that is not a
+	// false positive, so the cost is a few index lookups per label instead of a scan of every
+	// detection. The per-label spans are rolled up to the scientific name and filtered to species
+	// whose lifetime first detection is inside [start, end). The outer join then picks the
+	// representative detection at that timestamp.
+	//
+	// first_begin_time and count_in_period are correlated subqueries evaluated once per reported
+	// species, joined on scientific_name so they cover every model's label for it. first_begin_time
+	// is the only value that needs the detection rows themselves (begin_time is not in an index), so
+	// keeping it out of species_first is what avoids reading every row on each call.
+	//
+	// False positives are excluded with NOT IN over the false-positive reviews. A detection has at
+	// most one review (detection_reviews.detection_id is unique and NOT NULL), so this keeps exactly
+	// the rows a LEFT JOIN on reviews filtered to "verified IS NULL OR verified != false_positive"
+	// would keep, while checking a small set instead of joining reviews to every detection.
 	const noBeginTimeMillis int64 = 0
 	fpFilter := string(entities.VerificationFalsePositive)
 	rawSQL := fmt.Sprintf(`
@@ -1842,43 +1852,69 @@ func (r *detectionRepository) GetNewSpecies(ctx context.Context, start, end int6
 			species_first.scientific_name,
 			species_first.lifetime_first as first_detected,
 			species_first.lifetime_last as last_detected,
-			species_first.first_begin_time,
+			(
+				SELECT MIN(NULLIF(d4.begin_time, ?))
+				FROM %[1]s d4
+				JOIN %[2]s l4 ON l4.id = d4.label_id
+				WHERE l4.scientific_name = species_first.scientific_name
+					AND d4.id NOT IN (SELECT dr4.detection_id FROM %[3]s dr4 WHERE dr4.verified = ?)
+			) as first_begin_time,
 			MIN(d.id) as detection_id,
 			MAX(d.confidence) as confidence,
 			(
 				SELECT COUNT(*)
-				FROM %s d3
-				JOIN %s l3 ON l3.id = d3.label_id
-				LEFT JOIN %s dr3 ON dr3.detection_id = d3.id
+				FROM %[1]s d3
+				JOIN %[2]s l3 ON l3.id = d3.label_id
 				WHERE l3.scientific_name = species_first.scientific_name
 					AND d3.detected_at >= ? AND d3.detected_at < ?
-					AND (dr3.verified IS NULL OR dr3.verified != ?)
+					AND d3.id NOT IN (SELECT dr3.detection_id FROM %[3]s dr3 WHERE dr3.verified = ?)
 			) as count_in_period
 		FROM (
 			SELECT
-				l2.scientific_name,
-				MIN(d2.detected_at) as lifetime_first,
-				MAX(d2.detected_at) as lifetime_last,
-				MIN(NULLIF(d2.begin_time, ?)) as first_begin_time
-			FROM %s d2
-			JOIN %s l2 ON l2.id = d2.label_id
-			LEFT JOIN %s dr2 ON dr2.detection_id = d2.id
-			WHERE (dr2.verified IS NULL OR dr2.verified != ?)
-			GROUP BY l2.scientific_name
-			HAVING MIN(d2.detected_at) >= ? AND MIN(d2.detected_at) < ?
+				spans.scientific_name,
+				MIN(spans.first_at) as lifetime_first,
+				MAX(spans.last_at) as lifetime_last
+			FROM (
+				SELECT
+					l2.scientific_name,
+					(
+						SELECT d2.detected_at FROM %[1]s d2
+						WHERE d2.label_id = l2.id
+							AND d2.id NOT IN (SELECT dr2.detection_id FROM %[3]s dr2 WHERE dr2.verified = ?)
+						ORDER BY d2.detected_at ASC
+						LIMIT 1
+					) as first_at,
+					(
+						SELECT d2.detected_at FROM %[1]s d2
+						WHERE d2.label_id = l2.id
+							AND d2.id NOT IN (SELECT dr2.detection_id FROM %[3]s dr2 WHERE dr2.verified = ?)
+						ORDER BY d2.detected_at DESC
+						LIMIT 1
+					) as last_at
+				FROM %[2]s l2
+			) spans
+			WHERE spans.first_at IS NOT NULL
+			GROUP BY spans.scientific_name
+			HAVING MIN(spans.first_at) >= ? AND MIN(spans.first_at) < ?
 		) species_first
-		JOIN %s l ON l.scientific_name = species_first.scientific_name
-		JOIN %s d ON d.label_id = l.id AND d.detected_at = species_first.lifetime_first
-		LEFT JOIN %s dr ON dr.detection_id = d.id
-		WHERE (dr.verified IS NULL OR dr.verified != ?)
-		GROUP BY species_first.scientific_name, species_first.lifetime_first, species_first.lifetime_last, species_first.first_begin_time
+		JOIN %[2]s l ON l.scientific_name = species_first.scientific_name
+		JOIN %[1]s d ON d.label_id = l.id AND d.detected_at = species_first.lifetime_first
+		WHERE d.id NOT IN (SELECT dr.detection_id FROM %[3]s dr WHERE dr.verified = ?)
+		GROUP BY species_first.scientific_name, species_first.lifetime_first, species_first.lifetime_last
 		ORDER BY first_detected DESC
 		LIMIT ? OFFSET ?
-	`, r.tableName(), r.labelsTable(), r.reviewsTable(), r.tableName(), r.labelsTable(), r.reviewsTable(), r.labelsTable(), r.tableName(), r.reviewsTable())
+	`, r.tableName(), r.labelsTable(), r.reviewsTable())
 
-	// Placeholders in text order: the count_in_period subquery in the SELECT list, then the
-	// species_first derived table, then the outer WHERE, then LIMIT/OFFSET.
-	err := r.db.WithContext(ctx).Raw(rawSQL, start, end, fpFilter, noBeginTimeMillis, fpFilter, start, end, fpFilter, limit, offset).Scan(&results).Error
+	// Placeholders in text order: first_begin_time, count_in_period, the two per-label seeks in
+	// species_first, its HAVING window, the outer false-positive filter, then LIMIT/OFFSET.
+	err := r.db.WithContext(ctx).Raw(rawSQL,
+		noBeginTimeMillis, fpFilter,
+		start, end, fpFilter,
+		fpFilter, fpFilter,
+		start, end,
+		fpFilter,
+		limit, offset,
+	).Scan(&results).Error
 	return results, err
 }
 
