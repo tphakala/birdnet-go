@@ -800,8 +800,11 @@ func TestNativeStreamKeepsWholeBurstOfHLSSource(t *testing.T) {
 			)
 			require.Less(t, frames, audiocore.RouteInboxCapacity)
 
-			// The burst starts late in a segment, so it needs one more of them.
-			before := make([]byte, segmentLength*nativeTestRate*97/100*nativeHLSBytesPerSample)
+			// The burst starts late in a segment, so it needs one more of them. With
+			// less than 94 percent of a segment before it, the burst does not fill the
+			// last segment that the test waits for.
+			const percentBefore = 97
+			before := make([]byte, segmentLength*nativeTestRate*percentBefore/100*nativeHLSBytesPerSample)
 			now := time.Now()
 			require.NoError(t, stream.mux.Write(before, now))
 			for range frames {
