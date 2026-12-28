@@ -1,14 +1,14 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { sseNotifications } from './sseNotifications';
+
+// The module opens its stream after a short delay; no stream is wanted here. Replaced for the
+// whole file, not with a spy: restoring it after a test let the delayed call reach the real
+// connect() while the test environment was being torn down.
+sseNotifications.connect = () => {};
 
 // A cancelled unload (the user stays on the page at the leave prompt) must not close the
 // notification stream for good, so it closes on pagehide, which only fires when the page goes.
 describe('sseNotifications unload handling', () => {
-  beforeEach(() => {
-    // The module opens its stream after a short delay; no stream is wanted here.
-    vi.spyOn(sseNotifications, 'connect').mockImplementation(() => {});
-  });
-
   afterEach(() => {
     vi.restoreAllMocks();
   });
