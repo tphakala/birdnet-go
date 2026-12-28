@@ -478,13 +478,14 @@ func TestSourceRegistry_SyncReconfiguredParams(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// New mode/transport plus non-zero shape overwrites all fields, including the
+	// New type/mode/transport plus non-zero shape overwrites all fields, including the
 	// estimated marker, which tracks the rate it describes (#4350).
-	ok := r.SyncReconfiguredParams(src.ID, SourceTypeRTSP, "left", "full-stream", transportUDP, 44100, 1, true)
+	ok := r.SyncReconfiguredParams(src.ID, SourceTypeHLS, "left", "full-stream", transportUDP, 44100, 1, true)
 	require.True(t, ok)
 
 	got, ok := r.Get(src.ID)
 	require.True(t, ok)
+	assert.Equal(t, SourceTypeHLS, got.Type, "type must be written back")
 	assert.Equal(t, "left", got.ChannelMode, "channel mode must be written back")
 	assert.Equal(t, "full-stream", got.MediaMode, "media mode must be written back")
 	assert.Equal(t, transportUDP, got.Transport, "transport must be written back so a later reload does not re-trigger reconfigure")
@@ -501,7 +502,7 @@ func TestSourceRegistry_SyncReconfiguredParams(t *testing.T) {
 
 	got, ok = r.Get(src.ID)
 	require.True(t, ok)
-	assert.Equal(t, SourceTypeRTSP, got.Type, "an empty type must not clobber the known one")
+	assert.Equal(t, SourceTypeHLS, got.Type, "an empty type must not clobber the known one")
 	assert.Equal(t, "right", got.ChannelMode)
 	assert.Equal(t, "audio-only", got.MediaMode)
 	assert.Equal(t, transportTCP, got.Transport)
@@ -516,7 +517,7 @@ func TestSourceRegistry_SyncReconfiguredParams(t *testing.T) {
 
 	got, ok = r.Get(src.ID)
 	require.True(t, ok)
-	assert.Equal(t, SourceTypeRTSP, got.Type, "an unknown type must not clobber the known one")
+	assert.Equal(t, SourceTypeHLS, got.Type, "an unknown type must not clobber the known one")
 	assert.Equal(t, 96000, got.SourceSampleRate, "successful re-probe must write the new rate")
 	assert.False(t, got.SourceSampleRateEstimated, "successful re-probe must clear the estimated marker")
 }
