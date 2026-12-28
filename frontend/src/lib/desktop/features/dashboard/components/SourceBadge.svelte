@@ -39,9 +39,24 @@
         )
       : null
   );
+
+  // For the overlay variant (spectrogram cards): suppress only when the detection
+  // comes from the single active source, since the label then adds no value. Cards
+  // also show history, so a detection from a source that has since been renamed,
+  // disabled or removed keeps its label. Inline variant always shows.
+  // Settings know a source by name and device/URL, not by the id a detection
+  // carries, so the resolved name is what can be compared.
+  const isOnlyActiveSource = $derived.by(() => {
+    const realtime = $settingsStore?.formData?.realtime;
+    const activeNames = [
+      ...(realtime?.audio?.sources ?? []).map(s => s.name || s.device),
+      ...(realtime?.rtsp?.streams ?? []).filter(s => s.enabled).map(s => s.name || s.url),
+    ];
+    return activeNames.length === 1 && activeNames[0] === sourceLabel;
+  });
 </script>
 
-{#if sourceLabel}
+{#if sourceLabel && (variant !== 'overlay' || !isOnlyActiveSource)}
   <div
     class={cn(variant === 'overlay' ? 'source-badge-overlay' : 'source-badge-inline', className)}
     title={sourceLabel}
