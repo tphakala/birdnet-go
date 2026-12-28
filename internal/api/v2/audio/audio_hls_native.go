@@ -95,8 +95,7 @@ const (
 	// not fit is lost to the listener.
 	//
 	// FFmpeg delivers the last three segments at once when it starts, which with
-	// 10 s segments is more than this. The part that does not fit is the oldest,
-	// and a listener from before a restart has mostly heard it already.
+	// 10 s segments is more than this. The part that does not fit is the oldest.
 	hlsSourceMaxBurst = 20 * time.Second
 
 	// hlsSourceFeedQueueBytes replaces nativeHLSFeedQueueBytes for an HLS source:
