@@ -577,17 +577,22 @@ func (c *Handler) checkNativeStreamFreshness(sourceID string, stats *hls.Stats) 
 	lastFreshnessCheck.Store(sourceID, now)
 
 	staleAfter := time.Duration(c.getEffectiveSegmentLength()*hlsSegmentFreshnessMultiplier) * time.Second
+	if c.isHLSSource(sourceID) {
+		// Its published times can be this far behind while audio still arrives.
+		staleAfter += hlsSourceMaxStallGap
+	}
 	if age := now.Sub(stats.LastSegmentPDT); age > staleAfter {
 		apicore.GetLogger().Warn("Stale native HLS segments detected (source may have stopped delivering audio)",
 			logger.String("source_id", privacy.SanitizeRTSPUrl(sourceID)),
 			logger.String("newest_segment_age", age.Round(time.Second).String()),
 			logger.String("stale_threshold", staleAfter.String()),
 			logger.Uint64("segments_cut", stats.Segments),
-			// The discontinuity count separates a source that has genuinely
-			// stopped from one that is losing audio: it rises for as long as a
-			// source delivers less audio than real time. Drift covers only the
-			// small clock differences the muxer absorbs instead. Without them a
-			// stall warning says only that segments stopped, not why.
+			// These two help to tell a source that has stopped from one that is
+			// losing audio. A rising discontinuity count means that lost audio or
+			// a step of the clock broke the timeline. Drift is what the muxer
+			// absorbed without a break: clock differences, losses it did not
+			// declare, and audio that arrived far ahead of its time, such as the
+			// first burst of an HLS source.
 			logger.String("drift_correction", stats.DriftCorrection.Round(time.Millisecond).String()),
 			logger.Uint64("discontinuities", stats.Discontinuities),
 			logger.Bool("encode_failed", stats.Failed))

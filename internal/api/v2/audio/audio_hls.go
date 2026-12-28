@@ -60,8 +60,9 @@ const (
 
 	// hlsSegmentFreshnessMultiplier is the multiplier applied to the configured
 	// segment length to determine the staleness threshold. A segment older than
-	// segmentLength * multiplier is considered stale. Using 3x allows for normal
-	// jitter in segment production timing.
+	// segmentLength * multiplier is considered stale; for an HLS source,
+	// hlsSourceMaxStallGap is added. Using 3x allows for normal jitter in segment
+	// production timing.
 	hlsSegmentFreshnessMultiplier = 3
 
 	// hlsFreshnessCheckInterval is the minimum interval between segment freshness

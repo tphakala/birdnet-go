@@ -5,9 +5,11 @@ package audio
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,6 +25,7 @@ import (
 	"github.com/tphakala/birdnet-go/internal/audiocore"
 	"github.com/tphakala/birdnet-go/internal/audiocore/engine"
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 	"github.com/tphakala/birdnet-go/internal/testutil"
 )
 
@@ -634,8 +637,8 @@ func TestWaitForHLSPlaylistDispatchesOnNative(t *testing.T) {
 // live stream built on them must be cancelled and unregistered instead of
 // serving stale segments until the container restarts.
 func TestNativeStreamIsDroppedWhenRouterRemovesRoutes(t *testing.T) {
-	eng, stream := newStreamForSource(t, audiocore.SourceTypeRTSP, 2)
-	sourceID := stream.SourceID
+	h, stream := newStreamForSource(t, audiocore.SourceTypeRTSP, 2)
+	eng, sourceID := h.Engine.Load(), stream.SourceID
 	require.True(t, eng.Router().HasConsumers(sourceID), "the stream must have registered its route")
 
 	eng.Router().RemoveAllRoutes(sourceID)
@@ -652,7 +655,7 @@ func TestNativeStreamIsDroppedWhenRouterRemovesRoutes(t *testing.T) {
 
 // newStreamForSource registers a source of the given type and creates its live
 // stream, so a test sees the settings production derives from the source type.
-func newStreamForSource(t *testing.T, sourceType audiocore.SourceType, segmentLength int) (*engine.AudioEngine, *HLSStreamInfo) {
+func newStreamForSource(t *testing.T, sourceType audiocore.SourceType, segmentLength int) (*Handler, *HLSStreamInfo) {
 	t.Helper()
 
 	h, _ := newNativeTestHandler(t, apitest.WithSettingsFunc(func(s *conf.Settings) {
@@ -679,7 +682,7 @@ func newStreamForSource(t *testing.T, sourceType audiocore.SourceType, segmentLe
 		stream.cancel()
 		_ = removeStreamFromManager(src.ID)
 	})
-	return eng, stream
+	return h, stream
 }
 
 // TestCreateNativeHLSStreamWithoutEngine covers a stream requested before the
@@ -746,13 +749,41 @@ func TestNativeStreamDeclaresOnlyLostAudio(t *testing.T) {
 	}
 }
 
+// TestCheckNativeStreamFreshnessAllowsForBursts pins when a stream is reported
+// as stale. The published times of a healthy HLS source can be behind by up to
+// its stall limit, those of other sources cannot.
+func TestCheckNativeStreamFreshnessAllowsForBursts(t *testing.T) {
+	tests := []struct {
+		name       string
+		sourceType audiocore.SourceType
+		age        time.Duration // of the newest segment; three segments are 6 s
+		want       bool
+	}{
+		{"HLS source that is behind", audiocore.SourceTypeHLS, 20 * time.Second, false},
+		{"HLS source that stopped", audiocore.SourceTypeHLS, 30 * time.Second, true},
+		{"RTSP source that stopped", audiocore.SourceTypeRTSP, 10 * time.Second, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, stream := newStreamForSource(t, tt.sourceType, 2)
+			lastFreshnessCheck.Delete(stream.SourceID) // the check is rate limited per source
+			logs := logtest.CaptureBufferAt(t, slog.LevelWarn)
+
+			h.checkNativeStreamFreshness(stream.SourceID, &hls.Stats{LastSegmentPDT: time.Now().Add(-tt.age)})
+
+			assert.Equal(t, tt.want, strings.Contains(logs.String(), "Stale native HLS segments"))
+		})
+	}
+}
+
 // TestNativeStreamKeepsWholeBurstOfHLSSource sends two 10 s source segments
 // through the router at once. That arrives much faster than it is encoded or
 // polled, so the feed queue and the playlist both have to hold all of it.
 func TestNativeStreamKeepsWholeBurstOfHLSSource(t *testing.T) {
 	for _, segmentLength := range []int{1, 2} {
 		t.Run(fmt.Sprintf("%d s segments", segmentLength), func(t *testing.T) {
-			eng, stream := newStreamForSource(t, audiocore.SourceTypeHLS, segmentLength)
+			h, stream := newStreamForSource(t, audiocore.SourceTypeHLS, segmentLength)
 
 			// Few enough frames to fit in the route inbox, so it cannot be what
 			// loses any of them.
@@ -764,7 +795,7 @@ func TestNativeStreamKeepsWholeBurstOfHLSSource(t *testing.T) {
 
 			now := time.Now()
 			for range frames {
-				eng.Router().Dispatch(audiocore.AudioFrame{
+				h.Engine.Load().Router().Dispatch(audiocore.AudioFrame{
 					SourceID:   stream.SourceID,
 					Data:       make([]byte, frameSamples*nativeHLSBytesPerSample),
 					SampleRate: nativeTestRate,
