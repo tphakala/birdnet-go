@@ -1190,6 +1190,9 @@ func pcmFrameBytes(cfg *StreamConfig) int {
 // cleanupProcess), on a read error, or when readerDone is closed (main loop
 // exited, preventing a goroutine leak).
 //
+// The audio of an HLS source arrives in bursts, so its chunks are held until
+// they are due; see pacer.
+//
 // The release closure captures the FULL-capacity slice, not the out[:total]
 // sub-slice of whole frames sent downstream, so the pool always sees a
 // correctly sized buffer on Put.
@@ -1206,6 +1209,11 @@ func (s *Stream) readStdout(stdout io.ReadCloser, readCh chan<- readResult, read
 	frameBytes := pcmFrameBytes(&s.config)
 	carry := make([]byte, frameBytes)
 	carryLen := 0
+
+	// The pipe is not read while the pacer waits, so FFmpeg blocks on it and
+	// leaves the rest of the backlog at the source.
+	paced := s.config.sourceType() == audiocore.SourceTypeHLS && s.config.SampleRate > 0
+	var pace pacer
 
 	for {
 		var (
@@ -1246,6 +1254,13 @@ func (s *Stream) readStdout(stdout io.ReadCloser, readCh chan<- readResult, read
 		}
 
 		if total > 0 {
+			if paced {
+				length := time.Duration(total/frameBytes) * time.Second / time.Duration(s.config.SampleRate)
+				if !pace.wait(length, readerDone) {
+					ref.Release()
+					return
+				}
+			}
 			// Shrink the slice to the whole frames actually available; the
 			// underlying capacity is preserved and returned to the pool via
 			// the ref closure (which captures the full-length slice).

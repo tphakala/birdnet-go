@@ -60,9 +60,8 @@ const (
 
 	// hlsSegmentFreshnessMultiplier is the multiplier applied to the configured
 	// segment length to determine the staleness threshold. A segment older than
-	// segmentLength * multiplier is considered stale; for an HLS source,
-	// hlsSourceMaxStallGap is added. Using 3x allows for normal jitter in segment
-	// production timing.
+	// segmentLength * multiplier is considered stale. Using 3x allows for normal
+	// jitter in segment production timing.
 	hlsSegmentFreshnessMultiplier = 3
 
 	// hlsFreshnessCheckInterval is the minimum interval between segment freshness
@@ -908,8 +907,8 @@ type audioChunk struct {
 type audioFeed struct {
 	ch chan audioChunk
 
-	// maxBytes is the byte budget. hlsFeedQueueUnbounded disables it and leaves
-	// the channel's slot count as the only bound.
+	// maxBytes is the byte budget. Zero or less disables it and leaves the
+	// channel's slot count as the only bound.
 	maxBytes int64
 
 	// queued is the PCM currently sitting in ch. It is only ever advisory:
@@ -1086,8 +1085,8 @@ func (h *hlsConsumer) Close() error {
 // setupAudioCallback sets up the audio feed queue using the AudioRouter.
 // sampleRate is the rate the consumer declares; the router inserts a resampler
 // whenever the source differs from it. maxQueuedBytes is the queue's byte
-// budget, or hlsFeedQueueUnbounded to leave the channel's slot count as the only
-// bound; see audioFeed for why the bound is in bytes rather than chunks.
+// budget; zero or less leaves the channel's slot count as the only bound. See
+// audioFeed for why the bound is in bytes rather than chunks.
 func (c *Handler) setupAudioCallback(sourceID string, sampleRate int, maxQueuedBytes int64) (feed *audioFeed, cleanup func(), err error) {
 	feed = &audioFeed{
 		ch:       make(chan audioChunk, defaultReadBufferSize),

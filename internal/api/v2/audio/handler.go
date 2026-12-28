@@ -64,9 +64,8 @@ const (
 	// PCM for a 32 KiB RTSP frame and under 1 MB for a sound card's 10 ms
 	// period. The memory bound is audioFeed's byte budget; this is sized so
 	// that even the smallest chunks reach nativeHLSFeedQueueBytes before they run
-	// out of slots. The larger budget for HLS sources needs chunks of 1.9 KB for
-	// that, a little less than one decoded AAC frame. The ring itself costs one
-	// audioChunk header per slot (48 bytes).
+	// out of slots. The ring itself costs one audioChunk header per slot (48
+	// bytes).
 	defaultReadBufferSize = 1024
 )
 
