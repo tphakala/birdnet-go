@@ -5,11 +5,9 @@ package audio
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -25,7 +23,6 @@ import (
 	"github.com/tphakala/birdnet-go/internal/audiocore"
 	"github.com/tphakala/birdnet-go/internal/audiocore/engine"
 	"github.com/tphakala/birdnet-go/internal/conf"
-	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 	"github.com/tphakala/birdnet-go/internal/testutil"
 )
 
@@ -638,7 +635,7 @@ func TestWaitForHLSPlaylistDispatchesOnNative(t *testing.T) {
 // serving stale segments until the container restarts.
 func TestNativeStreamIsDroppedWhenRouterRemovesRoutes(t *testing.T) {
 	// Not in the registry either, as after the source has been removed.
-	h, stream := newStreamForSource(t, "", 2)
+	h, stream := newStreamForSource(t, "")
 	eng, sourceID := h.Engine.Load(), stream.SourceID
 	require.True(t, eng.Router().HasConsumers(sourceID), "the stream must have registered its route")
 
@@ -655,14 +652,11 @@ func TestNativeStreamIsDroppedWhenRouterRemovesRoutes(t *testing.T) {
 }
 
 // newStreamForSource registers a source of the given type and creates its live
-// stream, so a test sees the settings production derives from the source type. An
-// empty type leaves the source out of the registry.
-func newStreamForSource(t *testing.T, sourceType audiocore.SourceType, segmentLength int) (*Handler, *HLSStreamInfo) {
+// stream. An empty type leaves the source out of the registry.
+func newStreamForSource(t *testing.T, sourceType audiocore.SourceType) (*Handler, *HLSStreamInfo) {
 	t.Helper()
 
-	h, _ := newNativeTestHandler(t, apitest.WithSettingsFunc(func(s *conf.Settings) {
-		s.WebServer.LiveStream.SegmentLength = segmentLength
-	}))
+	h, _ := newNativeTestHandler(t)
 	eng := engine.New(t.Context(), &engine.Config{}, nil)
 	t.Cleanup(eng.Stop)
 	h.Engine.Store(eng)
@@ -702,129 +696,29 @@ func TestCreateNativeHLSStreamWithoutEngine(t *testing.T) {
 	assert.Nil(t, stream)
 }
 
-// TestNativeStreamDeclaresOnlyLostAudio pins which arrival patterns break the
-// timeline of the live stream. An HLS source delivers one burst per source
-// segment, and the wait for the next one is not lost audio.
-func TestNativeStreamDeclaresOnlyLostAudio(t *testing.T) {
-	tests := []struct {
-		name       string
-		sourceType audiocore.SourceType
-		opening    time.Duration // audio in the first arrival, if not interval
-		interval   time.Duration // between arrivals, each delivering that much audio
-		arrivals   int
-		loss       time.Duration // audio missing halfway through
-		want       uint64
-	}{
-		{"HLS source with 6 s segments", audiocore.SourceTypeHLS, 0, 6 * time.Second, 5, 0, 0},
-		{"HLS source with 10 s segments", audiocore.SourceTypeHLS, 0, 10 * time.Second, 3, 0, 0},
-		// One late refresh of the source playlist looks like this after hours of
-		// 10 s bursts, when the published times are half a burst behind.
-		{"HLS source 16 s late", audiocore.SourceTypeHLS, 0, 10 * time.Second, 2, 16 * time.Second, 0},
-		// FFmpeg starts with the last three segments of the source.
-		{"HLS source losing 30 s after an opening burst", audiocore.SourceTypeHLS, 18 * time.Second, 6 * time.Second, 4, 30 * time.Second, 1},
-		{"RTSP source losing 5 s", audiocore.SourceTypeRTSP, 0, 100 * time.Millisecond, 100, 5 * time.Second, 1},
+// TestNativeStreamDeclaresLostAudio pins that a loss breaks the timeline of the
+// live stream, which keeps the published times right. An HLS source gets no
+// more room than any other: its audio is paced before it gets here.
+func TestNativeStreamDeclaresLostAudio(t *testing.T) {
+	_, stream := newStreamForSource(t, audiocore.SourceTypeHLS)
+
+	// Steady audio that stops for 5 s halfway through.
+	const (
+		chunkLength = 100 * time.Millisecond
+		chunks      = 100
+		loss        = 5 * time.Second
+	)
+	silence := make([]byte, nativeTestRate/int(time.Second/chunkLength)*nativeHLSBytesPerSample)
+	captured := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	for i := range chunks {
+		if i == chunks/2 {
+			captured = captured.Add(loss)
+		}
+		require.NoError(t, stream.mux.Write(silence, captured))
+		captured = captured.Add(chunkLength)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, stream := newStreamForSource(t, tt.sourceType, 2)
-
-			// One decoded AAC frame per write, all stamped on arrival, which is
-			// how the FFmpeg reader delivers a segment.
-			const writeSamples = 1024
-			silence := make([]byte, writeSamples*nativeHLSBytesPerSample)
-			arrival := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
-			for i := range tt.arrivals {
-				if i == tt.arrivals/2 {
-					arrival = arrival.Add(tt.loss)
-				}
-				length := tt.interval
-				if i == 0 {
-					length = max(length, tt.opening)
-				}
-				for left := int(length.Seconds() * nativeTestRate); left > 0; left -= writeSamples {
-					n := min(left, writeSamples)
-					require.NoError(t, stream.mux.Write(silence[:n*nativeHLSBytesPerSample], arrival))
-				}
-				arrival = arrival.Add(tt.interval)
-			}
-
-			// A break is counted when the segment after it is cut, which Close does.
-			require.NoError(t, stream.mux.Close())
-			assert.Equal(t, tt.want, stream.mux.Stats().Discontinuities)
-		})
-	}
-}
-
-// TestCheckNativeStreamFreshnessAllowsForBursts pins when a stream is reported
-// as stale. The published times of a healthy HLS source can be behind by up to
-// its stall limit, those of other sources cannot.
-func TestCheckNativeStreamFreshnessAllowsForBursts(t *testing.T) {
-	tests := []struct {
-		name       string
-		sourceType audiocore.SourceType
-		age        time.Duration // of the newest segment; three segments are 6 s
-		want       bool
-	}{
-		{"HLS source that is behind", audiocore.SourceTypeHLS, 20 * time.Second, false},
-		{"HLS source that stopped", audiocore.SourceTypeHLS, 30 * time.Second, true},
-		{"RTSP source that stopped", audiocore.SourceTypeRTSP, 10 * time.Second, true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h, stream := newStreamForSource(t, tt.sourceType, 2)
-			lastFreshnessCheck.Delete(stream.SourceID) // the check is rate limited per source
-			logs := logtest.CaptureBufferAt(t, slog.LevelWarn)
-
-			h.checkNativeStreamFreshness(stream.SourceID, &hls.Stats{LastSegmentPDT: time.Now().Add(-tt.age)})
-
-			assert.Equal(t, tt.want, strings.Contains(logs.String(), "Stale native HLS segments"))
-		})
-	}
-}
-
-// TestNativeStreamKeepsWholeBurstOfHLSSource sends two 10 s source segments
-// through the router at once. That arrives much faster than it is encoded or
-// polled, so the feed queue and the playlist both have to hold all of it.
-func TestNativeStreamKeepsWholeBurstOfHLSSource(t *testing.T) {
-	for _, segmentLength := range []int{1, 2} {
-		t.Run(fmt.Sprintf("%d s segments", segmentLength), func(t *testing.T) {
-			h, stream := newStreamForSource(t, audiocore.SourceTypeHLS, segmentLength)
-
-			// Few enough frames to fit in the route inbox, so it cannot be what
-			// loses any of them.
-			const (
-				frameSamples = 16000
-				frames       = 60 // 20 s
-			)
-			require.Less(t, frames, audiocore.RouteInboxCapacity)
-
-			// The burst starts late in a segment, so it needs one more of them. With
-			// less than 94 percent of a segment before it, the burst does not fill the
-			// last segment that the test waits for.
-			const percentBefore = 97
-			before := make([]byte, segmentLength*nativeTestRate*percentBefore/100*nativeHLSBytesPerSample)
-			now := time.Now()
-			require.NoError(t, stream.mux.Write(before, now))
-			for range frames {
-				h.Engine.Load().Router().Dispatch(audiocore.AudioFrame{
-					SourceID:   stream.SourceID,
-					Data:       make([]byte, frameSamples*nativeHLSBytesPerSample),
-					SampleRate: nativeTestRate,
-					BitDepth:   conf.BitDepth,
-					Channels:   nativeTestChannels,
-					Timestamp:  now,
-				})
-			}
-
-			// Segments are cut slightly short, so this fills the last one as well.
-			wantSegments := frames*frameSamples/(segmentLength*nativeTestRate) + 1
-			require.Eventually(t, func() bool {
-				return stream.mux.Stats().Segments >= uint64(wantSegments)
-			}, testutil.DefaultTestTimeout, 10*time.Millisecond, "part of the burst never reached the muxer")
-			assert.Contains(t, stream.mux.Playlist(), hls.SegmentName(0),
-				"the start of the burst must still be in the playlist")
-		})
-	}
+	// A break is counted when the segment after it is cut, which Close does.
+	require.NoError(t, stream.mux.Close())
+	assert.Equal(t, uint64(1), stream.mux.Stats().Discontinuities)
 }
