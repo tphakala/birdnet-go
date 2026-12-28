@@ -157,13 +157,11 @@ func TestReadStdoutStopsWaiting(t *testing.T) {
 
 		<-readCh // the first chunk is due at once
 		synctest.Wait()
-		waiting := true
 		select {
 		case <-readCh:
-			waiting = false
+			assert.Fail(t, "the second chunk must wait until it is due")
 		default:
 		}
-		assert.True(t, waiting, "the second chunk must wait until it is due")
 
 		stop := time.Now()
 		close(readerDone)
