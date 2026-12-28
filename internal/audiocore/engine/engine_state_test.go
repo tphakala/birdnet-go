@@ -210,7 +210,7 @@ func TestEngine_SourceStateTransitions(t *testing.T) {
 		src, ok := eng.Registry().Get(id)
 		require.True(t, ok)
 		assert.Equal(t, audiocore.SourceTypeRTSP, src.Type,
-			"a failed restart must leave the old type, so that the next save tries again")
+			"a failed restart must leave the old type, so that the next pass tries again")
 
 		h.onStart = nil
 		require.NoError(t, eng.ReconfigureSource(id, newCfg))
