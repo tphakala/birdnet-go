@@ -278,8 +278,9 @@
     // Redirect to OAuth provider. The endpoint is this app's own backend route
     // (e.g. '/auth/google'), so it must carry the reverse-proxy base path when the
     // UI is served behind a path-prefixing proxy such as Home Assistant Ingress.
-    // buildAppUrl is idempotent and open-redirect guarded, and the endpoint
-    // validation above has already restricted this to a relative path.
+    // buildAppUrl is open-redirect guarded and unconditionally prepends the base
+    // path (even when a proxy prefix such as /api overlaps '/api/v2/auth/...'),
+    // and the validation above has restricted this to an app-relative route.
     // The endpoint may already carry a query string when it is overridden.
     const providerUrl = new URL(endpoint, window.location.origin);
     if (rememberBrowser) {

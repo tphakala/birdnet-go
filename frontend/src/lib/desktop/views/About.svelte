@@ -67,7 +67,7 @@
         class="w-36 h-36 rounded-full bg-gradient-to-b from-[var(--surface-200)] to-[var(--color-base-100)] flex items-center justify-center p-1 border border-[var(--border-100)]"
       >
         <img
-          src={buildAppUrl('/ui/assets/BirdNET-Go-logo.webp')}
+          src={buildAppUrl(['', 'ui', 'assets', 'BirdNET-Go-logo.webp'].join('/'))}
           alt={t('about.logoAlt')}
           class="w-full h-full object-contain rounded-full"
         />
@@ -409,7 +409,7 @@
         <div class="flex items-center gap-2">
           <FileText class="size-5" />
           <a
-            href={buildAppUrl('/ui/assets/LICENSES.md')}
+            href={buildAppUrl(['', 'ui', 'assets', 'LICENSES.md'].join('/'))}
             class="link link-primary"
             target="_blank"
             rel="noopener noreferrer"

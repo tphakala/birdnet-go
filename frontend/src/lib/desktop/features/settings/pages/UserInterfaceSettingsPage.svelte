@@ -745,7 +745,11 @@
                   onclick={() => updateSpectrogramSetting('style', style.value)}
                 >
                   <img
-                    src={buildAppUrl(`/ui/assets/images/spectrogram-preview-${style.value}.png`)}
+                    src={buildAppUrl(
+                      ['', 'ui', 'assets', 'images', `spectrogram-preview-${style.value}.png`].join(
+                        '/'
+                      )
+                    )}
                     alt={style.label}
                     class="w-full aspect-[4/3] object-cover rounded"
                   />
