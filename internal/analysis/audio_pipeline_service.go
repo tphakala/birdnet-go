@@ -1340,16 +1340,11 @@ func (p *AudioPipelineService) registerConsumersForSources(sourceIDs []string, s
 }
 
 // sourceNeedsReconfigure reports whether the running source's type or audio
-// parameters differ from the desired config, requiring a full reconfigure (stop + restart).
-// A zero SourceSampleRate in the desired config means the probe failed; treat
-// this as "unknown, keep current" to avoid restarting FFmpeg on transient
-// network failures.
+// parameters differ from the desired config, requiring a full reconfigure (stop +
+// restart). An empty or unknown desired type is not a change. A zero
+// SourceSampleRate in the desired config means the probe failed; treat this as
+// "unknown, keep current" to avoid restarting FFmpeg on transient network failures.
 func sourceNeedsReconfigure(running *audiocore.AudioSource, desired *audiocore.SourceConfig) bool {
-	// An empty or unknown desired type means "keep the current type", as it does in
-	// ReconfigureSource. The registry holds a resolved type, so comparing it with
-	// either one would restart the stream on every pass.
-	typeChanged := desired.Type != "" && desired.Type != audiocore.SourceTypeUnknown &&
-		running.Type != desired.Type
 	sourceSampleRateChanged := desired.SourceSampleRate != 0 &&
 		running.SourceSampleRate != desired.SourceSampleRate
 	sourceChannelsChanged := desired.SourceChannels != 0 &&
@@ -1380,7 +1375,7 @@ func sourceNeedsReconfigure(running *audiocore.AudioSource, desired *audiocore.S
 	// transition (a probe blipping during an unrelated hot-reload) must NOT restart
 	// a healthy stream, which is the reconfigure churn this fix otherwise avoids.
 	estimateConfirmed := running.SourceSampleRateEstimated && !desired.SourceSampleRateEstimated
-	return typeChanged ||
+	return running.Type != desired.Type.Or(running.Type) ||
 		running.SampleRate != desired.SampleRate ||
 		sourceSampleRateChanged ||
 		running.BitDepth != desired.BitDepth ||

@@ -644,10 +644,7 @@ func (e *AudioEngine) ReconfigureSource(sourceID string, newCfg *audiocore.Sourc
 		logger.Int("bit_depth", newCfg.BitDepth),
 		logger.Int("channels", newCfg.Channels))
 
-	newType := newCfg.Type
-	if newType == "" || newType == audiocore.SourceTypeUnknown {
-		newType = src.Type
-	}
+	newType := newCfg.Type.Or(src.Type)
 	e.markStarting(sourceID, newType)
 
 	// 1. Stop existing capture.
