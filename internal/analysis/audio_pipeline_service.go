@@ -1582,7 +1582,7 @@ func (p *AudioPipelineService) reconfigureChangedSources(audioLevelChan chan aud
 				log.Info("type or audio parameters changed, reconfiguring source",
 					logger.String("source_id", src.ID),
 					logger.String("old_type", src.Type.String()),
-					logger.String("new_type", scm.config.Type.String()),
+					logger.String("new_type", scm.config.Type.Or(src.Type).String()),
 					logger.Int("old_sample_rate", src.SampleRate),
 					logger.Int("new_sample_rate", scm.config.SampleRate),
 					logger.Int("old_bit_depth", src.BitDepth),
