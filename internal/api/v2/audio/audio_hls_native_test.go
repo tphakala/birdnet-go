@@ -697,26 +697,27 @@ func TestCreateNativeHLSStreamWithoutEngine(t *testing.T) {
 // segment, and the wait for the next one is not lost audio.
 func TestNativeStreamDeclaresOnlyLostAudio(t *testing.T) {
 	tests := []struct {
-		name          string
-		sourceType    audiocore.SourceType
-		segmentLength int           // of the live stream, in seconds
-		interval      time.Duration // between arrivals, each delivering that much audio
-		arrivals      int
-		loss          time.Duration // audio missing halfway through
-		want          uint64
+		name       string
+		sourceType audiocore.SourceType
+		opening    time.Duration // audio in the first arrival, if not interval
+		interval   time.Duration // between arrivals, each delivering that much audio
+		arrivals   int
+		loss       time.Duration // audio missing halfway through
+		want       uint64
 	}{
-		{"HLS source with 6 s segments", audiocore.SourceTypeHLS, 2, 6 * time.Second, 5, 0, 0},
-		{"HLS source with 10 s segments", audiocore.SourceTypeHLS, 2, 10 * time.Second, 3, 0, 0},
-		{"HLS source losing 30 s", audiocore.SourceTypeHLS, 2, 6 * time.Second, 2, 30 * time.Second, 1},
-		// Half of a 30 s segment is 15 s, so the limit for HLS sources must not
-		// lower what every other source gets.
-		{"HLS source losing 12 s of 30 s segments", audiocore.SourceTypeHLS, 30, 6 * time.Second, 2, 12 * time.Second, 0},
-		{"RTSP source losing 5 s", audiocore.SourceTypeRTSP, 2, 100 * time.Millisecond, 100, 5 * time.Second, 1},
+		{"HLS source with 6 s segments", audiocore.SourceTypeHLS, 0, 6 * time.Second, 5, 0, 0},
+		{"HLS source with 10 s segments", audiocore.SourceTypeHLS, 0, 10 * time.Second, 3, 0, 0},
+		// One late refresh of the source playlist looks like this after hours of
+		// 10 s bursts, when the published times are half a burst behind.
+		{"HLS source 16 s late", audiocore.SourceTypeHLS, 0, 10 * time.Second, 2, 16 * time.Second, 0},
+		// FFmpeg starts with the last three segments of the source.
+		{"HLS source losing 30 s after an opening burst", audiocore.SourceTypeHLS, 18 * time.Second, 6 * time.Second, 4, 30 * time.Second, 1},
+		{"RTSP source losing 5 s", audiocore.SourceTypeRTSP, 0, 100 * time.Millisecond, 100, 5 * time.Second, 1},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, stream := newStreamForSource(t, tt.sourceType, tt.segmentLength)
+			_, stream := newStreamForSource(t, tt.sourceType, 2)
 
 			// One decoded AAC frame per write, all stamped on arrival, which is
 			// how the FFmpeg reader delivers a segment.
@@ -727,7 +728,11 @@ func TestNativeStreamDeclaresOnlyLostAudio(t *testing.T) {
 				if i == tt.arrivals/2 {
 					arrival = arrival.Add(tt.loss)
 				}
-				for left := int(tt.interval.Seconds() * nativeTestRate); left > 0; left -= writeSamples {
+				length := tt.interval
+				if i == 0 {
+					length = max(length, tt.opening)
+				}
+				for left := int(length.Seconds() * nativeTestRate); left > 0; left -= writeSamples {
 					n := min(left, writeSamples)
 					require.NoError(t, stream.mux.Write(silence[:n*nativeHLSBytesPerSample], arrival))
 				}

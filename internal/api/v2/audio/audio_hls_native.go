@@ -73,19 +73,31 @@ const (
 	// again. See audioFeed.
 	nativeHLSFeedQueueBytes = 512 * 1024
 
-	// hlsSourceMaxStallGap is the least hls.Config.MaxStallGap for an HLS source.
-	// Such a source delivers one burst per source segment, often 6 s apart, and a
-	// limit shorter than that interval takes every wait for lost audio and breaks
-	// the timeline. 10 s covers the usual segment lengths. The cost is that a
-	// shorter loss is not declared.
-	hlsSourceMaxStallGap = 10 * time.Second
+	// hlsSourceMaxStallGap is hls.Config.MaxStallGap for an HLS source. Such a
+	// source delivers one burst per source segment, often 6 s apart, and a limit
+	// that is too short takes the wait for the next burst for lost audio and breaks
+	// the timeline.
+	//
+	// 17 s leaves room for a late refresh of the source playlist, after which two
+	// segments arrive together. With source segments of 10 s, a very late one can
+	// still exceed it. Above 18 s, a loss of 30 s would be hidden by the 18 s that
+	// FFmpeg delivers first from a source with 6 s segments. It is also above half
+	// of hlsMaxSegmentLen, the most that the go-hls default can be.
+	//
+	// The cost is that a shorter loss is not declared, nor is a longer one that is
+	// hidden by audio that arrived early (see hls.Stream.Write), and that the
+	// published times are behind for an hour or more after it.
+	hlsSourceMaxStallGap = 17 * time.Second
 
-	// hlsSourceMaxBurst is the most audio an HLS source is expected to deliver at
-	// once: two of its segments, in case one refresh of its playlist finds two new
-	// ones. A burst arrives much faster than it is encoded, and is encoded much
-	// faster than a player polls, so all of it has to fit in the feed queue and in
-	// the playlist, or the listener loses part of it.
-	hlsSourceMaxBurst = 2 * hlsSourceMaxStallGap
+	// hlsSourceMaxBurst is how much audio at once the feed queue and the playlist
+	// hold for an HLS source: two segments of 10 s. A burst arrives much faster than
+	// it is encoded, and is encoded much faster than a player polls, so what does
+	// not fit is lost to the listener.
+	//
+	// FFmpeg delivers the last three segments at once when it starts, which with
+	// 10 s segments is more than this. The part that does not fit is the oldest,
+	// and a listener from before a restart has mostly heard it already.
+	hlsSourceMaxBurst = 20 * time.Second
 
 	// hlsSourceFeedQueueBytes replaces nativeHLSFeedQueueBytes for an HLS source:
 	// hlsSourceMaxBurst of PCM, 1.9 MB, in use only while a burst is encoded.
@@ -216,7 +228,7 @@ func (c *Handler) createNativeHLSStream(sourceID string) (*HLSStreamInfo, error)
 	windowSize := hlsListSize
 	feedQueueBytes := int64(nativeHLSFeedQueueBytes)
 	if c.isHLSSource(sourceID) {
-		maxStallGap = max(segmentDuration/2, hlsSourceMaxStallGap)
+		maxStallGap = hlsSourceMaxStallGap
 		// One more, since segments are cut slightly short of segmentDuration.
 		windowSize = max(windowSize, int(hlsSourceMaxBurst/segmentDuration)+1)
 		feedQueueBytes = hlsSourceFeedQueueBytes
