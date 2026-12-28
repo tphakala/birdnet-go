@@ -330,9 +330,10 @@ func (c *Handler) isHLSSource(sourceID string) bool {
 	return ok && src.Type == audiocore.SourceTypeHLS
 }
 
-// prepareNativeAudioFeed registers the audio route, with a feed queue of at most
-// maxQueuedBytes. There is no FIFO to open and no secure filesystem to hold, so
-// the resources are just the feed queue and the route cleanup.
+// prepareNativeAudioFeed registers the audio route. maxQueuedBytes is the byte
+// budget of its feed queue; see audioFeed. There is no FIFO to open and no secure
+// filesystem to hold, so the resources are just the feed queue and the route
+// cleanup.
 func (c *Handler) prepareNativeAudioFeed(sourceID string, maxQueuedBytes int64) (*audioFeedResources, error) {
 	feed, callbackCleanup, err := c.setupAudioCallback(sourceID, nativeHLSSampleRate, maxQueuedBytes)
 	if err != nil {
@@ -530,9 +531,11 @@ func (c *Handler) handleNativeWriteError(
 
 // serveNativePlaylist writes the muxer's current media playlist.
 //
-// There is no PDT rewriting: go-hls anchors program-date-time to the capture
-// timestamp of each segment's first sample, so it is already correct when
-// rendered and there is nothing to correct after the fact.
+// There is no PDT rewriting: go-hls takes program-date-time from the capture
+// timestamps, so there is nothing to correct after the fact. That does not make
+// the times exact. The timestamps of an HLS source are the arrival times of its
+// bursts, and the published times can be many seconds ahead of the wall clock or
+// behind it; see hls.Stream.Write.
 func (c *Handler) serveNativePlaylist(ctx echo.Context, sourceID string, stream *HLSStreamInfo) error {
 	c.setHLSHeaders(ctx)
 	ctx.Response().Header().Set("Content-Type", "application/vnd.apple.mpegurl")

@@ -894,8 +894,8 @@ type audioChunk struct {
 // resampler in between that changes the size again. A chunk-count bound
 // therefore means a different memory ceiling and a different amount of buffered
 // audio for every source; one small enough to bound RTSP frames leaves a sound
-// card with a fraction of a second of slack. A byte budget gives every producer
-// the same ceiling and the same wall-clock depth.
+// card with a fraction of a second of slack. A byte budget is the same ceiling
+// and the same wall-clock depth whatever the chunk size.
 //
 // Chunks leave the queue two ways, and each one has to be accounted for. The
 // producer evicts the oldest to make room: in makeRoom when the byte budget is
@@ -948,9 +948,9 @@ func (f *audioFeed) evictOldest() bool {
 // makeRoom evicts the oldest chunks until n more bytes fit within the byte
 // budget, returning the number of chunks it dropped.
 //
-// Dropping the oldest is the right policy for a live stream: the queue only
-// grows when the encoder falls behind, and audio that far behind the live edge
-// is past the point where any player would still ask for it.
+// Dropping the oldest is the right policy for a live stream: it is the audio
+// furthest behind the live edge, so the least likely to still be asked for by a
+// player.
 //
 // It stops early when the queue runs empty, which happens when a single chunk
 // is larger than the whole budget. Refusing that chunk would silence the stream
