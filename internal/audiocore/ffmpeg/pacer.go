@@ -30,7 +30,8 @@ type pacer struct {
 }
 
 // wait blocks until the next chunk is due and schedules the one after it, which
-// is due when length has passed. It returns false at once when done is closed.
+// is due when length has passed. It returns false as soon as done is closed while
+// it blocks.
 func (p *pacer) wait(length time.Duration, done <-chan struct{}) bool {
 	now := time.Now()
 	if now.Sub(p.due) > pacerMaxLateness {
