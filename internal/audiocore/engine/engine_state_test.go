@@ -8,6 +8,7 @@ import (
 
 	"github.com/tphakala/birdnet-go/internal/audiocore"
 	"github.com/tphakala/birdnet-go/internal/errors"
+	"github.com/tphakala/birdnet-go/internal/logger/logtest"
 )
 
 // Named values for source state tests.
@@ -381,4 +382,25 @@ func TestEngine_ReconfigureSource_TypeResolution(t *testing.T) {
 			assert.Equal(t, tt.wantType, src.Type)
 		})
 	}
+}
+
+// TestEngine_ReconfigureSource_LogsNoCredentials uses a password that url.Parse
+// rejects, since a sanitizer that has to parse the URL would let it through. The
+// start fails, so that only the engine itself logs. Not parallel: it captures the
+// global logger.
+func TestEngine_ReconfigureSource_LogsNoCredentials(t *testing.T) {
+	logs := logtest.CaptureBuffer(t)
+	eng := newTestEngine(t)
+	h := installStartHook(eng, nil)
+	id, err := eng.AddSource(stateTestRTSPConfig())
+	require.NoError(t, err)
+
+	const password = "s3cret%zz"
+	newCfg := stateTestRTSPConfig()
+	newCfg.ConnectionString = "rtsp://cam:" + password + "@192.168.1.60/state"
+	h.onStart = func(*audiocore.StreamSpec) error { return errors.NewStd("start refused") }
+	require.Error(t, eng.ReconfigureSource(id, newCfg))
+
+	assert.Contains(t, logs.String(), "reconfiguring audio source")
+	assert.NotContains(t, logs.String(), password)
 }
