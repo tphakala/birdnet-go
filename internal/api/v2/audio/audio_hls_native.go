@@ -591,8 +591,8 @@ func (c *Handler) checkNativeStreamFreshness(sourceID string, stats *hls.Stats) 
 			logger.String("stale_threshold", staleAfter.String()),
 			logger.Uint64("segments_cut", stats.Segments),
 			// These two help to tell a source that has stopped from one that is
-			// losing audio. A rising discontinuity count means that lost audio or
-			// a step of the clock broke the timeline. Drift is what the muxer
+			// losing audio. A rising discontinuity count means that audio is lost
+			// or very late, or that the clock was stepped. Drift is what the muxer
 			// absorbed without a break: clock differences, losses it did not
 			// declare, and audio that arrived far ahead of its time, such as the
 			// first burst of an HLS source.
