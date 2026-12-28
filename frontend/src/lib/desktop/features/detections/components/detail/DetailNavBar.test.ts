@@ -29,6 +29,7 @@ function renderBar(
     props: {
       shortcutHints,
       speciesName: SPECIES,
+      scientificName: 'Turdus merula',
       date: '2026-11-14',
       time: '02:57:03',
       neighbors,
@@ -228,6 +229,17 @@ describe('DetailNavBar step links', () => {
 });
 
 describe('DetailNavBar breadcrumb date', () => {
+  it('links the species crumb to the species detections for the same day', () => {
+    renderBar(null);
+    const link = document.querySelector('.dd-nav-crumb-species');
+
+    expect(link?.tagName).toBe('A');
+    expect(link).toHaveAttribute(
+      'href',
+      '/ui/detections?queryType=species&species=Turdus+merula&date=2026-11-14'
+    );
+  });
+
   afterEach(() => {
     cleanup();
     vi.mocked(getLocale).mockReturnValue('en');
