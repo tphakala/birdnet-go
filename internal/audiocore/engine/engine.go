@@ -741,12 +741,12 @@ func (e *AudioEngine) ReconfigureSource(sourceID string, newCfg *audiocore.Sourc
 	}
 
 	// 7. Update registry so downstream consumers see the new audio params. Sync the
-	// mode and source-shape fields first (ReconfigureSource does not re-register, so
+	// type, mode and source-shape fields first (ReconfigureSource does not re-register, so
 	// the registry otherwise keeps the values from add time), then UpdateAudioParams
 	// snapshots and emits the SourceReconfigured event with the fully updated entry.
 	// Without the sync, a channel/media-mode-only change re-triggers on every later
 	// reconfigure and restarts the stream indefinitely.
-	syncedModes := e.registry.SyncReconfiguredParams(sourceID, newCfg.ChannelMode, newCfg.MediaMode, newCfg.Transport, newCfg.SourceSampleRate, newCfg.SourceChannels, newCfg.SourceSampleRateEstimated)
+	syncedModes := e.registry.SyncReconfiguredParams(sourceID, newType, newCfg.ChannelMode, newCfg.MediaMode, newCfg.Transport, newCfg.SourceSampleRate, newCfg.SourceChannels, newCfg.SourceSampleRateEstimated)
 	syncedParams := e.registry.UpdateAudioParams(sourceID, sampleRate, bitDepth, channels)
 	if !syncedModes || !syncedParams {
 		// The source was fetched at the top of this function and the reconfigure

@@ -480,7 +480,7 @@ func TestSourceRegistry_SyncReconfiguredParams(t *testing.T) {
 
 	// New mode/transport plus non-zero shape overwrites all fields, including the
 	// estimated marker, which tracks the rate it describes (#4350).
-	ok := r.SyncReconfiguredParams(src.ID, "left", "full-stream", transportUDP, 44100, 1, true)
+	ok := r.SyncReconfiguredParams(src.ID, SourceTypeRTSP, "left", "full-stream", transportUDP, 44100, 1, true)
 	require.True(t, ok)
 
 	got, ok := r.Get(src.ID)
@@ -496,7 +496,7 @@ func TestSourceRegistry_SyncReconfiguredParams(t *testing.T) {
 	// "desired != 0" guard in sourceNeedsReconfigure); modes/transport are always
 	// written. The estimated marker must not be cleared either, since it belongs to
 	// the retained rate.
-	ok = r.SyncReconfiguredParams(src.ID, "right", "audio-only", transportTCP, 0, 0, false)
+	ok = r.SyncReconfiguredParams(src.ID, SourceTypeRTSP, "right", "audio-only", transportTCP, 0, 0, false)
 	require.True(t, ok)
 
 	got, ok = r.Get(src.ID)
@@ -510,7 +510,7 @@ func TestSourceRegistry_SyncReconfiguredParams(t *testing.T) {
 
 	// A subsequent successful re-probe (non-zero rate, estimated=false) must clear
 	// the marker, so a recovered source stops force-resampling.
-	ok = r.SyncReconfiguredParams(src.ID, "right", "audio-only", transportTCP, 96000, 2, false)
+	ok = r.SyncReconfiguredParams(src.ID, SourceTypeRTSP, "right", "audio-only", transportTCP, 96000, 2, false)
 	require.True(t, ok)
 
 	got, ok = r.Get(src.ID)
@@ -525,7 +525,7 @@ func TestSourceRegistry_SyncReconfiguredParams_NotFound(t *testing.T) {
 	t.Parallel()
 	r := newTestRegistry(t)
 
-	assert.False(t, r.SyncReconfiguredParams("nonexistent-id", "left", "full-stream", transportTCP, 48000, 1, false))
+	assert.False(t, r.SyncReconfiguredParams("nonexistent-id", SourceTypeRTSP, "left", "full-stream", transportTCP, 48000, 1, false))
 }
 
 // TestSourceRegistry_TransitionState pins the compare-and-set contract: the

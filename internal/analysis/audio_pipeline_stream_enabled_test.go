@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/audiocore"
 	enginepkg "github.com/tphakala/birdnet-go/internal/audiocore/engine"
+	"github.com/tphakala/birdnet-go/internal/classifier"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/conf/conftest"
 )
@@ -302,4 +303,52 @@ func TestBuildSourceConfigs_PlanningBuildMatchesFullBuild(t *testing.T) {
 
 	require.NotEmpty(t, full)
 	assert.Equal(t, full, planning)
+}
+
+// TestReconfigureChangedSources_StreamTypeChangeAppliesOnce pins that a stream
+// type edited with the same URL restarts the source and reaches the registry,
+// which picks the live stream limits, and that a later pass with the same
+// settings leaves the source alone.
+func TestReconfigureChangedSources_StreamTypeChangeAppliesOnce(t *testing.T) {
+	prev := conf.GetSettings()
+	t.Cleanup(func() { conftest.SetTestSettings(prev) })
+
+	const connection = "http://127.0.0.1:1/live"
+	settings := &conf.Settings{}
+	settings.Realtime.RTSP.Streams = []conf.StreamConfig{{
+		Name: "Garden", URL: connection, Enabled: true, Type: conf.StreamTypeHLS, Models: []string{"birdnet"},
+	}}
+	conftest.SetTestSettings(settings)
+
+	engine := enginepkg.New(t.Context(), &enginepkg.Config{}, nil)
+	t.Cleanup(engine.Stop)
+	src, err := engine.Registry().Register(&audiocore.SourceConfig{
+		DisplayName:      "Garden",
+		Type:             audiocore.SourceTypeHTTP,
+		ConnectionString: connection,
+		SampleRate:       conf.SampleRate,
+		BitDepth:         conf.BitDepth,
+		Channels:         1,
+	})
+	require.NoError(t, err)
+
+	p := &AudioPipelineService{
+		engine:      engine,
+		bnAnalyzer:  &BirdNETAnalyzer{bn: &classifier.Orchestrator{Settings: settings}},
+		restartChan: make(chan struct{}, 1),
+	}
+	// A restart removes every route, so a closed consumer shows a restart.
+	before := newGainCaptureConsumer()
+	require.NoError(t, engine.Router().AddRoute(src.ID, before, gainTestRateHz, 0, nil))
+	p.reconfigureChangedSources(make(chan audiocore.AudioLevelData))
+	assert.True(t, before.isClosed(), "a type change must drop open listeners, which run with the old limits")
+
+	got, ok := engine.Registry().Get(src.ID)
+	require.True(t, ok, "the source must keep its ID")
+	assert.Equal(t, audiocore.SourceTypeHLS, got.Type)
+
+	after := newGainCaptureConsumer()
+	require.NoError(t, engine.Router().AddRoute(src.ID, after, gainTestRateHz, 0, nil))
+	p.reconfigureChangedSources(make(chan audiocore.AudioLevelData))
+	assert.False(t, after.isClosed(), "a pass with unchanged settings must not restart the source")
 }

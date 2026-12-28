@@ -201,12 +201,18 @@ func TestEngine_SourceStateTransitions(t *testing.T) {
 		require.NoError(t, err)
 		requireState(t, eng, id, audiocore.SourceRunning)
 
+		newCfg := stateTestRTSPConfig()
+		newCfg.Type = audiocore.SourceTypeHLS
 		h.onStart = failStart
-		require.Error(t, eng.ReconfigureSource(id, stateTestRTSPConfig()))
+		require.Error(t, eng.ReconfigureSource(id, newCfg))
 		requireState(t, eng, id, audiocore.SourceError)
+		src, ok := eng.Registry().Get(id)
+		require.True(t, ok)
+		assert.Equal(t, audiocore.SourceTypeRTSP, src.Type,
+			"a failed restart must leave the old type, so that the next save tries again")
 
 		h.onStart = nil
-		require.NoError(t, eng.ReconfigureSource(id, stateTestRTSPConfig()))
+		require.NoError(t, eng.ReconfigureSource(id, newCfg))
 		requireState(t, eng, id, audiocore.SourceRunning)
 	})
 
@@ -351,11 +357,13 @@ func TestEngine_ReconfigureSource_TypeResolution(t *testing.T) {
 	tests := []struct {
 		name      string
 		newType   audiocore.SourceType
+		wantType  audiocore.SourceType
 		wantState audiocore.SourceState
 	}{
-		{"empty type keeps the stream type", "", audiocore.SourceRunning},
-		{"unknown type keeps the stream type", audiocore.SourceTypeUnknown, audiocore.SourceRunning},
-		{"stream to file is inactive", audiocore.SourceTypeFile, audiocore.SourceInactive},
+		{"empty type keeps the stream type", "", audiocore.SourceTypeRTSP, audiocore.SourceRunning},
+		{"unknown type keeps the stream type", audiocore.SourceTypeUnknown, audiocore.SourceTypeRTSP, audiocore.SourceRunning},
+		{"new stream type is stored", audiocore.SourceTypeHLS, audiocore.SourceTypeHLS, audiocore.SourceRunning},
+		{"stream to file is inactive", audiocore.SourceTypeFile, audiocore.SourceTypeFile, audiocore.SourceInactive},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -368,6 +376,9 @@ func TestEngine_ReconfigureSource_TypeResolution(t *testing.T) {
 			newCfg.Type = tt.newType
 			require.NoError(t, eng.ReconfigureSource(id, newCfg))
 			requireState(t, eng, id, tt.wantState)
+			src, ok := eng.Registry().Get(id)
+			require.True(t, ok)
+			assert.Equal(t, tt.wantType, src.Type)
 		})
 	}
 }
