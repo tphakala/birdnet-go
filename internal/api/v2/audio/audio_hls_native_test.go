@@ -20,6 +20,7 @@ import (
 	"github.com/tphakala/go-hls/aachls"
 
 	"github.com/tphakala/birdnet-go/internal/api/v2/apitest"
+	"github.com/tphakala/birdnet-go/internal/audiocore"
 	"github.com/tphakala/birdnet-go/internal/audiocore/engine"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/testutil"
@@ -633,18 +634,8 @@ func TestWaitForHLSPlaylistDispatchesOnNative(t *testing.T) {
 // live stream built on them must be cancelled and unregistered instead of
 // serving stale segments until the container restarts.
 func TestNativeStreamIsDroppedWhenRouterRemovesRoutes(t *testing.T) {
-	h, _ := newNativeTestHandler(t)
-	eng := engine.New(t.Context(), &engine.Config{}, nil)
-	t.Cleanup(eng.Stop)
-	h.Engine.Store(eng)
-	const sourceID = "native_restart_src"
-
-	stream, err := h.createNativeHLSStream(sourceID)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		stream.cancel()
-		_ = removeStreamFromManager(sourceID)
-	})
+	eng, stream := newStreamForSource(t, audiocore.SourceTypeRTSP, 2)
+	sourceID := stream.SourceID
 	require.True(t, eng.Router().HasConsumers(sourceID), "the stream must have registered its route")
 
 	eng.Router().RemoveAllRoutes(sourceID)
@@ -657,4 +648,134 @@ func TestNativeStreamIsDroppedWhenRouterRemovesRoutes(t *testing.T) {
 		_, registered := hlsMgr.streams[sourceID]
 		return !registered
 	}, testutil.DefaultTestTimeout, 10*time.Millisecond, "the cancelled stream must be unregistered")
+}
+
+// newStreamForSource registers a source of the given type and creates its live
+// stream, so a test sees the settings production derives from the source type.
+func newStreamForSource(t *testing.T, sourceType audiocore.SourceType, segmentLength int) (*engine.AudioEngine, *HLSStreamInfo) {
+	t.Helper()
+
+	h, _ := newNativeTestHandler(t, apitest.WithSettingsFunc(func(s *conf.Settings) {
+		s.WebServer.LiveStream.SegmentLength = segmentLength
+	}))
+	eng := engine.New(t.Context(), &engine.Config{}, nil)
+	t.Cleanup(eng.Stop)
+	h.Engine.Store(eng)
+
+	src, err := eng.Registry().Register(&audiocore.SourceConfig{
+		ID:               "native_" + string(sourceType),
+		DisplayName:      "test source",
+		Type:             sourceType,
+		ConnectionString: "test://" + string(sourceType),
+		SampleRate:       nativeTestRate,
+		BitDepth:         conf.BitDepth,
+		Channels:         nativeTestChannels,
+	})
+	require.NoError(t, err)
+
+	stream, err := h.createNativeHLSStream(src.ID)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		stream.cancel()
+		_ = removeStreamFromManager(src.ID)
+	})
+	return eng, stream
+}
+
+// TestCreateNativeHLSStreamWithoutEngine covers a stream requested before the
+// audio engine exists, which has to be an error and not a panic.
+func TestCreateNativeHLSStreamWithoutEngine(t *testing.T) {
+	h, _ := newNativeTestHandler(t)
+
+	stream, err := h.createNativeHLSStream("native_src")
+	require.Error(t, err)
+	assert.Nil(t, stream)
+}
+
+// TestNativeStreamDeclaresOnlyLostAudio pins which arrival patterns break the
+// timeline of the live stream. An HLS source delivers one burst per source
+// segment, and the wait for the next one is not lost audio.
+func TestNativeStreamDeclaresOnlyLostAudio(t *testing.T) {
+	tests := []struct {
+		name          string
+		sourceType    audiocore.SourceType
+		segmentLength int           // of the live stream, in seconds
+		interval      time.Duration // between arrivals, each delivering that much audio
+		arrivals      int
+		loss          time.Duration // audio missing halfway through
+		want          uint64
+	}{
+		{"HLS source with 6 s segments", audiocore.SourceTypeHLS, 2, 6 * time.Second, 5, 0, 0},
+		{"HLS source with 10 s segments", audiocore.SourceTypeHLS, 2, 10 * time.Second, 3, 0, 0},
+		{"HLS source losing 30 s", audiocore.SourceTypeHLS, 2, 6 * time.Second, 2, 30 * time.Second, 1},
+		// Half of a 30 s segment is 15 s, so the limit for HLS sources must not
+		// lower what every other source gets.
+		{"HLS source losing 12 s of 30 s segments", audiocore.SourceTypeHLS, 30, 6 * time.Second, 2, 12 * time.Second, 0},
+		{"RTSP source losing 5 s", audiocore.SourceTypeRTSP, 2, 100 * time.Millisecond, 100, 5 * time.Second, 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, stream := newStreamForSource(t, tt.sourceType, tt.segmentLength)
+
+			// One decoded AAC frame per write, all stamped on arrival, which is
+			// how the FFmpeg reader delivers a segment.
+			const writeSamples = 1024
+			silence := make([]byte, writeSamples*nativeHLSBytesPerSample)
+			arrival := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+			for i := range tt.arrivals {
+				if i == tt.arrivals/2 {
+					arrival = arrival.Add(tt.loss)
+				}
+				for left := int(tt.interval.Seconds() * nativeTestRate); left > 0; left -= writeSamples {
+					n := min(left, writeSamples)
+					require.NoError(t, stream.mux.Write(silence[:n*nativeHLSBytesPerSample], arrival))
+				}
+				arrival = arrival.Add(tt.interval)
+			}
+
+			// A break is counted when the segment after it is cut, which Close does.
+			require.NoError(t, stream.mux.Close())
+			assert.Equal(t, tt.want, stream.mux.Stats().Discontinuities)
+		})
+	}
+}
+
+// TestNativeStreamKeepsWholeBurstOfHLSSource sends two 10 s source segments
+// through the router at once. That arrives much faster than it is encoded or
+// polled, so the feed queue and the playlist both have to hold all of it.
+func TestNativeStreamKeepsWholeBurstOfHLSSource(t *testing.T) {
+	for _, segmentLength := range []int{1, 2} {
+		t.Run(fmt.Sprintf("%d s segments", segmentLength), func(t *testing.T) {
+			eng, stream := newStreamForSource(t, audiocore.SourceTypeHLS, segmentLength)
+
+			// Few enough frames to fit in the route inbox, so it cannot be what
+			// loses any of them.
+			const (
+				frameSamples = 16000
+				frames       = 60 // 20 s
+			)
+			require.Less(t, frames, audiocore.RouteInboxCapacity)
+
+			now := time.Now()
+			for range frames {
+				eng.Router().Dispatch(audiocore.AudioFrame{
+					SourceID:   stream.SourceID,
+					Data:       make([]byte, frameSamples*nativeHLSBytesPerSample),
+					SampleRate: nativeTestRate,
+					BitDepth:   conf.BitDepth,
+					Channels:   nativeTestChannels,
+					Timestamp:  now,
+				})
+			}
+
+			// Segments are cut slightly short, so 20 s fill at least this many.
+			wantSegments := frames * frameSamples / (segmentLength * nativeTestRate)
+			require.Eventually(t, func() bool {
+				return stream.mux.Stats().Segments >= uint64(wantSegments)
+			}, testutil.DefaultTestTimeout, 10*time.Millisecond, "part of the burst never reached the muxer")
+			assert.Contains(t, stream.mux.Playlist(), hls.SegmentName(0),
+				"the start of the burst must still be in the playlist")
+		})
+	}
 }

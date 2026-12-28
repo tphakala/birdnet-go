@@ -283,8 +283,8 @@ github.com/tphakala/go-audio-stream v0.8.0 h1:8IBYXI4zA53dT/BHcV6dL1qbZm77+pdjfv
 github.com/tphakala/go-audio-stream v0.8.0/go.mod h1:W9be1o1XSqEkSAG81yHOV6+G9odYbpWJlmL5DBEhfgM=
 github.com/tphakala/go-flac v1.5.0 h1:73CkUXiCtSaWb7PjeqaFWiJAdk70UCpFoZ6zvBB/bc4=
 github.com/tphakala/go-flac v1.5.0/go.mod h1:B9n3N4Q6yJOXSzVULIbcJC6ZyFYPMCF3x/ruNIZ4QQ0=
-github.com/tphakala/go-hls v0.1.0 h1:bLJMJYV1b4FGXsjkQXdtsU9CWHEjdaON5dGLZeqWebc=
-github.com/tphakala/go-hls v0.1.0/go.mod h1:/s06WIf8A9M0xVcCf92276IuMBYvLIX+ljtTfjQ5OyU=
+github.com/tphakala/go-hls v0.2.0 h1:EFN1BaICTsAQjNiM5QaDLo+OGk9jLL3EL/HFSLqvvus=
+github.com/tphakala/go-hls v0.2.0/go.mod h1:MEQ+oYBx8i9DtYoJpsp7U+X8cQd8YxVe7K0sYKIMojE=
 github.com/tphakala/go-m4a v0.10.0 h1:p/iMvOH5ThlyRqhH9M7G6+Y26AbX9yODngxP94WwdxM=
 github.com/tphakala/go-m4a v0.10.0/go.mod h1:KCKFlbVtZNNKxv6UfY+ks4RDJOJzFgp+4uUs+cjF6EM=
 github.com/tphakala/go-mp3 v0.6.0 h1:ksVDv3f4dAl7BsH09EHRFrlP0y8xNAkR5WgYyuxHZC4=

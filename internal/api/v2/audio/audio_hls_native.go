@@ -24,6 +24,7 @@ import (
 	"github.com/tphakala/go-hls/aachls"
 
 	"github.com/tphakala/birdnet-go/internal/api/v2/apicore"
+	"github.com/tphakala/birdnet-go/internal/audiocore"
 	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/logger"
 	"github.com/tphakala/birdnet-go/internal/privacy"
@@ -56,20 +57,40 @@ const (
 	// router and the feed loop. At nativeHLSSampleRate, nativeHLSChannels and
 	// nativeHLSBytesPerSample it is 5.4 seconds of audio.
 	//
-	// The depth only has to cover the encoder falling behind, and it does not
-	// fall behind: encoding costs about 2.5 ms of CPU per second of audio, so
-	// this is roughly a 2000x margin over the steady state and still absorbs a
-	// multi-second scheduling stall on a loaded ARM board. Depth past that is
-	// unusable rather than merely unnecessary. A live listener sits about 4
-	// seconds behind the edge (hls.js keeps liveSyncDurationCount segments of
-	// buffer), so audio queued deeper than this would be encoded into segments
-	// nobody will request.
+	// For a source that delivers steadily, the depth only has to cover the
+	// encoder falling behind, and it does not fall behind: encoding costs about
+	// 2.5 ms of CPU per second of audio, so this is a margin of about 2000x over
+	// the steady state and still absorbs a multi-second scheduling stall on a
+	// loaded ARM board. Depth past that is unusable rather than merely
+	// unnecessary. A live listener sits about 4 seconds behind the edge (hls.js
+	// keeps liveSyncDurationCount segments of buffer), so audio queued deeper
+	// than this would be encoded into segments nobody will request. An HLS source
+	// is not steady; see hlsSourceFeedQueueBytes.
 	//
 	// The bound is in bytes because chunk size belongs to the producer: RTSP
 	// ingest delivers 32 KiB frames, a directly captured sound card delivers
 	// miniaudio's 10 ms period, and a resampled route delivers something else
 	// again. See audioFeed.
 	nativeHLSFeedQueueBytes = 512 * 1024
+
+	// hlsSourceMaxStallGap is the least hls.Config.MaxStallGap for an HLS source.
+	// Such a source delivers one burst per source segment, often 6 s apart, and a
+	// limit shorter than that interval takes every wait for lost audio and breaks
+	// the timeline. 10 s covers the usual segment lengths. The cost is that a
+	// shorter loss is not declared.
+	hlsSourceMaxStallGap = 10 * time.Second
+
+	// hlsSourceMaxBurst is the most audio an HLS source is expected to deliver at
+	// once: two of its segments, in case one refresh of its playlist finds two new
+	// ones. A burst arrives much faster than it is encoded, and is encoded much
+	// faster than a player polls, so all of it has to fit in the feed queue and in
+	// the playlist, or the listener loses part of it.
+	hlsSourceMaxBurst = 2 * hlsSourceMaxStallGap
+
+	// hlsSourceFeedQueueBytes replaces nativeHLSFeedQueueBytes for an HLS source:
+	// hlsSourceMaxBurst of PCM, 1.9 MB, in use only while a burst is encoded.
+	hlsSourceFeedQueueBytes = int64(hlsSourceMaxBurst/time.Second) *
+		nativeHLSSampleRate * nativeHLSChannels * nativeHLSBytesPerSample
 
 	// nativeHLSDefaultBitrate is the target in kbps when the setting is unset.
 	nativeHLSDefaultBitrate = 128
@@ -134,13 +155,11 @@ func closeNativeMux(sourceID string, stream *HLSStreamInfo) {
 
 // closeNativeMuxGuarded closes the muxer, containing a panic from the encoder.
 //
-// Close flushes the encoder tail, which runs the same codec code that may have
-// just panicked. Without this the recover() on the feed goroutine would only
-// move the crash: it cancels the stream, teardown reaches Close on a DIFFERENT
-// goroutine (the context watcher, or the inactivity sweep), the flush re-enters
-// the corrupt state, and that second panic is unrecovered. The process dies
-// anyway, one hop later, which is exactly what the feed's recover exists to
-// prevent.
+// Close flushes the encoder tail and releases the encoder, which runs codec code
+// on whatever goroutine tears the stream down (the context watcher, or the
+// inactivity sweep). The feed goroutine's recover() does not cover those, so a
+// panic there would take the process down. go-hls skips the flush once a write
+// has failed or panicked, but the first panic can just as well be in the flush.
 func closeNativeMuxGuarded(sourceID string, stream *HLSStreamInfo) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -193,13 +212,24 @@ func (c *Handler) createNativeHLSStream(sourceID string) (*HLSStreamInfo, error)
 	segmentDuration := time.Duration(c.getEffectiveSegmentLength()) * time.Second
 	bitrate := c.effectiveBitrateKbps()
 
+	var maxStallGap time.Duration // zero selects half a segment
+	windowSize := hlsListSize
+	feedQueueBytes := int64(nativeHLSFeedQueueBytes)
+	if c.isHLSSource(sourceID) {
+		maxStallGap = max(segmentDuration/2, hlsSourceMaxStallGap)
+		// One more, since segments are cut slightly short of segmentDuration.
+		windowSize = max(windowSize, int(hlsSourceMaxBurst/segmentDuration)+1)
+		feedQueueBytes = hlsSourceFeedQueueBytes
+	}
+
 	mux, err := hls.New(&hls.Config{
 		Codec:           aachls.AACLC(),
 		SampleRate:      nativeHLSSampleRate,
 		Channels:        nativeHLSChannels,
 		BitrateKbps:     bitrate,
 		SegmentDuration: segmentDuration,
-		WindowSize:      hlsListSize,
+		WindowSize:      windowSize,
+		MaxStallGap:     maxStallGap,
 	})
 	if err != nil {
 		// Plain wrap, not another errors.Build(): go-hls already terminated this
@@ -215,7 +245,7 @@ func (c *Handler) createNativeHLSStream(sourceID string) (*HLSStreamInfo, error)
 
 	// Register the audio route before publishing the stream, so PCM is already
 	// buffering by the time a client can ask for a playlist.
-	feed, err := c.prepareNativeAudioFeed(sourceID)
+	feed, err := c.prepareNativeAudioFeed(sourceID, feedQueueBytes)
 	if err != nil {
 		streamCancel()
 		if closeErr := mux.Close(); closeErr != nil {
@@ -273,16 +303,26 @@ func (c *Handler) createNativeHLSStream(sourceID string) (*HLSStreamInfo, error)
 		logger.Int("channels", nativeHLSChannels),
 		logger.Int("bitrate_kbps", bitrate),
 		logger.String("segment_duration", segmentDuration.String()),
-		logger.Int("window_size", hlsListSize))
+		logger.Int("window_size", windowSize))
 
 	return stream, nil
 }
 
-// prepareNativeAudioFeed registers the audio route. There is no FIFO to open and
-// no secure filesystem to hold, so the resources are just the feed queue and the
-// route cleanup.
-func (c *Handler) prepareNativeAudioFeed(sourceID string) (*audioFeedResources, error) {
-	feed, callbackCleanup, err := c.setupAudioCallback(sourceID, nativeHLSSampleRate, nativeHLSFeedQueueBytes)
+// isHLSSource reports whether the audio of sourceID comes from an HLS stream.
+func (c *Handler) isHLSSource(sourceID string) bool {
+	eng := c.Engine.Load()
+	if eng == nil {
+		return false
+	}
+	src, ok := eng.Registry().Get(sourceID)
+	return ok && src.Type == audiocore.SourceTypeHLS
+}
+
+// prepareNativeAudioFeed registers the audio route, with a feed queue of at most
+// maxQueuedBytes. There is no FIFO to open and no secure filesystem to hold, so
+// the resources are just the feed queue and the route cleanup.
+func (c *Handler) prepareNativeAudioFeed(sourceID string, maxQueuedBytes int64) (*audioFeedResources, error) {
+	feed, callbackCleanup, err := c.setupAudioCallback(sourceID, nativeHLSSampleRate, maxQueuedBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -531,12 +571,11 @@ func (c *Handler) checkNativeStreamFreshness(sourceID string, stats *hls.Stats) 
 			logger.String("newest_segment_age", age.Round(time.Second).String()),
 			logger.String("stale_threshold", staleAfter.String()),
 			logger.Uint64("segments_cut", stats.Segments),
-			// Both of these separate a source that has genuinely stopped from
-			// one that is merely running slow. Drift grows without bound while
-			// a source delivers less audio than real time, and a rising
-			// discontinuity count means the muxer has already been re-anchoring
-			// the timeline. Without them a stall warning says only that
-			// segments stopped, not why.
+			// The discontinuity count separates a source that has genuinely
+			// stopped from one that is losing audio: it rises for as long as a
+			// source delivers less audio than real time. Drift covers only the
+			// small clock differences the muxer absorbs instead. Without them a
+			// stall warning says only that segments stopped, not why.
 			logger.String("drift_correction", stats.DriftCorrection.Round(time.Millisecond).String()),
 			logger.Uint64("discontinuities", stats.Discontinuities),
 			logger.Bool("encode_failed", stats.Failed))
