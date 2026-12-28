@@ -120,7 +120,7 @@ export function promoteFromQueue(
 
 /**
  * Compute the wall-clock time (Unix seconds) at the current playhead position.
- * Prefers hls.playingDate (accurate, interpolated from #EXT-X-PROGRAM-DATE-TIME).
+ * Prefers hls.playingDate (interpolated from #EXT-X-PROGRAM-DATE-TIME).
  * Falls back to seekable-based live lag estimate for native HLS (Safari/iOS).
  * Returns 0 if playhead time is unavailable.
  */
