@@ -91,10 +91,11 @@ func TestStreamPacing(t *testing.T) {
 		{
 			name:       "backlog after a stall is dispatched in real time",
 			sourceType: audiocore.SourceTypeHLS,
-			arrivals:   []arrival{{0, 6 * time.Second}, {20 * time.Second, 12 * time.Second}},
+			// The second arrival is 306 ms late, just more than is made up.
+			arrivals: []arrival{{0, 6 * time.Second}, {6300 * time.Millisecond, 12 * time.Second}},
 			want: func(before time.Duration) time.Duration {
 				if before >= 6*time.Second {
-					return 20*time.Second + scheduled(before-6*time.Second)
+					return 6300*time.Millisecond + scheduled(before-6*time.Second)
 				}
 				return scheduled(before)
 			},
