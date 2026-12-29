@@ -559,6 +559,7 @@ func TestServeAudioByID(t *testing.T) {
 	tests := []struct {
 		name                string
 		filename            string // clip path the datastore returns; empty for an unknown note
+		diskPath            string // optional slash-separated path under tempDir when different from filename
 		content             string
 		expectedStatus      int
 		expectedContentType string // checked when set; unknown extensions are sniffed
@@ -612,6 +613,23 @@ func TestServeAudioByID(t *testing.T) {
 			expectedDisposition: "inline; filename*=UTF-8''test.unknown",
 		},
 		{
+			name:                "Nested forward-slash clip path",
+			filename:            "2026/06/unix_clip.m4a",
+			content:             "nested m4a content",
+			expectedStatus:      http.StatusOK,
+			expectedContentType: MimeTypeM4A,
+			expectedDisposition: "inline; filename*=UTF-8''unix_clip.m4a",
+		},
+		{
+			name:                "Windows-style backslash clip path",
+			filename:            `2026\06\clip.m4a`,
+			diskPath:            "2026/06/clip.m4a",
+			content:             "windows path m4a content",
+			expectedStatus:      http.StatusOK,
+			expectedContentType: MimeTypeM4A,
+			expectedDisposition: "inline; filename*=UTF-8''clip.m4a",
+		},
+		{
 			name:           "Invalid audio ID returns 404",
 			expectedStatus: http.StatusNotFound,
 		},
@@ -625,7 +643,13 @@ func TestServeAudioByID(t *testing.T) {
 			if tc.filename == "" {
 				mockDS.On("GetNoteClipPath", audioID).Return("", gorm.ErrRecordNotFound)
 			} else {
-				require.NoError(t, os.WriteFile(filepath.Join(tempDir, tc.filename), []byte(tc.content), 0o600))
+				diskRelPath := tc.diskPath
+				if diskRelPath == "" {
+					diskRelPath = tc.filename
+				}
+				fullPath := filepath.Join(tempDir, filepath.FromSlash(diskRelPath))
+				require.NoError(t, os.MkdirAll(filepath.Dir(fullPath), 0o750))
+				require.NoError(t, os.WriteFile(fullPath, []byte(tc.content), 0o600))
 				mockDS.On("GetNoteClipPath", audioID).Return(tc.filename, nil)
 			}
 			controller.DS = mockDS
