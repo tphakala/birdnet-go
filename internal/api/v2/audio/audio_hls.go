@@ -93,10 +93,13 @@ const (
 // Stream): there is no FFmpeg process, no FIFO and no output directory, and the
 // playlist and segments are served straight from memory.
 type HLSStreamInfo struct {
-	SourceID    string             // Original audio source identifier
-	ctx         context.Context    // Stream lifecycle context
-	cancel      context.CancelFunc // Cancel function for cleanup
-	streamEpoch time.Time          // Wall-clock time corresponding to HLS stream position 0
+	SourceID           string             // Original audio source identifier
+	ctx                context.Context    // Stream lifecycle context
+	cancel             context.CancelFunc // Cancel function for cleanup
+	streamEpoch        time.Time          // Wall-clock time corresponding to HLS stream position 0
+	spectrumGeneration string
+	spectrum           streamSpectrum
+	stallGap           time.Duration
 
 	// mux is the in-process muxer serving this stream. It is written once before
 	// the stream is published and never reassigned, so isNative (mux != nil) is a
@@ -118,6 +121,7 @@ type HLSStreamStatus struct {
 	Source        string `json:"source"`                 // Source identifier (URL-encoded)
 	StreamToken   string `json:"stream_token,omitempty"` // Crypto-random token for secure URL access
 	PlaylistURL   string `json:"playlist_url,omitempty"` // API URL for the playlist (not filesystem path)
+	SpectrumURL   string `json:"spectrum_url,omitempty"`
 	ActiveClients int    `json:"active_clients"`
 	PlaylistReady bool   `json:"playlist_ready"`
 	StreamEpoch   string `json:"stream_epoch,omitempty"` // ISO8601 wall-clock time of stream position 0
@@ -196,8 +200,10 @@ const (
 	HLSStopPath       = "/:sourceID/stop"
 	HLSHeartbeatPath  = "/heartbeat"
 	HLSStatusPath     = "/status"
-	HLSPlaylistPath   = "/:streamToken/playlist.m3u8"
-	HLSContentPath    = "/:streamToken/*"
+	// HLSSpectrumPath identifies the source-scoped spectrum subscription.
+	HLSSpectrumPath = "/spectrum"
+	HLSPlaylistPath = "/:streamToken/playlist.m3u8"
+	HLSContentPath  = "/:streamToken/*"
 )
 
 // hlsPlaylistURL builds the client-facing playlist URL for a stream token from
@@ -227,6 +233,7 @@ func (c *Handler) RegisterHLSRoutes(g *echo.Group) {
 	// Auth-gated endpoints
 	hlsGroup.POST(HLSHeartbeatPath, c.HLSHeartbeat, c.publicLiveAudioAuth)
 	hlsGroup.GET(HLSStatusPath, c.GetHLSStatus, c.publicLiveAudioAuth)
+	hlsGroup.GET(HLSSpectrumPath, c.streamHLSSpectrum, c.publicLiveAudioAuth)
 
 	// Token-based content serving
 	hlsTokenGroup := hlsGroup.Group(HLSTokenGroupPath)
@@ -250,6 +257,9 @@ func (c *Handler) publicLiveAudioAuth(next echo.HandlerFunc) echo.HandlerFunc {
 		isPublic := c.CurrentSettings().Security.PublicAccess.LiveAudio
 		if isPublic {
 			return next(ctx)
+		}
+		if c.AuthMiddleware == nil {
+			return c.HandleError(ctx, nil, "Live audio authentication unavailable", http.StatusServiceUnavailable)
 		}
 		return c.AuthMiddleware(next)(ctx)
 	}
@@ -437,7 +447,13 @@ func (c *Handler) buildHLSStreamResponse(ctx echo.Context, sourceID string, stre
 	clientCount := getStreamClientCount(sourceID)
 
 	// Generate or retrieve stream token for secure URL access
+	hlsMgr.streamsMu.RLock()
+	if hlsMgr.streams[sourceID] != stream {
+		hlsMgr.streamsMu.RUnlock()
+		return c.HandleError(ctx, nil, "Live audio stream changed", http.StatusServiceUnavailable)
+	}
 	token := getOrCreateStreamToken(sourceID)
+	hlsMgr.streamsMu.RUnlock()
 
 	// Build the API URL using the stream token (not the sourceID)
 	playlistURL := hlsPlaylistURL(token)
@@ -455,9 +471,7 @@ func (c *Handler) buildHLSStreamResponse(ctx echo.Context, sourceID string, stre
 	if isReady {
 		status = "ready"
 		c.LogAPIRequest(ctx, logger.LogLevelInfo, "HLS stream ready",
-			logger.String("source_id", privacy.SanitizeRTSPUrl(sourceID)),
-			logger.String("stream_token", token[:8]+"..."),
-			logger.String("playlist_url", playlistURL))
+			logger.String("source_id", privacy.SanitizeRTSPUrl(sourceID)))
 	}
 
 	// Format stream epoch as ISO8601 if set
@@ -471,6 +485,7 @@ func (c *Handler) buildHLSStreamResponse(ctx echo.Context, sourceID string, stre
 		Source:        url.PathEscape(sourceID),
 		StreamToken:   token,
 		PlaylistURL:   playlistURL,
+		SpectrumURL:   hlsSpectrumURL(token, stream.spectrumGeneration),
 		ActiveClients: clientCount,
 		PlaylistReady: isReady,
 		StreamEpoch:   epochStr,

@@ -15,6 +15,7 @@
 
   import type Hls from 'hls.js';
   import { ReconnectingEventSource } from '$lib/utils/ReconnectingEventSource';
+  import { LiveSpectrum } from '$lib/utils/liveSpectrum';
   import { onMount } from 'svelte';
 
   import { Volume, Volume1, Volume2, VolumeX, Play, Square, Tag } from '@lucide/svelte';
@@ -22,6 +23,8 @@
   import { appState, hasLiveAudioAccess } from '$lib/stores/appState.svelte';
   import { HLS_AUDIO_CONFIG } from '$lib/desktop/components/ui/hls-config';
   import { canPlayHls, tryLoadHls } from '$lib/desktop/components/ui/hls-loader';
+  import Skeleton from '$lib/desktop/components/ui/Skeleton.svelte';
+  import SkeletonStatus from '$lib/desktop/components/ui/SkeletonStatus.svelte';
   import { useSpectrogramAnalyser } from '$lib/utils/useSpectrogramAnalyser.svelte';
   import SpectrogramCanvas from '$lib/desktop/components/media/SpectrogramCanvas.svelte';
   import { fetchWithCSRF } from '$lib/utils/api';
@@ -75,11 +78,15 @@
   let errorMessage = $state<string | null>(null);
   let errorTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 
-  const gainLabel = $derived.by(() => {
+  const gainPreset = $derived.by(() => {
     // eslint-disable-next-line security/detect-object-injection -- gainPresetIndex is a numeric index bounded by GAIN_PRESETS.length
-    const preset = GAIN_PRESETS[gainPresetIndex];
-    return 'value' in preset ? t(preset.labelKey, { value: preset.value }) : t(preset.labelKey);
+    return GAIN_PRESETS[gainPresetIndex];
   });
+  const gainLabel = $derived(
+    'value' in gainPreset
+      ? t(gainPreset.labelKey, { value: gainPreset.value })
+      : t(gainPreset.labelKey)
+  );
   let colorMap = $state<ColorMapName>('inferno');
   let frequencyRange = $state<[number, number]>([0, 15000]);
 
@@ -89,6 +96,7 @@
   // HLS + audio refs
   let hls: Hls | null = null;
   let audioElement = $state<HTMLAudioElement | null>(null);
+  let liveSpectrum = $state.raw<LiveSpectrum | null>(null);
   let heartbeatTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   let abortController: AbortController | null = null;
   let activeSourceId = $state<string | null>(null);
@@ -237,6 +245,7 @@
         status: string;
         stream_token: string;
         playlist_url: string;
+        spectrum_url?: string;
         playlist_ready: boolean;
       }>(`/api/v2/streams/hls/${encodedSourceId}/start`, {
         method: 'POST',
@@ -252,6 +261,13 @@
 
       audioElement = new globalThis.Audio();
       audioElement.crossOrigin = 'anonymous';
+      if (data.spectrum_url) {
+        liveSpectrum = new LiveSpectrum(
+          buildAppUrl(data.spectrum_url),
+          audioElement,
+          () => hls?.playingDate ?? null
+        );
+      }
 
       if (HlsClass?.isSupported()) {
         hls = new HlsClass(HLS_AUDIO_CONFIG);
@@ -374,6 +390,8 @@
     }
 
     stopHeartbeat();
+    liveSpectrum?.close();
+    liveSpectrum = null;
     spectro.disconnect();
 
     if (hls) {
@@ -406,12 +424,10 @@
 
   function cycleVolume() {
     gainPresetIndex = (gainPresetIndex + 1) % GAIN_PRESETS.length;
-    // eslint-disable-next-line security/detect-object-injection -- gainPresetIndex is a numeric index bounded by modulo
-    const preset = GAIN_PRESETS[gainPresetIndex];
-    spectro.setAudioOutput(preset.audio);
+    spectro.setAudioOutput(gainPreset.audio);
     // Always update gain -- when muted (db: -Infinity), this resets the
     // spectrogram visualization to 0 dB instead of leaving it at max gain.
-    spectro.setGain(preset.audio ? preset.db : 0);
+    spectro.setGain(gainPreset.audio ? gainPreset.db : 0);
   }
 
   // Diff incoming pending detections and queue new labels.
@@ -560,10 +576,12 @@
       </div>
     </div>
 
-    {#if (isActive || isConnecting) && spectro.isActive}
+    {#if isActive}
       <SpectrogramCanvas
         analyser={spectro.analyser}
         frequencyData={spectro.frequencyData}
+        {liveSpectrum}
+        spectrumGainDb={gainPreset.audio ? gainPreset.db : 0}
         sampleRate={spectro.sampleRate}
         fftSize={FFT_SIZE}
         {frequencyRange}
@@ -580,11 +598,10 @@
       >
         {errorMessage}
       </div>
-    {:else if isActive || isConnecting}
-      <div class="flex h-28 items-center justify-center bg-black">
-        <div
-          class="h-5 w-5 animate-spin rounded-full border-2 border-[var(--color-primary)] border-t-transparent"
-        ></div>
+    {:else if isConnecting}
+      <div class="relative flex h-28 items-center justify-center">
+        <Skeleton className="absolute inset-0 h-full w-full" />
+        <SkeletonStatus label={t('common.loading')} className="relative text-sm" />
       </div>
     {/if}
   </div>

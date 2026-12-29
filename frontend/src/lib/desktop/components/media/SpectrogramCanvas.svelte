@@ -17,6 +17,7 @@
   } from '$lib/utils/spectrogramColorMaps';
   import { loggers } from '$lib/utils/logger';
   import { createDebounce } from '$lib/utils/debounce';
+  import { spectrumGainMap, type LiveSpectrum } from '$lib/utils/liveSpectrum';
 
   const logger = loggers.audio;
   /** Interval between debug time markers on the waterfall (seconds) */
@@ -25,12 +26,16 @@
   const MAX_CANVAS_DIM = 8192;
   /** Maximum frame delta (seconds) accepted by RAF loop to prevent OOM after tab resume */
   const MAX_FRAME_DELTA_SEC = 0.1;
+  /** A larger playhead jump starts a new visible interval. */
+  const MAX_SPECTRUM_STEP_SEC = 0.5;
 
   interface Props {
     /** AnalyserNode to read frequency data from */
     analyser: AnalyserNode | null;
     /** Pre-allocated frequency data buffer */
     frequencyData: Uint8Array<ArrayBuffer>;
+    liveSpectrum?: LiveSpectrum | null;
+    spectrumGainDb?: number;
     /** Sample rate for bin-to-frequency mapping */
     sampleRate: number;
     /** FFT size for bin count calculation */
@@ -64,6 +69,8 @@
   let {
     analyser,
     frequencyData,
+    liveSpectrum = null,
+    spectrumGainDb = 0,
     sampleRate,
     fftSize,
     frequencyRange = [0, 15000],
@@ -93,9 +100,9 @@
 
   // Precomputed bin-to-pixel mapping: maps each DEVICE pixel row to FFT bin index
   // y=0 is top of canvas = highest frequency
-  let pixelToBinMap = $derived.by(() => {
-    const binCount = fftSize / 2;
-    const nyquist = sampleRate / 2;
+  function buildBinMap(rate: number, size: number) {
+    const binCount = size / 2;
+    const nyquist = rate / 2;
     const [minFreq, maxFreq] = frequencyRange;
     const height = deviceHeight;
     const map = new Uint16Array(height);
@@ -110,7 +117,13 @@
     }
 
     return map;
-  });
+  }
+
+  const pixelToBinMap = $derived(buildBinMap(sampleRate, fftSize));
+  const spectrumBinMap = $derived(
+    liveSpectrum ? buildBinMap(liveSpectrum.sampleRate, liveSpectrum.fftSize) : null
+  );
+  const spectrumGain = $derived(spectrumGainMap(spectrumGainDb));
 
   // Selected color LUT
   // eslint-disable-next-line security/detect-object-injection -- colorMap is typed as ColorMapName
@@ -203,7 +216,8 @@
 
   // Main animation loop
   $effect(() => {
-    if (!analyser || !isActive || !canvasEl) return;
+    if ((!analyser || !isActive) && !liveSpectrum) return;
+    if (!canvasEl) return;
 
     const ctx = canvasEl.getContext('2d');
     if (!ctx) return;
@@ -229,7 +243,9 @@
 
     let lastFrameTime = performance.now();
     let scrollAccumulator = 0;
+    let previousSpectrum: { time: number; epoch: number } | null = null;
     let frameId: number;
+    let cancelled = false;
     // Track whether overlay was drawn last frame to avoid clearing an already-empty canvas
     let overlayHadContent = false;
 
@@ -262,16 +278,41 @@
     }
 
     const loop = () => {
+      if (cancelled) return;
       const now = performance.now();
       const deltaTime = (now - lastFrameTime) / 1000;
       lastFrameTime = now;
 
       // Read frequency data from analyser
-      analyser.getByteFrequencyData(frequencyData);
+      analyser?.getByteFrequencyData(frequencyData);
+      const spectrumPosition = liveSpectrum?.observe(analyser, frequencyData) ?? null;
 
-      // Compute device pixels to scroll; cap deltaTime to prevent OOM after tab resume
-      const clampedDelta = Math.min(deltaTime, MAX_FRAME_DELTA_SEC);
-      scrollAccumulator += deviceScrollSpeed * clampedDelta;
+      // The normal analyser follows render time. Fallback pixels follow the
+      // media playhead, so rebuffering does not stretch a spectrum column.
+      let scrollSeconds = Math.min(deltaTime, MAX_FRAME_DELTA_SEC);
+      if (spectrumPosition) {
+        const elapsed = previousSpectrum
+          ? (spectrumPosition.time - previousSpectrum.time) / 1000
+          : 0;
+        if (
+          !previousSpectrum ||
+          previousSpectrum.epoch !== spectrumPosition.epoch ||
+          elapsed < 0 ||
+          elapsed > MAX_SPECTRUM_STEP_SEC
+        ) {
+          ctx.clearRect(0, 0, deviceWidth, deviceHeight);
+          scrollAccumulator = 0;
+          scrollSeconds = 0;
+        } else {
+          scrollSeconds = elapsed;
+        }
+        previousSpectrum = spectrumPosition;
+      } else if (previousSpectrum) {
+        ctx.clearRect(0, 0, deviceWidth, deviceHeight);
+        previousSpectrum = null;
+        scrollAccumulator = 0;
+      }
+      scrollAccumulator += deviceScrollSpeed * scrollSeconds;
       const pixelsToScroll = Math.floor(scrollAccumulator);
       scrollAccumulator -= pixelsToScroll;
 
@@ -286,15 +327,22 @@
           // Draw new column(s) at right edge using device pixel dimensions
           const imgData = ctx.createImageData(pixelsToScroll, h);
           const data = new Uint32Array(imgData.data.buffer);
-          const currentBinMap = pixelToBinMap;
+          const currentBinMap = (spectrumPosition && spectrumBinMap) || pixelToBinMap;
           const currentLUT = colorLUT;
 
           for (let col = 0; col < pixelsToScroll; col++) {
+            const bins = spectrumPosition
+              ? liveSpectrum?.binsAt(
+                  spectrumPosition.time -
+                    ((pixelsToScroll - col - 0.5 + scrollAccumulator) * 1000) / deviceScrollSpeed
+                )
+              : frequencyData;
             for (let y = 0; y < h; y++) {
               /* eslint-disable security/detect-object-injection -- loop indices and typed array lookups */
               const binIndex = currentBinMap[y];
-              const magnitude = frequencyData[binIndex];
-              data[y * pixelsToScroll + col] = currentLUT[magnitude];
+              const magnitude = bins?.[binIndex] ?? 0;
+              const displayMagnitude = spectrumPosition ? spectrumGain[magnitude] : magnitude;
+              data[y * pixelsToScroll + col] = currentLUT[displayMagnitude];
               /* eslint-enable security/detect-object-injection */
             }
           }
@@ -391,7 +439,10 @@
           const maxSlots = Math.max(2, Math.floor(deviceHeight / (fontSize * 2.5)));
 
           for (const label of overlayLabels) {
-            const labelAge = (now - label.birthTime) / 1000;
+            const labelAge =
+              spectrumPosition && label.firstDetected
+                ? spectrumPosition.time / 1000 - label.firstDetected
+                : (now - label.birthTime) / 1000;
             const x = deviceWidth - labelAge * deviceScrollSpeed;
 
             if (x < -200 * dpr || x > deviceWidth) continue;
@@ -420,7 +471,10 @@
     };
 
     frameId = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(frameId);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frameId);
+    };
   });
 </script>
 
