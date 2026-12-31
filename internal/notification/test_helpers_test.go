@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tphakala/birdnet-go/internal/conf"
 )
 
 // =============================================================================
@@ -158,6 +159,23 @@ func openCircuitBreaker(t *testing.T, cb *PushCircuitBreaker, failures int) {
 			return assert.AnError
 		})
 	}
+}
+
+// =============================================================================
+// Push Settings Helpers
+// =============================================================================
+
+// pushSettings returns settings with push notifications on and the given providers.
+func pushSettings(providers ...conf.PushProviderConfig) *conf.Settings {
+	settings := &conf.Settings{}
+	settings.Notification.Push.Enabled = true
+	settings.Notification.Push.Providers = providers
+	return settings
+}
+
+// testShoutrrrConfig returns an enabled shoutrrr provider config with one URL.
+func testShoutrrrConfig(name, serviceURL string) conf.PushProviderConfig {
+	return conf.PushProviderConfig{Type: "shoutrrr", Enabled: true, Name: name, URLs: []string{serviceURL}}
 }
 
 // =============================================================================

@@ -1339,11 +1339,11 @@ func (p *AudioPipelineService) registerConsumersForSources(sourceIDs []string, s
 	}
 }
 
-// sourceNeedsReconfigure reports whether the running source's audio parameters
-// differ from the desired config, requiring a full reconfigure (stop + restart).
-// A zero SourceSampleRate in the desired config means the probe failed; treat
-// this as "unknown, keep current" to avoid restarting FFmpeg on transient
-// network failures.
+// sourceNeedsReconfigure reports whether the running source's type or audio
+// parameters differ from the desired config, requiring a full reconfigure (stop +
+// restart). An empty or unknown desired type is not a change. A zero
+// SourceSampleRate in the desired config means the probe failed; treat this as
+// "unknown, keep current" to avoid restarting FFmpeg on transient network failures.
 func sourceNeedsReconfigure(running *audiocore.AudioSource, desired *audiocore.SourceConfig) bool {
 	sourceSampleRateChanged := desired.SourceSampleRate != 0 &&
 		running.SourceSampleRate != desired.SourceSampleRate
@@ -1375,7 +1375,8 @@ func sourceNeedsReconfigure(running *audiocore.AudioSource, desired *audiocore.S
 	// transition (a probe blipping during an unrelated hot-reload) must NOT restart
 	// a healthy stream, which is the reconfigure churn this fix otherwise avoids.
 	estimateConfirmed := running.SourceSampleRateEstimated && !desired.SourceSampleRateEstimated
-	return running.SampleRate != desired.SampleRate ||
+	return running.Type != desired.Type.Or(running.Type) ||
+		running.SampleRate != desired.SampleRate ||
 		sourceSampleRateChanged ||
 		running.BitDepth != desired.BitDepth ||
 		running.Channels != desired.Channels ||
@@ -1577,9 +1578,11 @@ func (p *AudioPipelineService) reconfigureChangedSources(audioLevelChan chan aud
 			// the routes from the registry).
 			switch {
 			case sourceNeedsReconfigure(src, scm.config):
-				// Audio parameter change: full stop + restart.
-				log.Info("audio parameters changed, reconfiguring source",
+				// Type or audio parameter change: full stop + restart.
+				log.Info("type or audio parameters changed, reconfiguring source",
 					logger.String("source_id", src.ID),
+					logger.String("old_type", src.Type.String()),
+					logger.String("new_type", scm.config.Type.Or(src.Type).String()),
 					logger.Int("old_sample_rate", src.SampleRate),
 					logger.Int("new_sample_rate", scm.config.SampleRate),
 					logger.Int("old_bit_depth", src.BitDepth),

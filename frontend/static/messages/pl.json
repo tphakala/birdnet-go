@@ -574,6 +574,12 @@
         "cadenceOverloadedTitle": "To urządzenie nie nadąża z analizą dźwięku",
         "cadenceOverloadedMessage": "Uruchomienie {models, plural, one {# modelu} few {# modeli} many {# modeli} other {# modelu}} na {sources, plural, one {# źródle dźwięku} few {# źródłach dźwięku} many {# źródłach dźwięku} other {# źródła dźwięku}} przekracza zmierzoną wydajność tego urządzenia nawet bez nakładania, dlatego analiza może się opóźniać, a wykrycia mogą zostać pominięte. Włącz mniej modeli lub źródeł dźwięku albo wybierz szybszy wariant modelu."
       },
+      "push": {
+        "providerRejectedTitle": "Dostawca push nie został uruchomiony: {provider}",
+        "providerRejectedMessage": "Dostawca {provider} jest włączony, ale jego ustawienia zostały odrzucone, więc nie wysyła powiadomień. Powód: {reason}. Popraw je w Ustawienia > Powiadomienia > Kanały lub w pliku config.yaml.",
+        "messageRedirectedTitle": "Wiadomość push przekierowana: {provider}",
+        "messageRedirectedMessage": "Serwer dostawcy {provider} odpowiedział przekierowaniem, które nie jest realizowane, więc wiadomość mogła nie dotrzeć. Wpisz adres docelowy w Ustawienia > Powiadomienia > Kanały. Jeśli wiadomości mimo to docierają, możesz usunąć to powiadomienie."
+      },
       "storage": {
         "notPersistentTitle": "Dane zostaną utracone po ponownym utworzeniu kontenera",
         "notPersistentMessage": "Te ścieżki znajdują się w pamięci masowej, która jest usuwana po ponownym utworzeniu kontenera, na przykład przy aktualizacji obrazu: {paths}. Przypisz do nich wolumin lub katalog hosta w konfiguracji kontenera.",

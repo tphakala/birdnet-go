@@ -138,7 +138,8 @@ export default [
       'svelte/no-dynamic-slot-name': 'error',
       'svelte/no-object-in-text-mustaches': 'error',
       'svelte/no-useless-mustaches': 'error',
-      'svelte/prefer-class-directive': 'error',
+      // Svelte deprecated the class: directive in favor of the class attribute.
+      'svelte/prefer-class-directive': 'off',
       'svelte/prefer-style-directive': 'error',
       // Security rules
       ...security.configs.recommended.rules,

@@ -208,8 +208,10 @@ func (cb *PushCircuitBreaker) afterCall(err error) {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
 
-	if err == nil {
-		// Success - handle based on current state
+	// An unfollowed redirect counts as an answer: the server is up and may have
+	// accepted the message. Skipping it, like the cancellation below, would leave
+	// halfOpenRequests used up and block the provider in half-open for good.
+	if err == nil || isUnfollowedRedirect(err) {
 		cb.onSuccess()
 		return
 	}

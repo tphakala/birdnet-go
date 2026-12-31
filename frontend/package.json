@@ -93,7 +93,7 @@
     "@playwright/test": "^1.62.1",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
     "@tailwindcss/vite": "^4.3.1",
-    "@testing-library/jest-dom": "^7.0.0",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/svelte": "^5.4.2",
     "@testing-library/user-event": "^14.6.1",
     "@types/d3": "^7.4.3",
@@ -111,28 +111,28 @@
     "eslint-plugin-svelte": "^3.19.0",
     "husky": "^9.1.7",
     "jscpd": "^5.3.0",
-    "jsdom": "^30.1.0",
+    "jsdom": "^31.3.0",
     "lint-staged": "^17.5.1",
     "madge": "^8.0.0",
     "playwright": "^1.56.1",
     "postcss-html": "^2.0.0",
     "prettier": "^3.9.8",
     "prettier-plugin-svelte": "^4.1.1",
-    "stylelint": "^17.13.0",
-    "stylelint-config-standard": "^40.0.0",
+    "stylelint": "^18.3.0",
+    "stylelint-config-standard": "^41.1.0",
     "svelte": "^5.57.1",
     "svelte-check": "^4.7.7",
     "svelte-eslint-parser": "^1.8.0",
     "tailwindcss": "^4.2",
     "typescript": "^6.0.3",
-    "vite": "8.4.2",
+    "vite": "8.4.6",
     "vite-bundle-analyzer": "^1.3.8",
     "vitest": "^5.0.1",
     "vitest-browser-svelte": "^3.0.0"
   },
   "dependencies": {
     "@bybas/weather-icons": "^2.0.0",
-    "@lucide/svelte": "1.91.0",
+    "@lucide/svelte": "1.96.0",
     "@sentry/browser": "^10.75.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
@@ -146,6 +146,6 @@
     "svelte"
   ],
   "overrides": {
-    "fast-uri": "3.1.9"
+    "domutils": "4.1.2"
   }
 }

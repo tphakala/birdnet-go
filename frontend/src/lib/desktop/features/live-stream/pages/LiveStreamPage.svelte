@@ -712,7 +712,7 @@
   });
 
   // Promote queued detection labels when playhead catches up.
-  // Prefers hls.playingDate (accurate), falls back to seekable-based
+  // Prefers hls.playingDate, falls back to seekable-based
   // estimate for native HLS (Safari/iOS).
   $effect(() => {
     if (!audioElement) return;

@@ -787,18 +787,13 @@ func TestInitializeEnhancedProviders_SkipsDisabledAndBuildsEnabled(t *testing.T)
 	unsetRef := "${" + testPushSecretUnsetEnv + "}"
 	setRef := "${" + testPushSecretSetEnv + "}"
 
-	ntfy := conf.PushProviderConfig{
-		Type:    "shoutrrr",
-		Enabled: true,
-		Name:    testPushNtfyName,
-		URLs:    []string{testPushNtfyURL},
-	}
+	ntfy := testShoutrrrConfig(testPushNtfyName, testPushNtfyURL)
 
 	tests := []struct {
-		name          string
-		providers     []conf.PushProviderConfig
-		wantNames     []string
-		wantLogOutput bool
+		name         string
+		providers    []conf.PushProviderConfig
+		wantNames    []string
+		wantRejected []string
 	}{
 		{
 			name: "ntfy_enabled_with_disabled_slack_example",
@@ -832,9 +827,25 @@ func TestInitializeEnhancedProviders_SkipsDisabledAndBuildsEnabled(t *testing.T)
 			wantNames: []string{testPushWebhookName},
 		},
 		{
-			name:          "enabled_webhook_with_unset_secret",
-			providers:     []conf.PushProviderConfig{testBearerWebhookProvider(testPushWebhookName, true, unsetRef)},
-			wantLogOutput: true,
+			name:         "enabled_webhook_with_unset_secret",
+			providers:    []conf.PushProviderConfig{testBearerWebhookProvider(testPushWebhookName, true, unsetRef)},
+			wantRejected: []string{testPushWebhookName},
+		},
+		{
+			name: "enabled_webhook_with_invalid_template",
+			providers: []conf.PushProviderConfig{{
+				Type:      "webhook",
+				Enabled:   true,
+				Name:      testPushWebhookName,
+				Endpoints: []conf.WebhookEndpointConfig{{URL: testPushWebhookURL}},
+				Template:  "{{",
+			}},
+			wantRejected: []string{testPushWebhookName},
+		},
+		{
+			name:         "enabled_unknown_type_without_a_name",
+			providers:    []conf.PushProviderConfig{{Type: "Pushover", Enabled: true}},
+			wantRejected: []string{"pushover"},
 		},
 		{
 			name: "enabled_script_with_command",
@@ -853,21 +864,58 @@ func TestInitializeEnhancedProviders_SkipsDisabledAndBuildsEnabled(t *testing.T)
 			var buf bytes.Buffer
 			d := &pushDispatcher{log: logger.NewSlogLogger(&buf, logger.LogLevelWarn, time.UTC)}
 
-			settings := &conf.Settings{}
-			settings.Notification.Push.Enabled = true
-			settings.Notification.Push.Providers = tt.providers
-
-			built := d.initializeEnhancedProviders(settings, nil)
+			built, rejected := d.initializeEnhancedProviders(pushSettings(tt.providers...), nil)
 
 			gotNames := make([]string, 0, len(built))
 			for i := range built {
 				gotNames = append(gotNames, built[i].prov.GetName())
 			}
 			assert.ElementsMatch(t, tt.wantNames, gotNames)
-			if tt.wantLogOutput {
+
+			rejectedNames := make([]string, 0, len(rejected))
+			for _, r := range rejected {
+				rejectedNames = append(rejectedNames, r.name)
+				assert.NotEmpty(t, r.reason)
+			}
+			assert.ElementsMatch(t, tt.wantRejected, rejectedNames)
+			if len(tt.wantRejected) > 0 {
 				assert.NotEmpty(t, buf.String(), "an enabled misconfigured provider must log")
 			} else {
 				assert.Empty(t, buf.String(), "no warning or error output expected")
+			}
+		})
+	}
+}
+
+// TestInitializeEnhancedProviders_RejectionHidesWebhookURLCredentials verifies
+// that a webhook URL that cannot be parsed leaves no part of its password in the
+// rejection reason, which the notification bell shows, or in the log.
+func TestInitializeEnhancedProviders_RejectionHidesWebhookURLCredentials(t *testing.T) {
+	t.Parallel()
+
+	const firstPart, secondPart = "FAKEFIRST", "FAKESECOND"
+	for name, separator := range map[string]string{"slash": "/", "space": " "} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			d := &pushDispatcher{log: logger.NewSlogLogger(&buf, logger.LogLevelDebug, time.UTC)}
+			built, rejected := d.initializeEnhancedProviders(pushSettings(conf.PushProviderConfig{
+				Type:    "webhook",
+				Enabled: true,
+				Name:    testPushWebhookName,
+				Endpoints: []conf.WebhookEndpointConfig{{
+					// A host without a dot, so the scrubber takes no part of it for an e-mail address.
+					URL: "https://user:" + firstPart + separator + secondPart + "@localhost/x",
+				}},
+			}), nil)
+
+			require.Empty(t, built)
+			require.Len(t, rejected, 1)
+			for _, text := range []string{rejected[0].reason, buf.String()} {
+				assert.Contains(t, text, "endpoint 1: URL cannot be parsed")
+				assert.NotContains(t, text, firstPart)
+				assert.NotContains(t, text, secondPart)
 			}
 		})
 	}

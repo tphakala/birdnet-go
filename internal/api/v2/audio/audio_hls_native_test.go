@@ -20,6 +20,7 @@ import (
 	"github.com/tphakala/go-hls/aachls"
 
 	"github.com/tphakala/birdnet-go/internal/api/v2/apitest"
+	"github.com/tphakala/birdnet-go/internal/audiocore"
 	"github.com/tphakala/birdnet-go/internal/audiocore/engine"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/testutil"
@@ -633,18 +634,9 @@ func TestWaitForHLSPlaylistDispatchesOnNative(t *testing.T) {
 // live stream built on them must be cancelled and unregistered instead of
 // serving stale segments until the container restarts.
 func TestNativeStreamIsDroppedWhenRouterRemovesRoutes(t *testing.T) {
-	h, _ := newNativeTestHandler(t)
-	eng := engine.New(t.Context(), &engine.Config{}, nil)
-	t.Cleanup(eng.Stop)
-	h.Engine.Store(eng)
-	const sourceID = "native_restart_src"
-
-	stream, err := h.createNativeHLSStream(sourceID)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		stream.cancel()
-		_ = removeStreamFromManager(sourceID)
-	})
+	// Not in the registry either, as after the source has been removed.
+	h, stream := newStreamForSource(t, "")
+	eng, sourceID := h.Engine.Load(), stream.SourceID
 	require.True(t, eng.Router().HasConsumers(sourceID), "the stream must have registered its route")
 
 	eng.Router().RemoveAllRoutes(sourceID)
@@ -657,4 +649,76 @@ func TestNativeStreamIsDroppedWhenRouterRemovesRoutes(t *testing.T) {
 		_, registered := hlsMgr.streams[sourceID]
 		return !registered
 	}, testutil.DefaultTestTimeout, 10*time.Millisecond, "the cancelled stream must be unregistered")
+}
+
+// newStreamForSource registers a source of the given type and creates its live
+// stream. An empty type leaves the source out of the registry.
+func newStreamForSource(t *testing.T, sourceType audiocore.SourceType) (*Handler, *HLSStreamInfo) {
+	t.Helper()
+
+	h, _ := newNativeTestHandler(t)
+	eng := engine.New(t.Context(), &engine.Config{}, nil)
+	t.Cleanup(eng.Stop)
+	h.Engine.Store(eng)
+
+	sourceID := "native_" + string(sourceType)
+	if sourceType != "" {
+		_, err := eng.Registry().Register(&audiocore.SourceConfig{
+			ID:               sourceID,
+			DisplayName:      "test source",
+			Type:             sourceType,
+			ConnectionString: "test://" + string(sourceType),
+			SampleRate:       nativeTestRate,
+			BitDepth:         conf.BitDepth,
+			Channels:         nativeTestChannels,
+		})
+		require.NoError(t, err)
+	}
+
+	stream, err := h.createNativeHLSStream(sourceID)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		// Out of the manager first, so that the context watcher leaves the
+		// cleanup to this goroutine.
+		_ = removeStreamFromManager(sourceID)
+		cleanupStream(stream, sourceID)
+	})
+	return h, stream
+}
+
+// TestCreateNativeHLSStreamWithoutEngine covers a stream requested before the
+// audio engine exists, which has to be an error and not a panic.
+func TestCreateNativeHLSStreamWithoutEngine(t *testing.T) {
+	h, _ := newNativeTestHandler(t)
+
+	stream, err := h.createNativeHLSStream("native_src")
+	require.Error(t, err)
+	assert.Nil(t, stream)
+}
+
+// TestNativeStreamDeclaresLostAudio pins that a loss breaks the timeline of the
+// live stream, which keeps the published times right. An HLS source gets no
+// more room than any other: its audio is paced before it gets here.
+func TestNativeStreamDeclaresLostAudio(t *testing.T) {
+	_, stream := newStreamForSource(t, audiocore.SourceTypeHLS)
+
+	// Steady audio that stops for 5 s halfway through.
+	const (
+		chunkLength = 100 * time.Millisecond
+		chunks      = 100
+		loss        = 5 * time.Second
+	)
+	silence := make([]byte, nativeTestRate/int(time.Second/chunkLength)*nativeHLSBytesPerSample)
+	captured := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	for i := range chunks {
+		if i == chunks/2 {
+			captured = captured.Add(loss)
+		}
+		require.NoError(t, stream.mux.Write(silence, captured))
+		captured = captured.Add(chunkLength)
+	}
+
+	// A break is counted when the segment after it is cut, which Close does.
+	require.NoError(t, stream.mux.Close())
+	assert.Equal(t, uint64(1), stream.mux.Stats().Discontinuities)
 }

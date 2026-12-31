@@ -574,6 +574,12 @@
         "cadenceOverloadedTitle": "This device cannot keep up with audio analysis",
         "cadenceOverloadedMessage": "Running {models, plural, one {# model} other {# models}} on {sources, plural, one {# audio source} other {# audio sources}} exceeds the measured capacity of this device even without overlap, so analysis can fall behind and detections can be missed. Enable fewer models or audio sources, or choose a faster model variant."
       },
+      "push": {
+        "providerRejectedTitle": "Push provider not started: {provider}",
+        "providerRejectedMessage": "{provider} is switched on, but its settings were rejected, so it sends no notifications. Reason: {reason}. Correct it in Settings > Notifications > Channels or in config.yaml.",
+        "messageRedirectedTitle": "Push message redirected: {provider}",
+        "messageRedirectedMessage": "The server for {provider} answered with a redirect that is not followed, so the message may not have arrived. Enter the final address in Settings > Notifications > Channels. If messages still arrive, you can delete this notice."
+      },
       "storage": {
         "notPersistentTitle": "Data will be lost when the container is recreated",
         "notPersistentMessage": "These paths are on storage that is deleted when the container is recreated, for example on an image update: {paths}. Map a volume or a host directory to them in your container configuration.",

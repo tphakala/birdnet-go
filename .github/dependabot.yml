@@ -20,11 +20,6 @@ updates:
       # the binding. Newer bindings are held for a manual lockstep upgrade.
       - dependency-name: "github.com/yalue/onnxruntime_go"
         versions: [">=1.39.0"]
-      # shoutrrr v0.25.0 rejects Gotify client tokens and fails sends that end
-      # in a redirect or a non-2xx reply. Held until notification setups that
-      # rely on the old behavior are handled.
-      - dependency-name: "github.com/nicholas-fedor/shoutrrr"
-        versions: [">=0.25.0"]
       # tzf v1.2.5 requires tzf-dist v0.0.2026-c-fix1, and tzf-dist
       # v0.0.2026-f drops symbols tzf v1.2.5 still uses, so the build breaks.
       # tzf pulls the data version it needs; upgrade tzf instead of tzf-dist.
@@ -38,7 +33,11 @@ updates:
           - patch
 
   - package-ecosystem: github-actions
-    directory: /
+    # "/" covers .github/workflows but not the composite actions, which each
+    # have an action.yml in a directory of their own.
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
     labels:
@@ -81,6 +80,14 @@ updates:
           - "typescript-eslint"
           - "svelte-eslint-parser"
           - "@vitest/eslint-plugin"
+      stylelint:
+        # stylelint-config-standard majors need the matching stylelint major, and
+        # npm does not enforce it here (legacy-peer-deps in frontend/.npmrc).
+        # postcss-html is only used as stylelint's customSyntax for .svelte files.
+        patterns:
+          - "stylelint"
+          - "stylelint-*"
+          - "postcss-html"
       vite:
         # Listed before svelte so @sveltejs/vite-plugin-svelte lands here.
         # vite-plugin-svelte majors track vite majors (v6 needs vite ^6||^7,

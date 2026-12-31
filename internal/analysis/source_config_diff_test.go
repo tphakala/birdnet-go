@@ -90,6 +90,40 @@ func TestSourceNeedsReconfigure(t *testing.T) {
 			expected: false,
 		},
 		{
+			// Both types accept the same URL, so an edit of the type alone reaches
+			// the diff.
+			name: "stream type changed",
+			running: &audiocore.AudioSource{
+				Type: audiocore.SourceTypeHTTP, SampleRate: 48000, BitDepth: 16, Channels: 1,
+			},
+			desired: &audiocore.SourceConfig{
+				Type: audiocore.SourceTypeHLS, SampleRate: 48000, BitDepth: 16, Channels: 1,
+			},
+			expected: true,
+		},
+		{
+			// The registry holds the detected type, which an empty desired type can
+			// never match.
+			name: "empty desired type keeps the current type",
+			running: &audiocore.AudioSource{
+				Type: audiocore.SourceTypeHTTP, SampleRate: 48000, BitDepth: 16, Channels: 1,
+			},
+			desired: &audiocore.SourceConfig{
+				SampleRate: 48000, BitDepth: 16, Channels: 1,
+			},
+			expected: false,
+		},
+		{
+			name: "unknown desired type keeps the current type",
+			running: &audiocore.AudioSource{
+				Type: audiocore.SourceTypeHTTP, SampleRate: 48000, BitDepth: 16, Channels: 1,
+			},
+			desired: &audiocore.SourceConfig{
+				Type: audiocore.SourceTypeUnknown, SampleRate: 48000, BitDepth: 16, Channels: 1,
+			},
+			expected: false,
+		},
+		{
 			name: "sample rate changed",
 			running: &audiocore.AudioSource{
 				SampleRate: 48000,

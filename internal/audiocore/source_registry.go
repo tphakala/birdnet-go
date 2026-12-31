@@ -337,14 +337,15 @@ func (r *SourceRegistry) UpdateAudioParams(sourceID string, sampleRate, bitDepth
 	return true
 }
 
-// SyncReconfiguredParams updates the registry entry's mode, transport, and probed
-// source-shape fields after an in-place reconfigure. Register writes these once at
+// SyncReconfiguredParams updates the registry entry's type, mode, transport, and
+// probed source-shape fields after an in-place reconfigure. Register writes these once at
 // add time and ReconfigureSource does not re-register, so without this the registry
 // keeps the values captured when the source was first added. Because
 // sourceNeedsReconfigure diffs the desired config against the registry entry, a
 // stale entry makes a change to only these fields re-trigger on every subsequent
 // reconfigure and restart the stream indefinitely; quiet-hours resume (which
 // rebuilds the stream config from the registry) would also use the old values.
+// An empty or unknown sourceType keeps the current type.
 // transport is stored EXACTLY as the caller passes it (the pipeline's desired
 // value, matching what Register stores), NOT re-resolved to the engine default:
 // buildSourceConfigsWithModels leaves it empty for non-RTSP stream types, so
@@ -354,13 +355,14 @@ func (r *SourceRegistry) UpdateAudioParams(sourceID string, sampleRate, bitDepth
 // "desired != 0" guard in sourceNeedsReconfigure. It does not notify; the caller's following
 // UpdateAudioParams emits the SourceReconfigured event with the fully updated
 // snapshot.
-func (r *SourceRegistry) SyncReconfiguredParams(sourceID, channelMode, mediaMode, transport string, sourceSampleRate, sourceChannels int, sourceSampleRateEstimated bool) bool {
+func (r *SourceRegistry) SyncReconfiguredParams(sourceID string, sourceType SourceType, channelMode, mediaMode, transport string, sourceSampleRate, sourceChannels int, sourceSampleRateEstimated bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	src, ok := r.sources[sourceID]
 	if !ok {
 		return false
 	}
+	src.Type = sourceType.Or(src.Type)
 	src.ChannelMode = channelMode
 	src.MediaMode = mediaMode
 	src.Transport = transport

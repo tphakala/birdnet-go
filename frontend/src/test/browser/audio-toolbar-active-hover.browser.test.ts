@@ -1,7 +1,7 @@
 /**
  * Browser Mode Test: an active toolbar button gets its own hover colour
  *
- * jsdom does not compute cascade specificity, so only a real browser shows
+ * jsdom does not apply :hover from pointer events, so only a real browser shows
  * whether the generic hover rule outranks the active rule and leaves white text
  * on the grey hover background. The active button must hover to the primary
  * hover colour instead.

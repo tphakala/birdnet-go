@@ -279,10 +279,11 @@ func (w *WebhookProvider) ValidateConfig() error {
 	return nil
 }
 
-// validateEndpoint validates a single webhook endpoint configuration.
+// validateEndpoint validates a single webhook endpoint configuration. Its messages
+// count the endpoints from 1, as rejected service URLs and the config warnings do.
 func (w *WebhookProvider) validateEndpoint(index int, endpoint *WebhookEndpoint) error {
 	if endpoint.URL == "" {
-		return errors.Newf("endpoint %d: URL is required", index).Component("notification").Category(errors.CategoryConfiguration).Build()
+		return errors.Newf("endpoint %d: URL is required", index+1).Component("notification").Category(errors.CategoryConfiguration).Build()
 	}
 
 	if err := w.validateAndNormalizeMethod(index, endpoint); err != nil {
@@ -294,7 +295,7 @@ func (w *WebhookProvider) validateEndpoint(index int, endpoint *WebhookEndpoint)
 	}
 
 	if endpoint.Timeout < 0 {
-		return errors.Newf("endpoint %d: timeout must be >= 0", index).Component("notification").Category(errors.CategoryConfiguration).Build()
+		return errors.Newf("endpoint %d: timeout must be >= 0", index+1).Component("notification").Category(errors.CategoryConfiguration).Build()
 	}
 
 	if err := validateResolvedWebhookAuth(&endpoint.Auth); err != nil {
@@ -313,7 +314,7 @@ func (w *WebhookProvider) validateAndNormalizeMethod(index int, endpoint *Webhoo
 	endpoint.Method = method
 
 	if method != http.MethodPost && method != http.MethodPut && method != http.MethodPatch {
-		return errors.Newf("endpoint %d: method must be POST, PUT, or PATCH, got %s", index, method).Component("notification").Category(errors.CategoryConfiguration).Build()
+		return errors.Newf("endpoint %d: method must be POST, PUT, or PATCH, got %s", index+1, method).Component("notification").Category(errors.CategoryConfiguration).Build()
 	}
 	return nil
 }
@@ -322,13 +323,15 @@ func (w *WebhookProvider) validateAndNormalizeMethod(index int, endpoint *Webhoo
 func validateEndpointURL(index int, urlStr string) error {
 	u, err := url.Parse(urlStr)
 	if err != nil {
-		return errors.New(err).Component("notification").Category(errors.CategoryConfiguration).Context("endpoint_index", index).Context("operation", "parse_url").Build()
+		// The parse error is left out: it quotes parts of the URL, which can hold a
+		// password, in a form that privacy.ScrubMessage does not recognize.
+		return errors.Newf("endpoint %d: URL cannot be parsed, check the http:// or https:// at its start, the host and the port, and percent-encode spaces and special characters in the user name, password and path", index+1).Component("notification").Category(errors.CategoryConfiguration).Context("operation", "parse_url").Build()
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return errors.Newf("endpoint %d: URL scheme must be http or https, got %s", index, u.Scheme).Component("notification").Category(errors.CategoryConfiguration).Build()
+		return errors.Newf("endpoint %d: URL scheme must be http or https, got %s", index+1, u.Scheme).Component("notification").Category(errors.CategoryConfiguration).Build()
 	}
 	if u.Host == "" {
-		return errors.Newf("endpoint %d: URL host is required", index).Component("notification").Category(errors.CategoryConfiguration).Build()
+		return errors.Newf("endpoint %d: URL host is required", index+1).Component("notification").Category(errors.CategoryConfiguration).Build()
 	}
 	return nil
 }

@@ -1,7 +1,7 @@
 <!-- Species Selector - Modern UX Component -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { createEventDispatcher, onDestroy } from 'svelte';
+  import { onDestroy } from 'svelte';
   import { cn } from '$lib/utils/cn.js';
   import { generateId } from '$lib/utils/uuid';
   import { X, Trash2, Plus, Search, TriangleAlert, Check } from '@lucide/svelte';
@@ -21,6 +21,8 @@
     disabled?: boolean;
     loading?: boolean;
     emptyText?: string;
+    // Called with the ids of the new selection; the parent owns the selected prop
+    onChange?: (_selected: string[]) => void;
     // Snippet for custom species display
     speciesDisplay?: Snippet<[Species]>;
   }
@@ -39,14 +41,9 @@
     disabled = false,
     loading = false,
     emptyText = 'No species found',
+    onChange,
     speciesDisplay,
   }: Props = $props();
-
-  const dispatch = createEventDispatcher<{
-    change: { selected: string[] };
-    add: { species: Species };
-    remove: { species: Species };
-  }>();
 
   // Component state
   let searchQuery = $state('');
@@ -153,23 +150,17 @@
     const isSelected = selected.includes(species.id);
 
     if (isSelected) {
-      const newSelected = selected.filter(id => id !== species.id);
-      dispatch('change', { selected: newSelected });
-      dispatch('remove', { species });
+      onChange?.(selected.filter(id => id !== species.id));
     } else {
       if (maxSelections && selected.length >= maxSelections) return;
 
-      const newSelected = [...selected, species.id];
-      dispatch('change', { selected: newSelected });
-      dispatch('add', { species });
+      onChange?.([...selected, species.id]);
     }
   }
 
   function removeSpecies(species: Species) {
     if (disabled) return;
-    const newSelected = selected.filter(id => id !== species.id);
-    dispatch('change', { selected: newSelected });
-    dispatch('remove', { species });
+    onChange?.(selected.filter(id => id !== species.id));
   }
 
   function clearSearch() {
@@ -178,7 +169,7 @@
 
   function clearAll() {
     if (disabled) return;
-    dispatch('change', { selected: [] });
+    onChange?.([]);
   }
 
   // Close dropdown when clicking outside

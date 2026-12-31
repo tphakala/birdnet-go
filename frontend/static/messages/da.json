@@ -574,6 +574,12 @@
         "cadenceOverloadedTitle": "Denne enhed kan ikke følge med lydanalysen",
         "cadenceOverloadedMessage": "At køre {models, plural, one {# model} other {# modeller}} på {sources, plural, one {# lydkilde} other {# lydkilder}} overstiger denne enheds målte kapacitet selv uden overlap, så analysen kan komme bagud, og detektioner kan gå tabt. Aktivér færre modeller eller lydkilder, eller vælg en hurtigere modelvariant."
       },
+      "push": {
+        "providerRejectedTitle": "Push-udbyder ikke startet: {provider}",
+        "providerRejectedMessage": "{provider} er slået til, men indstillingerne blev afvist, så der sendes ingen notifikationer. Årsag: {reason}. Ret det under Indstillinger > Notifikationer > Kanaler eller i config.yaml.",
+        "messageRedirectedTitle": "Push-besked omdirigeret: {provider}",
+        "messageRedirectedMessage": "Serveren for {provider} svarede med en omdirigering, som ikke følges, så beskeden er måske ikke nået frem. Angiv den endelige adresse under Indstillinger > Notifikationer > Kanaler. Hvis beskederne stadig når frem, kan du slette denne notifikation."
+      },
       "storage": {
         "notPersistentTitle": "Data går tabt, når containeren genoprettes",
         "notPersistentMessage": "Disse stier ligger på lagerplads, der slettes, når containeren genoprettes, for eksempel ved en opdatering af image: {paths}. Tilknyt et volumen eller en værtsmappe til dem i din containerkonfiguration.",

@@ -477,6 +477,10 @@ export type TranslationKey =
   | 'notifications.content.analysis.cadenceCappedMessage' // params: models, sources, configured, effective
   | 'notifications.content.analysis.cadenceOverloadedTitle'
   | 'notifications.content.analysis.cadenceOverloadedMessage' // params: models, sources
+  | 'notifications.content.push.providerRejectedTitle' // params: provider
+  | 'notifications.content.push.providerRejectedMessage' // params: provider, reason
+  | 'notifications.content.push.messageRedirectedTitle' // params: provider
+  | 'notifications.content.push.messageRedirectedMessage' // params: provider
   | 'notifications.content.storage.notPersistentTitle'
   | 'notifications.content.storage.notPersistentMessage' // params: paths
   | 'notifications.content.storage.anonymousVolumeTitle'
@@ -4907,6 +4911,13 @@ export type TranslationParams = {
     models: string | number;
     sources: string | number;
   };
+  'notifications.content.push.providerRejectedTitle': { provider: string | number };
+  'notifications.content.push.providerRejectedMessage': {
+    provider: string | number;
+    reason: string | number;
+  };
+  'notifications.content.push.messageRedirectedTitle': { provider: string | number };
+  'notifications.content.push.messageRedirectedMessage': { provider: string | number };
   'notifications.content.storage.notPersistentMessage': { paths: string | number };
   'notifications.content.storage.anonymousVolumeMessage': { paths: string | number };
   'notifications.content.openvinoGpu.movedPartialMessage': { models: string | number };

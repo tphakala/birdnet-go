@@ -225,7 +225,7 @@
     <div class="grow"></div>
 
     <!-- Species toggle: expands the chip selector; shows the current count. Only rendered when a
-         chart in the active tab filters by species — a permanently-disabled toggle showing a
+         chart in the active tab filters by species: a permanently-disabled toggle showing a
          selection count that is silently ignored is confusing, so the control is dropped entirely
          rather than shown disabled (see the "not applicable" note below instead). -->
     {#if speciesApplicable}
@@ -277,7 +277,7 @@
           loading={loadingSpecies}
           emptyText={t('analytics.advanced.noSpeciesFound')}
           className="w-full"
-          on:change={e => onParamsChange({ species: e.detail.selected })}
+          onChange={selected => onParamsChange({ species: selected })}
         >
           {#snippet speciesDisplay(species)}
             <div class="flex items-center justify-between gap-2">

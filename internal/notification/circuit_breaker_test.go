@@ -2,6 +2,7 @@ package notification
 
 import (
 	"context"
+	"net/url"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -364,5 +365,31 @@ func TestCircuitBreaker_ContextCancellation(t *testing.T) {
 		// Context cancellation should NOT count as provider failure (it's client-side)
 		assert.Equal(t, 0, cb.Failures(),
 			"context cancellation (client-side) should not count as provider failure")
+	})
+}
+
+// TestCircuitBreaker_UnfollowedRedirectClosesHalfOpen verifies that an answer
+// with an unfollowed redirect ends the recovery test instead of blocking the
+// provider in half-open.
+func TestCircuitBreaker_UnfollowedRedirectClosesHalfOpen(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		config := CircuitBreakerConfig{MaxFailures: 1, Timeout: time.Minute, HalfOpenMaxRequests: 1}
+		cb := newTestCircuitBreaker(t, config)
+
+		send := func(result error) error {
+			return cb.Call(t.Context(), func(context.Context) error { return result })
+		}
+
+		openCircuitBreaker(t, cb, config.MaxFailures)
+		assertCircuitState(t, cb, StateOpen)
+		time.Sleep(config.Timeout) // instant with synctest
+
+		redirect := &url.Error{Op: "Post", URL: "https://example.invalid", Err: errors.NewStd(shoutrrrRedirectRefused + ": other host")}
+		require.ErrorIs(t, send(redirect), redirect)
+
+		assertCircuitState(t, cb, StateClosed)
+		assert.NoError(t, send(nil), "the provider must keep working after the recovery test")
 	})
 }

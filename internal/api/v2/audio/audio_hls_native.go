@@ -57,8 +57,8 @@ const (
 	// nativeHLSBytesPerSample it is 5.4 seconds of audio.
 	//
 	// The depth only has to cover the encoder falling behind, and it does not
-	// fall behind: encoding costs about 2.5 ms of CPU per second of audio, so
-	// this is roughly a 2000x margin over the steady state and still absorbs a
+	// fall behind: encoding costs about 2.5 ms of CPU per second of audio, so this
+	// is a margin of about 2000x over the steady state and still absorbs a
 	// multi-second scheduling stall on a loaded ARM board. Depth past that is
 	// unusable rather than merely unnecessary. A live listener sits about 4
 	// seconds behind the edge (hls.js keeps liveSyncDurationCount segments of
@@ -134,13 +134,11 @@ func closeNativeMux(sourceID string, stream *HLSStreamInfo) {
 
 // closeNativeMuxGuarded closes the muxer, containing a panic from the encoder.
 //
-// Close flushes the encoder tail, which runs the same codec code that may have
-// just panicked. Without this the recover() on the feed goroutine would only
-// move the crash: it cancels the stream, teardown reaches Close on a DIFFERENT
-// goroutine (the context watcher, or the inactivity sweep), the flush re-enters
-// the corrupt state, and that second panic is unrecovered. The process dies
-// anyway, one hop later, which is exactly what the feed's recover exists to
-// prevent.
+// Close flushes the encoder tail and releases the encoder, which runs codec code
+// on whatever goroutine tears the stream down (the context watcher, or the
+// inactivity sweep). The feed goroutine's recover() does not cover those, so a
+// panic there would take the process down. go-hls skips the flush once a write
+// has failed or panicked, but the first panic can just as well be in the flush.
 func closeNativeMuxGuarded(sourceID string, stream *HLSStreamInfo) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -478,9 +476,10 @@ func (c *Handler) handleNativeWriteError(
 
 // serveNativePlaylist writes the muxer's current media playlist.
 //
-// There is no PDT rewriting: go-hls anchors program-date-time to the capture
-// timestamp of each segment's first sample, so it is already correct when
-// rendered and there is nothing to correct after the fact.
+// There is no PDT rewriting: go-hls takes program-date-time from the capture
+// timestamps, so there is nothing to correct after the fact. The timestamps are
+// the times at which the audio was delivered. For an HLS source that is later
+// than the sound by the delay of the source, often several of its segments.
 func (c *Handler) serveNativePlaylist(ctx echo.Context, sourceID string, stream *HLSStreamInfo) error {
 	c.setHLSHeaders(ctx)
 	ctx.Response().Header().Set("Content-Type", "application/vnd.apple.mpegurl")
@@ -531,12 +530,11 @@ func (c *Handler) checkNativeStreamFreshness(sourceID string, stats *hls.Stats) 
 			logger.String("newest_segment_age", age.Round(time.Second).String()),
 			logger.String("stale_threshold", staleAfter.String()),
 			logger.Uint64("segments_cut", stats.Segments),
-			// Both of these separate a source that has genuinely stopped from
-			// one that is merely running slow. Drift grows without bound while
-			// a source delivers less audio than real time, and a rising
-			// discontinuity count means the muxer has already been re-anchoring
-			// the timeline. Without them a stall warning says only that
-			// segments stopped, not why.
+			// These two help to tell a source that has stopped from one that is
+			// losing audio. A rising discontinuity count means that audio is lost
+			// or very late, or that the clock was stepped. Drift is what the muxer
+			// absorbed without a break: clock differences, losses and delays it
+			// did not declare, and audio that arrived ahead of its time.
 			logger.String("drift_correction", stats.DriftCorrection.Round(time.Millisecond).String()),
 			logger.Uint64("discontinuities", stats.Discontinuities),
 			logger.Bool("encode_failed", stats.Failed))

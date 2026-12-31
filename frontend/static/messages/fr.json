@@ -574,6 +574,12 @@
         "cadenceOverloadedTitle": "Cet appareil ne peut pas suivre l'analyse audio",
         "cadenceOverloadedMessage": "L'exécution de {models, plural, one {# modèle} other {# modèles}} sur {sources, plural, one {# source audio} other {# sources audio}} dépasse la capacité mesurée de cet appareil même sans chevauchement, l'analyse peut donc prendre du retard et des détections peuvent être manquées. Activez moins de modèles ou de sources audio, ou choisissez une variante de modèle plus rapide."
       },
+      "push": {
+        "providerRejectedTitle": "Fournisseur push non démarré : {provider}",
+        "providerRejectedMessage": "{provider} est activé, mais ses paramètres ont été refusés, donc aucune notification n'est envoyée. Raison : {reason}. Corrigez-les dans Paramètres > Notifications > Canaux ou dans config.yaml.",
+        "messageRedirectedTitle": "Message push redirigé : {provider}",
+        "messageRedirectedMessage": "Le serveur de {provider} a répondu par une redirection qui n'est pas suivie, donc le message n'est peut-être pas arrivé. Saisissez l'adresse finale dans Paramètres > Notifications > Canaux. Si les messages arrivent quand même, vous pouvez supprimer cet avis."
+      },
       "storage": {
         "notPersistentTitle": "Les données seront perdues lorsque le conteneur sera recréé",
         "notPersistentMessage": "Ces chemins se trouvent sur un stockage supprimé lorsque le conteneur est recréé, par exemple lors d'une mise à jour de l'image : {paths}. Associez-leur un volume ou un répertoire de l'hôte dans la configuration de votre conteneur.",

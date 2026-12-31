@@ -574,6 +574,12 @@
         "cadenceOverloadedTitle": "Toto zařízení nestíhá analýzu zvuku",
         "cadenceOverloadedMessage": "Spuštění {models, plural, one {# modelu} few {# modelů} many {# modelu} other {# modelů}} na {sources, plural, one {# zvukovém zdroji} few {# zvukových zdrojích} many {# zvukového zdroje} other {# zvukových zdrojích}} překračuje změřenou kapacitu tohoto zařízení i bez překryvu, proto se analýza může zpožďovat a detekce mohou být vynechány. Povolte méně modelů nebo zvukových zdrojů, nebo zvolte rychlejší variantu modelu."
       },
+      "push": {
+        "providerRejectedTitle": "Poskytovatel push oznámení nebyl spuštěn: {provider}",
+        "providerRejectedMessage": "Poskytovatel {provider} je zapnutý, ale jeho nastavení bylo odmítnuto, takže neodesílá žádná oznámení. Důvod: {reason}. Opravte ho v Nastavení > Upozornění > Kanály nebo v souboru config.yaml.",
+        "messageRedirectedTitle": "Push zpráva byla přesměrována: {provider}",
+        "messageRedirectedMessage": "Server poskytovatele {provider} odpověděl přesměrováním, které se nenásleduje, takže zpráva možná nedorazila. Zadejte konečnou adresu v Nastavení > Upozornění > Kanály. Pokud zprávy přesto přicházejí, můžete toto upozornění smazat."
+      },
       "storage": {
         "notPersistentTitle": "Data budou ztracena při opětovném vytvoření kontejneru",
         "notPersistentMessage": "Tyto cesty jsou na úložišti, které se při opětovném vytvoření kontejneru smaže, například při aktualizaci image: {paths}. Namapujte na ně svazek nebo adresář hostitele v konfiguraci kontejneru.",

@@ -574,6 +574,12 @@
         "cadenceOverloadedTitle": "Toto zariadenie nestíha analýzu zvuku",
         "cadenceOverloadedMessage": "Spustenie {models, plural, one {# modelu} few {# modelov} many {# modelu} other {# modelov}} na {sources, plural, one {# zvukovom zdroji} few {# zvukových zdrojoch} many {# zvukového zdroja} other {# zvukových zdrojoch}} prekračuje nameranú kapacitu tohto zariadenia aj bez prekrytia, preto môže analýza zaostávať a detekcie môžu byť vynechané. Povoľte menej modelov alebo zvukových zdrojov, alebo zvoľte rýchlejší variant modelu."
       },
+      "push": {
+        "providerRejectedTitle": "Poskytovateľ push upozornení nebol spustený: {provider}",
+        "providerRejectedMessage": "Poskytovateľ {provider} je zapnutý, ale jeho nastavenia boli odmietnuté, takže neodosiela žiadne upozornenia. Dôvod: {reason}. Opravte ich v Nastavenia > Upozornenia > Kanály alebo v súbore config.yaml.",
+        "messageRedirectedTitle": "Push správa bola presmerovaná: {provider}",
+        "messageRedirectedMessage": "Server poskytovateľa {provider} odpovedal presmerovaním, ktoré sa nenasleduje, takže správa možno nedorazila. Zadajte konečnú adresu v Nastavenia > Upozornenia > Kanály. Ak správy aj tak prichádzajú, môžete toto upozornenie odstrániť."
+      },
       "storage": {
         "notPersistentTitle": "Dáta sa stratia pri opätovnom vytvorení kontajnera",
         "notPersistentMessage": "Tieto cesty sú v úložisku, ktoré sa pri opätovnom vytvorení kontajnera odstráni, napríklad pri aktualizácii obrazu: {paths}. Namapujte na ne zväzok alebo adresár hostiteľa v konfigurácii kontajnera.",
