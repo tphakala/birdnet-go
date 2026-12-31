@@ -44,6 +44,7 @@ All pages live under the `/ui/` prefix. `/` redirects to `/ui/dashboard` on the 
 | `/ui/system/health`             | `system-health`          | `views/SystemHealth`                        | Server-side auth                                                                |
 | `/ui/settings`                  | `settings`               | `views/Settings`                            | Server-side auth; shows the `main` section without redirecting                  |
 | `/ui/settings/analysis`         | `settings`               | `views/Settings`                            | Server-side auth                                                                |
+| `/ui/settings/gpu`              | `settings`               | `views/Settings`                            | Server-side auth; needs an optional GPU worker                                  |
 | `/ui/settings/main`             | `settings`               | `views/Settings`                            | Server-side auth                                                                |
 | `/ui/settings/userinterface`    | `settings`               | `views/Settings`                            | Server-side auth                                                                |
 | `/ui/settings/audio`            | `settings`               | `views/Settings`                            | Server-side auth                                                                |

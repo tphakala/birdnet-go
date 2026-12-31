@@ -1,15 +1,14 @@
 {
   "gpuDrive": {
-    "remote": "Zdalne GPU",
+    "remote": "Proces GPU",
     "mode": "Tryb",
-    "container": "Kontener",
     "card": "Cała karta GPU",
     "gpuTime": "Inferencja GPU",
     "last": "Ostatnie wykonanie",
     "fallback": "Przejścia na CPU",
     "recovery": "Powroty na GPU",
     "queue": "Kolejka klienta",
-    "latency": "Czas łączny",
+    "latency": "Opóźnienie całkowite",
     "load": "Obciążenie i temperatura",
     "help": "Zmiany obowiązują od następnego okna audio. Po wyłączeniu akceleracji analizę przejmuje CPU.",
     "stale": "Brak świeżego audio",
@@ -23,7 +22,12 @@
     "defaults": "Przywróć domyślne",
     "save": "Zapisz ustawienia",
     "invalid": "Wpisz liczby całkowite z podanych zakresów.",
-    "metrics": "Bieżąca wydajność"
+    "metrics": "Bieżąca wydajność",
+    "issueConfig": "Nie udało się odczytać zapisanych ustawień GPU, dlatego działa CPU. Zapisz nowe ustawienia, aby ponownie włączyć GPU.",
+    "issueWorker": "Proces GPU nie odpowiada. Do czasu jego powrotu obliczenia przejął CPU.",
+    "issueCpu": "Inferencja na CPU nie powiodła się dla ostatniego okna audio.",
+    "loadFailed": "Nie udało się wczytać stanu GPU.",
+    "notConfigured": "Dla aktywnego modelu nie skonfigurowano procesu GPU."
   },
   "common": {
     "loading": "Ładowanie...",

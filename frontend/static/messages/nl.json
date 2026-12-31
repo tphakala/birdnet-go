@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "Externe GPU",
+    "remote": "GPU-proces",
     "mode": "Modus",
-    "container": "Hele container",
     "card": "Gehele GPU",
     "gpuTime": "GPU-inferentie",
     "last": "Laatste uitvoering",
@@ -23,7 +22,12 @@
     "defaults": "Standaardwaarden herstellen",
     "save": "Instellingen opslaan",
     "invalid": "Voer gehele getallen in binnen de aangegeven bereiken.",
-    "metrics": "Actuele prestaties"
+    "metrics": "Actuele prestaties",
+    "issueConfig": "De opgeslagen GPU-instellingen konden niet worden gelezen, dus de CPU wordt gebruikt. Sla nieuwe instellingen op om de GPU weer in te schakelen.",
+    "issueWorker": "Het GPU-proces reageert niet. De CPU neemt het over totdat het is hersteld.",
+    "issueCpu": "CPU-inferentie is mislukt voor het laatste audiovenster.",
+    "loadFailed": "De GPU-status kon niet worden geladen.",
+    "notConfigured": "Er is geen GPU-proces geconfigureerd voor het actieve model."
   },
   "common": {
     "loading": "Inlezen ...",

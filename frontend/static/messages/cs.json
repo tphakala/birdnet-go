@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "Vzdálená GPU",
+    "remote": "Proces GPU",
     "mode": "Režim",
-    "container": "Kontejner",
     "card": "Celá GPU",
     "gpuTime": "Inference na GPU",
     "last": "Poslední spuštění",
@@ -23,7 +22,12 @@
     "defaults": "Obnovit výchozí hodnoty",
     "save": "Uložit nastavení",
     "invalid": "Zadejte celá čísla v uvedených rozsazích.",
-    "metrics": "Aktuální výkon"
+    "metrics": "Aktuální výkon",
+    "issueConfig": "Uložené nastavení GPU nelze načíst, proto se používá CPU. GPU znovu zapnete uložením nového nastavení.",
+    "issueWorker": "Proces GPU neodpovídá. Do jeho obnovení ho nahrazuje CPU.",
+    "issueCpu": "Inference na CPU selhala u posledního zvukového okna.",
+    "loadFailed": "Stav GPU se nepodařilo načíst.",
+    "notConfigured": "Pro aktivní model není nakonfigurován žádný proces GPU."
   },
   "common": {
     "loading": "Načítání…",

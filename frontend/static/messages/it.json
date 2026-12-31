@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "GPU remota",
+    "remote": "Processo GPU",
     "mode": "Modalità",
-    "container": "Contenitore",
     "card": "Intera GPU",
     "gpuTime": "Inferenza GPU",
     "last": "Ultima esecuzione",
@@ -23,7 +22,12 @@
     "defaults": "Ripristina valori predefiniti",
     "save": "Salva impostazioni",
     "invalid": "Inserisci numeri interi negli intervalli indicati.",
-    "metrics": "Prestazioni in tempo reale"
+    "metrics": "Prestazioni in tempo reale",
+    "issueConfig": "Impossibile leggere le impostazioni GPU salvate, quindi viene usata la CPU. Salva nuove impostazioni per riattivare la GPU.",
+    "issueWorker": "Il processo GPU non risponde. La CPU lo sostituisce finché non torna disponibile.",
+    "issueCpu": "L’inferenza sulla CPU non è riuscita per l’ultima finestra audio.",
+    "loadFailed": "Impossibile caricare lo stato della GPU.",
+    "notConfigured": "Nessun processo GPU è configurato per il modello attivo."
   },
   "common": {
     "loading": "Caricamento...",

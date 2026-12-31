@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "Etägrafiikkasuoritin",
+    "remote": "GPU-prosessi",
     "mode": "Tila",
-    "container": "Kontti",
     "card": "Koko GPU",
     "gpuTime": "GPU-päättely",
     "last": "Viimeisin suoritus",
@@ -23,7 +22,12 @@
     "defaults": "Palauta oletusarvot",
     "save": "Tallenna asetukset",
     "invalid": "Anna kokonaislukuja ilmoitetuilta vaihteluväleiltä.",
-    "metrics": "Nykyinen suorituskyky"
+    "metrics": "Nykyinen suorituskyky",
+    "issueConfig": "Tallennettuja GPU-asetuksia ei voitu lukea, joten käytetään suoritinta. Ota GPU uudelleen käyttöön tallentamalla uudet asetukset.",
+    "issueWorker": "GPU-prosessi ei vastaa. Suoritin hoitaa analyysin, kunnes prosessi palautuu.",
+    "issueCpu": "Päättely suorittimella epäonnistui viimeisimmässä ääni-ikkunassa.",
+    "loadFailed": "GPU:n tilaa ei voitu ladata.",
+    "notConfigured": "Aktiiviselle mallille ei ole määritetty GPU-prosessia."
   },
   "common": {
     "loading": "Ladataan...",

@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "Fjern-GPU",
+    "remote": "GPU-proces",
     "mode": "Tilstand",
-    "container": "Hele containeren",
     "card": "Hele GPU’en",
     "gpuTime": "GPU-inferens",
     "last": "Seneste kørsel",
@@ -23,7 +22,12 @@
     "defaults": "Gendan standardindstillinger",
     "save": "Gem indstillinger",
     "invalid": "Indtast hele tal inden for de viste intervaller.",
-    "metrics": "Aktuel ydeevne"
+    "metrics": "Aktuel ydeevne",
+    "issueConfig": "De gemte GPU-indstillinger kunne ikke læses, så CPU’en bruges. Gem nye indstillinger for at slå GPU’en til igen.",
+    "issueWorker": "GPU-processen svarer ikke. CPU’en har taget over, indtil den er tilbage.",
+    "issueCpu": "CPU-inferens mislykkedes for det seneste lydvindue.",
+    "loadFailed": "GPU-status kunne ikke indlæses.",
+    "notConfigured": "Der er ikke konfigureret en GPU-proces for den aktive model."
   },
   "common": {
     "loading": "Indlæser...",

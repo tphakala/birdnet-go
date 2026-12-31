@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "GPU distant",
+    "remote": "Processus GPU",
     "mode": "Mode configuré",
-    "container": "Conteneur",
     "card": "GPU entier",
     "gpuTime": "Inférence GPU",
     "last": "Dernière exécution",
@@ -23,7 +22,12 @@
     "defaults": "Rétablir les valeurs par défaut",
     "save": "Enregistrer les paramètres",
     "invalid": "Saisissez des nombres entiers dans les plages indiquées.",
-    "metrics": "Performances en temps réel"
+    "metrics": "Performances en temps réel",
+    "issueConfig": "Les paramètres GPU enregistrés sont illisibles, le CPU est donc utilisé. Enregistrez de nouveaux paramètres pour réactiver le GPU.",
+    "issueWorker": "Le processus GPU ne répond pas. Le CPU prend le relais jusqu’à son rétablissement.",
+    "issueCpu": "L’inférence sur le CPU a échoué pour la dernière fenêtre audio.",
+    "loadFailed": "Impossible de charger l’état du GPU.",
+    "notConfigured": "Aucun processus GPU n’est configuré pour le modèle actif."
   },
   "common": {
     "loading": "Chargement...",

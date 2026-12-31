@@ -1,11 +1,13 @@
 import { tick } from 'svelte';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
 import { createComponentTestFactory } from '../../../test/render-helpers';
 import { resetBasePath, setBasePath } from '$lib/utils/urlHelpers';
 import { appState } from '$lib/stores/appState.svelte';
 import DriveMetrics from './DriveMetrics.svelte';
 import Drive from './Drive.svelte';
+import { drivePollMs } from './gpuDrive';
 const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock('$lib/utils/api', () => ({ api: { get, put } }));
 const metrics = createComponentTestFactory(DriveMetrics);
@@ -17,6 +19,7 @@ const snapshot = {
   Mode: 'auto',
   Device: 'CPU',
   Last: Date.now(),
+  AgeMS: 500,
   Rate: 2,
   LatencyMS: 3,
 };
@@ -71,7 +74,7 @@ describe('GPU Drive', () => {
   it('shows configuration errors even before the first audio window', async () => {
     get.mockResolvedValue({ ...snapshot, Last: 0, Issue: 'config' });
     const view = panel.render({});
-    expect(await view.findByRole('alert')).toBeTruthy();
+    expect(await view.findByRole('alert')).toHaveTextContent('gpuDrive.issueConfig');
   });
   it('only submits valid edits and confirms the settings from the server', async () => {
     get.mockResolvedValue(snapshot);
@@ -85,11 +88,12 @@ describe('GPU Drive', () => {
     await fireEvent.input(fields[2], { target: { value: '49' } });
     expect(save).toHaveAccessibleDescription('gpuDrive.invalid');
     expect(view.queryByRole('alert')).toBeNull();
-    // Enter submits the form without blurring the field.
-    const form = view.container.querySelector('form');
-    if (!form) throw new Error('Missing form');
-    form.requestSubmit();
+    // Enter submits the form while the field keeps focus, so no blur event fires.
+    const user = userEvent.setup();
+    fields[2].focus();
+    await user.keyboard('{Enter}');
     await view.findByRole('alert');
+    expect(fields[2]).toHaveFocus();
     expect(put).not.toHaveBeenCalled();
     expect(fields[2]).toHaveAttribute('aria-invalid', 'true');
     expect(fields[2]).toHaveAttribute(
@@ -113,6 +117,54 @@ describe('GPU Drive', () => {
     expect(fields[2]).not.toHaveAttribute('aria-invalid');
     expect(fields[2]).toHaveValue(240);
     expect(save).toHaveAttribute('aria-disabled', 'true');
+  });
+  it('keeps a failed save visible after the next poll', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      get.mockResolvedValue(snapshot);
+      put.mockRejectedValueOnce(new Error('Save failed'));
+      const view = panel.render({});
+      await fireEvent.click(await view.findByRole('switch'));
+      const message = 'notifications.content.settings.saveFailed';
+      expect(await view.findByRole('alert')).toHaveTextContent(message);
+      const calls = get.mock.calls.length;
+      vi.advanceTimersByTime(drivePollMs);
+      await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(calls));
+      await tick();
+      expect(view.getByRole('alert')).toHaveTextContent(message);
+      expect(view.getAllByRole('spinbutton')).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('keeps the form and focus when a background poll fails', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      get.mockResolvedValueOnce(snapshot);
+      const view = panel.render({});
+      const field = (await view.findAllByRole('spinbutton'))[2];
+      field.focus();
+      await fireEvent.input(field, { target: { value: '240' } });
+      get.mockRejectedValueOnce(new Error('offline'));
+      vi.advanceTimersByTime(drivePollMs);
+      expect(await view.findByRole('alert')).toHaveTextContent('gpuDrive.loadFailed');
+      expect(field).toHaveFocus();
+      expect(field).toHaveValue(240);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('keeps focus in the field while Enter saves it', async () => {
+    get.mockResolvedValue(snapshot);
+    put.mockReturnValue(new Promise(() => {}));
+    const view = panel.render({});
+    const field = (await view.findAllByRole('spinbutton'))[2];
+    field.focus();
+    await fireEvent.input(field, { target: { value: '240' } });
+    await userEvent.setup().keyboard('{Enter}');
+    await waitFor(() => expect(field).toHaveAttribute('readonly'));
+    expect(field).not.toBeDisabled();
+    expect(field).toHaveFocus();
   });
   it('labels a pending save as saving, not loading', async () => {
     get.mockResolvedValue(snapshot);
@@ -168,16 +220,27 @@ describe('GPU telemetry', () => {
       appState.gpuWorker = previous;
     }
   });
-  it('does not poll for telemetry on an installation without a worker', async () => {
+  it('follows the worker capability while the view is open', async () => {
     const previous = appState.gpuWorker;
     try {
       appState.gpuWorker = false;
+      get.mockResolvedValue({ ...snapshot, Last: Date.now() });
       const view = metrics.render({});
+      await tick();
       expect(view.queryByRole('region')).toBeNull();
       expect(get).not.toHaveBeenCalled();
+
       appState.gpuWorker = true;
-      await tick();
+      // The metrics card links to the settings page, the skeleton does not.
+      expect(await view.findByRole('link')).toBeInTheDocument();
       expect(view.queryByTestId('gpu-metrics-skeleton')).toBeNull();
+      // A finished poll must not restart polling.
+      expect(get).toHaveBeenCalledTimes(1);
+
+      appState.gpuWorker = false;
+      await waitFor(() => expect(view.queryByRole('region')).toBeNull());
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(get).toHaveBeenCalledTimes(1);
     } finally {
       appState.gpuWorker = previous;
     }
@@ -215,20 +278,19 @@ describe('GPU telemetry', () => {
     const view = metrics.render({});
     await view.findByText('CPU');
     expect(view.queryByText(/RTX A4000/)).toBeNull();
-    expect(view.getByRole('status')).toHaveTextContent('CUDA');
+    expect(view.getByRole('status')).toHaveTextContent('gpuDrive.issueWorker');
   });
-  it('keeps CPU readings separate from stale audio metrics', async () => {
-    get.mockResolvedValue({
-      ...active,
-      Last: 0,
-      cpu: { process: 1.25, container: 2.75, cores: 2 },
-    });
+  it('hides GPU readings when the server reports old audio', async () => {
+    get.mockResolvedValue({ ...active, AgeMS: 31_000 });
     const view = metrics.render({});
-    await view.findByText(/2 vCPU/);
-    expect(view.getByText(/1[.,]25%/)).toBeTruthy();
-    expect(view.getByText(/2[.,]75%/)).toBeTruthy();
+    await view.findByText('gpuDrive.stale');
     expect(view.queryByText(/RTX A4000/)).toBeNull();
     expect(view.queryByText('CUDA:0')).toBeNull();
+  });
+  it('trusts the server for freshness when the browser clock is wrong', async () => {
+    get.mockResolvedValue({ ...active, Last: Date.now() - 3_600_000, AgeMS: 500 });
+    const view = metrics.render({});
+    expect(await view.findByText('CUDA:0')).toBeInTheDocument();
   });
   it('omits the panel when no provider is registered', async () => {
     get.mockResolvedValue(null);

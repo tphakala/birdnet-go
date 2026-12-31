@@ -289,11 +289,11 @@ func writeDriveSettings(file string, data []byte) error {
 		return err
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
+	_, writeErr := f.Write(data)
+	if writeErr == nil {
+		writeErr = f.Sync()
 	}
-	if err = errors.Join(err, f.Close()); err != nil {
+	if err := errors.Join(writeErr, f.Close()); err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), file)

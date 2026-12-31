@@ -7,11 +7,14 @@
     type DriveSnapshot as Snapshot,
     driveEndpoint as endpoint,
     drivePollMs,
+    issueKey,
   } from './gpuDrive';
   import { t } from '$lib/i18n';
+  import { loggers } from '$lib/utils/logger';
   import { isGuestMode } from '$lib/stores/appState.svelte';
   import Skeleton from '$lib/desktop/components/ui/Skeleton.svelte';
   import ToggleField from '$lib/desktop/components/forms/ToggleField.svelte';
+  const logger = loggers.ui;
   let enabledMode = $state<'auto' | 'cuda'>('auto');
   const defaults = { autoRetrySec: 15, cudaRetrySec: 3, timeoutMS: 180 };
   const fields = [
@@ -91,11 +94,13 @@
       }
       drive = result;
       failed = false;
-      saving = writing ? 'saved' : '';
-    } catch {
+      // A poll keeps the result of the last save until the user edits or saves again.
+      if (writing) saving = 'saved';
+    } catch (error) {
       if (request === seq) {
-        failed = true;
-        saving = writing ? 'error' : '';
+        logger.error('GPU settings request failed', error, { component: 'Drive', writing });
+        if (writing) saving = 'error';
+        else failed = true;
       }
     } finally {
       if (writing) busy = false;
@@ -151,9 +156,11 @@
               </button>
             {/each}{/if}
         </div>
+      {:else if !unavailable && !failed}
+        <div class="controls"><Skeleton className="h-11 w-48" /></div>
       {/if}
     </header>
-    {#if unavailable && !failed}<p>{t('pageTitle.settingsNotAvailable')}</p>{:else}
+    {#if unavailable && !failed}<p>{t('gpuDrive.notConfigured')}</p>{:else}
       <p>{t('gpuDrive.help')}</p>
       <p id={statusId} role="status">
         {busy
@@ -163,7 +170,7 @@
             : saving === 'error'
               ? t('notifications.content.settings.saveFailed')
               : failed
-                ? t('common.error')
+                ? t('gpuDrive.loadFailed')
                 : dirty
                   ? t('settings.actions.unsavedChanges')
                   : saving === 'saved'
@@ -172,7 +179,7 @@
       </p>
       {#if failed}
         <div role="alert">
-          {t('common.error')}
+          {t('gpuDrive.loadFailed')}
           <button
             type="button"
             aria-disabled={busy ? 'true' : undefined}
@@ -182,7 +189,11 @@
             {t('common.retry')}
           </button>
         </div>
-      {:else if !drive}
+      {/if}
+      {#if saving === 'error'}
+        <div role="alert">{t('notifications.content.settings.saveFailed')}</div>
+      {/if}
+      {#if !drive && !failed}
         <div class="skeleton" data-testid="gpu-drive-skeleton">
           <Skeleton className="h-5 w-40" />
           <Skeleton className="h-4 w-full" />
@@ -200,9 +211,9 @@
             <Skeleton className="h-11 w-24" />
           </div>
         </div>
-      {:else}
+      {:else if drive}
         {#if drive.Issue === 'config'}<p role="alert">
-            {t('common.error')} · {t('settings.sections.gpu')}
+            {t(issueKey(drive.Issue))}
           </p>{/if}
         {#if fields.every(field => Number.isInteger(current[field.key]))}
           <form
@@ -223,10 +234,11 @@
                     draft[field.key] < field.min ||
                     draft[field.key] > field.max)}
                 {@const hint = formId + '-' + field.key}
-                <label>
-                  <span>{t(field.label)}</span>
+                <div class="field">
+                  <label for={hint + '-input'}>{t(field.label)}</label>
                   <span class="entry">
                     <input
+                      id={hint + '-input'}
                       type="number"
                       inputmode="numeric"
                       name={field.key}
@@ -239,7 +251,8 @@
                       max={field.max}
                       step="1"
                       required
-                      disabled={busy}
+                      readonly={busy}
+                      aria-disabled={busy ? 'true' : undefined}
                       value={draft[field.key]}
                       oninput={event => {
                         const value = event.currentTarget.valueAsNumber;
@@ -259,7 +272,7 @@
                       </span>{/if}{field.min}–{field.max}
                     {field.unit}
                   </small>
-                </label>
+                </div>
               {/each}
             </div>
 
@@ -299,7 +312,7 @@
 
 <style>
   .drive {
-    border: 1px solid #879abc55;
+    border: 1px solid var(--border-100);
     padding: clamp(8px, 2vw, 20px);
     margin-bottom: 1rem;
     overflow-wrap: anywhere;
@@ -331,7 +344,7 @@
   }
 
   button {
-    border: 1px solid #899bb55c;
+    border: 1px solid var(--border-200);
     border-radius: 0.5rem;
     min-height: 44px;
     padding: 0.45rem 0.7rem;
@@ -340,12 +353,12 @@
   }
 
   button[aria-pressed='true'] {
-    background: #155bc7;
-    color: white;
+    background: var(--color-primary);
+    color: var(--color-primary-content);
   }
 
   form {
-    border-block: 1px solid #879abc55;
+    border-block: 1px solid var(--border-100);
     padding: 1.2rem 0;
     margin: 1.15rem 0;
   }
@@ -364,7 +377,7 @@
     margin: 1.15rem 0;
   }
 
-  label {
+  .field {
     display: flex;
     flex-direction: column;
     gap: 0.32rem;
@@ -388,7 +401,7 @@
   input {
     min-width: 0;
     width: 100%;
-    border: 1px solid #8494ac;
+    border: 1px solid var(--border-200);
     border-radius: 0.5rem;
     padding: 0.6rem 0.8rem;
     font-size: 1rem;
@@ -396,7 +409,7 @@
     background: var(--color-base-100);
   }
 
-  input:invalid {
+  input[aria-invalid='true'] {
     border-color: var(--color-error);
   }
 
@@ -412,8 +425,8 @@
   }
 
   button[type='submit'] {
-    background: #155bc7;
-    color: white;
+    background: var(--color-primary);
+    color: var(--color-primary-content);
   }
 
   button[aria-disabled='true'] {
@@ -431,7 +444,7 @@
   }
 
   .skeleton {
-    border-block: 1px solid #879abc55;
+    border-block: 1px solid var(--border-100);
     padding: 1.2rem 0;
     margin: 1.15rem 0;
   }

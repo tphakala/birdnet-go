@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "Távoli GPU",
+    "remote": "GPU-folyamat",
     "mode": "Üzemmód",
-    "container": "Konténer",
     "card": "Teljes GPU",
     "gpuTime": "GPU-inferencia",
     "last": "Legutóbbi futtatás",
@@ -23,7 +22,12 @@
     "defaults": "Alapértékek visszaállítása",
     "save": "Beállítások mentése",
     "invalid": "Adjon meg egész számokat a jelzett tartományokon belül.",
-    "metrics": "Pillanatnyi teljesítmény"
+    "metrics": "Pillanatnyi teljesítmény",
+    "issueConfig": "A mentett GPU-beállítások nem olvashatók, ezért a CPU működik. A GPU újbóli bekapcsolásához mentsen új beállításokat.",
+    "issueWorker": "A GPU-folyamat nem válaszol. A helyreállásáig a CPU veszi át a feladatot.",
+    "issueCpu": "A CPU-s következtetés a legutóbbi hangablaknál sikertelen volt.",
+    "loadFailed": "A GPU állapota nem tölthető be.",
+    "notConfigured": "Az aktív modellhez nincs GPU-folyamat beállítva."
   },
   "common": {
     "loading": "Betöltés...",

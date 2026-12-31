@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "Attālais GPU",
+    "remote": "GPU process",
     "mode": "Režīms",
-    "container": "Konteiners",
     "card": "Viss GPU",
     "gpuTime": "Secināšana ar GPU",
     "last": "Pēdējā izpilde",
@@ -23,7 +22,12 @@
     "defaults": "Atjaunot noklusējuma vērtības",
     "save": "Saglabāt iestatījumus",
     "invalid": "Ievadiet veselus skaitļus norādītajos diapazonos.",
-    "metrics": "Pašreizējā veiktspēja"
+    "metrics": "Pašreizējā veiktspēja",
+    "issueConfig": "Saglabātos GPU iestatījumus nevarēja nolasīt, tāpēc tiek izmantots CPU. Lai atkal ieslēgtu GPU, saglabājiet jaunus iestatījumus.",
+    "issueWorker": "GPU process neatbild. Līdz tā atjaunošanai darbu veic CPU.",
+    "issueCpu": "CPU secinājumu izpilde pēdējam audio logam neizdevās.",
+    "loadFailed": "Neizdevās ielādēt GPU stāvokli.",
+    "notConfigured": "Aktīvajam modelim nav konfigurēts GPU process."
   },
   "common": {
     "loading": "Ielādē...",

@@ -184,7 +184,7 @@ describe('SystemInference', () => {
     });
     const view = inferenceTest.render({});
     await view.findByText(/RTX A4000/);
-    const region = view.getByRole('region', { name: 'GPU Drive' });
+    const region = view.getByRole('region', { name: 'settings.sections.gpu' });
     expect(region.querySelector('input,button')).toBeNull();
     expect(region.querySelector('a')).toHaveAttribute('href', '/ui/settings/gpu');
     const badge = () => view.getByTitle('system.inference.deviceHelp');

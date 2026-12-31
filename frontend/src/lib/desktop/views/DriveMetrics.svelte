@@ -1,13 +1,14 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import { t } from '$lib/i18n';
   import { appState, isGuestMode } from '$lib/stores/appState.svelte';
   import { api } from '$lib/utils/api';
   import { formatNumber } from '$lib/utils/formatters';
   import { buildAppUrl } from '$lib/utils/urlHelpers';
+  import { loggers } from '$lib/utils/logger';
   import Skeleton from '$lib/desktop/components/ui/Skeleton.svelte';
   import SkeletonStatus from '$lib/desktop/components/ui/SkeletonStatus.svelte';
-  import { type DriveSnapshot, driveEndpoint, drivePollMs } from './gpuDrive';
+  import { type DriveSnapshot, driveEndpoint, drivePollMs, issueKey } from './gpuDrive';
 
   let {
     onDeviceChange,
@@ -16,23 +17,28 @@
     onInventory?: (_available: boolean, _cards: Record<string, string>) => void;
     onDeviceChange?: () => void;
   } = $props();
+  const logger = loggers.ui;
   const staleAfterMs = 30_000;
   let drive = $state<DriveSnapshot | null>(null);
   let failed = $state(false);
   let loading = $state(false);
   let stale = $state(true);
 
-  onMount(() => {
-    if (isGuestMode() || appState.gpuWorker === false) return;
+  // Undefined means the capability is not known yet, so ask the server.
+  let enabled = $derived(!isGuestMode() && appState.gpuWorker !== false);
+
+  $effect(() => {
+    if (!enabled) return;
+    // Only the capability restarts polling, never the state a poll updates.
+    return untrack(startPolling);
+  });
+
+  function startPolling() {
     loading = appState.gpuWorker === true;
     let active = true;
     let reading = false;
     let lastDevice: string | undefined;
-    function updateAge() {
-      stale = !drive?.Last || Date.now() - drive.Last > staleAfterMs;
-    }
     async function refresh() {
-      updateAge();
       if (reading || document.hidden) return;
       reading = true;
       try {
@@ -40,14 +46,16 @@
         if (!active) return;
         drive = sample;
         onInventory?.(Boolean(sample?.Mode), sample?.cards ?? {});
-        updateAge();
+        // The server measures the age, because the browser clock can be wrong.
+        stale = !sample?.Last || sample.AgeMS > staleAfterMs;
         if (sample?.Device && !stale) {
           if (lastDevice && lastDevice !== sample.Device) onDeviceChange?.();
           lastDevice = sample.Device;
         }
         failed = false;
-      } catch {
+      } catch (error) {
         if (active) {
+          logger.error('GPU telemetry request failed', error, { component: 'DriveMetrics' });
           failed = true;
           drive = null;
         }
@@ -63,8 +71,13 @@
       active = false;
       document.removeEventListener('visibilitychange', refresh);
       clearInterval(timer);
+      loading = false;
+      failed = false;
+      drive = null;
+      stale = true;
+      onInventory?.(false, {});
     };
-  });
+  }
 </script>
 
 {#snippet metric(label: string, value: string)}
@@ -77,7 +90,7 @@
 {#if loading}
   <section
     class="rounded-xl border border-[var(--border-100)] bg-[var(--surface-100)] p-4 shadow-sm"
-    aria-label="GPU Drive"
+    aria-label={t('settings.sections.gpu')}
     data-testid="gpu-metrics-skeleton"
   >
     <header class="flex flex-wrap items-center justify-between gap-2">
@@ -94,21 +107,21 @@
       {/each}
     </div>
   </section>
-{:else if !isGuestMode() && (drive?.Mode || failed)}
+{:else if enabled && (drive?.Mode || failed)}
   <section
     class="rounded-xl border border-[var(--border-100)] bg-[var(--surface-100)] p-4 shadow-sm"
-    aria-label="GPU Drive"
+    aria-label={t('settings.sections.gpu')}
   >
     <header class="flex flex-wrap items-center justify-between gap-2">
       <h3 class="text-xs font-semibold uppercase tracking-wider text-muted">
-        GPU Drive · {t('gpuDrive.metrics')}
+        GPU · {t('gpuDrive.metrics')}
       </h3>
       <a class="text-sm text-primary underline" href={buildAppUrl('/ui/settings/gpu')}>
         {t('settings.sections.gpu')}
       </a>
     </header>
     {#if failed}
-      <p class="mt-2 text-sm text-muted" role="status">{t('system.inference.error')}</p>
+      <p class="mt-2 text-sm text-muted" role="status">{t('gpuDrive.loadFailed')}</p>
     {:else if drive}
       {@const accelerated = !stale && drive.Device === 'CUDA:0' && drive.kernels > 0}
       <div class="my-3 flex flex-wrap items-center gap-2 text-sm">
@@ -124,16 +137,15 @@
       </div>
       {#if drive.Issue}
         <p role="status" class="mb-3 text-sm text-[var(--text-warning)]">
-          {t('common.error')} · {drive.Issue === 'config'
-            ? t('settings.sections.gpu')
-            : drive.Issue === 'worker'
-              ? 'CUDA'
-              : 'CPU'}
+          {t(issueKey(drive.Issue))}
         </p>
       {/if}
       <dl class="numbers grid gap-x-4 gap-y-3 border-t border-[var(--border-100)] pt-3">
         {#if accelerated}
-          {@render metric(t('gpuDrive.gpuTime'), formatNumber(drive.ms, 2) + ' ms')}
+          {@render metric(
+            t('gpuDrive.gpuTime'),
+            formatNumber(drive.ms, 2) + ' ' + t('system.inference.unitMs')
+          )}
           {@render metric(
             'VRAM · ' + t('gpuDrive.card'),
             drive.Used == null || drive.Total == null
@@ -147,20 +159,13 @@
               (drive.Temperature == null ? '—' : drive.Temperature + ' °C')
           )}
         {/if}
-        {#if drive.cpu}
-          {@render metric('CPU · BirdNET-Go', formatNumber(drive.cpu.process, 2) + '%')}
-          {@render metric(
-            'CPU · ' + t('gpuDrive.container') + ' (' + drive.cpu.cores + ' vCPU)',
-            formatNumber(drive.cpu.container, 2) + '%'
-          )}
-        {/if}
         {@render metric(
           t('gpuDrive.latency'),
-          stale ? '—' : formatNumber(drive.LatencyMS, 2) + ' ms'
+          stale ? '—' : formatNumber(drive.LatencyMS, 2) + ' ' + t('system.inference.unitMs')
         )}
         {@render metric(
           t('system.inference.throughput'),
-          stale ? '—' : formatNumber(drive.Rate, 2) + ' / s'
+          stale ? '—' : formatNumber(drive.Rate, 2) + ' ' + t('system.inference.throughputUnit')
         )}
         {@render metric(t('gpuDrive.queue'), String(drive.Queued))}
         {@render metric(t('notifications.filters.errors'), String(drive.Failures))}

@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "Ekstern GPU",
+    "remote": "GPU-prosess",
     "mode": "Modus",
-    "container": "Hele containeren",
     "card": "Hele GPU-en",
     "gpuTime": "GPU-inferens",
     "last": "Siste kjøring",
@@ -23,7 +22,12 @@
     "defaults": "Gjenopprett standardverdier",
     "save": "Lagre innstillinger",
     "invalid": "Skriv inn heltall innenfor de angitte områdene.",
-    "metrics": "Ytelse i sanntid"
+    "metrics": "Ytelse i sanntid",
+    "issueConfig": "De lagrede GPU-innstillingene kunne ikke leses, så CPU-en brukes. Lagre nye innstillinger for å slå på GPU-en igjen.",
+    "issueWorker": "GPU-prosessen svarer ikke. CPU-en har tatt over til den er tilbake.",
+    "issueCpu": "CPU-inferens mislyktes for det siste lydvinduet.",
+    "loadFailed": "Kunne ikke laste inn GPU-status.",
+    "notConfigured": "Ingen GPU-prosess er konfigurert for den aktive modellen."
   },
   "common": {
     "loading": "Laster...",

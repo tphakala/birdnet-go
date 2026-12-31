@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "Externe GPU",
+    "remote": "GPU-Prozess",
     "mode": "Modus",
-    "container": "Gesamter Container",
     "card": "Gesamte GPU",
     "gpuTime": "GPU-Inferenz",
     "last": "Letzte Ausführung",
@@ -23,7 +22,12 @@
     "defaults": "Standardwerte wiederherstellen",
     "save": "Einstellungen speichern",
     "invalid": "Geben Sie ganze Zahlen in den angegebenen Bereichen ein.",
-    "metrics": "Aktuelle Leistung"
+    "metrics": "Aktuelle Leistung",
+    "issueConfig": "Die gespeicherten GPU-Einstellungen konnten nicht gelesen werden, daher wird die CPU verwendet. Speichern Sie neue Einstellungen, um die GPU wieder einzuschalten.",
+    "issueWorker": "Der GPU-Prozess antwortet nicht. Bis er wieder verfügbar ist, übernimmt die CPU.",
+    "issueCpu": "Die CPU-Inferenz ist beim letzten Audiofenster fehlgeschlagen.",
+    "loadFailed": "Der GPU-Status konnte nicht geladen werden.",
+    "notConfigured": "Für das aktive Modell ist kein GPU-Prozess konfiguriert."
   },
   "common": {
     "loading": "Wird geladen...",

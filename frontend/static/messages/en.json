@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "Remote GPU",
+    "remote": "GPU worker",
     "mode": "Mode",
-    "container": "Container",
     "card": "Entire GPU",
     "gpuTime": "GPU inference",
     "last": "Last execution",
@@ -23,7 +22,12 @@
     "defaults": "Restore defaults",
     "save": "Save settings",
     "invalid": "Enter whole numbers in the ranges shown.",
-    "metrics": "Live performance"
+    "metrics": "Live performance",
+    "issueConfig": "The saved GPU settings could not be read, so the CPU is used. Save new settings to turn the GPU on again.",
+    "issueWorker": "The GPU worker is not responding. The CPU has taken over until it recovers.",
+    "issueCpu": "CPU inference failed for the last audio window.",
+    "loadFailed": "Could not load the GPU status.",
+    "notConfigured": "No GPU worker is configured for the active model."
   },
   "common": {
     "loading": "Loading...",

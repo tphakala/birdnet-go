@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "Fjärransluten GPU",
+    "remote": "GPU-process",
     "mode": "Läge",
-    "container": "Hela containern",
     "card": "Hela GPU:n",
     "gpuTime": "GPU-inferens",
     "last": "Senaste körning",
@@ -23,7 +22,12 @@
     "defaults": "Återställ standardvärden",
     "save": "Spara inställningar",
     "invalid": "Ange heltal inom de angivna intervallen.",
-    "metrics": "Prestanda i realtid"
+    "metrics": "Prestanda i realtid",
+    "issueConfig": "De sparade GPU-inställningarna kunde inte läsas, så CPU:n används. Spara nya inställningar för att slå på GPU:n igen.",
+    "issueWorker": "GPU-processen svarar inte. CPU:n har tagit över tills den är tillbaka.",
+    "issueCpu": "CPU-inferensen misslyckades för det senaste ljudfönstret.",
+    "loadFailed": "Det gick inte att läsa in GPU-status.",
+    "notConfigured": "Ingen GPU-process är konfigurerad för den aktiva modellen."
   },
   "common": {
     "loading": "Laddar...",

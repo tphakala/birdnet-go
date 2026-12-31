@@ -129,8 +129,9 @@ interface AppState {
   retryCount: number;
   /** CSRF token for secure API requests */
   csrfToken: string;
-  /** Application version string */
+  /** Whether the active model has an optional GPU worker (undefined until initialized) */
   gpuWorker?: boolean;
+  /** Application version string */
   version: string;
   /** Whether this is a fresh install (no prior data) */
   freshInstall: boolean;

@@ -22,7 +22,10 @@ def read_exact(connection, length, deadline):
     data = bytearray(length)
     view = memoryview(data)
     while view:
-        connection.settimeout(max(deadline - time.monotonic(), 0.001))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("request deadline exceeded")
+        connection.settimeout(remaining)
         count = connection.recv_into(view)
         if not count:
             raise ConnectionError("short request")

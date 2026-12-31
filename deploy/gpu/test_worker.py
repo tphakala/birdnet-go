@@ -60,20 +60,26 @@ class WorkerTests(unittest.TestCase):
 
     def test_slow_peer_cannot_hold_the_worker(self):
         class Drip:
+            def __init__(self, interval):
+                self.interval = interval
+
             def settimeout(self, seconds):
                 self.budget = seconds
 
             def recv_into(self, view):
-                clock[0] += 0.9
-                if self.budget < 0.9:
+                clock[0] += min(self.interval, self.budget)
+                if self.budget < self.interval:
                     raise TimeoutError
                 return 1
 
-        clock = [0.0]
-        with patch.object(worker.time, "monotonic", side_effect=lambda: clock[0]):
-            with self.assertRaises(TimeoutError):
-                worker.read_exact(Drip(), 36, worker.REQUEST_SECONDS)
-        self.assertLess(clock[0], 2)
+        # 1/2048 s is exact in binary, so the clock reaches the deadline itself.
+        for interval in (0.9, 1 / 2048):
+            clock = [0.0]
+            with self.subTest(interval=interval), \
+                    patch.object(worker.time, "monotonic", side_effect=lambda: clock[0]):
+                with self.assertRaises(TimeoutError):
+                    worker.read_exact(Drip(interval), 576000, worker.REQUEST_SECONDS)
+                self.assertLess(clock[0], worker.REQUEST_SECONDS + 0.001)
 
     def test_bad_windows_do_not_stop_the_next_request(self):
         session = Mock()

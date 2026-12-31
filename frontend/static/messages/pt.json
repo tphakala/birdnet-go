@@ -1,8 +1,7 @@
 {
   "gpuDrive": {
-    "remote": "GPU remota",
+    "remote": "Processo de GPU",
     "mode": "Modo",
-    "container": "Contentor",
     "card": "Toda a GPU",
     "gpuTime": "Inferência na GPU",
     "last": "Última execução",
@@ -23,7 +22,12 @@
     "defaults": "Repor predefinições",
     "save": "Guardar definições",
     "invalid": "Introduza números inteiros dentro dos intervalos indicados.",
-    "metrics": "Desempenho em tempo real"
+    "metrics": "Desempenho em tempo real",
+    "issueConfig": "Não foi possível ler as configurações de GPU salvas, por isso a CPU está em uso. Salve novas configurações para reativar a GPU.",
+    "issueWorker": "O processo de GPU não responde. A CPU assumiu até que ele se recupere.",
+    "issueCpu": "A inferência na CPU falhou na última janela de áudio.",
+    "loadFailed": "Não foi possível carregar o estado da GPU.",
+    "notConfigured": "Nenhum processo de GPU está configurado para o modelo ativo."
   },
   "common": {
     "loading": "Carregando...",

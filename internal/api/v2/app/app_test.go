@@ -846,11 +846,11 @@ func TestGetAppConfig_GPUWorker(t *testing.T) {
 	inference.ActivateDrive(drive)
 
 	for _, secured := range []bool{false, true} {
-		var security *conf.Security
+		var securityConfig *conf.Security
 		if secured {
-			security = &conf.Security{BasicAuth: conf.BasicAuth{Enabled: true, Password: "test-password"}}
+			securityConfig = &conf.Security{BasicAuth: conf.BasicAuth{Enabled: true, Password: "test-password"}}
 		}
-		e, controller := setupAppConfigTest(t, security)
+		e, controller := setupAppConfigTest(t, securityConfig)
 		req := httptest.NewRequest(http.MethodGet, "/api/v2/app/config", http.NoBody)
 		req.RemoteAddr = "203.0.113.7:1234"
 		rec := httptest.NewRecorder()
