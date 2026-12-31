@@ -122,15 +122,18 @@ func (o *Orchestrator) publishModelRuntime(entry *modelEntry, inst ModelInstance
 // unless a different entry owns it. An unload followed by a load of the same ID
 // publishes the new entry's record while the old entry may still be swapping in
 // a reload; that reload must not replace the newer record, and the old entry's
-// teardown would then drop it. A model with no record is published.
-func (o *Orchestrator) publishReloadedModelRuntime(entry *modelEntry, inst ModelInstance, snap *ModelRuntimeSnapshot) {
+// teardown would then drop it. A model with no record is published. It reports
+// whether snap was stored.
+func (o *Orchestrator) publishReloadedModelRuntime(entry *modelEntry, inst ModelInstance, snap *ModelRuntimeSnapshot) (published bool) {
 	o.updateRuntimeSnaps(func(m map[string]*publishedModel) bool {
 		if pm, ok := m[snap.RegistryID]; ok && pm.entry != entry {
 			return false
 		}
 		m[snap.RegistryID] = &publishedModel{entry: entry, inst: inst, snap: *snap}
+		published = true
 		return true
 	})
+	return published
 }
 
 // dropModelRuntime removes the record for registryID only if it still belongs to

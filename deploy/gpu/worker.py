@@ -13,11 +13,16 @@ import numpy as np
 import onnxruntime as ort
 import pynvml as nv
 
+REQUEST_SECONDS = 1
+MAX_HEADER = 4096  # The BirdNET-Go client rejects a longer probe header.
 
-def read_exact(connection, length):
+
+def read_exact(connection, length, deadline):
+    """Bound the whole request, not each read, so a slow peer cannot hold the worker."""
     data = bytearray(length)
     view = memoryview(data)
     while view:
+        connection.settimeout(max(deadline - time.monotonic(), 0.001))
         count = connection.recv_into(view)
         if not count:
             raise ConnectionError("short request")
@@ -73,19 +78,29 @@ def metrics():
     return info
 
 
+def encode_header(probe, cards):
+    """Drop optional labels, never the timing fields, until the header fits."""
+    unnamed = {key: value for key, value in probe.items() if key != "gpu"}
+    for fields in (dict(cards=cards, **probe), probe, unnamed):
+        header = json.dumps(fields, ensure_ascii=False).encode()
+        if len(header) <= MAX_HEADER:
+            break
+    return header
+
+
 def respond(conn, session, source, shape, digest, kernels, cards):
-    if read_exact(conn, 36) != b"JIG1" + digest:
+    deadline = time.monotonic() + REQUEST_SECONDS
+    if read_exact(conn, 36, deadline) != b"JIG1" + digest:
         return
-    audio = np.frombuffer(read_exact(conn, 576000), dtype="<f4").reshape(shape)
+    audio = np.frombuffer(read_exact(conn, 576000, deadline), dtype="<f4").reshape(shape)
     start = time.monotonic_ns()
     outputs = session.run(None, {source.name: audio})
     ms = (time.monotonic_ns() - start) / 1e6
     if sorted(t.size for t in outputs) not in ([6522], [1024, 6522]):
         raise ValueError("unexpected classifier outputs")
     probe = dict(kernels=kernels, ms=ms, embedding=len(outputs) == 2, **metrics())
-    header = json.dumps(dict(cards=cards, **probe), ensure_ascii=False).encode()
-    if len(header) > 4096:
-        header = json.dumps(probe).encode()
+    header = encode_header(probe, cards)
+    conn.settimeout(REQUEST_SECONDS)
     conn.sendall(struct.pack("<I", len(header)) + header)
     for tensor in sorted(outputs, key=lambda a: -a.size):
         conn.sendall(tensor.astype("<f4", copy=False).tobytes())
@@ -150,7 +165,6 @@ def serve(model, address):
         while True:
             conn, _ = server.accept()
             with conn:
-                conn.settimeout(1)
                 handle_request(conn, session, source, shape, digest, kernels, cards)
 
 

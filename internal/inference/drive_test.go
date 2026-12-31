@@ -187,10 +187,56 @@ func TestDriveKeepsWorkerFaultAcrossCPUError(t *testing.T) {
 	defer close(stop)
 	go serveFakeWorker(listener, "ok", stop)
 	d.retry = time.Time{}
+	d.state.TimeoutMS = maxTimeoutMS
 	_, err = d.Predict(x)
 	require.NoError(t, err)
 	require.Equal(t, "CUDA:0", CurrentDrive().Device)
 	require.Empty(t, CurrentDrive().Issue)
 	require.EqualValues(t, 1, CurrentDrive().Returns)
 	require.EqualValues(t, 1, CurrentDrive().Fallbacks)
+}
+
+func TestDriveKeepsConfigIssueAcrossCPUError(t *testing.T) {
+	dir := t.TempDir()
+	model, file := filepath.Join(dir, "model"), filepath.Join(dir, "mode")
+	require.NoError(t, os.WriteFile(model, []byte("sample"), 0o600))
+	require.NoError(t, os.WriteFile(file, []byte("broken"), 0o600))
+	cpu := &flakyCPU{fail: true}
+	d, err := AttachDrive(cpu, model, filepath.Join(dir, "peer"), file, nil)
+	require.NoError(t, err)
+	defer d.Close()
+	ActivateDrive(d)
+	x := make([]float32, driveSamples)
+	_, err = d.Predict(x)
+	require.Error(t, err)
+	require.Equal(t, issueCPU, CurrentDrive().Issue)
+	cpu.fail = false
+	_, err = d.Predict(x)
+	require.NoError(t, err)
+	require.Equal(t, issueConfig, CurrentDrive().Issue)
+	require.NoError(t, ChangeDrive(modeCPU))
+	require.Empty(t, CurrentDrive().Issue)
+}
+
+func TestDriveHoldCPUSkipsWorkerAndTelemetry(t *testing.T) {
+	dir := t.TempDir()
+	model := filepath.Join(dir, "model")
+	require.NoError(t, os.WriteFile(model, []byte("sample"), 0o600))
+	d, err := AttachDrive(&driveCPU{}, model, filepath.Join(dir, "missing"), filepath.Join(dir, "mode"), nil)
+	require.NoError(t, err)
+	defer d.Close()
+	ActivateDrive(d)
+	x := make([]float32, driveSamples)
+	release := d.HoldCPU()
+	_, err = d.Predict(x)
+	require.NoError(t, err)
+	require.Zero(t, CurrentDrive().Calls)
+	require.Zero(t, CurrentDrive().Failures)
+	require.Zero(t, CurrentDrive().AgeMS)
+	release()
+	_, err = d.Predict(x)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, CurrentDrive().Failures)
+	d.state.Last = time.Now().Add(-time.Minute).UnixMilli()
+	require.InDelta(t, 60_000, CurrentDrive().AgeMS, 5_000)
 }

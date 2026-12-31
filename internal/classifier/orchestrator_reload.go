@@ -203,13 +203,14 @@ func (o *Orchestrator) reloadEntry(registryID string, build entryBuilder, opts r
 	}
 	next, snap, probed, probeOK := cand.next, cand.snap, cand.probed, cand.probeOK
 	entry.instance = next
-	if bn, ok := next.(*BirdNET); ok {
-		inference.ActivateDrive(bn.classifier)
-	}
 	entry.generation++
 	o.storeProbedLatency(registryID, probed, probeOK)
 	snap.Generation = entry.generation
-	o.publishReloadedModelRuntime(entry, next, &snap)
+	published := o.publishReloadedModelRuntime(entry, next, &snap)
+	// An entry that no longer owns the record must not replace the newer model's status.
+	if bn, ok := next.(*BirdNET); ok && published {
+		inference.ActivateDrive(bn.classifier)
+	}
 	if opts.backend != nil {
 		entry.backend = *opts.backend
 	}

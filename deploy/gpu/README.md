@@ -29,7 +29,7 @@ Keep the socket in a private directory. Anyone with access to it could submit re
 
 ## Enable BirdNET-Go
 
-In a separate shell or in the BirdNET-Go service environment set both paths, then launch BirdNET-Go normally. Use absolute paths in service files. The settings file must be writable and its parent directory must exist.
+In a separate shell or in the BirdNET-Go service environment set both paths, then launch BirdNET-Go normally. Use absolute paths in service files. The directory that holds the settings file must exist and be writable, because BirdNET-Go replaces the file on each save. Do not bind-mount the file on its own.
 
 ```sh
 export BIRDNET_GPU_SOCKET="$HOME/.local/state/birdnet-gpu/worker.sock"

@@ -1,6 +1,7 @@
 package classifier
 
 import (
+	"github.com/tphakala/birdnet-go/internal/inference"
 	"maps"
 	"slices"
 	"time"
@@ -81,6 +82,16 @@ func (o *Orchestrator) dropProbedLatency(modelID string) {
 	delete(o.probedLatency, modelID)
 }
 
+// gpuDrive returns the GPU worker wrapper of a BirdNET v2.4 instance, or nil.
+func gpuDrive(instance ModelInstance) *inference.Drive {
+	bn, ok := instance.(*BirdNET)
+	if !ok {
+		return nil
+	}
+	drive, _ := bn.classifier.(*inference.Drive)
+	return drive
+}
+
 // probeLatency measures a model's inference latency on input (silentInput):
 // cadenceProbeRuns timed runs, returning the median. Unless warmedUp reports that
 // a warm-up inference just ran on this instance, one untimed run precedes them to
@@ -90,6 +101,9 @@ func (o *Orchestrator) dropProbedLatency(modelID string) {
 // the probe. A nil input, or a failed or timed-out run, aborts the probe and the
 // model is reported as unknown (ok == false).
 //
+// A model with a GPU worker is measured on its CPU session, warmed here because the
+// warm-up may have run on the GPU: the plan must hold when the worker disappears.
+//
 // The probe calls instance.Predict directly, never PredictModel, so it stays out
 // of the global inference counters, like warmup.
 func (o *Orchestrator) probeLatency(modelID string, instance ModelInstance, input [][]float32, warmedUp bool, lockRun func(run func()) bool) (median time.Duration, ok bool) {
@@ -97,16 +111,20 @@ func (o *Orchestrator) probeLatency(modelID string, instance ModelInstance, inpu
 		return 0, false
 	}
 
+	drive := gpuDrive(instance)
 	runOnce := func() (time.Duration, bool) {
 		var elapsed time.Duration
 		var runErr error
 		ran := lockRun(func() {
+			if drive != nil {
+				defer drive.HoldCPU()()
+			}
 			elapsed, runErr = predictOnce(modelID, instance, input, "latency probe inference failed (non-fatal)")
 		})
 		return elapsed, ran && runErr == nil
 	}
 
-	if !warmedUp {
+	if !warmedUp || drive != nil {
 		if _, good := runOnce(); !good {
 			return 0, false
 		}

@@ -1,5 +1,6 @@
 """Run with python -m unittest discover -s deploy/gpu, no CUDA installation needed."""
 import importlib.util
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -40,6 +41,39 @@ class WorkerTests(unittest.TestCase):
     def test_missing_nvml(self):
         self.nv.nvmlDeviceGetCount.side_effect = RuntimeError()
         self.assertEqual(worker.pci_names(), {})
+
+    def test_header_always_fits_the_client_limit(self):
+        timing = {"kernels": 246, "ms": 1.5, "embedding": True, "load": 17}
+        cards = {"10de:1234": "A"}
+        long_cards = {f"10de:{index:04x}": "N" * 96 for index in range(64)}
+        for name, inventory, expected in (
+            ("GPU", cards, {"cards", "gpu"}),
+            ("GPU", long_cards, {"gpu"}),
+            ("é" * 5000, cards, set()),
+        ):
+            with self.subTest(expected=expected):
+                header = worker.encode_header({**timing, "gpu": name}, inventory)
+                self.assertLessEqual(len(header), 4096)
+                fields = json.loads(header)
+                self.assertEqual({key: fields[key] for key in timing}, timing)
+                self.assertEqual(fields.keys() - timing.keys(), expected)
+
+    def test_slow_peer_cannot_hold_the_worker(self):
+        class Drip:
+            def settimeout(self, seconds):
+                self.budget = seconds
+
+            def recv_into(self, view):
+                clock[0] += 0.9
+                if self.budget < 0.9:
+                    raise TimeoutError
+                return 1
+
+        clock = [0.0]
+        with patch.object(worker.time, "monotonic", side_effect=lambda: clock[0]):
+            with self.assertRaises(TimeoutError):
+                worker.read_exact(Drip(), 36, worker.REQUEST_SECONDS)
+        self.assertLess(clock[0], 2)
 
     def test_bad_windows_do_not_stop_the_next_request(self):
         session = Mock()

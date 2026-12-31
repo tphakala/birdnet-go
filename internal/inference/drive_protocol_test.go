@@ -1,6 +1,7 @@
 package inference
 
 import (
+	"bytes"
 	"encoding/binary"
 	"io"
 	"math"
@@ -24,11 +25,8 @@ func TestWorkerProtocol(t *testing.T) {
 			defer close(stop)
 			d := Drive{socket: path}
 			go serveFakeWorker(listener, tc, stop)
-			timeout := defaultTimeoutMS
-			if tc == "slow-ok" {
-				timeout = maxTimeoutMS
-			}
-			if tc == "slow-timeout" {
+			timeout := maxTimeoutMS
+			if tc == "slow-timeout" || tc == "timeout" {
 				timeout = minTimeoutMS
 			}
 			y, z, probe, err := d.request(make([]float32, 144000), timeout)
@@ -41,6 +39,9 @@ func TestWorkerProtocol(t *testing.T) {
 				require.Len(t, z, 1024)
 			} else {
 				require.Error(t, err)
+			}
+			if tc == "oversize" {
+				require.ErrorContains(t, err, "invalid GPU header")
 			}
 		})
 	}
@@ -68,16 +69,15 @@ func serveFakeWorker(listener net.Listener, tc string, stop <-chan struct{}) {
 		<-stop
 		return
 	}
-	if tc == "oversize" {
-		_ = binary.Write(c, binary.LittleEndian, uint32(4097))
-		return
-	}
 	meta := []byte(`{"kernels":246,"ms":2.5,"embedding":true}`)
 	if tc == "cards" {
 		meta = []byte(`{"kernels":42,"ms":3,"cards":{"10de:1234":"Test GPU"},"embedding":true}`)
 	}
 	if tc == "no-proof" {
 		meta = []byte(`{"ms":2.5}`)
+	}
+	if tc == "oversize" { // valid in every way except its length
+		meta = append(meta, bytes.Repeat([]byte(" "), driveHeaderLimit+1-len(meta))...)
 	}
 	_ = binary.Write(c, binary.LittleEndian, uint32(len(meta)))
 	_, _ = c.Write(meta)

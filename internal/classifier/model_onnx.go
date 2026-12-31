@@ -10,6 +10,12 @@ import (
 	"github.com/tphakala/birdnet-go/internal/logger"
 )
 
+// Both variables must name absolute paths to enable the optional GPU worker.
+const (
+	envGPUSocket       = "BIRDNET_GPU_SOCKET"
+	envGPUSettingsFile = "BIRDNET_GPU_MODE_FILE"
+)
+
 // onnxModelPath resolves the ONNX classifier model file: the explicit config
 // model path when set, otherwise ModelInfo.CustomPath (set by the arm64 default
 // resolver, defaultClassifierModelInfo). The first value is the RESOLVED
@@ -77,9 +83,9 @@ func (bn *BirdNET) initializeONNXModel() error {
 	}
 
 	precision := string(bn.ModelInfo.Quantization)
-	if socket := os.Getenv("BIRDNET_GPU_SOCKET"); socket != "" && classifier.NumSpecies() == 6522 {
+	if socket := os.Getenv(envGPUSocket); socket != "" && classifier.NumSpecies() == inference.DriveSpecies {
 		if cpu, ok := classifier.(inference.EmbeddingExtractor); ok {
-			drive, attachErr := inference.AttachDrive(cpu, modelPath, socket, os.Getenv("BIRDNET_GPU_MODE_FILE"), func(device string) {
+			drive, attachErr := inference.AttachDrive(cpu, modelPath, socket, os.Getenv(envGPUSettingsFile), func(device string) {
 				bn.setRuntimeInfo(device, BackendONNX, precision)
 			})
 			if attachErr != nil {
