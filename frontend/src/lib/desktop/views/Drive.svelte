@@ -206,8 +206,10 @@
           </p>{/if}
         {#if fields.every(field => Number.isInteger(current[field.key]))}
           <form
+            novalidate
             onsubmit={event => {
               event.preventDefault();
+              for (const field of fields) touched[field.key] = true;
               if (drive && dirty && valid && !busy) void refresh(undefined, { ...edits });
             }}
           >

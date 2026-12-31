@@ -84,10 +84,13 @@ describe('GPU Drive', () => {
     expect(save).toHaveAccessibleDescription('settings.actions.noChangesToSave');
     await fireEvent.input(fields[2], { target: { value: '49' } });
     expect(save).toHaveAccessibleDescription('gpuDrive.invalid');
-    await fireEvent.click(save);
-    expect(put).not.toHaveBeenCalled();
     expect(view.queryByRole('alert')).toBeNull();
-    await fireEvent.blur(fields[2]);
+    // Enter submits the form without blurring the field.
+    const form = view.container.querySelector('form');
+    if (!form) throw new Error('Missing form');
+    form.requestSubmit();
+    await view.findByRole('alert');
+    expect(put).not.toHaveBeenCalled();
     expect(fields[2]).toHaveAttribute('aria-invalid', 'true');
     expect(fields[2]).toHaveAttribute(
       'aria-describedby',
