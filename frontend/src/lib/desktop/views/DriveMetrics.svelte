@@ -19,11 +19,12 @@
   const staleAfterMs = 30_000;
   let drive = $state<DriveSnapshot | null>(null);
   let failed = $state(false);
-  let settled = $state(false);
+  let loading = $state(false);
   let stale = $state(true);
 
   onMount(() => {
     if (isGuestMode() || appState.gpuWorker === false) return;
+    loading = appState.gpuWorker === true;
     let active = true;
     let reading = false;
     let lastDevice: string | undefined;
@@ -52,7 +53,7 @@
         }
       } finally {
         reading = false;
-        if (active) settled = true;
+        if (active) loading = false;
       }
     }
     document.addEventListener('visibilitychange', refresh);
@@ -73,7 +74,7 @@
   </div>
 {/snippet}
 
-{#if !isGuestMode() && appState.gpuWorker && !settled}
+{#if loading}
   <section
     class="rounded-xl border border-[var(--border-100)] bg-[var(--surface-100)] p-4 shadow-sm"
     aria-label="GPU Drive"

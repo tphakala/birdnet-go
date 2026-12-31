@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import { createComponentTestFactory } from '../../../test/render-helpers';
@@ -92,6 +93,12 @@ describe('GPU Drive', () => {
       'aria-describedby',
       view.getByRole('alert').parentElement?.id
     );
+    expect(view.getByRole('alert')).toHaveTextContent('gpuDrive.invalid');
+    await fireEvent.input(fields[2], { target: { value: '' } });
+    expect(view.queryByRole('alert')).toBeNull();
+    expect(fields[2]).not.toHaveAttribute('aria-invalid');
+    await fireEvent.blur(fields[2]);
+    expect(view.getByRole('alert')).toHaveTextContent('common.validation.required');
     await fireEvent.input(fields[2], { target: { value: '240' } });
     await fireEvent.click(save);
     await waitFor(() =>
@@ -145,7 +152,7 @@ describe('GPU telemetry', () => {
       let resolve: (value: unknown) => void = () => {};
       get.mockReturnValueOnce(new Promise(done => (resolve = done)));
       const view = metrics.render({});
-      expect(view.getByTestId('gpu-metrics-skeleton')).toBeInTheDocument();
+      expect(await view.findByTestId('gpu-metrics-skeleton')).toBeInTheDocument();
       expect(view.getAllByRole('status')).toHaveLength(1);
       resolve({ ...snapshot, Last: Date.now() });
       await waitFor(() => expect(view.queryByTestId('gpu-metrics-skeleton')).toBeNull());
@@ -158,13 +165,16 @@ describe('GPU telemetry', () => {
       appState.gpuWorker = previous;
     }
   });
-  it('does not poll for telemetry on an installation without a worker', () => {
+  it('does not poll for telemetry on an installation without a worker', async () => {
     const previous = appState.gpuWorker;
     try {
       appState.gpuWorker = false;
       const view = metrics.render({});
       expect(view.queryByRole('region')).toBeNull();
       expect(get).not.toHaveBeenCalled();
+      appState.gpuWorker = true;
+      await tick();
+      expect(view.queryByTestId('gpu-metrics-skeleton')).toBeNull();
     } finally {
       appState.gpuWorker = previous;
     }

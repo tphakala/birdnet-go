@@ -241,6 +241,7 @@
                       value={draft[field.key]}
                       oninput={event => {
                         const value = event.currentTarget.valueAsNumber;
+                        touched[field.key] = false;
                         if (value === current[field.key]) delete edits[field.key];
                         else edits[field.key] = value;
                         saving = '';
@@ -250,7 +251,9 @@
                   </span>
                   <small id={hint}>
                     {#if invalid}<span role="alert">
-                        {t('gpuDrive.invalid')}
+                        {Number.isNaN(draft[field.key])
+                          ? t('common.validation.required')
+                          : t('gpuDrive.invalid')}
                       </span>{/if}{field.min}–{field.max}
                     {field.unit}
                   </small>
