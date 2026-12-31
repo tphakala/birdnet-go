@@ -36,7 +36,7 @@ export BIRDNET_GPU_SOCKET="$HOME/.local/state/birdnet-gpu/worker.sock"
 export BIRDNET_GPU_MODE_FILE="$HOME/.local/state/birdnet-gpu/settings"
 ```
 
-Both processes must read identical model bytes. Each request includes the model digest followed by one 3-second, 48 kHz mono float32 window. The worker does not persist audio. A missing socket, model mismatch, invalid response or timeout sends the same window through the local CPU classifier. Keep CPU ONNX Runtime installed. Other backends and secondary models are outside this feature.
+Both processes must read identical model bytes. Each request includes the model digest followed by one 3-second, 48 kHz mono float32 window. The worker does not persist audio. A missing socket, model mismatch, invalid response or timeout sends the same window through the local CPU classifier. Keep CPU ONNX Runtime installed. Other backends and model families are outside this feature.
 
 Sign in and open **Settings → GPU settings**. Reload the browser after switching model backends. Open **System → AI Models** to see telemetry. The last execution field identifies the device used on the last completed window. The mode controls take effect independently of the timing form.
 

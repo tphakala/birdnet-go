@@ -79,9 +79,12 @@ describe('GPU Drive', () => {
     const fields = await view.findAllByRole('spinbutton');
     const save = view.container.querySelector('button[type="submit"]');
     if (!save) throw new Error('Missing submit button');
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+    expect(save).toHaveAccessibleDescription('settings.actions.noChangesToSave');
     await fireEvent.input(fields[2], { target: { value: '49' } });
-    expect(save).toBeDisabled();
+    expect(save).toHaveAccessibleDescription('gpuDrive.invalid');
+    await fireEvent.click(save);
+    expect(put).not.toHaveBeenCalled();
     expect(view.queryByRole('alert')).toBeNull();
     await fireEvent.blur(fields[2]);
     expect(fields[2]).toHaveAttribute('aria-invalid', 'true');
@@ -99,7 +102,17 @@ describe('GPU Drive', () => {
     );
     expect(fields[2]).not.toHaveAttribute('aria-invalid');
     expect(fields[2]).toHaveValue(240);
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+  });
+  it('shows a skeleton only until the first response', async () => {
+    let resolve: (value: unknown) => void = () => {};
+    get.mockReturnValue(new Promise(done => (resolve = done)));
+    const view = panel.render({});
+    expect(view.getByTestId('gpu-drive-skeleton')).toBeTruthy();
+    expect(view.getAllByRole('status')).toHaveLength(1);
+    resolve(snapshot);
+    await view.findAllByRole('spinbutton');
+    expect(view.queryByTestId('gpu-drive-skeleton')).toBeNull();
   });
   it('preserves edits when switching to CPU', async () => {
     get.mockResolvedValue(snapshot);

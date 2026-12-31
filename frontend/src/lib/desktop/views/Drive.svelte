@@ -10,6 +10,7 @@
   } from './gpuDrive';
   import { t } from '$lib/i18n';
   import { isGuestMode } from '$lib/stores/appState.svelte';
+  import Skeleton from '$lib/desktop/components/ui/Skeleton.svelte';
   import ToggleField from '$lib/desktop/components/forms/ToggleField.svelte';
   let enabledMode = $state<'auto' | 'cuda'>('auto');
   const defaults = { autoRetrySec: 15, cudaRetrySec: 3, timeoutMS: 180 };
@@ -28,6 +29,8 @@
     return { autoRetrySec: s.AutoRetrySec, cudaRetrySec: s.CudaRetrySec, timeoutMS: s.TimeoutMS };
   }
   const formId = $props.id();
+  const statusId = formId + '-status';
+  const saveHelpId = formId + '-save-help';
   let touched = $state<Partial<Record<keyof Tuning, boolean>>>({});
   let edits = $state<Partial<Tuning>>({});
   let current = $derived(drive ? tuning(drive) : defaults);
@@ -40,6 +43,9 @@
         draft[field.key] >= field.min &&
         draft[field.key] <= field.max
     )
+  );
+  let saveBlocked = $derived(
+    !valid ? t('gpuDrive.invalid') : !dirty ? t('settings.actions.noChangesToSave') : ''
   );
   useUnsavedChangesGuard(() => dirty);
   let seq = 0;
@@ -127,15 +133,19 @@
             label={t('gpuDrive.acceleration')}
             value={drive.Mode !== 'cpu'}
             disabled={busy || failed}
+            describedBy={statusId}
             onUpdate={enable => void refresh(enable ? enabledMode : 'cpu')}
           />
           {#if drive.Mode === 'cpu'}<b>CPU</b>{:else}
             {#each ['auto', 'cuda'] as mode (mode)}
               <button
                 type="button"
-                disabled={busy || failed}
+                aria-disabled={busy || failed ? 'true' : undefined}
+                aria-describedby={busy || failed ? statusId : undefined}
                 aria-pressed={drive.Mode === mode}
-                onclick={() => void refresh(mode)}
+                onclick={() => {
+                  if (!busy && !failed) void refresh(mode);
+                }}
               >
                 {mode.toUpperCase()}
               </button>
@@ -145,25 +155,50 @@
     </header>
     {#if unavailable && !failed}<p>{t('pageTitle.settingsNotAvailable')}</p>{:else}
       <p>{t('gpuDrive.help')}</p>
-      <p role="status">
+      <p id={statusId} role="status">
         {busy || (!drive && !failed)
           ? t('common.loading')
           : saving === 'error'
             ? t('notifications.content.settings.saveFailed')
-            : dirty
-              ? t('settings.actions.unsavedChanges')
-              : saving === 'saved'
-                ? t('settings.autoSave.saved')
-                : ''}
+            : failed
+              ? t('common.error')
+              : dirty
+                ? t('settings.actions.unsavedChanges')
+                : saving === 'saved'
+                  ? t('settings.autoSave.saved')
+                  : ''}
       </p>
       {#if failed}
         <div role="alert">
           {t('common.error')}
-          <button type="button" disabled={busy} onclick={() => void refresh()}>
+          <button
+            type="button"
+            aria-disabled={busy ? 'true' : undefined}
+            aria-describedby={busy ? statusId : undefined}
+            onclick={() => void refresh()}
+          >
             {t('common.retry')}
           </button>
         </div>
-      {:else if drive}
+      {:else if !drive}
+        <div class="skeleton" data-testid="gpu-drive-skeleton">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-4 w-full" />
+          <div class="fields">
+            {#each fields as field (field.key)}
+              <div class="skeleton-field">
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-11 w-full" />
+                <Skeleton className="h-3 w-20" />
+              </div>
+            {/each}
+          </div>
+          <div class="actions">
+            <Skeleton className="h-11 w-32" />
+            <Skeleton className="h-11 w-24" />
+          </div>
+        </div>
+      {:else}
         {#if drive.Issue === 'config'}<p role="alert">
             {t('common.error')} · {t('settings.sections.gpu')}
           </p>{/if}
@@ -192,7 +227,7 @@
                       inputmode="numeric"
                       name={field.key}
                       aria-invalid={invalid || undefined}
-                      aria-describedby={hint}
+                      aria-describedby={busy ? `${hint} ${statusId}` : hint}
                       onblur={() => {
                         touched[field.key] = true;
                       }}
@@ -224,8 +259,10 @@
             <div class="actions">
               <button
                 type="button"
-                disabled={busy}
+                aria-disabled={busy ? 'true' : undefined}
+                aria-describedby={busy ? statusId : undefined}
                 onclick={() => {
+                  if (busy) return;
                   touched = {};
                   edits = {};
                   for (const field of fields) {
@@ -237,10 +274,15 @@
               >
                 {t('gpuDrive.defaults')}
               </button>
-              <button type="submit" disabled={!valid || !dirty || busy}>
+              <button
+                type="submit"
+                aria-disabled={saveBlocked || busy ? 'true' : undefined}
+                aria-describedby={busy ? statusId : saveBlocked ? saveHelpId : undefined}
+              >
                 {t('gpuDrive.save')}
               </button>
             </div>
+            <p id={saveHelpId} class="save-help">{saveBlocked}</p>
           </form>
         {/if}
       {/if}
@@ -333,7 +375,7 @@
   small {
     font-size: 0.77rem;
     font-weight: 400;
-    opacity: 0.8;
+    color: var(--text-muted);
   }
 
   input {
@@ -348,7 +390,7 @@
   }
 
   input:invalid {
-    border-color: var(--text-error);
+    border-color: var(--color-error);
   }
 
   .entry span {
@@ -367,12 +409,34 @@
     color: white;
   }
 
-  button:disabled {
-    opacity: 0.55;
-    cursor: default;
+  button[aria-disabled='true'] {
+    border-color: var(--color-base-300);
+    background: var(--color-base-200);
+    color: var(--text-muted);
+    cursor: not-allowed;
   }
 
-  button:not(:disabled):hover {
+  .save-help {
+    min-height: 1.5em;
+    margin-top: 0.4rem;
+    text-align: right;
+    color: var(--text-muted);
+  }
+
+  .skeleton {
+    border-block: 1px solid #879abc55;
+    padding: 1.2rem 0;
+    margin: 1.15rem 0;
+  }
+
+  .skeleton-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.32rem;
+    min-width: 0;
+  }
+
+  button:not([aria-disabled='true']):hover {
     border-color: var(--color-primary);
   }
 

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"maps"
 	"math"
 	"net"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tphakala/birdnet-go/internal/errors"
+	"github.com/tphakala/birdnet-go/internal/logger"
 )
 
 // The worker never chooses the model or the path to the control file.
@@ -114,7 +114,7 @@ func AttachDrive(cpu EmbeddingExtractor, model, socket, file string, changed fun
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err = io.Copy(h, f); err != nil {
 		return nil, err
@@ -126,11 +126,12 @@ func AttachDrive(cpu EmbeddingExtractor, model, socket, file string, changed fun
 	defer liveDrives.Unlock()
 	raw, err := os.ReadFile(file)
 	var saved DriveSettings
-	if err == nil && validMode(string(raw)) {
+	switch {
+	case err == nil && validMode(string(raw)):
 		d.state.Mode = string(raw)
-	} else if err == nil && json.Unmarshal(raw, &saved) == nil && saved.valid() {
+	case err == nil && json.Unmarshal(raw, &saved) == nil && saved.valid():
 		d.state.DriveSettings = saved
-	} else if !errors.Is(err, os.ErrNotExist) {
+	case !errors.Is(err, os.ErrNotExist):
 		d.state.Mode = "cpu"
 		d.state.Issue = "config"
 	}
@@ -225,7 +226,7 @@ func ConfigureDrive(update DriveUpdate) error {
 	if e != nil {
 		return e
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	_, e = f.Write(data)
 	if e == nil {
 		e = f.Sync()
@@ -234,17 +235,18 @@ func ConfigureDrive(update DriveUpdate) error {
 	if e != nil || closeErr != nil {
 		return errors.Join(e, closeErr)
 	}
-	if e = os.Rename(f.Name(), d.file); e != nil {
+	if e := os.Rename(f.Name(), d.file); e != nil {
 		return e
 	}
 	for _, other := range liveDrives.models {
-		if other != d && other.file == d.file {
-			other.mu.Lock()
-			other.state.DriveSettings = next
-			other.retry = time.Time{}
-			other.state.Issue = ""
-			other.mu.Unlock()
+		if other == d || other.file != d.file {
+			continue
 		}
+		other.mu.Lock()
+		other.state.DriveSettings = next
+		other.retry = time.Time{}
+		other.state.Issue = ""
+		other.mu.Unlock()
 	}
 	d.state.DriveSettings = next
 	d.retry = time.Time{}
@@ -285,7 +287,7 @@ func (d *Drive) PredictWithEmbeddings(x []float32) (y, z []float32, err error) {
 	if fault != nil && settings == s.DriveSettings {
 		if s.Issue == "" || previous == "CUDA:0" {
 			s.Fallbacks++
-			slog.Warn("GPU Drive switching to CPU", "error", fault)
+			logger.Global().Module("inference").Warn("GPU Drive switching to CPU", logger.Error(fault))
 		}
 		s.Issue = "worker"
 		delay := settings.AutoRetrySec
@@ -297,7 +299,7 @@ func (d *Drive) PredictWithEmbeddings(x []float32) (y, z []float32, err error) {
 	if gpu {
 		if s.Issue == "worker" {
 			s.Returns++
-			slog.Info("GPU Drive recovered")
+			logger.Global().Module("inference").Info("GPU Drive recovered")
 		}
 		s.Device = "CUDA:0"
 		s.Issue = ""
@@ -332,14 +334,13 @@ func (d *Drive) PredictWithEmbeddings(x []float32) (y, z []float32, err error) {
 	s.Last = now.UnixMilli()
 	return y, z, err
 }
-func (d *Drive) request(x []float32, timeoutMS int) ([]float32, []float32, GPUProbe, error) {
-	var p GPUProbe
+func (d *Drive) request(x []float32, timeoutMS int) (predictions, embeddings []float32, p GPUProbe, err error) {
 	c, e := net.DialTimeout("unix", d.socket, 40*time.Millisecond)
 	if e != nil {
 		return nil, nil, p, e
 	}
-	defer c.Close()
-	if e = c.SetDeadline(time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)); e != nil {
+	defer func() { _ = c.Close() }()
+	if e := c.SetDeadline(time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)); e != nil {
 		return nil, nil, p, e
 	}
 	buf := make([]byte, 36+4*len(x))
@@ -352,7 +353,7 @@ func (d *Drive) request(x []float32, timeoutMS int) ([]float32, []float32, GPUPr
 		return nil, nil, p, e
 	}
 	var size uint32
-	if e = binary.Read(c, binary.LittleEndian, &size); e != nil {
+	if e := binary.Read(c, binary.LittleEndian, &size); e != nil {
 		return nil, nil, p, e
 	}
 	if size == 0 || size > 4096 {
@@ -362,15 +363,18 @@ func (d *Drive) request(x []float32, timeoutMS int) ([]float32, []float32, GPUPr
 	if _, e = io.ReadFull(c, meta); e != nil {
 		return nil, nil, p, e
 	}
-	if e = json.Unmarshal(meta, &p); e != nil || p.Kernels <= 0 || p.MS <= 0 {
-		return nil, nil, p, fmt.Errorf("invalid GPU probe: %v", e)
+	if e = json.Unmarshal(meta, &p); e != nil {
+		return nil, nil, p, fmt.Errorf("invalid GPU probe: %w", e)
+	}
+	if p.Kernels <= 0 || p.MS <= 0 {
+		return nil, nil, p, errors.NewStd("GPU probe reports no CUDA execution")
 	}
 	n := 6522
 	if p.Embedding {
 		n += 1024
 	}
 	data := make([]float32, n)
-	if e = binary.Read(c, binary.LittleEndian, data); e != nil {
+	if e := binary.Read(c, binary.LittleEndian, data); e != nil {
 		return nil, nil, p, e
 	}
 	for _, v := range data {

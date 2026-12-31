@@ -15,7 +15,7 @@ import (
 type driveCPU struct{ EmbeddingExtractor }
 
 func (*driveCPU) Close() {}
-func (*driveCPU) PredictWithEmbeddings(x []float32) ([]float32, []float32, error) {
+func (*driveCPU) PredictWithEmbeddings(x []float32) (predictions, embeddings []float32, err error) {
 	return x, []float32{2}, nil
 }
 
@@ -24,7 +24,7 @@ func TestDrivePersistence(t *testing.T) {
 	dir := t.TempDir()
 	model := filepath.Join(dir, "model")
 	file := filepath.Join(dir, "mode")
-	require.NoError(t, os.WriteFile(model, []byte("sample"), 0600))
+	require.NoError(t, os.WriteFile(model, []byte("sample"), 0o600))
 	d, e := AttachDrive(&driveCPU{}, model, filepath.Join(dir, "missing"), file, func(string) {})
 	require.NoError(t, e)
 	defer d.Close()
@@ -56,7 +56,7 @@ func TestDrivePaired(t *testing.T) {
 	}
 	model := os.Getenv("BIRDNET_TEST_MODEL")
 	require.NoError(t, InitONNXRuntime(os.Getenv("BIRDNET_TEST_CPU_ORT")))
-	defer DestroyONNXRuntime()
+	defer func() { _ = DestroyONNXRuntime() }()
 	classifier, e := NewONNXClassifier(model, ONNXClassifierOptions{Threads: 2, SkipLabelValidation: true})
 	require.NoError(t, e)
 	cpu, ok := classifier.(EmbeddingExtractor)
@@ -79,16 +79,15 @@ func TestDrivePaired(t *testing.T) {
 		s := CurrentDrive()
 		require.Equal(t, "CUDA:0", s.Device)
 		require.Positive(t, s.Kernels)
-		require.Equal(t, len(b), len(z))
-		require.Equal(t, len(a), len(y))
+		require.Len(t, z, len(b))
+		require.Len(t, y, len(a))
 		require.Equal(t, slices.Index(a, slices.Max(a)), slices.Index(y, slices.Max(y)))
 		for j, v := range a {
 			u, w := sigmoid(v), sigmoid(y[j])
 			peak = max(peak, math.Abs(u-w))
 			for _, threshold := range []float64{.30, .50, .85} {
-				if (u >= threshold) != (w >= threshold) {
-					t.Fatal("threshold drift", i, j)
-				}
+				require.Equal(t, u >= threshold, w >= threshold,
+					"threshold drift: window %d species %d", i, j)
 			}
 		}
 		if i > 0 {
@@ -113,7 +112,7 @@ func TestDrivePaired(t *testing.T) {
 
 type brokenCPU struct{ driveCPU }
 
-func (*brokenCPU) PredictWithEmbeddings([]float32) ([]float32, []float32, error) {
+func (*brokenCPU) PredictWithEmbeddings([]float32) (predictions, embeddings []float32, err error) {
 	return nil, nil, os.ErrInvalid
 }
 
