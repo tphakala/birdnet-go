@@ -5,6 +5,8 @@
   import { api } from '$lib/utils/api';
   import { formatNumber } from '$lib/utils/formatters';
   import { buildAppUrl } from '$lib/utils/urlHelpers';
+  import Skeleton from '$lib/desktop/components/ui/Skeleton.svelte';
+  import SkeletonStatus from '$lib/desktop/components/ui/SkeletonStatus.svelte';
   import { type DriveSnapshot, driveEndpoint, drivePollMs } from './gpuDrive';
 
   let {
@@ -17,6 +19,7 @@
   const staleAfterMs = 30_000;
   let drive = $state<DriveSnapshot | null>(null);
   let failed = $state(false);
+  let settled = $state(false);
   let stale = $state(true);
 
   onMount(() => {
@@ -49,6 +52,7 @@
         }
       } finally {
         reading = false;
+        if (active) settled = true;
       }
     }
     document.addEventListener('visibilitychange', refresh);
@@ -69,7 +73,27 @@
   </div>
 {/snippet}
 
-{#if !isGuestMode() && (drive?.Mode || failed)}
+{#if !isGuestMode() && appState.gpuWorker && !settled}
+  <section
+    class="rounded-xl border border-[var(--border-100)] bg-[var(--surface-100)] p-4 shadow-sm"
+    aria-label="GPU Drive"
+    data-testid="gpu-metrics-skeleton"
+  >
+    <header class="flex flex-wrap items-center justify-between gap-2">
+      <Skeleton className="h-4 w-48" />
+      <SkeletonStatus label={t('common.loading')} className="text-sm" />
+    </header>
+    <div class="my-3"><Skeleton className="h-5 w-72" /></div>
+    <div class="numbers grid gap-x-4 gap-y-3 border-t border-[var(--border-100)] pt-3">
+      {#each Array(9) as _, index (index)}
+        <div class="min-w-0">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="mt-1 h-5 w-16" />
+        </div>
+      {/each}
+    </div>
+  </section>
+{:else if !isGuestMode() && (drive?.Mode || failed)}
   <section
     class="rounded-xl border border-[var(--border-100)] bg-[var(--surface-100)] p-4 shadow-sm"
     aria-label="GPU Drive"

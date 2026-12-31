@@ -187,14 +187,11 @@ describe('SystemInference', () => {
     const region = view.getByRole('region', { name: 'GPU Drive' });
     expect(region.querySelector('input,button')).toBeNull();
     expect(region.querySelector('a')).toHaveAttribute('href', '/ui/settings/gpu');
-    const before = apiGet.mock.calls.filter(([url]) => url === INFERENCE_URL).length;
+    const badge = () => view.getByTitle('system.inference.deviceHelp');
+    expect(badge()).toHaveTextContent('CUDA:0');
     device = 'CPU';
     document.dispatchEvent(new Event('visibilitychange'));
-    await waitFor(() =>
-      expect(apiGet.mock.calls.filter(([url]) => url === INFERENCE_URL).length).toBeGreaterThan(
-        before
-      )
-    );
+    await waitFor(() => expect(badge()).toHaveTextContent('CPU'));
     expect(region).toHaveTextContent('CPU');
     expect(region).not.toHaveTextContent('RTX A4000');
   });

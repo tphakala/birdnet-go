@@ -156,17 +156,19 @@
     {#if unavailable && !failed}<p>{t('pageTitle.settingsNotAvailable')}</p>{:else}
       <p>{t('gpuDrive.help')}</p>
       <p id={statusId} role="status">
-        {busy || (!drive && !failed)
-          ? t('common.loading')
-          : saving === 'error'
-            ? t('notifications.content.settings.saveFailed')
-            : failed
-              ? t('common.error')
-              : dirty
-                ? t('settings.actions.unsavedChanges')
-                : saving === 'saved'
-                  ? t('settings.autoSave.saved')
-                  : ''}
+        {busy
+          ? t('settings.actions.saving')
+          : !drive && !failed
+            ? t('common.loading')
+            : saving === 'error'
+              ? t('notifications.content.settings.saveFailed')
+              : failed
+                ? t('common.error')
+                : dirty
+                  ? t('settings.actions.unsavedChanges')
+                  : saving === 'saved'
+                    ? t('settings.autoSave.saved')
+                    : ''}
       </p>
       {#if failed}
         <div role="alert">

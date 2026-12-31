@@ -3,6 +3,7 @@ package inference
 import (
 	"encoding/binary"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -143,4 +144,53 @@ func TestDrivePublication(t *testing.T) {
 	require.Equal(t, "cpu", CurrentDrive().Mode)
 	ActivateDrive(nil)
 	require.Nil(t, CurrentDrive())
+}
+
+type flakyCPU struct {
+	driveCPU
+	fail bool
+}
+
+func (c *flakyCPU) PredictWithEmbeddings(x []float32) (predictions, embeddings []float32, err error) {
+	if c.fail {
+		return nil, nil, os.ErrInvalid
+	}
+	return c.driveCPU.PredictWithEmbeddings(x)
+}
+
+func TestDriveKeepsWorkerFaultAcrossCPUError(t *testing.T) {
+	dir := t.TempDir()
+	model := filepath.Join(dir, "model")
+	require.NoError(t, os.WriteFile(model, []byte("sample"), 0o600))
+	socket := filepath.Join(dir, "peer")
+	cpu := &flakyCPU{fail: true}
+	d, err := AttachDrive(cpu, model, socket, filepath.Join(dir, "mode"), nil)
+	require.NoError(t, err)
+	defer d.Close()
+	ActivateDrive(d)
+	x := make([]float32, 144000)
+
+	_, err = d.Predict(x)
+	require.Error(t, err)
+	require.Equal(t, "cpu", CurrentDrive().Issue)
+	require.EqualValues(t, 1, CurrentDrive().Fallbacks)
+
+	cpu.fail = false
+	_, err = d.Predict(x)
+	require.NoError(t, err)
+	require.Equal(t, "worker", CurrentDrive().Issue)
+
+	listener, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	defer func() { _ = listener.Close() }()
+	stop := make(chan struct{})
+	defer close(stop)
+	go serveFakeWorker(listener, "ok", stop)
+	d.retry = time.Time{}
+	_, err = d.Predict(x)
+	require.NoError(t, err)
+	require.Equal(t, "CUDA:0", CurrentDrive().Device)
+	require.Empty(t, CurrentDrive().Issue)
+	require.EqualValues(t, 1, CurrentDrive().Returns)
+	require.EqualValues(t, 1, CurrentDrive().Fallbacks)
 }

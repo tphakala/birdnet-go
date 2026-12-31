@@ -11,6 +11,8 @@ import (
 
 // ModelRuntimeSnapshot is what a loaded model was built as, published when the
 // model loads or reloads so a diagnostic reader never has to wait on inference.
+// The RuntimeInfo triplet is read live, because a model can change device while
+// it serves (the optional GPU worker falls back to the CPU and recovers).
 type ModelRuntimeSnapshot struct {
 	// RegistryID is the model's registry ID.
 	RegistryID string
@@ -54,9 +56,11 @@ type RangeFilterRuntimeSummary struct {
 }
 
 // publishedModel pairs a published snapshot with the entry it describes, so a
-// drop removes the record only while it still belongs to that entry.
+// drop removes the record only while it still belongs to that entry. inst is the
+// published instance; only its lock-free RuntimeInfo is read through it.
 type publishedModel struct {
 	entry *modelEntry
+	inst  ModelInstance
 	snap  ModelRuntimeSnapshot
 }
 
@@ -107,9 +111,9 @@ func (o *Orchestrator) updateRuntimeSnaps(fn func(m map[string]*publishedModel) 
 }
 
 // publishModelRuntime stores snap as the record for registryID, owned by entry.
-func (o *Orchestrator) publishModelRuntime(entry *modelEntry, snap *ModelRuntimeSnapshot) {
+func (o *Orchestrator) publishModelRuntime(entry *modelEntry, inst ModelInstance, snap *ModelRuntimeSnapshot) {
 	o.updateRuntimeSnaps(func(m map[string]*publishedModel) bool {
-		m[snap.RegistryID] = &publishedModel{entry: entry, snap: *snap}
+		m[snap.RegistryID] = &publishedModel{entry: entry, inst: inst, snap: *snap}
 		return true
 	})
 }
@@ -119,12 +123,12 @@ func (o *Orchestrator) publishModelRuntime(entry *modelEntry, snap *ModelRuntime
 // publishes the new entry's record while the old entry may still be swapping in
 // a reload; that reload must not replace the newer record, and the old entry's
 // teardown would then drop it. A model with no record is published.
-func (o *Orchestrator) publishReloadedModelRuntime(entry *modelEntry, snap *ModelRuntimeSnapshot) {
+func (o *Orchestrator) publishReloadedModelRuntime(entry *modelEntry, inst ModelInstance, snap *ModelRuntimeSnapshot) {
 	o.updateRuntimeSnaps(func(m map[string]*publishedModel) bool {
 		if pm, ok := m[snap.RegistryID]; ok && pm.entry != entry {
 			return false
 		}
-		m[snap.RegistryID] = &publishedModel{entry: entry, snap: *snap}
+		m[snap.RegistryID] = &publishedModel{entry: entry, inst: inst, snap: *snap}
 		return true
 	})
 }
@@ -153,12 +157,13 @@ func (o *Orchestrator) publishLoadedModelLocked(registryID string, settings *con
 		return
 	}
 	snap := newModelRuntimeSnapshot(registryID, entry.instance, configuredThreadsFor(registryID, settings, budget))
-	o.publishModelRuntime(entry, &snap)
+	o.publishModelRuntime(entry, entry.instance, &snap)
 }
 
 // ModelRuntimeSnapshots returns the record of every loaded model, sorted by
-// registry ID. It is an atomic load and never waits on inference, a model's
-// lock, or a model build.
+// registry ID, with its current device, backend and precision. It uses only atomic
+// loads and lock-free RuntimeInfo reads, so it never waits on inference, a
+// model's lock, or a model build.
 func (o *Orchestrator) ModelRuntimeSnapshots() []ModelRuntimeSnapshot {
 	cur := o.runtimeSnaps.Load()
 	if cur == nil {
@@ -166,7 +171,11 @@ func (o *Orchestrator) ModelRuntimeSnapshots() []ModelRuntimeSnapshot {
 	}
 	out := make([]ModelRuntimeSnapshot, 0, len(*cur))
 	for _, pm := range *cur {
-		out = append(out, pm.snap)
+		snap := pm.snap
+		if pm.inst != nil {
+			snap.Device, snap.Backend, snap.Precision = pm.inst.RuntimeInfo()
+		}
+		out = append(out, snap)
 	}
 	slices.SortFunc(out, func(a, b ModelRuntimeSnapshot) int {
 		return strings.Compare(a.RegistryID, b.RegistryID)

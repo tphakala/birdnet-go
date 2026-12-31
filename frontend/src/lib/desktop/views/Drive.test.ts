@@ -104,6 +104,15 @@ describe('GPU Drive', () => {
     expect(fields[2]).toHaveValue(240);
     expect(save).toHaveAttribute('aria-disabled', 'true');
   });
+  it('labels a pending save as saving, not loading', async () => {
+    get.mockResolvedValue(snapshot);
+    put.mockReturnValue(new Promise(() => {}));
+    const view = panel.render({});
+    await fireEvent.click(await view.findByRole('switch'));
+    await waitFor(() =>
+      expect(view.getByRole('status')).toHaveTextContent('settings.actions.saving')
+    );
+  });
   it('shows a skeleton only until the first response', async () => {
     let resolve: (value: unknown) => void = () => {};
     get.mockReturnValue(new Promise(done => (resolve = done)));
@@ -129,6 +138,26 @@ describe('GPU Drive', () => {
 });
 
 describe('GPU telemetry', () => {
+  it('shows a skeleton only for the first request', async () => {
+    const previous = appState.gpuWorker;
+    try {
+      appState.gpuWorker = true;
+      let resolve: (value: unknown) => void = () => {};
+      get.mockReturnValueOnce(new Promise(done => (resolve = done)));
+      const view = metrics.render({});
+      expect(view.getByTestId('gpu-metrics-skeleton')).toBeInTheDocument();
+      expect(view.getAllByRole('status')).toHaveLength(1);
+      resolve({ ...snapshot, Last: Date.now() });
+      await waitFor(() => expect(view.queryByTestId('gpu-metrics-skeleton')).toBeNull());
+      const calls = get.mock.calls.length;
+      get.mockReturnValue(new Promise(() => {}));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(calls));
+      expect(view.queryByTestId('gpu-metrics-skeleton')).toBeNull();
+    } finally {
+      appState.gpuWorker = previous;
+    }
+  });
   it('does not poll for telemetry on an installation without a worker', () => {
     const previous = appState.gpuWorker;
     try {

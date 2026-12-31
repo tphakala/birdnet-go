@@ -82,6 +82,8 @@ type Drive struct {
 	rateStart    time.Time
 	rateCount    int64
 	outstanding  atomic.Int64
+	// workerDown outlives a CPU error, which replaces state.Issue for one window.
+	workerDown bool
 }
 
 // Model reloads can overlap. Closing a rejected replacement must leave the
@@ -246,11 +248,13 @@ func ConfigureDrive(update DriveUpdate) error {
 		other.state.DriveSettings = next
 		other.retry = time.Time{}
 		other.state.Issue = ""
+		other.workerDown = false
 		other.mu.Unlock()
 	}
 	d.state.DriveSettings = next
 	d.retry = time.Time{}
 	d.state.Issue = ""
+	d.workerDown = false
 	return nil
 }
 func (d *Drive) Predict(x []float32) ([]float32, error) {
@@ -285,10 +289,11 @@ func (d *Drive) PredictWithEmbeddings(x []float32) (y, z []float32, err error) {
 		s.Failures++
 	}
 	if fault != nil && settings == s.DriveSettings {
-		if s.Issue == "" || previous == "CUDA:0" {
+		if !d.workerDown {
 			s.Fallbacks++
 			logger.Global().Module("inference").Warn("GPU Drive switching to CPU", logger.Error(fault))
 		}
+		d.workerDown = true
 		s.Issue = "worker"
 		delay := settings.AutoRetrySec
 		if settings.Mode == "cuda" {
@@ -297,10 +302,11 @@ func (d *Drive) PredictWithEmbeddings(x []float32) (y, z []float32, err error) {
 		d.retry = time.Now().Add(time.Duration(delay) * time.Second)
 	}
 	if gpu {
-		if s.Issue == "worker" {
+		if d.workerDown {
 			s.Returns++
 			logger.Global().Module("inference").Info("GPU Drive recovered")
 		}
+		d.workerDown = false
 		s.Device = "CUDA:0"
 		s.Issue = ""
 		s.GPUProbe = probe
@@ -312,6 +318,9 @@ func (d *Drive) PredictWithEmbeddings(x []float32) (y, z []float32, err error) {
 		}
 	} else if s.Issue == "cpu" {
 		s.Issue = ""
+		if d.workerDown {
+			s.Issue = "worker"
+		}
 	}
 	if previous != s.Device && d.changed != nil {
 		d.changed(s.Device)

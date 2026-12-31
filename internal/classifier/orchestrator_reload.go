@@ -209,7 +209,7 @@ func (o *Orchestrator) reloadEntry(registryID string, build entryBuilder, opts r
 	entry.generation++
 	o.storeProbedLatency(registryID, probed, probeOK)
 	snap.Generation = entry.generation
-	o.publishReloadedModelRuntime(entry, &snap)
+	o.publishReloadedModelRuntime(entry, next, &snap)
 	if opts.backend != nil {
 		entry.backend = *opts.backend
 	}
