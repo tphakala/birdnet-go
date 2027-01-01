@@ -156,9 +156,14 @@ type ModelListItem struct {
 	// GET /api/v2/system/inference, letting the frontend map default targets back to
 	// the config aliases this endpoint uses (model de-privilege epic, Phase 4).
 	RegistryID            string `json:"registryId"`
-	Category              string `json:"category"`                        // Model category (e.g., "bird", "bat")
+	Category              string `json:"category"`                        // Catalog category (e.g., "bird", "wildlife", "bat")
 	MinSampleRate         int    `json:"minSampleRate,omitempty"`         // Minimum required sample rate in Hz
 	RecommendedSampleRate int    `json:"recommendedSampleRate,omitempty"` // Recommended sample rate in Hz
+	// TaxonGroup is the broad group the model detects ("bird" or "bat"); empty for
+	// a model outside every group. Unlike Category it says whether a model is a
+	// bird model (see classifier.TaxonGroup), so the frontend reads it to compare
+	// the bird model families.
+	TaxonGroup string `json:"taxonGroup,omitempty"`
 	// Backend is the live execution backend of the loaded model (for example
 	// "TFLite", "ONNX" or "OpenVINO"). Omitted when the model is not loaded or the
 	// request may not receive host-derived data.
@@ -486,7 +491,7 @@ func catalogCategory(catalog []classifier.CatalogEntry, registryID string) strin
 			return catalog[i].Category
 		}
 	}
-	return "bird"
+	return classifier.CategoryBird
 }
 
 // ListModels returns classifier models that are enabled in the configuration,
@@ -545,6 +550,7 @@ func (c *Handler) ListModels(ctx echo.Context) error {
 					Name:                  info.Name,
 					RegistryID:            id,
 					Category:              catalogCategory(catalog, id),
+					TaxonGroup:            string(classifier.TaxonGroupFor(id)),
 					MinSampleRate:         info.Spec.MinRawSampleRate,
 					RecommendedSampleRate: info.Spec.RecommendedSampleRate,
 					Backend:               live.backend,

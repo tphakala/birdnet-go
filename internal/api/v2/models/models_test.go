@@ -90,6 +90,49 @@ func TestListModels_IncludesRegistryID(t *testing.T) {
 		"birdnet alias must map to the BirdNET v2.4 registry ID")
 }
 
+// TestListModels_ReportsTaxonGroup verifies that every listed model carries the
+// registry taxon group, which is not the catalog category: the multi-taxa models
+// are wildlife in the catalog but bird models in the registry. The source model
+// list reads it to tell the bird model families apart.
+func TestListModels_ReportsTaxonGroup(t *testing.T) {
+	// Mutates the process-global settings snapshot: not parallel.
+	core := apitest.NewCore(t)
+	h := New(core, nil)
+
+	settings := &conf.Settings{}
+	settings.Models.Enabled = []string{
+		conf.ModelIDBirdNET, conf.ModelIDBirdNETV3, conf.ModelIDBirdNETPlusV3,
+		conf.ModelIDPerchV2, conf.ModelIDBat,
+	}
+	apitest.PublishTestSettings(t, settings)
+
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/v2/models", http.NoBody)
+	rec := httptest.NewRecorder()
+	require.NoError(t, h.ListModels(e.NewContext(req, rec)))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	// Decode the literal wire key the frontend reads, not ModelListItem, so a
+	// JSON-tag typo cannot pass symmetrically.
+	var items []struct {
+		ID         string `json:"id"`
+		TaxonGroup string `json:"taxonGroup"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &items))
+
+	got := make(map[string]string, len(items))
+	for _, item := range items {
+		got[item.ID] = item.TaxonGroup
+	}
+	assert.Equal(t, map[string]string{
+		conf.ModelIDBirdNET:       string(classifier.TaxonGroupBird),
+		conf.ModelIDBirdNETV3:     string(classifier.TaxonGroupBird),
+		conf.ModelIDBirdNETPlusV3: string(classifier.TaxonGroupBird),
+		conf.ModelIDPerchV2:       string(classifier.TaxonGroupBird),
+		conf.ModelIDBat:           string(classifier.TaxonGroupBat),
+	}, got)
+}
+
 // TestListModels_LabelsFromLiveRuntime verifies that the backend and precision
 // come from the loaded instance (the runtime seam), not the static registry, that
 // the name carries no backend suffix, that a model the seam does not list gets no
