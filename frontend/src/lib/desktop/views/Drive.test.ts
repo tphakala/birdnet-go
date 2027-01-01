@@ -289,12 +289,17 @@ describe('GPU telemetry', () => {
   it('keeps ageing readings while the next poll is pending', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
     try {
-      get.mockResolvedValueOnce({ ...active, AgeMS: 29_000 });
+      get.mockResolvedValueOnce({ ...active, AgeMS: 25_000 });
       const view = metrics.render({});
       expect(await view.findByText('CUDA:0')).toBeInTheDocument();
       get.mockReturnValue(new Promise(() => {}));
-      vi.advanceTimersByTime(drivePollMs * 2);
+      vi.advanceTimersByTime(drivePollMs);
       await tick();
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(view.getByText('CUDA:0')).toBeInTheDocument();
+      vi.advanceTimersByTime(drivePollMs);
+      await tick();
+      expect(get).toHaveBeenCalledTimes(2);
       expect(view.getByText('gpuDrive.stale')).toBeInTheDocument();
       expect(view.queryByText('CUDA:0')).toBeNull();
     } finally {
