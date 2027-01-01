@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/labstack/echo/v4"
 	"github.com/tphakala/birdnet-go/internal/api/v2/apicore"
@@ -112,6 +113,11 @@ func isValidFilename(filename string) bool {
 		return false
 	}
 
+	// filename* declares UTF-8, but Unix filenames can contain arbitrary bytes.
+	if !utf8.ValidString(filename) {
+		return false
+	}
+
 	// Additional safety: reject control characters and null bytes
 	for _, r := range filename {
 		if r < 32 || r == 127 {
@@ -131,6 +137,17 @@ func contentDispositionFilename(filename string) string {
 	const timestampLayout = "20060102T150405Z"
 
 	ext := filepath.Ext(filename)
+	if !isValidFilename(filename) {
+		// The download URL ends in an ID. Keep only a known audio suffix so
+		// browsers still get a usable name without echoing unsafe input.
+		const fallbackName = "recording"
+		ext = strings.ToLower(ext)
+		if slices.Contains(audioServeExtensions, ext) {
+			return fallbackName + ext
+		}
+		return fallbackName
+	}
+
 	stem := strings.TrimSuffix(filename, ext)
 	timestampStem := diskmanager.StripDurationSuffix(stem)
 	timestampEnd := len(timestampStem)
@@ -191,10 +208,6 @@ func setAudioContentType(ctx echo.Context, ext string) {
 // setAudioContentDisposition advertises a safe, user-facing filename while
 // keeping the response inline for browser playback.
 func setAudioContentDisposition(ctx echo.Context, filename string) {
-	if !isValidFilename(filename) {
-		return
-	}
-
 	dispositionFilename := contentDispositionFilename(filename)
 	// QueryEscape provides the conservative percent-encoding needed for an
 	// RFC 5987 filename* value, except that its form-style spaces use '+'.
