@@ -17,7 +17,6 @@ export type TranslationKey =
   | 'gpuDrive.last'
   | 'gpuDrive.fallback'
   | 'gpuDrive.recovery'
-  | 'gpuDrive.queue'
   | 'gpuDrive.latency'
   | 'gpuDrive.load'
   | 'gpuDrive.help'

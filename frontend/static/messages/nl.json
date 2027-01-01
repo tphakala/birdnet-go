@@ -7,7 +7,6 @@
     "last": "Laatste uitvoering",
     "fallback": "Terugval op CPU",
     "recovery": "Terugkeer naar GPU",
-    "queue": "Wachtrij van client",
     "latency": "Totale vertraging",
     "load": "Belasting en temperatuur",
     "help": "Wijzigingen gelden vanaf het volgende audiovenster. Als je de versnelling uitschakelt, wordt de CPU gebruikt.",

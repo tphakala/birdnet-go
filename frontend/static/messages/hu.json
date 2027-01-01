@@ -7,7 +7,6 @@
     "last": "Legutóbbi futtatás",
     "fallback": "Váltások CPU-ra",
     "recovery": "Visszatérések GPU-ra",
-    "queue": "Ügyfélsor",
     "latency": "Teljes késés",
     "load": "Terhelés és hőmérséklet",
     "help": "A változások a következő hangablaktól érvényesek. A gyorsítás kikapcsolásakor a CPU végzi a számításokat.",

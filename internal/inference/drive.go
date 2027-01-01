@@ -87,8 +87,8 @@ func (s DriveSettings) valid() bool {
 type DriveStatus struct {
 	DriveSettings
 	GPUProbe
-	Device, Model, Issue                              string
-	Last, Calls, Failures, Fallbacks, Returns, Queued int64
+	Device, Model, Issue                      string
+	Last, Calls, Failures, Fallbacks, Returns int64
 	// AgeMS is the time since Last on the server's clock, so a client whose own
 	// clock is wrong can still tell whether the readings are fresh.
 	AgeMS           int64
@@ -106,7 +106,6 @@ type Drive struct {
 	retry        time.Time
 	rateStart    time.Time
 	rateCount    int64
-	outstanding  atomic.Int64
 	// workerDown outlives a CPU error, which replaces state.Issue for one window.
 	workerDown bool
 	// configInvalid explains a CPU mode forced by an unreadable settings file.
@@ -218,7 +217,6 @@ func CurrentDrive() *DriveStatus {
 	if s.Last > 0 {
 		s.AgeMS = max(0, time.Now().UnixMilli()-s.Last)
 	}
-	s.Queued = max(0, d.outstanding.Load()-1)
 	return &s
 }
 
@@ -351,8 +349,6 @@ func (d *Drive) PredictWithEmbeddings(x []float32) (y, z []float32, err error) {
 		return d.EmbeddingExtractor.PredictWithEmbeddings(x)
 	}
 	start := time.Now()
-	d.outstanding.Add(1)
-	defer d.outstanding.Add(-1)
 	d.mu.Lock()
 	settings := d.state.DriveSettings
 	try := settings.Mode != modeCPU && !start.Before(d.retry)

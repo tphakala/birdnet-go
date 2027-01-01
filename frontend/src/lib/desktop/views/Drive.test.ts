@@ -257,7 +257,6 @@ describe('GPU telemetry', () => {
     Temperature: 52,
     Fallbacks: 3,
     Returns: 2,
-    Queued: 0,
     Failures: 3,
     ms: 1.25,
   };
@@ -286,6 +285,21 @@ describe('GPU telemetry', () => {
     await view.findByText('gpuDrive.stale');
     expect(view.queryByText(/RTX A4000/)).toBeNull();
     expect(view.queryByText('CUDA:0')).toBeNull();
+  });
+  it('keeps ageing readings while the next poll is pending', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
+    try {
+      get.mockResolvedValueOnce({ ...active, AgeMS: 29_000 });
+      const view = metrics.render({});
+      expect(await view.findByText('CUDA:0')).toBeInTheDocument();
+      get.mockReturnValue(new Promise(() => {}));
+      vi.advanceTimersByTime(drivePollMs * 2);
+      await tick();
+      expect(view.getByText('gpuDrive.stale')).toBeInTheDocument();
+      expect(view.queryByText('CUDA:0')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('trusts the server for freshness when the browser clock is wrong', async () => {
     get.mockResolvedValue({ ...active, Last: Date.now() - 3_600_000, AgeMS: 500 });

@@ -7,7 +7,6 @@
     "last": "Viimeisin suoritus",
     "fallback": "Siirtymiset CPU:lle",
     "recovery": "Paluut GPU:lle",
-    "queue": "Asiakasjono",
     "latency": "Kokonaisviive",
     "load": "Kuormitus ja lämpötila",
     "help": "Muutokset tulevat voimaan seuraavasta ääni-ikkunasta alkaen. Kun kiihdytys on pois käytöstä, laskentaan käytetään CPU:ta.",

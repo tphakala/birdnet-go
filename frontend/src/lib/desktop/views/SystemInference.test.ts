@@ -173,7 +173,6 @@ describe('SystemInference', () => {
           ms: 2,
           LatencyMS: 3,
           Rate: 1,
-          Queued: 0,
           Failures: 0,
           Fallbacks: 0,
           Returns: 0,

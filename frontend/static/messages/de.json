@@ -7,7 +7,6 @@
     "last": "Letzte Ausführung",
     "fallback": "CPU-Rückfall",
     "recovery": "GPU-Rückkehr",
-    "queue": "Client-Warteschlange",
     "latency": "Gesamtlatenz",
     "load": "Auslastung und Temperatur",
     "help": "Änderungen gelten ab dem nächsten Audiofenster. Bei ausgeschalteter Beschleunigung wird die CPU verwendet.",

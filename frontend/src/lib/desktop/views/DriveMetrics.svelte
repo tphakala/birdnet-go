@@ -38,16 +38,24 @@
     let active = true;
     let reading = false;
     let lastDevice: string | undefined;
+    let receivedAt = 0;
+    // The server measures the age, because the browser clock can be wrong. Time
+    // since the sample arrived keeps it ageing while the next request is pending.
+    function updateAge() {
+      stale =
+        !drive?.Last || drive.AgeMS + globalThis.performance.now() - receivedAt > staleAfterMs;
+    }
     async function refresh() {
+      updateAge();
       if (reading || document.hidden) return;
       reading = true;
       try {
         const sample = await api.get<DriveSnapshot | null>(driveEndpoint);
         if (!active) return;
         drive = sample;
+        receivedAt = globalThis.performance.now();
+        updateAge();
         onInventory?.(Boolean(sample?.Mode), sample?.cards ?? {});
-        // The server measures the age, because the browser clock can be wrong.
-        stale = !sample?.Last || sample.AgeMS > staleAfterMs;
         if (sample?.Device && !stale) {
           if (lastDevice && lastDevice !== sample.Device) onDeviceChange?.();
           lastDevice = sample.Device;
@@ -99,7 +107,7 @@
     </header>
     <div class="my-3"><Skeleton className="h-5 w-72" /></div>
     <div class="numbers grid gap-x-4 gap-y-3 border-t border-[var(--border-100)] pt-3">
-      {#each Array(9) as _, index (index)}
+      {#each Array(8) as _, index (index)}
         <div class="min-w-0">
           <Skeleton className="h-4 w-24" />
           <Skeleton className="mt-1 h-5 w-16" />
@@ -167,7 +175,6 @@
           t('system.inference.throughput'),
           stale ? '—' : formatNumber(drive.Rate, 2) + ' ' + t('system.inference.throughputUnit')
         )}
-        {@render metric(t('gpuDrive.queue'), String(drive.Queued))}
         {@render metric(t('notifications.filters.errors'), String(drive.Failures))}
         {@render metric(t('gpuDrive.fallback'), String(drive.Fallbacks))}
         {@render metric(t('gpuDrive.recovery'), String(drive.Returns))}

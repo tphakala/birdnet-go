@@ -82,12 +82,15 @@ func (o *Orchestrator) dropProbedLatency(modelID string) {
 	delete(o.probedLatency, modelID)
 }
 
-// gpuDrive returns the GPU worker wrapper of a BirdNET v2.4 instance, or nil.
+// gpuDrive returns the GPU worker wrapper of a BirdNET v2.4 instance, or nil. It
+// takes bn.mu, because Delete clears the classifier under that lock.
 func gpuDrive(instance ModelInstance) *inference.Drive {
 	bn, ok := instance.(*BirdNET)
 	if !ok {
 		return nil
 	}
+	bn.mu.Lock()
+	defer bn.mu.Unlock()
 	drive, _ := bn.classifier.(*inference.Drive)
 	return drive
 }

@@ -7,7 +7,6 @@
     "last": "Ostatnie wykonanie",
     "fallback": "Przejścia na CPU",
     "recovery": "Powroty na GPU",
-    "queue": "Kolejka klienta",
     "latency": "Opóźnienie całkowite",
     "load": "Obciążenie i temperatura",
     "help": "Zmiany obowiązują od następnego okna audio. Po wyłączeniu akceleracji analizę przejmuje CPU.",

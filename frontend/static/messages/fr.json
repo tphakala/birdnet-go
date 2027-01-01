@@ -7,7 +7,6 @@
     "last": "Dernière exécution",
     "fallback": "Bascules sur CPU",
     "recovery": "Retours au GPU",
-    "queue": "File du client",
     "latency": "Latence totale",
     "load": "Charge et température",
     "help": "Les modifications prennent effet dès la prochaine fenêtre audio. Si vous désactivez l’accélération, le CPU prend le relais.",

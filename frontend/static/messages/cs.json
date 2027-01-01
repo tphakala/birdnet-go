@@ -7,7 +7,6 @@
     "last": "Poslední spuštění",
     "fallback": "Přechody na CPU",
     "recovery": "Návraty na GPU",
-    "queue": "Fronta klienta",
     "latency": "Celkové zpoždění",
     "load": "Zatížení a teplota",
     "help": "Změny platí od dalšího zvukového okna. Po vypnutí akcelerace se použije CPU.",

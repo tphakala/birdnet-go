@@ -7,7 +7,6 @@
     "last": "Pēdējā izpilde",
     "fallback": "Pārejas uz CPU",
     "recovery": "Atgriešanās pie GPU",
-    "queue": "Klienta rinda",
     "latency": "Kopējā aizture",
     "load": "Slodze un temperatūra",
     "help": "Izmaiņas stājas spēkā no nākamā audio loga. Izslēdzot paātrinājumu, tiek izmantots CPU.",

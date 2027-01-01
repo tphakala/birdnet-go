@@ -7,7 +7,6 @@
     "last": "Last execution",
     "fallback": "CPU fallback",
     "recovery": "GPU recovery",
-    "queue": "Client queue",
     "latency": "End-to-end latency",
     "load": "Load and temperature",
     "help": "Changes apply from the next audio window. Switching off uses the CPU.",

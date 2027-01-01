@@ -23,7 +23,6 @@ export type DriveSnapshot = {
   Failures: number;
   Fallbacks: number;
   Returns: number;
-  Queued: number;
   Calls: number;
 };
 export const driveEndpoint = '/api/v2/system/gpu-drive';

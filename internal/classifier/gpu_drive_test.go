@@ -4,12 +4,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/datastore"
 	"github.com/tphakala/birdnet-go/internal/inference"
 )
 
@@ -34,7 +36,14 @@ func newDriveForTest(t *testing.T, name, socket string) *inference.Drive {
 }
 
 func newBirdNETWithDrive(d *inference.Drive) *BirdNET {
-	bn := &BirdNET{classifier: d, Settings: &conf.Settings{}}
+	settings := &conf.Settings{}
+	settings.BirdNET.Labels = make([]string, inference.DriveSpecies)
+	bn := &BirdNET{
+		classifier:       d,
+		Settings:         settings,
+		confidenceBuffer: make([]float32, inference.DriveSpecies),
+		resultsBuffer:    make([]datastore.Results, inference.DriveSpecies),
+	}
 	bn.setRuntimeInfo(deviceCPU, BackendONNX, "FP32")
 	return bn
 }
@@ -89,14 +98,33 @@ func TestLatencyProbeMeasuresCPUSession(t *testing.T) {
 
 	o := &Orchestrator{}
 	runs := 0
-	_, _ = o.probeLatency("Probe_Model", bn, [][]float32{make([]float32, 144_000)}, true, func(run func()) bool {
+	_, ok := o.probeLatency("Probe_Model", bn, [][]float32{make([]float32, 144_000)}, true, func(run func()) bool {
 		runs++
 		run()
 		return true
 	})
-	assert.Positive(t, runs)
+	require.True(t, ok)
+	assert.Equal(t, 1+cadenceProbeRuns, runs, "one untimed run precedes the samples")
 	require.NoError(t, listener.SetDeadline(time.Now().Add(50*time.Millisecond)))
 	_, err = listener.Accept()
 	require.Error(t, err, "the probe must not connect to the worker")
 	assert.Zero(t, inference.CurrentDrive().Calls)
+}
+
+// Run with -race: a probe can look up the drive while a reload deletes the model.
+func TestGPUDriveLookupDuringDelete(t *testing.T) {
+	bn := newBirdNETWithDrive(newDriveForTest(t, "delete.onnx", filepath.Join(t.TempDir(), "missing")))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		<-start
+		_ = gpuDrive(bn)
+	})
+	wg.Go(func() {
+		<-start
+		bn.Delete()
+	})
+	close(start)
+	wg.Wait()
+	assert.Nil(t, gpuDrive(bn))
 }

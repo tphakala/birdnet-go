@@ -7,7 +7,6 @@
     "last": "Última ejecución",
     "fallback": "Cambios a CPU",
     "recovery": "Retornos a GPU",
-    "queue": "Cola del cliente",
     "latency": "Latencia total",
     "load": "Carga y temperatura",
     "help": "Los cambios se aplican a partir de la próxima ventana de audio. Al desactivar la aceleración se usa la CPU.",

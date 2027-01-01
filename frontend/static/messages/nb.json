@@ -7,7 +7,6 @@
     "last": "Siste kjøring",
     "fallback": "Bytter til CPU",
     "recovery": "Returer til GPU",
-    "queue": "Klientkø",
     "latency": "Samlet forsinkelse",
     "load": "Belastning og temperatur",
     "help": "Endringene gjelder fra neste lydvindu. Når akselerasjonen er slått av, brukes CPU-en.",

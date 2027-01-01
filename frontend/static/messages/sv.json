@@ -7,7 +7,6 @@
     "last": "Senaste körning",
     "fallback": "Byten till CPU",
     "recovery": "Återgångar till GPU",
-    "queue": "Klientkö",
     "latency": "Total fördröjning",
     "load": "Belastning och temperatur",
     "help": "Ändringarna gäller från nästa ljudfönster. När accelerationen är avstängd används CPU:n.",
