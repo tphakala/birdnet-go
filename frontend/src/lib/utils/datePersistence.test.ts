@@ -136,7 +136,7 @@ describe('Date Persistence Utilities', () => {
       updateURLWithDate(mockDate);
 
       expect(mockReplaceState).toHaveBeenCalledWith(
-        null,
+        window.history.state,
         '',
         expect.stringContaining(`${DATE_URL_PARAM}=${mockDate}`)
       );
@@ -150,7 +150,7 @@ describe('Date Persistence Utilities', () => {
       updateURLWithDate(currentDate);
 
       expect(mockReplaceState).toHaveBeenCalledWith(
-        null,
+        window.history.state,
         '',
         expect.not.stringContaining(DATE_URL_PARAM)
       );
@@ -184,7 +184,7 @@ describe('Date Persistence Utilities', () => {
       updateURLWithDate(mockDate, 'customDate');
 
       expect(mockReplaceState).toHaveBeenCalledWith(
-        null,
+        window.history.state,
         '',
         expect.stringContaining(`customDate=${mockDate}`)
       );
