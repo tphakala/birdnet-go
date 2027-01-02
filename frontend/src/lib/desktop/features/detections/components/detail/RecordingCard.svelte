@@ -10,7 +10,7 @@
   noise reduction applied when one is set.
 -->
 <script lang="ts">
-  import { Download } from '@lucide/svelte';
+  import { Download, ExternalLink } from '@lucide/svelte';
   import AudioPlayer from '$lib/desktop/components/media/AudioPlayer.svelte';
   import SpectrogramImage from '$lib/desktop/components/media/SpectrogramImage.svelte';
   import { t } from '$lib/i18n';
@@ -20,6 +20,7 @@
   import { audioUrlFor, playbackDenoiseDefaultOf } from '$lib/utils/playbackDenoise';
   import { appState } from '$lib/stores/appState.svelte';
   import { settingsDataLoaded, settingsStore } from '$lib/stores/settings';
+  import { getAllAboutBirdsSoundsUrl, hasSpeciesReferenceName } from '$lib/utils/speciesLinks';
   import { buildAppUrl } from '$lib/utils/urlHelpers';
   import DetailCard from './DetailCard.svelte';
   import { formatDecimal } from './detailFormat';
@@ -54,6 +55,11 @@
       )
     )
   );
+
+  // The All About Birds "Sounds" page is addressed by common name, so the link
+  // is left out when the detection carries none rather than pointing at a page
+  // that does not exist.
+  let hasReferenceSounds = $derived(hasSpeciesReferenceName(detection.commonName));
 
   let captureWindow = $derived.by(() => {
     // On the detection's own offset, like every other clock on the page.
@@ -139,12 +145,26 @@
         {/if}
       </div>
 
-      {#if detection.clipName}
-        <a href={downloadUrl} download class="dd-rec-download focus-ring">
-          <Download class="size-4" />
-          <span>{t('media.audio.download')}<span class="sr-only">, {speciesName}</span></span>
-        </a>
-      {/if}
+      <div class="dd-rec-aside">
+        {#if hasReferenceSounds}
+          <a
+            href={getAllAboutBirdsSoundsUrl(detection.commonName)}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="dd-rec-reference focus-ring"
+            aria-label={t('detections.detail.aria.compareSounds', { name: speciesName })}
+          >
+            <ExternalLink class="size-3.5" />
+            <span>{t('detections.media.compareSounds')}</span>
+          </a>
+        {/if}
+        {#if detection.clipName}
+          <a href={downloadUrl} download class="dd-rec-download focus-ring">
+            <Download class="size-4" />
+            <span>{t('media.audio.download')}<span class="sr-only">, {speciesName}</span></span>
+          </a>
+        {/if}
+      </div>
     </div>
   {/snippet}
 
@@ -255,6 +275,31 @@
 
   .dd-rec-download:hover {
     background-color: var(--color-base-300);
+  }
+
+  .dd-rec-aside {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 0.875rem;
+  }
+
+  .dd-rec-reference {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--color-base-content);
+    opacity: 0.6;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: opacity 0.15s ease;
+  }
+
+  .dd-rec-reference:hover {
+    opacity: 1;
+    text-decoration: underline;
   }
 
   .detail-audio-container {

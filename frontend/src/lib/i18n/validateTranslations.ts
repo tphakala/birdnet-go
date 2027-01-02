@@ -98,6 +98,8 @@ const SKIP_UNTRANSLATED_KEYWORDS = [
   'birdnet-pi',
   'birdnet-go',
   'ebird',
+  // Cornell Lab's species guide; its name is not translated on the site itself.
+  'all about birds',
   'github',
   'youtube',
   'flickr',

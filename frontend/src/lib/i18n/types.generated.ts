@@ -542,6 +542,8 @@ export type TranslationKey =
   | 'search.detailsPanel.collapseDetails' // params: species
   | 'search.detailsPanel.playAudio' // params: species
   | 'search.detailsPanel.viewDetails' // params: species
+  | 'search.detailsPanel.detectionDetail'
+  | 'search.detailsPanel.detectionDetailFor' // params: species
   | 'search.detailsPanel.unknownSpecies'
   | 'search.detailsPanel.clickToCollapse'
   | 'search.errors.searchFailed' // params: error
@@ -645,6 +647,7 @@ export type TranslationKey =
   | 'dashboard.recentDetections.actions.lockDetection'
   | 'dashboard.recentDetections.actions.unlockDetection'
   | 'dashboard.recentDetections.actions.deleteDetection'
+  | 'dashboard.recentDetections.actions.compareSounds'
   | 'dashboard.recentDetections.noDetections'
   | 'dashboard.recentDetections.errors.toggleSpeciesFailed'
   | 'dashboard.recentDetections.errors.toggleLockFailed'
@@ -727,6 +730,7 @@ export type TranslationKey =
   | 'detections.titles.hourly' // params: hour, date
   | 'detections.titles.hourlyRange' // params: startHour, endHour, date
   | 'detections.titles.species' // params: species, date
+  | 'detections.titles.speciesAll' // params: species
   | 'detections.titles.search' // params: query
   | 'detections.titles.allDetections' // params: date
   | 'detections.detail.species.dialogTitle'
@@ -753,6 +757,9 @@ export type TranslationKey =
   | 'detections.detail.species.searchHintAll' // params: count
   | 'detections.detail.species.noMatchesInRange'
   | 'detections.detail.species.modelPick'
+  | 'detections.detail.aria.compareSounds' // params: name
+  | 'detections.detail.aria.viewOnAllAboutBirds' // params: name
+  | 'detections.detail.aria.viewOnWikipedia' // params: name
   | 'detections.detail.aria.scientificName'
   | 'detections.detail.aria.classificationBadges'
   | 'detections.detail.aria.confidence' // params: confidence
@@ -995,6 +1002,9 @@ export type TranslationKey =
   | 'detections.row.imageFailedToLoad'
   | 'detections.media.title'
   | 'detections.media.clipHint'
+  | 'detections.media.compareSounds'
+  | 'detections.media.viewOnAllAboutBirds'
+  | 'detections.media.viewOnWikipedia'
   | 'detections.environmental.title'
   | 'detections.metadata.title'
   | 'detections.metadata.source'
@@ -1777,8 +1787,12 @@ export type TranslationKey =
   | 'analytics.species.speciesList'
   | 'analytics.species.switchToGrid'
   | 'analytics.species.switchToList'
+  | 'analytics.species.openAllAboutBirds'
+  | 'analytics.species.openWikipedia'
+  | 'analytics.species.viewDetections' // params: species
   | 'analytics.species.noSpeciesFound'
   | 'analytics.species.headers.species'
+  | 'analytics.species.headers.links'
   | 'analytics.species.headers.detections'
   | 'analytics.species.headers.avgConfidence'
   | 'analytics.species.headers.maxConfidence'
@@ -4915,6 +4929,7 @@ export type TranslationParams = {
   'search.detailsPanel.collapseDetails': { species: string | number };
   'search.detailsPanel.playAudio': { species: string | number };
   'search.detailsPanel.viewDetails': { species: string | number };
+  'search.detailsPanel.detectionDetailFor': { species: string | number };
   'search.errors.searchFailed': { error: string | number };
   'search.pagination.page': { current: string | number; total: string | number };
   'dashboard.newSpeciesHighlights.categorySeasonNamed': { season: string | number };
@@ -4969,6 +4984,7 @@ export type TranslationParams = {
     date: string | number;
   };
   'detections.titles.species': { species: string | number; date: string | number };
+  'detections.titles.speciesAll': { species: string | number };
   'detections.titles.search': { query: string | number };
   'detections.titles.allDetections': { date: string | number };
   'detections.detail.species.confirm': { species: string | number };
@@ -4976,6 +4992,9 @@ export type TranslationParams = {
   'detections.detail.species.unknownSpecies': { species: string | number };
   'detections.detail.species.searchHintRange': { count: string | number };
   'detections.detail.species.searchHintAll': { count: string | number };
+  'detections.detail.aria.compareSounds': { name: string | number };
+  'detections.detail.aria.viewOnAllAboutBirds': { name: string | number };
+  'detections.detail.aria.viewOnWikipedia': { name: string | number };
   'detections.detail.aria.confidence': { confidence: string | number };
   'detections.detail.nav.speciesGroup': { species: string | number };
   'detections.detail.nav.olderSpecies': { species: string | number };
@@ -5114,6 +5133,7 @@ export type TranslationParams = {
   'system.inference.modelFailingHelp': { reason: string | number };
   'system.inference.deviceFailed': { device: string | number };
   'analytics.hub.card.notEnoughDataHint': { min: string | number };
+  'analytics.species.viewDetections': { species: string | number };
   'analytics.advanced.speciesSelection': { count: string | number; max: string | number };
   'analytics.advanced.detections': { count: string | number };
   'analytics.advanced.charts.accumulation.totalSpecies': { species: string | number };

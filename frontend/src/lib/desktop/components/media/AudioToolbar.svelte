@@ -546,6 +546,11 @@
     border: 1px solid var(--color-base-300);
     border-radius: var(--radius-field);
     font-size: 0.75rem;
+
+    /* Prevent long-lived children (fixed-width sliders/labels) from ever
+       pushing the toolbar past its container - they wrap to a new line
+       instead of overflowing the rounded box they sit in. */
+    max-width: 100%;
   }
 
   /* Touch: 44 px targets, with the roomier spacing that goes with them */
