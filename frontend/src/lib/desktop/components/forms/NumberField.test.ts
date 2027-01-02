@@ -16,6 +16,18 @@ describe('NumberField', () => {
     expect(screen.getByRole('spinbutton')).toHaveValue(0);
   });
 
+  it('renders the input when the label has no ASCII characters', () => {
+    render(NumberField, {
+      props: {
+        label: '위도',
+        value: 37.5,
+        onUpdate: vi.fn(),
+      },
+    });
+
+    expect(screen.getByRole('spinbutton', { name: '위도' })).toHaveValue(37.5);
+  });
+
   it('applies labelClassName to the label and keeps the field named by it', () => {
     render(NumberField, {
       props: {
