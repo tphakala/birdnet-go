@@ -167,7 +167,7 @@ type ModelInstance interface {
 	Labels() []string
 
 	// RuntimeInfo returns the compute device, execution backend, and effective
-	// runtime precision the model bound to at load time, returned together as one
+	// runtime precision the model currently uses, returned together as one
 	// consistent snapshot so a concurrent reload cannot be observed as a torn
 	// triplet (e.g. device from one generation, backend from another).
 	// Implementations publish the triplet as a unit (BirdNET swaps it via an atomic
@@ -175,7 +175,8 @@ type ModelInstance interface {
 	// and the three values are always from the same generation.
 	//
 	// device is deviceCPU ("CPU") or, for OpenVINO-backed instances, the concrete
-	// OpenVINO device (inference.OVDeviceCPU/OVDeviceGPU). backend is the live
+	// OpenVINO device (inference.OVDeviceCPU/OVDeviceGPU). With the optional GPU
+	// worker it is "CUDA:0" and changes while the model serves. backend is the live
 	// execution provider (BackendTFLite/BackendONNX/BackendOpenVINO), which is
 	// distinct from the model file format: an ONNX model file executed through the
 	// OpenVINO runtime reports BackendOpenVINO, not BackendONNX. precision is the

@@ -2,6 +2,7 @@ package classifier
 
 import (
 	"github.com/tphakala/birdnet-go/internal/conf"
+	"github.com/tphakala/birdnet-go/internal/inference"
 	"github.com/tphakala/birdnet-go/internal/logger"
 )
 
@@ -56,6 +57,7 @@ func (o *Orchestrator) loadBirdNETV24(_ int) error {
 	}
 
 	o.models[RegistryIDBirdNETV24] = &modelEntry{instance: bn}
+	inference.ActivateDrive(bn.classifier)
 	o.queuePathCorrection(RegistryIDBirdNETV24, res)
 	if cloned {
 		o.updateSettings(settings)

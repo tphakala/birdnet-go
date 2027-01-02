@@ -246,7 +246,7 @@ func TestPublishModelRuntime_ReloadSkipsForeignEntry(t *testing.T) {
 	require.NoError(t, o.LoadModel(RegistryIDBSG))
 
 	swapped, err := o.reloadEntry(RegistryIDBSG, func(o *Orchestrator, _ *conf.Settings, _ int) (ModelInstance, error) {
-		o.publishModelRuntime(&modelEntry{}, &ModelRuntimeSnapshot{RegistryID: RegistryIDBSG, Backend: BackendOpenVINO})
+		o.publishModelRuntime(&modelEntry{}, nil, &ModelRuntimeSnapshot{RegistryID: RegistryIDBSG, Backend: BackendOpenVINO})
 		return &runtimeSnapFake{id: RegistryIDBSG, device: deviceCPU, backend: BackendONNX}, nil
 	}, reloadOpts{threads: 2})
 	require.NoError(t, err)
@@ -309,4 +309,26 @@ func TestModelRuntimeSnapshots_OrphanedReloadKeepsNoRecord(t *testing.T) {
 	require.True(t, unloaded.Load(), "the warm-up never ran, so the swap-time orphan check was not reached")
 	assert.False(t, swapped)
 	assert.NotContains(t, snapshotByID(o), RegistryIDBSG)
+}
+
+// TestModelRuntimeSnapshots_FollowLiveDevice pins that a device change after
+// publication, such as a GPU worker fallback, reaches diagnostic readers.
+func TestModelRuntimeSnapshots_FollowLiveDevice(t *testing.T) {
+	t.Parallel()
+	bn := &BirdNET{}
+	bn.setRuntimeInfo(deviceCPU, BackendONNX, "FP32")
+	o := &Orchestrator{}
+	entry := &modelEntry{instance: bn}
+	record := ModelRuntimeSnapshot{RegistryID: RegistryIDBirdNETV24, Device: deviceCPU, Backend: BackendONNX, Precision: "FP32"}
+	o.publishModelRuntime(entry, bn, &record)
+
+	for _, device := range []string{"CUDA:0", deviceCPU} {
+		bn.setRuntimeInfo(device, BackendONNX, "FP32")
+		assert.Equal(t, device, snapshotByID(o)[RegistryIDBirdNETV24].Device)
+	}
+
+	next := &BirdNET{}
+	next.setRuntimeInfo("CUDA:0", BackendONNX, "FP32")
+	o.publishReloadedModelRuntime(entry, next, &record)
+	assert.Equal(t, "CUDA:0", snapshotByID(o)[RegistryIDBirdNETV24].Device)
 }

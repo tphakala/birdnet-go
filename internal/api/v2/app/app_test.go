@@ -10,6 +10,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/tphakala/birdnet-go/internal/branding"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/datastore/mocks"
+	"github.com/tphakala/birdnet-go/internal/inference"
 	"github.com/tphakala/birdnet-go/internal/security"
 	"github.com/tphakala/birdnet-go/internal/security/securitytest"
 	"github.com/tphakala/birdnet-go/internal/speciesdict"
@@ -822,5 +825,39 @@ func TestGetAppConfig_WizardStateRequiresAccess(t *testing.T) {
 			assert.Equal(t, tt.wantNewVersion, response.NewVersion)
 			assert.Equal(t, tt.wantPrevVersion, response.PreviousVersion)
 		})
+	}
+}
+
+// gpuWorkerCPU is the CPU session behind the GPU drive in TestGetAppConfig_GPUWorker.
+type gpuWorkerCPU struct{ inference.EmbeddingExtractor }
+
+func (gpuWorkerCPU) NumSpecies() int { return inference.DriveSpecies }
+func (gpuWorkerCPU) Close()          {}
+
+// TestGetAppConfig_GPUWorker pins that only callers with access learn about the
+// worker. Not parallel: it publishes the process-global active drive.
+func TestGetAppConfig_GPUWorker(t *testing.T) {
+	dir := t.TempDir()
+	model := filepath.Join(dir, "model.onnx")
+	require.NoError(t, os.WriteFile(model, []byte("sample"), 0o600))
+	drive, err := inference.AttachDrive(gpuWorkerCPU{}, model, filepath.Join(dir, "socket"), filepath.Join(dir, "settings"), nil)
+	require.NoError(t, err)
+	t.Cleanup(drive.Close)
+	inference.ActivateDrive(drive)
+
+	for _, secured := range []bool{false, true} {
+		var securityConfig *conf.Security
+		if secured {
+			securityConfig = &conf.Security{BasicAuth: conf.BasicAuth{Enabled: true, Password: "test-password"}}
+		}
+		e, controller := setupAppConfigTest(t, securityConfig)
+		req := httptest.NewRequest(http.MethodGet, "/api/v2/app/config", http.NoBody)
+		req.RemoteAddr = "203.0.113.7:1234"
+		rec := httptest.NewRecorder()
+		require.NoError(t, controller.GetAppConfig(e.NewContext(req, rec)))
+		var response AppConfigResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+		assert.Equal(t, !secured, response.Security.AccessAllowed)
+		assert.Equal(t, !secured, response.GPUWorker)
 	}
 }

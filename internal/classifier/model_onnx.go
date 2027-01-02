@@ -10,6 +10,12 @@ import (
 	"github.com/tphakala/birdnet-go/internal/logger"
 )
 
+// Both variables must name absolute paths to enable the optional GPU worker.
+const (
+	envGPUSocket       = "BIRDNET_GPU_SOCKET"
+	envGPUSettingsFile = "BIRDNET_GPU_MODE_FILE"
+)
+
 // onnxModelPath resolves the ONNX classifier model file: the explicit config
 // model path when set, otherwise ModelInfo.CustomPath (set by the arm64 default
 // resolver, defaultClassifierModelInfo). The first value is the RESOLVED
@@ -76,13 +82,21 @@ func (bn *BirdNET) initializeONNXModel() error {
 			Build()
 	}
 
+	precision := string(bn.ModelInfo.Quantization)
+	if socket := os.Getenv(envGPUSocket); socket != "" && classifier.NumSpecies() == inference.DriveSpecies {
+		if cpu, ok := classifier.(inference.EmbeddingExtractor); ok {
+			drive, attachErr := inference.AttachDrive(cpu, modelPath, socket, os.Getenv(envGPUSettingsFile), func(device string) {
+				bn.setRuntimeInfo(device, BackendONNX, precision)
+			})
+			if attachErr != nil {
+				log.Warn("GPU worker unavailable, keeping CPU inference", logger.Error(attachErr))
+			} else {
+				classifier = drive
+			}
+		}
+	}
 	bn.classifier = classifier
-	// We ship only the CPU execution provider for ONNX Runtime today (other ORT
-	// EPs like CUDA/DirectML/CoreML would set the device from the bound provider).
-	// ONNX Runtime executes the model file as-is, so the runtime precision is the
-	// weight precision recorded in ModelInfo.Quantization (e.g. INT8 for the arm64
-	// int8 variant, FP32 for an fp32 ONNX model).
-	bn.setRuntimeInfo(deviceCPU, BackendONNX, string(bn.ModelInfo.Quantization))
+	bn.setRuntimeInfo(deviceCPU, BackendONNX, precision)
 
 	log.Info("ONNX model initialized",
 		logger.String("model", modelPath),

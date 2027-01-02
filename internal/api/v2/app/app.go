@@ -12,6 +12,7 @@ import (
 	"github.com/tphakala/birdnet-go/internal/branding"
 	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/datastore/v2/repository"
+	"github.com/tphakala/birdnet-go/internal/inference"
 	"github.com/tphakala/birdnet-go/internal/logger"
 	"github.com/tphakala/birdnet-go/internal/speciesdict"
 	"github.com/tphakala/birdnet-go/internal/telemetry"
@@ -46,6 +47,7 @@ const onboardingSeedTimeout = 5 * time.Second
 // AppConfigResponse represents the application configuration returned to the frontend.
 // This replaces the server-side injected window.BIRDNET_CONFIG.
 type AppConfigResponse struct {
+	GPUWorker          bool                  `json:"gpuWorker,omitempty"`
 	CSRFToken          string                `json:"csrfToken"`
 	Security           SecurityConfigDTO     `json:"security"`
 	Version            string                `json:"version"`
@@ -212,6 +214,7 @@ func (c *Handler) GetAppConfig(ctx echo.Context) error {
 
 	// Build response
 	response := AppConfigResponse{
+		GPUWorker: accessAllowed && inference.CurrentDrive() != nil,
 		CSRFToken: csrfToken,
 		Security: SecurityConfigDTO{
 			Enabled:       securityEnabled,

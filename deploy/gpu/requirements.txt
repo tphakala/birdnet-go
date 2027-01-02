@@ -1,0 +1,13 @@
+flatbuffers==26.12.11
+numpy==2.5.5
+nvidia-cublas==13.11.0.59
+nvidia-cuda-nvrtc==13.5.79
+nvidia-cuda-runtime==13.5.76
+nvidia-cudnn-cu13==9.29.0.40
+nvidia-cufft==12.5.0.65
+nvidia-curand==10.4.5.76
+nvidia-ml-py==13.620.70
+nvidia-nvjitlink==13.5.79
+onnxruntime-gpu==1.32.0
+packaging==26.4
+protobuf==7.37.1

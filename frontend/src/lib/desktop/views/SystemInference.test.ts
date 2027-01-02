@@ -160,6 +160,41 @@ describe('SystemInference', () => {
     resetBasePath();
   });
 
+  it('shows read-only remote telemetry and refreshes the model on CPU fallback', async () => {
+    let device = 'CUDA:0';
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/api/v2/system/gpu-drive') {
+        return Promise.resolve({
+          Mode: 'auto',
+          Device: device,
+          Last: Date.now(),
+          gpu: 'NVIDIA RTX A4000',
+          kernels: 246,
+          ms: 2,
+          LatencyMS: 3,
+          Rate: 1,
+          Failures: 0,
+          Fallbacks: 0,
+          Returns: 0,
+        });
+      }
+      if (url === INFERENCE_URL) return Promise.resolve(makeSnapshot([makeModel({ device })]));
+      return Promise.resolve({ metrics: {} });
+    });
+    const view = inferenceTest.render({});
+    await view.findByText(/RTX A4000/);
+    const region = view.getByRole('region', { name: 'settings.sections.gpu' });
+    expect(region.querySelector('input,button')).toBeNull();
+    expect(region.querySelector('a')).toHaveAttribute('href', '/ui/settings/gpu');
+    const badge = () => view.getByTitle('system.inference.deviceHelp');
+    expect(badge()).toHaveTextContent('CUDA:0');
+    device = 'CPU';
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(badge()).toHaveTextContent('CPU'));
+    expect(region).toHaveTextContent('CPU');
+    expect(region).not.toHaveTextContent('RTX A4000');
+  });
+
   it('opens the live metrics stream under the reverse proxy prefix', async () => {
     // BirdNET-Go served by a proxy at /birdnet, which does not rewrite response bodies.
     setBasePath('/birdnet');
@@ -1576,6 +1611,40 @@ describe('SystemInference', () => {
         expect(container.querySelectorAll('[role="group"]')).toHaveLength(2);
       });
       expect(container.textContent).toContain('system.inference.gpuReasonNoRuntime');
+    });
+
+    it('separates NVIDIA PCI inventory from local OpenVINO reachability', async () => {
+      const snapshot = makeSnapshot([makeModel({})], {
+        accelerators: ['1234', 'ffff', 'abcd'].map(id => ({
+          kind: 'dgpu',
+          vendor: 'nvidia',
+          name: `NVIDIA Graphics [10de:${id}]`,
+          accessible: false,
+          reasons: ['no-runtime', 'render-node-unavailable'],
+        })),
+      });
+      apiGet.mockImplementation((url: string) =>
+        Promise.resolve(
+          url === INFERENCE_URL
+            ? snapshot
+            : url.endsWith('/gpu-drive')
+              ? {
+                  Mode: 'cpu',
+                  Device: 'CPU',
+                  cards: { '10de:1234': 'Test GPU', '10de:ffff': 'Second GPU' },
+                }
+              : { metrics: {} }
+        )
+      );
+      const view = inferenceTest.render({});
+      await view.findByRole('group', { name: 'Test GPU' });
+      expect(view.getByRole('group', { name: 'Second GPU' })).toHaveTextContent('PCI');
+      expect(view.getByRole('group', { name: 'NVIDIA Graphics [10de:abcd]' })).toHaveTextContent(
+        'PCI'
+      );
+      expect(view.container.textContent).not.toMatch(
+        /gpuReason|gpuNotReachable|gpuReachable|CUDA:0/
+      );
     });
 
     it('lists every blocker for a GPU the server cannot reach', async () => {

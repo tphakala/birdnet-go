@@ -145,6 +145,8 @@ func (c *Handler) RegisterSystemRoutes(g *echo.Group) {
 	protectedGroup.GET("/restart-status", c.GetRestartStatus)
 	protectedGroup.GET("/models", c.GetActiveModels)
 	protectedGroup.GET("/inference", c.GetInferenceStatus)
+	protectedGroup.GET("/gpu-drive", c.GetGPUDrive)
+	protectedGroup.PUT("/gpu-drive", c.UpdateGPUDrive)
 
 	// Events routes (detection lifecycle + operational logs).
 	c.registerEventsRoutes(protectedGroup)

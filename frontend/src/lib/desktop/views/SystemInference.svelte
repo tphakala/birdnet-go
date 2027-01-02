@@ -20,6 +20,9 @@
   @component
 -->
 <script lang="ts">
+  import { pciLabel } from './gpuDrive';
+  import { appState } from '$lib/stores/appState.svelte';
+  import DriveMetrics from './DriveMetrics.svelte';
   import { t } from '$lib/i18n';
   import { api } from '$lib/utils/api';
   import { ReconnectingEventSource } from '$lib/utils/ReconnectingEventSource';
@@ -145,6 +148,7 @@
   // history/poll work checks it and bails if a newer load has started, so rapid
   // topology events cannot let a stale response overwrite newer state.
   let currentFetchId = 0;
+  let refreshId = 0;
 
   // Append a value to a history array, keeping it capped at MAX_HISTORY_POINTS.
   function appendHistory(arr: number[], value: number): number[] {
@@ -339,9 +343,10 @@
     activeFetchId: number
   ): Promise<void> {
     if (!active.current || activeFetchId !== currentFetchId) return;
+    const id = ++refreshId;
     try {
       const data = await api.get<InferenceStatusResponse>(INFERENCE_ENDPOINT);
-      if (!active.current || activeFetchId !== currentFetchId) return;
+      if (!active.current || activeFetchId !== currentFetchId || id !== refreshId) return;
       snapshot = data;
     } catch {
       // Silently ignore refresh failures; keep showing the last snapshot.
@@ -419,6 +424,9 @@
   let openvino = $derived<OpenVINOBackendStatus | null>(
     snapshot ? snapshot.backends.openvino : null
   );
+
+  let cards = $state<Record<string, string>>({});
+  let worker = $state<boolean | undefined>(undefined);
 
   // Reason codes are produced by the backend hardware probe (the Reason*
   // constants in internal/hwprofile/hwprofile.go). The mapping is an explicit
@@ -676,6 +684,10 @@
                `group` strips the pairing so the <dt> is announced as a term
                with no definition. -->
           {#each snapshot.hardware.accelerators ?? [] as accelerator}
+            {@const isNvidia =
+              accelerator.vendor.toLowerCase() === 'nvidia' && (worker ?? appState.gpuWorker)}
+            {@const name = accelerator.name || accelerator.vendor || t('system.inference.gpu')}
+            {@const label = isNvidia ? pciLabel(name, cards) : name}
             <dt class="flex items-center gap-3 text-sm text-muted self-start">
               <Microchip class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               {t('system.inference.gpu')}
@@ -686,19 +698,14 @@
                    undefined, and `??` would keep it and label the group with an
                    empty string. Falling through to the generic term is better
                    than an unnamed group. -->
-              <div
-                role="group"
-                aria-label={accelerator.name || accelerator.vendor || t('system.inference.gpu')}
-                class="space-y-1"
-              >
+              <div role="group" aria-label={label} class="space-y-1">
                 <div class="flex items-center gap-3 flex-wrap">
-                  <span
-                    class="text-sm truncate min-w-0"
-                    title={accelerator.name ?? accelerator.vendor}
-                  >
-                    {accelerator.name ?? accelerator.vendor}
+                  <span class="text-sm truncate min-w-0" title={name}>
+                    {label}
                   </span>
-                  {#if accelerator.accessible}
+                  {#if isNvidia}
+                    <StatusPill variant="neutral" label="PCI" size="xs" />
+                  {:else if accelerator.accessible}
                     <StatusPill
                       variant="success"
                       label={t('system.inference.gpuReachable')}
@@ -714,7 +721,7 @@
                 </div>
                 <!-- Shown whenever present, not only when unreachable: a card can
                      be perfectly reachable and still be one no build supports. -->
-                {#if accelerator.reasons?.length}
+                {#if !isNvidia && accelerator.reasons?.length}
                   <ul class="list-disc ps-4 space-y-1 text-xs text-muted">
                     {#each accelerator.reasons as reason}
                       <li>{gpuReasonLabel(reason)}</li>
@@ -850,6 +857,14 @@
         internal Phase A spec. Do NOT delete the audio types/fields.
       -->
     </div>
+
+    <DriveMetrics
+      onInventory={(available, inventory) => {
+        worker = available;
+        cards = inventory;
+      }}
+      onDeviceChange={() => void refreshSnapshot(componentActive, currentFetchId)}
+    />
 
     <!-- Privacy VAD speech gate: shown only when the privacy filter is enabled. -->
     {#if snapshot.vad}
