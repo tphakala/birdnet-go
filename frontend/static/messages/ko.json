@@ -249,7 +249,7 @@
     "helpAndSupport": "도움말 및 지원",
     "reportBug": "버그 신고",
     "askQuestion": "질문하기",
-    "reportBugAriaLabel": "GitHub에서 버그 신고 (새 창에서 열림)",
+    "reportBugAriaLabel": "GitHub에 버그 신고 (새 창에서 열림)",
     "askQuestionAriaLabel": "GitHub Discussions에서 질문하기 (새 창에서 열림)",
     "viewOnGithubAriaLabel": "GitHub에서 BirdNET-Go 보기 (새 창에서 열림)",
     "health": "상태 점검",
@@ -310,7 +310,7 @@
     "visitEbird": "eBird.org 방문",
     "ebirdOrg": "eBird.org",
     "learnEbirdTaxonomy": "eBird 분류 체계 알아보기",
-    "avicommonsTitle": "새 미리보기 이미지",
+    "avicommonsTitle": "조류 썸네일",
     "avicommonsDescription": "BirdNET-Go는 Avicommons의 엄선된 조류 이미지를 사용합니다. Avicommons는 직접 고르고 잘라 방향을 맞춘 조류 사진을 크리에이티브 커먼즈 라이선스로 제공하는 라이브러리입니다.",
     "githubStarPrompt": "BirdNET-Go가 도움이 되었다면 GitHub에서 프로젝트에 별을 눌러 주세요. 별은 다른 사람들이 이 프로젝트를 발견하고 계속 개발되도록 지원하는 데 도움이 됩니다.",
     "viewOnGithub": "GitHub에서 프로젝트 보기",
@@ -501,9 +501,9 @@
       },
       "geomodel": {
         "notInstalledTitle": "지리 모델이 설치되어 있지 않습니다",
-        "notInstalledMessage": "다음 모델의 감지를 위치로 거르려면 BirdNET 지리 모델 v3.0이 필요합니다: {models}. 설정 > 분석 > 모델의 모델 갤러리에서 BirdNET 지리 모델 v3.0을 설치하세요.",
+        "notInstalledMessage": "다음 모델의 감지를 위치로 거르려면 BirdNET Geomodel v3.0이 필요합니다: {models}. 설정 > 분석 > 모델의 모델 갤러리에서 BirdNET Geomodel v3.0을 설치하세요.",
         "loadFailedTitle": "지리 모델을 불러오지 못했습니다",
-        "loadFailedMessage": "BirdNET 지리 모델 v3.0을 불러오지 못해서 다음 모델에는 위치 필터가 꺼져 있습니다: {models}. 프로그램 로그를 확인한 뒤, 설정 > 분석 > 모델의 모델 갤러리에서 BirdNET 지리 모델 v3.0을 설치하거나 다시 설치하세요."
+        "loadFailedMessage": "BirdNET Geomodel v3.0을 불러오지 못해서 다음 모델에는 위치 필터가 꺼져 있습니다: {models}. 프로그램 로그를 확인한 뒤, 설정 > 분석 > 모델의 모델 갤러리에서 BirdNET Geomodel v3.0을 설치하거나 다시 설치하세요."
       },
       "modelOptimize": {
         "title": "{count, plural, other {이 시스템에 더 잘 맞는 빌드가 있는 모델 #개}}",
@@ -722,7 +722,7 @@
       "categoryYear": "올해 처음",
       "categorySeason": "이번 계절 처음",
       "categorySeasonNamed": "이번 {season} 처음",
-      "categoryInfrequent": "드문 편",
+      "categoryInfrequent": "드문 출현",
       "maxConfidenceShort": "최대 {confidence}%",
       "detections": "{count, plural, other {감지 #건}}",
       "lastSeen": "마지막: {days, plural, =0 {오늘} other {#일 전}}"
@@ -758,7 +758,7 @@
         "hourlyDetections": "{hour}:00에 {count}건 감지 - 클릭하여 보기",
         "biHourlyDetections": "{startHour}:00-{endHour}:00에 {count}건 감지 - 클릭하여 보기",
         "sixHourlyDetections": "{startHour}:00-{endHour}:00에 {count}건 감지 - 클릭하여 보기",
-        "infrequent": "드문 편 - {days, plural, other {#일}} 만에 다시 감지됨"
+        "infrequent": "드문 출현 - {days, plural, other {#일}} 만에 다시 감지됨"
       },
       "loading": {
         "preparing": "데이터 준비 중…",
@@ -888,7 +888,7 @@
       "configureTitle": "{element} 설정",
       "weatherPlaceholder": "날씨 정보가 있으면 여기에 표시됩니다",
       "stationBanner": "관측소 배너",
-      "liveBirdFeed": "실시간 새 목록",
+      "liveBirdFeed": "실시간 조류 영상",
       "hideElement": "요소 숨기기",
       "unhideElement": "요소 표시",
       "deleteElement": "요소 제거",
@@ -1064,8 +1064,8 @@
         "rangeScoreNoteToday": "오늘 이 위치의 출현 가능성",
         "total": "감지, 전체 기간",
         "windowTotal": "감지, 최근 {days}일",
-        "firstHeard": "처음 들린 시간",
-        "lastHeard": "마지막으로 들린 시간",
+        "firstHeard": "처음 들린 날짜",
+        "lastHeard": "마지막으로 들린 날짜",
         "avgConfidence": "평균 신뢰도",
         "maxConfidence": "최고 신뢰도",
         "dailyTitle": "일별 감지, 이 감지까지 {days}일",
@@ -1087,7 +1087,7 @@
         "denoisedYes": "예",
         "denoisedNo": "아니요",
         "file": "파일",
-        "audioRemoved": "보관 기간이 지나 오디오는 삭제되었고, 스펙트로그램 이미지는 남아 있습니다.",
+        "audioRemoved": "보관 정책에 따라 오디오는 삭제되었고, 스펙트로그램 이미지는 남아 있습니다.",
         "noClip": "이 감지에 저장된 녹음이 없습니다."
       },
       "log": {
@@ -2811,7 +2811,7 @@
               },
               "imageProvider": {
                 "label": "이미지 제공처",
-                "helpText": "새 썸네일에 사용할 이미지 제공처를 선택하세요"
+                "helpText": "조류 썸네일에 사용할 이미지 제공처를 선택하세요"
               },
               "fallbackPolicy": {
                 "label": "대체 정책",
@@ -4085,7 +4085,7 @@
         "noteDescription": "오디오 정규화는 EBU R128 방송 표준을 따라 기기가 달라도 재생 레벨을 일정하게 하고 소리 깨짐을 막습니다."
       },
       "exportDenoise": {
-        "title": "저장된 클립 노이즈 제거",
+        "title": "저장하는 클립 노이즈 제거",
         "description": "클립을 저장할 때 배경 소음을 줄입니다.",
         "enable": "저장할 때 클립 노이즈 제거",
         "enableHelp": "클립 파일을 쓰기 전에 녹음된 오디오의 노이즈를 메모리에서 제거합니다. 감지는 항상 원본 오디오로 실행됩니다.",
@@ -4267,7 +4267,7 @@
         },
         "github": {
           "title": "GitHub OAuth",
-          "enableLabel": "GitHub을 통한 OAuth2 로그인 허용",
+          "enableLabel": "GitHub를 통한 OAuth2 로그인 허용",
           "redirectUriTitle": "GitHub 개발자 설정용 리디렉션 URI:",
           "getCredentialsLabel": "GitHub 개발자 설정에서 자격 증명 받기",
           "clientIdLabel": "클라이언트 ID",
@@ -4554,16 +4554,16 @@
             "description": "지리 모델 지역 필터가 활성 모델의 종과 하나도 일치하지 않아 모든 감지가 걸러집니다. 지역 필터 라벨 파일이 활성 모델과 맞는지 확인하세요."
           },
           "geomodelNotInstalled": {
-            "title": "BirdNET 지리 모델이 설치되어 있지 않습니다",
-            "description": "다음 모델은 감지를 위치로 거르려면 BirdNET 지리 모델이 필요합니다: {models}. 분석 설정의 모델 탭에서 BirdNET 지리 모델 v3.0을 설치하세요."
+            "title": "BirdNET Geomodel이 설치되어 있지 않습니다",
+            "description": "다음 모델은 감지를 위치로 거르려면 BirdNET Geomodel이 필요합니다: {models}. 분석 설정의 모델 탭에서 BirdNET Geomodel v3.0을 설치하세요."
           },
           "geomodelNotSelected": {
-            "title": "BirdNET 지리 모델을 사용하지 않음",
-            "description": "BirdNET 지리 모델이 설치되어 있지만 지역 필터가 다른 모델을 쓰도록 설정되어 있어, 다음 모델은 위치로 걸러지지 않습니다: {models}. 지리 모델을 쓰려면 설정 파일이나 환경 변수에서 birdnet.rangefilter.model과 birdnet.rangefilter.modelpath를 제거하세요."
+            "title": "BirdNET Geomodel을 사용하지 않음",
+            "description": "BirdNET Geomodel이 설치되어 있지만 지역 필터가 다른 모델을 쓰도록 설정되어 있어, 다음 모델은 위치로 걸러지지 않습니다: {models}. 지리 모델을 쓰려면 설정 파일이나 환경 변수에서 birdnet.rangefilter.model과 birdnet.rangefilter.modelpath를 제거하세요."
           },
           "geomodelLoadFailed": {
-            "title": "BirdNET 지리 모델을 불러오지 못했습니다",
-            "description": "BirdNET 지리 모델을 불러오지 못해 다음 모델은 위치로 걸러지지 않습니다: {models}. 프로그램 로그를 확인하고, 분석 설정의 모델 탭에서 BirdNET 지리 모델 v3.0을 설치하거나 다시 설치하세요."
+            "title": "BirdNET Geomodel을 불러오지 못했습니다",
+            "description": "BirdNET Geomodel을 불러오지 못해 다음 모델은 위치로 걸러지지 않습니다: {models}. 프로그램 로그를 확인하고, 분석 설정의 모델 탭에서 BirdNET Geomodel v3.0을 설치하거나 다시 설치하세요."
           },
           "reloadFailed": {
             "title": "지역 필터를 다시 불러오지 못했습니다",
@@ -5127,8 +5127,8 @@
         "denoiseStrengthLabel": "노이즈 제거 강도",
         "denoiseStrengthHelpText": "약하게는 원래 소리를 대부분 유지하고, 강하게는 노이즈를 가장 많이 제거합니다. 대부분의 녹음에는 약간 약하게가 알맞습니다.",
         "denoiseStrengthDisabledHelp": "강도를 고르려면 위의 재생 노이즈 제거를 켜세요.",
-        "denoiseExportPrecedence": "저장된 클립 노이즈 제거(오디오 설정, 처리 탭)가 켜져 있으면 적용되지 않습니다. 그 클립은 이미 노이즈가 제거되어 있습니다.",
-        "denoiseRedenoiseNote": "저장된 클립 노이즈 제거가 켜져 있을 때 저장된 클립은 재생할 때 노이즈가 다시 제거됩니다. 저장된 상태 그대로 들으려면 클립의 오디오 설정에서 끔을 선택하세요.",
+        "denoiseExportPrecedence": "저장하는 클립 노이즈 제거(오디오 설정, 처리 탭)가 켜져 있으면 적용되지 않습니다. 그 클립은 이미 노이즈가 제거되어 있습니다.",
+        "denoiseRedenoiseNote": "저장하는 클립 노이즈 제거가 켜져 있을 때 저장된 클립은 재생할 때 노이즈가 다시 제거됩니다. 저장된 상태 그대로 들으려면 클립의 오디오 설정에서 끔을 선택하세요.",
         "denoiseLossyNote": "노이즈 제거는 FLAC이나 WAV 클립에서 가장 잘 작동합니다. {minBitrate} kbps 미만에서는 코덱 잡음 때문에 결과가 깨끗해지는 정도에 한계가 있습니다.",
         "highPassLabel": "기본 고역 통과 필터",
         "highPassHelpText": "클립을 재생하는 동안 바람이나 차량의 낮은 울림처럼 이 주파수보다 낮은 소리를 제거합니다. 브라우저에서 적용되므로 저장, 다운로드, 내보낸 클립에는 필터가 적용되지 않습니다.",
@@ -5784,7 +5784,7 @@
       },
       "detection": {
         "title": "감지 임계값",
-        "description": "새 동정을 얼마나 엄격하게 할지 선택하세요. 나중에 설정에서 조정할 수 있습니다.",
+        "description": "조류 동정을 얼마나 엄격하게 할지 선택하세요. 나중에 설정에서 조정할 수 있습니다.",
         "balanced": "균형",
         "balancedDesc": "정확도와 민감도의 균형이 좋습니다",
         "balancedRecommended": "권장",
@@ -5792,7 +5792,7 @@
         "highAccuracyDesc": "오인식이 적지만 일부 새를 놓칠 수 있습니다",
         "highSensitivity": "높은 민감도",
         "highSensitivityDesc": "감지가 더 많고 오인식도 더 많습니다",
-        "descriptionStored": "새 동정을 얼마나 엄격하게 할지 선택하세요. 현재 {threshold}, 프리셋과 다릅니다.",
+        "descriptionStored": "조류 동정을 얼마나 엄격하게 할지 선택하세요. 현재 {threshold}, 프리셋과 다릅니다.",
         "threshold": "신뢰도 임계값",
         "fpFilterNote": "시스템이 실행되어 안정되면, 설정에서 오인식 필터를 켜서 잘못된 감지를 더 줄일 수 있습니다."
       },
@@ -5914,7 +5914,7 @@
     "rangeFilter": {
       "status": {
         "title": "지역 필터 개요",
-        "geomodelInfo": "BirdNET 지리 모델 {version} - 알려진 종 {species}종",
+        "geomodelInfo": "BirdNET Geomodel {version} - 알려진 종 {species}종",
         "autoSelected": "자동 선택",
         "manual": "수동",
         "classifier": "분류기",
@@ -6044,7 +6044,7 @@
       },
       "categories": {
         "wildlife": "야생동물 분류기",
-        "bird": "새 분류기",
+        "bird": "조류 분류기",
         "bat": "박쥐 분류기"
       },
       "progress": {
