@@ -91,6 +91,8 @@ vi.mock('$lib/stores/settings', async () => {
     hasUnsavedChanges: writable(false),
     birdnetSettings: derived(mockStore, state => state.formData.birdnet),
     dynamicThresholdSettings: derived(mockStore, state => state.formData.realtime.dynamicThreshold),
+    rarityFilterSettings: writable(undefined),
+    DEFAULT_RARITY_BANDS: [],
     realtimeSettings: derived(mockStore, state => state.formData.realtime),
     batSettings: derived(mockStore, state => state.formData.bat),
     bsgBatSettings: derived(mockStore, state => state.formData.bsgbat),

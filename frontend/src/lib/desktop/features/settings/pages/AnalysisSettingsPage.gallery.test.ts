@@ -82,6 +82,8 @@ vi.mock('$lib/stores/settings', async () => {
     birdnetSettings: (settingsStores.birdnetSettings =
       writable<Record<string, unknown>>(BIRDNET_FORM_DEFAULTS)),
     dynamicThresholdSettings: writable({ enabled: false }),
+    rarityFilterSettings: writable(undefined),
+    DEFAULT_RARITY_BANDS: [],
     realtimeSettings: writable({}),
     batSettings: writable({}),
     bsgBatSettings: writable({}),

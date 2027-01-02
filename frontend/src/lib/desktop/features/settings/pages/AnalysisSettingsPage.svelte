@@ -99,6 +99,7 @@
     savedReadout,
     type CadenceReadoutRow,
   } from '$lib/desktop/features/settings/utils/fpCadence';
+  import type { RarityFilterSettings } from '$lib/stores/settings';
   import ModelCardGrid from '$lib/desktop/features/settings/components/ModelCardGrid.svelte';
   import SettingsGroupLabel from '$lib/desktop/features/settings/components/SettingsGroupLabel.svelte';
   import type {
@@ -116,6 +117,7 @@
   import ModelBuildNotes from '$lib/desktop/features/settings/components/ModelBuildNotes.svelte';
   import ModelRegionSelector from '$lib/desktop/features/settings/components/ModelRegionSelector.svelte';
   import NumberField from '$lib/desktop/components/forms/NumberField.svelte';
+  import RarityBandsEditor from '$lib/desktop/components/forms/RarityBandsEditor.svelte';
   import FalsePositiveFilterControl, {
     type FilterLevel,
   } from '$lib/desktop/components/forms/FalsePositiveFilterControl.svelte';
@@ -135,6 +137,8 @@
     settingsActions,
     birdnetSettings,
     dynamicThresholdSettings,
+    rarityFilterSettings,
+    DEFAULT_RARITY_BANDS,
     realtimeSettings,
     batSettings,
     bsgBatSettings,
@@ -505,20 +509,47 @@
   // The server rejects a dynamic threshold whose minimum is above its trigger, so while that
   // holds the save bar blocks Save and says why.
   const DYNAMIC_MIN_ISSUE_KEY = 'analysis-dynamic-threshold-min-above-trigger';
-  const VALIDATION_ISSUE_KEYS = [DYNAMIC_MIN_ISSUE_KEY];
+  // The server also rejects two rarity bands with the same occurrence limit.
+  const RARITY_DUPLICATE_ISSUE_KEY = 'analysis-rarity-duplicate-limit';
+  // The server rejects an enabled rarity filter that has no bands.
+  const RARITY_EMPTY_ISSUE_KEY = 'analysis-rarity-no-bands';
+  const VALIDATION_ISSUE_KEYS = [
+    DYNAMIC_MIN_ISSUE_KEY,
+    RARITY_DUPLICATE_ISSUE_KEY,
+    RARITY_EMPTY_ISSUE_KEY,
+  ];
   let dynamicMinError = $derived(
     dynamicThreshold.enabled && dynamicThreshold.min > dynamicThreshold.trigger
       ? t('analysis.dynamicThreshold.minAboveTrigger')
       : undefined
   );
+  let rarityDuplicateError = $derived.by(() => {
+    if (!rarityFilter.enabled) return undefined;
+    const limits = rarityFilter.bands.map(band => band.maxOccurrence);
+    return new Set(limits).size < limits.length
+      ? t('settings.main.sections.rarityFilter.duplicateLimit')
+      : undefined;
+  });
+  let rarityEmptyError = $derived.by(() =>
+    rarityFilter.enabled && rarityFilter.bands.length === 0
+      ? t('settings.main.sections.rarityFilter.noBands')
+      : undefined
+  );
   $effect(() => {
-    setValidationIssues(
-      VALIDATION_ISSUE_KEYS,
-      new Map(dynamicMinError ? [[DYNAMIC_MIN_ISSUE_KEY, dynamicMinError]] : [])
-    );
+    const issues = new Map<string, string>();
+    if (dynamicMinError) issues.set(DYNAMIC_MIN_ISSUE_KEY, dynamicMinError);
+    if (rarityDuplicateError) issues.set(RARITY_DUPLICATE_ISSUE_KEY, rarityDuplicateError);
+    if (rarityEmptyError) issues.set(RARITY_EMPTY_ISSUE_KEY, rarityEmptyError);
+    setValidationIssues(VALIDATION_ISSUE_KEYS, issues);
   });
   onDestroy(() => setValidationIssues(VALIDATION_ISSUE_KEYS, new Map()));
   let falsePositiveFilter = $derived($realtimeSettings?.falsePositiveFilter ?? { level: 0 });
+  let rarityFilter = $derived<RarityFilterSettings>({
+    enabled: $rarityFilterSettings?.enabled ?? false,
+    bands: Array.isArray($rarityFilterSettings?.bands)
+      ? $rarityFilterSettings.bands
+      : DEFAULT_RARITY_BANDS.map(band => ({ ...band })),
+  });
   let bat = $derived(
     $batSettings ?? {
       enabled: false,
@@ -588,6 +619,10 @@
   const falsePositiveChange: ChangePair = $derived({
     original: { edited: false },
     current: { edited: fpFilterEdited },
+  });
+  const rarityFilterChange: ChangePair = $derived({
+    original: store.originalData.realtime?.rarityFilter,
+    current: store.formData.realtime?.rarityFilter,
   });
   const speciesNamesChange: ChangePair = $derived({
     original: { locale: store.originalData.birdnet?.locale },
@@ -675,7 +710,9 @@
   const detectionTabHasChanges = $derived(
     anyChanged([thresholdsChange, dynamicThresholdChange, speciesNamesChange])
   );
-  const filtersTabHasChanges = $derived(anyChanged([falsePositiveChange, rangeFilterChange]));
+  const filtersTabHasChanges = $derived(
+    anyChanged([falsePositiveChange, rangeFilterChange, rarityFilterChange])
+  );
   const batsTabHasChanges = $derived(hasBatModel && anyChanged([batChange]));
   const inferenceTabHasChanges = $derived(anyChanged([inferenceChange]));
   const modelsTabHasChanges = $derived(
@@ -1537,6 +1574,13 @@
   function updateDynamicThreshold(key: string, value: number | boolean) {
     settingsActions.updateSection('realtime', {
       dynamicThreshold: { ...dynamicThreshold, [key]: value },
+    });
+  }
+
+  /** Merges patch into the rarity filter settings and writes the complete object back. */
+  function updateRarityFilter(patch: Partial<RarityFilterSettings>) {
+    settingsActions.updateSection('realtime', {
+      rarityFilter: { ...rarityFilter, ...patch },
     });
   }
 
@@ -2777,6 +2821,52 @@
           getDescription={level => getFalsePositiveFilterDescription(level, birdnet?.overlap ?? 0)}
           disabled={store.isLoading || store.isSaving}
         />
+
+        <!-- Rarity filter -->
+        <SettingsSection
+          title={t('settings.main.sections.rarityFilter.title')}
+          description={t('settings.main.sections.rarityFilter.description')}
+          originalData={store.originalData.realtime?.rarityFilter}
+          currentData={store.formData.realtime?.rarityFilter}
+        >
+          <SettingsNote>
+            <span>{t('settings.main.sections.rarityFilter.birdOnlyNote')}</span>
+          </SettingsNote>
+          {#if !birdnet?.locationConfigured}
+            <SettingsNote>
+              {#snippet icon()}<AlertTriangle class="size-4 text-[var(--text-warning)]" />{/snippet}
+              <span>{t('settings.main.sections.rarityFilter.locationRequiredNote')}</span>
+            </SettingsNote>
+          {/if}
+
+          <div class="mt-4">
+            <ToggleField
+              value={rarityFilter.enabled}
+              label={t('settings.main.sections.rarityFilter.enable.label')}
+              description={store.isLoading || store.isSaving
+                ? `${t('settings.main.sections.rarityFilter.enable.helpText')} ${t('components.forms.rarityBands.disabledReason')}`
+                : t('settings.main.sections.rarityFilter.enable.helpText')}
+              disabled={store.isLoading || store.isSaving}
+              onUpdate={enabled => updateRarityFilter({ enabled })}
+            />
+          </div>
+
+          {#if rarityFilter.enabled}
+            <div class="mt-4">
+              <RarityBandsEditor
+                id="rarity-filter-bands"
+                bands={rarityFilter.bands}
+                onUpdate={bands => updateRarityFilter({ bands })}
+                disabled={store.isLoading || store.isSaving}
+              />
+              {#if rarityDuplicateError || rarityEmptyError}
+                <p class="mt-2 text-sm text-[var(--text-error)]" role="alert">
+                  {rarityDuplicateError ?? rarityEmptyError}
+                </p>
+              {/if}
+            </div>
+          {/if}
+        </SettingsSection>
       </div>
 
       {#if falsePositiveFilter.level === 0}

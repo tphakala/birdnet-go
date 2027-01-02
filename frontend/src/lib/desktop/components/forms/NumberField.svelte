@@ -15,6 +15,7 @@
   - step: Increment/decrement step size
   - onUpdate: Called with the clamped value after validation. It may return the value the
     parent kept (for example after snapping to a step); the field then shows that value
+  - inputId: Optional id for the input; set it when several fields share a label
 -->
 <script lang="ts">
   import FormField from './FormField.svelte';
@@ -50,6 +51,7 @@
      */
     errorClassName?: string;
     className?: string;
+    inputId?: string;
   }
 
   let {
@@ -69,6 +71,7 @@
     invalid = false,
     errorClassName = '',
     className = '',
+    inputId,
     ...rest
   }: Props = $props();
 
@@ -178,6 +181,7 @@
 <div class={className} {...rest}>
   <FormField
     type="number"
+    id={inputId}
     name={label
       .toLowerCase()
       .replace(/\s+/g, '-')
