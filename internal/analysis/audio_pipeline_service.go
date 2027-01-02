@@ -318,7 +318,7 @@ func (p *AudioPipelineService) Start(_ context.Context) error {
 				logger.String("operation", "liveness_notify"),
 				logger.String("title", title))
 		}
-	})
+	}, p.livenessSourceName)
 	watchdogCallbacks := audiocore.LivenessCallbacks{
 		RestartSource: p.RestartSource,
 		Escalate: func(_ string) {
@@ -567,6 +567,39 @@ func (p *AudioPipelineService) restartAudioCapture() {
 	// Re-add sources, register consumers, and update buffer monitors.
 	audioLevelChan := p.apiService.AudioLevelChan()
 	p.setupAudioSources(audioLevelChan, operationRestart, fallbackSources)
+}
+
+// livenessSourceName resolves an audio source ID to the name shown in liveness
+// notifications, so users see "Backyard feeder" rather than "rtsp_832ca5de".
+// It is looked up per notification rather than cached, so a source renamed in
+// settings is labelled correctly without a restart.
+//
+// Both the display name and the ID fallback are sanitized, because a name can
+// be a pasted connection string and legacy call paths can pass a raw one, and
+// either may embed credentials that must never reach a notification.
+func (p *AudioPipelineService) livenessSourceName(sourceID string) string {
+	if p.engine != nil {
+		if registry := p.engine.Registry(); registry != nil {
+			if src, ok := registry.Get(sourceID); ok && src.DisplayName != "" {
+				return sanitizeLivenessLabel(src.DisplayName)
+			}
+		}
+	}
+	return sanitizeLivenessLabel(sourceID)
+}
+
+// sanitizeLivenessLabel removes the credentials from a source label before it
+// is shown in a notification, and leaves every other name unchanged.
+//
+// privacy.RedactLabelUserinfo does the work rather than url.Parse, because the
+// shapes that matter here are the ones parsing gets wrong: a password holding a
+// "/" makes url.Parse read the credentials as the host, and a malformed percent
+// escape makes it fail outright. It redacts whatever the scheme, where
+// privacy.SanitizeStreamUrl only covers the stream protocols, and it works per
+// segment, so an ordinary name such as "Feeder @ Backyard" keeps its text while
+// credentials later in the label are still removed.
+func sanitizeLivenessLabel(label string) string {
+	return privacy.RedactLabelUserinfo(label)
 }
 
 // RestartSource tears down and reinitializes a single audio source.

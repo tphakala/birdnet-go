@@ -348,6 +348,18 @@ describe('sanitizeNotificationMessage', () => {
     expect(result).toBe('Start\nEnd');
   });
 
+  it('keeps a line that only starts with a URL', () => {
+    // An error event names its source first, and a source can be configured
+    // with a URL as its name.
+    const message = 'http://cam.local/live: Connection timed out';
+    expect(sanitizeNotificationMessage(message)).toBe(message);
+  });
+
+  it('keeps a source-prefixed line and still drops a bare link', () => {
+    const message = 'https://cam.local/live: Stream ended\nhttps://example.com/image.jpg';
+    expect(sanitizeNotificationMessage(message)).toBe('https://cam.local/live: Stream ended');
+  });
+
   it('returns empty string for empty input', () => {
     expect(sanitizeNotificationMessage('')).toBe('');
   });
@@ -476,6 +488,60 @@ describe('translateNotification', () => {
 
     expect(result.title).toBe('Loading...');
     expect(result.message).toBe('English error message');
+  });
+
+  it('names the failing source in an alert error message', () => {
+    const notification = createTestNotification({
+      title: 'Audio stream error',
+      message: 'Backyard feeder: error reading from FFmpeg',
+      message_key: 'notifications.content.alert.errorWithSource',
+      message_params: {
+        source_name: 'Backyard feeder',
+        error: 'error reading from FFmpeg',
+      },
+    });
+
+    const result = translateNotification(notification);
+
+    expect(result.message).toBe('Backyard feeder: error reading from FFmpeg');
+  });
+
+  it('resolves a classified error_key before substituting it into the message', () => {
+    const notification = createTestNotification({
+      title: 'Audio stream error',
+      message: 'Backyard feeder: Connection timed out',
+      message_key: 'notifications.content.alert.errorWithSource',
+      message_params: {
+        source_name: 'Backyard feeder',
+        error: 'dial tcp 192.168.1.10:554: i/o timeout',
+        error_key: 'notifications.content.alert.error.timeout',
+      },
+    });
+
+    const result = translateNotification(notification);
+
+    expect(result.message).toBe(
+      'Backyard feeder: Connection timed out - the service may be slow or unreachable'
+    );
+    // The raw error is replaced by the friendly explanation, not appended to it.
+    expect(result.message).not.toContain('i/o timeout');
+  });
+
+  it('falls back to the raw error when the classified error_key is unknown', () => {
+    const notification = createTestNotification({
+      title: 'Audio stream error',
+      message: 'Backyard feeder: raw failure text',
+      message_key: 'notifications.content.alert.errorWithSource',
+      message_params: {
+        source_name: 'Backyard feeder',
+        error: 'raw failure text',
+        error_key: 'notifications.content.alert.error.notATranslatedKey',
+      },
+    });
+
+    const result = translateNotification(notification);
+
+    expect(result.message).toBe('Backyard feeder: raw failure text');
   });
 
   it('preserves i18n fields on original notification (does not mutate)', () => {
