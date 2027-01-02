@@ -13,7 +13,7 @@ noted. Frontend test rules are in the Testing section below (the root
 - **D3.js** for all charts and plots, unless a requirement genuinely needs
   something else
 - **Icons**: `@lucide/svelte` (see `src/lib/utils/ICONS.md`)
-- **i18n**: custom implementation in `$lib/i18n`, 16 locales
+- **i18n**: custom implementation in `$lib/i18n`, 17 locales
 
 ## Critical Rules
 

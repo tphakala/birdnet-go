@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { LOCALE_CODES } from '$lib/i18n/config';
 
 const MESSAGES_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -30,8 +31,8 @@ function detectionMessages(locale: string): DetectionMessages {
 // The stored-value intro replaces the normal intro in the wizard step, so it
 // must never be longer than it or the step grows taller.
 describe('wizard detection intro variants', () => {
-  it('covers all 16 locales', () => {
-    expect(locales).toHaveLength(16);
+  it('covers every UI locale', () => {
+    expect([...locales].sort()).toEqual([...LOCALE_CODES].sort());
   });
 
   it.each(locales)('%s: the stored-value intro is not longer than the intro', locale => {

@@ -28,11 +28,11 @@ import (
 
 // uiLocales is the set of dashboard UI locales for which a dictionary is generated.
 // This is the build-time counterpart of frontend/src/lib/i18n/config.ts (the UI's
-// single source of truth for supported locales); keep the two in sync. The speciesdict
-// allowlist test and the CI drift gate guard against accidental divergence.
+// single source of truth for supported locales); keep the two in sync.
+// TestUILocales_MatchMessageFiles fails when a UI locale is missing here.
 var uiLocales = []string{
 	"cs", "da", "de", "en", "es", "fi", "fr", "hu",
-	"it", "lv", "nb", "nl", "pl", "pt", "sk", "sv",
+	"it", "ko", "lv", "nb", "nl", "pl", "pt", "sk", "sv",
 }
 
 func main() {

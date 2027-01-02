@@ -13,6 +13,7 @@ export const LOCALES = {
   fr: { name: 'Francais' },
   hu: { name: 'Magyar' },
   it: { name: 'Italiano' },
+  ko: { name: '한국어' },
   lv: { name: 'Latviešu' },
   nb: { name: 'Norsk bokmål' },
   nl: { name: 'Nederlands' },

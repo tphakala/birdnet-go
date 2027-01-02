@@ -5,8 +5,8 @@ directory before changing anything**: it documents the key structure and the
 shared namespaces that prevent duplicate strings.
 
 - `en.json`: English, the source of truth. Always change it first.
-- 15 more locales: `cs`, `da`, `de`, `es`, `fi`, `fr`, `hu`, `it`, `lv`, `nb`,
-  `nl`, `pl`, `pt`, `sk`, `sv`.
+- 16 more locales: `cs`, `da`, `de`, `es`, `fi`, `fr`, `hu`, `it`, `ko`, `lv`,
+  `nb`, `nl`, `pl`, `pt`, `sk`, `sv`.
 
 ## Every Change Updates Every Locale
 

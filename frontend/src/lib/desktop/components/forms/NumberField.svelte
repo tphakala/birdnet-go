@@ -176,12 +176,14 @@
 </script>
 
 <div class={className} {...rest}>
+  <!-- FormField renders no input without a name, and a label such as the Korean
+       '위도' has no ASCII characters left to build one from. -->
   <FormField
     type="number"
     name={label
       .toLowerCase()
       .replace(/\s+/g, '-')
-      .replace(/[^a-z0-9-]/g, '')}
+      .replace(/[^a-z0-9-]/g, '') || 'number-field'}
     {label}
     bind:value
     {min}
