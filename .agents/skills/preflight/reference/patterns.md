@@ -1785,7 +1785,7 @@ grep -rn 'title="[^"$]*[A-Za-z]\|aria-label="[^"$]*[A-Za-z]' --include="*.svelte
 
 # Agent 4: i18n Translation Integrity Patterns
 
-Translation files live at `frontend/static/messages/`. `en.json` is the source of truth. All 15 non-English files must mirror its key structure exactly with properly translated values. The `for lang in ...` loops below list those 15 locales; keep them in sync with `LOCALES` in `frontend/src/lib/i18n/config.ts` when a locale is added.
+Translation files live at `frontend/static/messages/`. `en.json` is the source of truth. All 16 non-English files must mirror its key structure exactly with properly translated values. The `for lang in ...` loops below list those 16 locales; keep them in sync with `LOCALES` in `frontend/src/lib/i18n/config.ts` when a locale is added.
 
 The snippets below write their intermediate key lists to `$I18N_TMP`, a private scratch directory, so parallel agents never clobber each other's files. Create it once per review, before running any of the checks (Check 3 reuses the key lists from Check 1), and remove it when done. Agent shells do not keep variables between tool calls, so run the setup, every check you need and the cleanup in ONE shell invocation; otherwise `$I18N_TMP` is empty in the later calls and Check 3 cannot find Check 1's files. Each snippet starts with a guard that stops it when `$I18N_TMP` is unset:
 

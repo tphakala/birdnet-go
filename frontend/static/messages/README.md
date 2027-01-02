@@ -15,6 +15,7 @@ Translation files are organized by language code:
 - `fr.json` - French
 - `hu.json` - Hungarian
 - `it.json` - Italian
+- `ko.json` - Korean
 - `lv.json` - Latvian
 - `nb.json` - Norwegian (Bokmål)
 - `nl.json` - Dutch

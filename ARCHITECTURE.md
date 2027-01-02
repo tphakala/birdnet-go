@@ -287,7 +287,7 @@ frontend/src/
 - **State.** Rune-based stores for cross-component state, `$state`, `$derived` and `$effect` inside components.
 - **Routing.** `App.svelte` maps `/ui/...` paths to route configs and loads views with dynamic `import()`. The Go server returns the same HTML shell for every UI route.
 - **Real time.** `ReconnectingEventSource` consumers for the SSE streams described above.
-- **i18n.** 16 locales in `frontend/static/messages`, validated with `npm run i18n:validate`; see [`frontend/static/messages/AGENTS.md`](frontend/static/messages/AGENTS.md).
+- **i18n.** 17 locales in `frontend/static/messages`, validated with `npm run i18n:validate`; see [`frontend/static/messages/AGENTS.md`](frontend/static/messages/AGENTS.md).
 - **Scope.** Desktop and tablet. Phone viewports are out of scope.
 - **Tests.** Vitest unit and component tests, integration and reverse-proxy suites, browser-mode tests, and Playwright end-to-end tests in `frontend/tests/e2e`.
 

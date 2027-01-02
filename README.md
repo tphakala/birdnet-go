@@ -106,7 +106,7 @@ See the [hardware recommendations](https://github.com/tphakala/birdnet-go/wiki/h
 - Live spectrogram visualization for active streams ([live audio streaming](https://github.com/tphakala/birdnet-go/wiki/BirdNET-Go-Guide#live-audio-streaming))
 - Customizable dashboard layout, color schemes, and a "Currently Hearing" card
 - Browser terminal (xterm.js over WebSocket PTY) for in-app administration
-- UI languages: English, German, French, Spanish, Portuguese, Dutch, Polish, Italian, Czech, Slovak, Hungarian, Finnish, Swedish, Danish, Norwegian (Bokmål), Latvian
+- UI languages: English, German, French, Spanish, Portuguese, Dutch, Polish, Italian, Czech, Slovak, Hungarian, Finnish, Swedish, Danish, Norwegian (Bokmål), Latvian, Korean
 - Species names in 40+ languages
 
 ### Alerts and integrations

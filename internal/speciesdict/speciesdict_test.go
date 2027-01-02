@@ -5,27 +5,30 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"io"
-	"slices"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tphakala/birdnet-go/internal/conf"
 	"github.com/tphakala/birdnet-go/internal/errors"
 	"github.com/tphakala/birdnet-go/internal/openfauna"
 )
 
-// expectedLocales mirrors the dashboard UI locale set in frontend/src/lib/i18n/config.ts.
-// If the generator's locale list or the UI config drifts from this, the embedded set
-// will no longer match and this test fails, pointing at the divergence.
-var expectedLocales = []string{
-	"cs", "da", "de", "en", "es", "fi", "fr", "hu",
-	"it", "lv", "nb", "nl", "pl", "pt", "sk", "sv",
-}
+// frontendStaticDir is the frontend static tree, relative to this package, whose
+// messages directory holds one file per UI locale.
+const frontendStaticDir = "../../frontend/static"
 
+// TestSupportedLocales_MatchesUISet pins that a dictionary is embedded for every
+// UI locale and for no other, so adding a UI language without one fails here.
 func TestSupportedLocales_MatchesUISet(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, expectedLocales, SupportedLocales())
+
+	_, err := os.Stat(frontendStaticDir + "/messages/en.json")
+	require.NoError(t, err, "DiscoverUILocales falls back silently when the path is wrong")
+
+	assert.ElementsMatch(t, conf.DiscoverUILocales(os.DirFS(frontendStaticDir)), SupportedLocales())
 }
 
 func TestHas(t *testing.T) {
@@ -82,7 +85,6 @@ func TestVersion_IsStableContentHash(t *testing.T) {
 func TestAllEmbeddedDictionariesDecode(t *testing.T) {
 	t.Parallel()
 	for _, locale := range SupportedLocales() {
-		require.True(t, slices.Contains(expectedLocales, locale))
 		gz, err := Read(locale)
 		require.NoErrorf(t, err, "Read(%q)", locale)
 
