@@ -44,10 +44,12 @@ func (t *SpeciesTracker) speciesCount() int {
 	return len(t.speciesFirstSeen)
 }
 
-// cleanupOldNotificationRecords removes in-memory notification records older
-// than the suppression window and returns how many it removed.
+// cleanupOldNotificationRecords removes in-memory new-species and lifer
+// notification records older than their suppression windows and returns how
+// many it removed.
 func (t *SpeciesTracker) cleanupOldNotificationRecords(currentTime time.Time) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.cleanupOldNotificationRecordsLocked(currentTime)
+	return t.cleanupOldNotificationRecordsLocked(t.notificationLastSent, currentTime, t.notificationSuppressionWindow) +
+		t.cleanupOldNotificationRecordsLocked(t.liferNotificationLastSent, currentTime, liferNotificationSuppressionWindow)
 }
