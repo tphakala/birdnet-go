@@ -318,7 +318,7 @@ func (p *AudioPipelineService) Start(_ context.Context) error {
 				logger.String("operation", "liveness_notify"),
 				logger.String("title", title))
 		}
-	})
+	}, p.livenessSourceName)
 	watchdogCallbacks := audiocore.LivenessCallbacks{
 		RestartSource: p.RestartSource,
 		Escalate: func(_ string) {
@@ -567,6 +567,25 @@ func (p *AudioPipelineService) restartAudioCapture() {
 	// Re-add sources, register consumers, and update buffer monitors.
 	audioLevelChan := p.apiService.AudioLevelChan()
 	p.setupAudioSources(audioLevelChan, operationRestart, fallbackSources)
+}
+
+// livenessSourceName resolves an audio source ID to the name shown in liveness
+// notifications, so users see "Backyard feeder" rather than "rtsp_832ca5de".
+// It is looked up per notification rather than cached, so a source renamed in
+// settings is labelled correctly without a restart.
+//
+// Both the display name and the ID fallback are sanitized, because a name can
+// be a pasted connection string and legacy call paths can pass a raw one, and
+// either may embed credentials that must never reach a notification.
+func (p *AudioPipelineService) livenessSourceName(sourceID string) string {
+	if p.engine != nil {
+		if registry := p.engine.Registry(); registry != nil {
+			if src, ok := registry.Get(sourceID); ok && src.DisplayName != "" {
+				return privacy.RedactURLCredentials(src.DisplayName)
+			}
+		}
+	}
+	return privacy.RedactURLCredentials(sourceID)
 }
 
 // RestartSource tears down and reinitializes a single audio source.
@@ -930,11 +949,14 @@ func (p *AudioPipelineService) registerSoundLevelConsumers(sourceIDs []string, o
 // currentSourceName returns the display name the registry holds for sourceID
 // now, or the ID when the source is gone or its display name is empty. The
 // publishers reject an empty name.
+//
+// The name is redacted because it is published onward to MQTT and SSE clients,
+// and a display name can be a pasted connection string carrying credentials.
 func (p *AudioPipelineService) currentSourceName(sourceID string) string {
 	if src, ok := p.engine.Registry().Get(sourceID); ok && src.DisplayName != "" {
-		return src.DisplayName
+		return privacy.RedactURLCredentials(src.DisplayName)
 	}
-	return sourceID
+	return privacy.RedactURLCredentials(sourceID)
 }
 
 // ReconfigureSoundLevel reconciles the sound level pipeline with the current

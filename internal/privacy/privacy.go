@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"iter"
 	"net"
 	"net/url"
 	"regexp"
@@ -917,6 +918,116 @@ func RedactURLUserinfo(raw string) string {
 		return raw
 	}
 	return raw[:authorityStart] + RedactedMarker + raw[authorityStart+at:]
+}
+
+// credentialQueryKeys are the query parameter names whose value is a credential.
+// Several camera CGI endpoints put the login in the query rather than in the
+// userinfo, for example "?user=admin&pwd=secret".
+var credentialQueryKeys = map[string]bool{
+	"access_token": true,
+	"accesstoken":  true,
+	"api_key":      true,
+	"apikey":       true,
+	"auth":         true,
+	"key":          true,
+	"pass":         true,
+	"passwd":       true,
+	"password":     true,
+	"pwd":          true,
+	"secret":       true,
+	"token":        true,
+	"user":         true,
+	"username":     true,
+	"usr":          true,
+}
+
+// RedactURLCredentials returns label with every credential it carries replaced
+// by RedactedMarker: the userinfo of any URL in it, and the value of any query
+// parameter named in credentialQueryKeys.
+//
+// It is meant for a label that is shown to the user, such as an audio source
+// display name that was pasted as a connection string, so it keeps the host and
+// path that identify the source rather than anonymizing them the way the
+// telemetry scrubbers do.
+//
+// Each whitespace-separated word is redacted on its own, so a name that wraps a
+// URL in ordinary text ("Garden rtsp://admin:s3cret@cam.local/stream") keeps
+// that text, and a word that carries no URL authority is left alone, so an
+// ordinary name such as "Feeder @ Backyard" keeps its "@".
+//
+// Within a word the userinfo is redacted by RedactURLUserinfo rather than by
+// url.Parse, because the shapes that matter here are the ones parsing gets
+// wrong: a password containing "/" makes url.Parse read the credentials as the
+// host, and a malformed percent escape makes it fail outright. Unlike
+// SanitizeStreamUrl, this covers every scheme, not only the stream protocols.
+func RedactURLCredentials(label string) string {
+	var b strings.Builder
+	b.Grow(len(label))
+	for word, sep := range whitespaceSeparatedWords(label) {
+		if strings.Contains(word, "://") || strings.HasPrefix(word, "//") {
+			word = redactCredentialQueryValues(RedactURLUserinfo(word))
+		}
+		b.WriteString(word)
+		b.WriteString(sep)
+	}
+	return b.String()
+}
+
+// whitespaceSeparatedWords iterates label as alternating words and the
+// whitespace that follows each, so a caller can rewrite the words and reproduce
+// the original spacing exactly. Either part may be empty.
+func whitespaceSeparatedWords(label string) iter.Seq2[string, string] {
+	return func(yield func(word, sep string) bool) {
+		for i := 0; i < len(label); {
+			wordEnd := i
+			for wordEnd < len(label) && !isASCIISpace(label[wordEnd]) {
+				wordEnd++
+			}
+			sepEnd := wordEnd
+			for sepEnd < len(label) && isASCIISpace(label[sepEnd]) {
+				sepEnd++
+			}
+			if !yield(label[i:wordEnd], label[wordEnd:sepEnd]) {
+				return
+			}
+			i = sepEnd
+		}
+	}
+}
+
+// isASCIISpace reports whether c is one of the ASCII space characters. A URL
+// cannot contain one unescaped, so they are the word boundaries.
+func isASCIISpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'
+}
+
+// redactCredentialQueryValues replaces the value of every credential-bearing
+// query parameter of word with RedactedMarker. It scans the string rather than
+// parsing it, so a word url.Parse rejects is still covered. Anything after the
+// first "?" is treated as the query, so a credential value that runs into a
+// fragment is redacted along with it.
+func redactCredentialQueryValues(word string) string {
+	start := strings.Index(word, "?")
+	if start < 0 {
+		return word
+	}
+	var b strings.Builder
+	b.WriteString(word[:start+1])
+	first := true
+	for param := range strings.SplitSeq(word[start+1:], "&") {
+		if !first {
+			b.WriteByte('&')
+		}
+		first = false
+		eq := strings.Index(param, "=")
+		if eq < 0 || !credentialQueryKeys[strings.ToLower(param[:eq])] {
+			b.WriteString(param)
+			continue
+		}
+		b.WriteString(param[:eq+1])
+		b.WriteString(RedactedMarker)
+	}
+	return b.String()
 }
 
 // isSchemeName reports whether s is shaped like a URL scheme, i.e. an ASCII
