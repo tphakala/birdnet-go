@@ -2,11 +2,11 @@
   "version": "2024",
   "description": "Multi-taxa genus and family taxonomy with bidirectional species lookup",
   "source": "eBird API v2 (birds) + GBIF Backbone Taxonomy (non-bird taxa)",
-  "updated_at": "2026-05-20T17:57:27Z",
+  "updated_at": "2026-12-25T23:54:03Z",
   "license": "Derived from eBird data - Non-commercial use with attribution",
   "attribution": "Bird taxonomy: Cornell Lab of Ornithology (eBird/Clements Checklist). Non-bird taxonomy: GBIF Backbone Taxonomy (CC0). https://doi.org/10.15468/39omei",
-  "genus_count": 3720,
-  "family_count": 495,
+  "genus_count": 3725,
+  "family_count": 498,
   "genera": {
     "abavorana": {
       "class": "Amphibia",
@@ -4337,6 +4337,15 @@
         "Austrochaperina robusta"
       ]
     },
+    "austronomus": {
+      "class": "Mammalia",
+      "family": "Molossidae",
+      "family_common": "",
+      "order": "Chiroptera",
+      "species": [
+        "Austronomus australis"
+      ]
+    },
     "austrosalomona": {
       "class": "Insecta",
       "family": "Tettigoniidae",
@@ -7946,6 +7955,15 @@
       "order": "Passeriformes",
       "species": [
         "Chalcothraupis ruficervix"
+      ]
+    },
+    "chalinolobus": {
+      "class": "Mammalia",
+      "family": "Vespertilionidae",
+      "family_common": "",
+      "order": "Chiroptera",
+      "species": [
+        "Chalinolobus gouldii"
       ]
     },
     "chalybura": {
@@ -14155,7 +14173,8 @@
       "order": "Chiroptera",
       "species": [
         "Eptesicus nilssonii",
-        "Eptesicus serotinus"
+        "Eptesicus serotinus",
+        "Eptesicus fuscus"
       ]
     },
     "epthianura": {
@@ -35473,6 +35492,17 @@
         "Pteroptochos megapodius"
       ]
     },
+    "pteropus": {
+      "class": "Mammalia",
+      "family": "Pteropodidae",
+      "family_common": "",
+      "order": "Chiroptera",
+      "species": [
+        "Pteropus poliocephalus",
+        "Pteropus alecto",
+        "Pteropus scapulatus"
+      ]
+    },
     "pterorhinus": {
       "class": "Aves",
       "family": "Leiothrichidae",
@@ -36901,6 +36931,15 @@
       "order": "Anura",
       "species": [
         "Rhinoderma darwinii"
+      ]
+    },
+    "rhinolophus": {
+      "class": "Mammalia",
+      "family": "Rhinolophidae",
+      "family_common": "",
+      "order": "Chiroptera",
+      "species": [
+        "Rhinolophus megaphyllus"
       ]
     },
     "rhinophrynus": {
@@ -44023,6 +44062,15 @@
         "Vespa velutina"
       ]
     },
+    "vespadelus": {
+      "class": "Mammalia",
+      "family": "Vespertilionidae",
+      "family_common": "",
+      "order": "Chiroptera",
+      "species": [
+        "Vespadelus vulturnus"
+      ]
+    },
     "vespula": {
       "class": "Insecta",
       "family": "Vespidae",
@@ -49209,6 +49257,15 @@
       ],
       "species_count": 3
     },
+    "molossidae": {
+      "class": "Mammalia",
+      "family_common": "",
+      "order": "Chiroptera",
+      "genera": [
+        "austronomus"
+      ],
+      "species_count": 1
+    },
     "momotidae": {
       "class": "Aves",
       "family_common": "Motmots",
@@ -50856,6 +50913,15 @@
       ],
       "species_count": 16
     },
+    "pteropodidae": {
+      "class": "Mammalia",
+      "family_common": "",
+      "order": "Chiroptera",
+      "genera": [
+        "pteropus"
+      ],
+      "species_count": 3
+    },
     "ptiliogonatidae": {
       "class": "Aves",
       "family_common": "Silky-flycatchers",
@@ -51149,6 +51215,15 @@
       "order": "Anura",
       "genera": [
         "rhinoderma"
+      ],
+      "species_count": 1
+    },
+    "rhinolophidae": {
+      "class": "Mammalia",
+      "family_common": "",
+      "order": "Chiroptera",
+      "genera": [
+        "rhinolophus"
       ],
       "species_count": 1
     },
@@ -52794,9 +52869,11 @@
       "family_common": "",
       "order": "Chiroptera",
       "genera": [
-        "eptesicus"
+        "eptesicus",
+        "chalinolobus",
+        "vespadelus"
       ],
-      "species_count": 2
+      "species_count": 5
     },
     "vespidae": {
       "class": "Insecta",
@@ -54366,6 +54443,7 @@
     "austrochaperina gracilipes": "austrochaperina",
     "austrochaperina pluvialis": "austrochaperina",
     "austrochaperina robusta": "austrochaperina",
+    "austronomus australis": "austronomus",
     "austrosalomona falcata": "austrosalomona",
     "austrosalomona personafrons": "austrosalomona",
     "automolus cervinigularis": "automolus",
@@ -55565,6 +55643,7 @@
     "chalcostigma ruficeps": "chalcostigma",
     "chalcostigma stanleyi": "chalcostigma",
     "chalcothraupis ruficervix": "chalcothraupis",
+    "chalinolobus gouldii": "chalinolobus",
     "chalybura buffonii": "chalybura",
     "chalybura urochrysia": "chalybura",
     "chamaea fasciata": "chamaea",
@@ -57860,6 +57939,7 @@
     "epipedobates tricolor": "epipedobates",
     "episyrphus balteatus": "episyrphus",
     "epixerus ebii": "epixerus",
+    "eptesicus fuscus": "eptesicus",
     "eptesicus nilssonii": "eptesicus",
     "eptesicus serotinus": "eptesicus",
     "epthianura albifrons": "epthianura",
@@ -64948,6 +65028,9 @@
     "pteroptochos castaneus": "pteroptochos",
     "pteroptochos megapodius": "pteroptochos",
     "pteroptochos tarnii": "pteroptochos",
+    "pteropus alecto": "pteropus",
+    "pteropus poliocephalus": "pteropus",
+    "pteropus scapulatus": "pteropus",
     "pterorhinus albogularis": "pterorhinus",
     "pterorhinus berthemyi": "pterorhinus",
     "pterorhinus caerulatus": "pterorhinus",
@@ -65485,6 +65568,7 @@
     "rhinoceros unicornis": "rhinoceros",
     "rhinocrypta lanceolata": "rhinocrypta",
     "rhinoderma darwinii": "rhinoderma",
+    "rhinolophus megaphyllus": "rhinolophus",
     "rhinophrynus dorsalis": "rhinophrynus",
     "rhinoplax vigil": "rhinoplax",
     "rhinopomastus aterrimus": "rhinopomastus",
@@ -67869,6 +67953,7 @@
     "verreauxia africana": "verreauxia",
     "vespa crabro": "vespa",
     "vespa velutina": "vespa",
+    "vespadelus vulturnus": "vespadelus",
     "vespula atropilosa": "vespula",
     "vespula germanica": "vespula",
     "vespula maculifrons": "vespula",
